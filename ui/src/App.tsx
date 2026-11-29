@@ -47,8 +47,9 @@ export const App: React.FC = () => {
     try {
       const info = await api.checkSystemUpdate(force);
       setUpdateInfo(info);
-    } catch {
-      // Non-fatal if server offline during local UI dev
+    } catch (e) {
+      // Non-fatal: the update endpoint is unreachable during offline/local UI dev.
+      console.warn('System update check failed (server offline?)', e);
     } finally {
       setIsCheckingUpdates(false);
     }
@@ -77,7 +78,8 @@ export const App: React.FC = () => {
       try {
         const stored = localStorage.getItem('voxforge_custom_voices');
         return stored ? JSON.parse(stored) : [];
-      } catch {
+      } catch (e) {
+        console.warn('Failed to read stored custom voices', e);
         return [];
       }
     };
@@ -233,26 +235,28 @@ export const App: React.FC = () => {
     v.id.startsWith('persona-') ||
     v.id.startsWith('custom-');
 
+  // Persist custom voices as a side effect of state, never inside the setVoices
+  // updater (React can invoke updaters more than once, which would double-write,
+  // and StrictMode double-invokes effects on mount). The length guard makes the
+  // empty initial state a no-op so it cannot clobber stored voices before the
+  // async voice fetch resolves.
+  useEffect(() => {
+    if (voices.length === 0) return;
+    try {
+      const customVoices = voices.filter(isCustomVoice);
+      localStorage.setItem('voxforge_custom_voices', JSON.stringify(customVoices));
+    } catch (e) {
+      console.error('Failed to persist custom voices to localStorage', e);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voices]);
+
   const handleVoiceCreated = (newVoice: Voice) => {
-    setVoices((prev) => {
-      const updated = [newVoice, ...prev.filter((v) => v.id !== newVoice.id)];
-      try {
-        const customVoices = updated.filter(isCustomVoice);
-        localStorage.setItem('voxforge_custom_voices', JSON.stringify(customVoices));
-      } catch {}
-      return updated;
-    });
+    setVoices((prev) => [newVoice, ...prev.filter((v) => v.id !== newVoice.id)]);
   };
 
   const handleVoiceDeleted = (voiceId: string) => {
-    setVoices((prev) => {
-      const updated = prev.filter((v) => v.id !== voiceId);
-      try {
-        const customVoices = updated.filter(isCustomVoice);
-        localStorage.setItem('voxforge_custom_voices', JSON.stringify(customVoices));
-      } catch {}
-      return updated;
-    });
+    setVoices((prev) => prev.filter((v) => v.id !== voiceId));
   };
 
   const handleOpenWorkflow = (id: string) => {

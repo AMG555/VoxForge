@@ -153,23 +153,39 @@ export const STARTER_PRESETS: CustomVoicePreset[] = [
 
 const STORAGE_KEY = 'voxforge_custom_voice_presets';
 
+/** Deep-clones starter presets so callers can never mutate the module constant. */
+function cloneStarters(presets: CustomVoicePreset[] = STARTER_PRESETS): CustomVoicePreset[] {
+  return JSON.parse(JSON.stringify(presets)) as CustomVoicePreset[];
+}
+
 export class PresetService {
   static loadCustomPresets(): CustomVoicePreset[] {
-    if (typeof window === 'undefined') return STARTER_PRESETS;
+    if (typeof window === 'undefined') return cloneStarters();
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(STARTER_PRESETS));
-        return STARTER_PRESETS;
+        return cloneStarters();
       }
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
+        // Keep the user's saved presets, but backfill any starter presets that a
+        // newer build introduced so they are never silently missing.
+        const existingIds = new Set(parsed.map((p: CustomVoicePreset) => p.id));
+        const missing = STARTER_PRESETS.filter((p) => !existingIds.has(p.id));
+        if (missing.length === 0) return parsed;
+        const merged = [...parsed, ...cloneStarters(missing)];
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+        } catch (e) {
+          console.error('Failed to persist merged presets:', e);
+        }
+        return merged;
       }
-      return STARTER_PRESETS;
+      return cloneStarters();
     } catch (e) {
       console.error('Failed to load custom presets from localStorage:', e);
-      return STARTER_PRESETS;
+      return cloneStarters();
     }
   }
 
@@ -183,19 +199,24 @@ export class PresetService {
     } else {
       updated = [preset, ...presets];
     }
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-    }
+    this.persist(updated);
     return updated;
   }
 
   static deleteCustomPreset(id: string): CustomVoicePreset[] {
     const presets = this.loadCustomPresets();
     const updated = presets.filter((p) => p.id !== id);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-    }
+    this.persist(updated);
     return updated;
+  }
+
+  private static persist(presets: CustomVoicePreset[]): void {
+    if (typeof window === 'undefined') return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(presets));
+    } catch (e) {
+      console.error('Failed saving custom presets to localStorage:', e);
+    }
   }
 
   static exportPresetFile(preset: CustomVoicePreset): void {

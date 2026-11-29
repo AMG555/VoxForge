@@ -380,29 +380,35 @@ const DEFAULT_PRESETS: StoredWorkflow[] = [
   },
 ];
 
+/** Deep-clones preset entries so callers can never mutate the module constant. */
+function clonePresets(presets: StoredWorkflow[] = DEFAULT_PRESETS): StoredWorkflow[] {
+  return JSON.parse(JSON.stringify(presets)) as StoredWorkflow[];
+}
+
 export class WorkflowStorage {
   static getWorkflows(): StoredWorkflow[] {
-    if (typeof window === 'undefined') return DEFAULT_PRESETS;
+    if (typeof window === 'undefined') return clonePresets();
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) {
         this.saveWorkflows(DEFAULT_PRESETS);
-        return DEFAULT_PRESETS;
+        return clonePresets();
       }
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
         const existingIds = new Set(parsed.map((w: StoredWorkflow) => w.id));
         const missing = DEFAULT_PRESETS.filter((p) => !existingIds.has(p.id));
         if (missing.length > 0) {
-          const merged = [...parsed, ...missing];
+          const merged = [...parsed, ...clonePresets(missing)];
           this.saveWorkflows(merged);
           return merged;
         }
         return parsed;
       }
-      return DEFAULT_PRESETS;
-    } catch {
-      return DEFAULT_PRESETS;
+      return clonePresets();
+    } catch (e) {
+      console.error('Failed reading workflows from localStorage', e);
+      return clonePresets();
     }
   }
 
@@ -417,19 +423,28 @@ export class WorkflowStorage {
 
   static getActiveWorkflowId(): string {
     if (typeof window === 'undefined') return DEFAULT_PRESETS[0].id;
-    return localStorage.getItem(ACTIVE_ID_KEY) || DEFAULT_PRESETS[0].id;
+    try {
+      return localStorage.getItem(ACTIVE_ID_KEY) || DEFAULT_PRESETS[0].id;
+    } catch (e) {
+      console.error('Failed reading active workflow id', e);
+      return DEFAULT_PRESETS[0].id;
+    }
   }
 
   static setActiveWorkflowId(id: string) {
     if (typeof window === 'undefined') return;
-    localStorage.setItem(ACTIVE_ID_KEY, id);
+    try {
+      localStorage.setItem(ACTIVE_ID_KEY, id);
+    } catch (e) {
+      console.error('Failed persisting active workflow id', e);
+    }
     this.addOpenTab(id);
   }
 
   static getActiveWorkflow(): StoredWorkflow {
     const list = this.getWorkflows();
     const activeId = this.getActiveWorkflowId();
-    return list.find((w) => w.id === activeId) || list[0] || DEFAULT_PRESETS[0];
+    return list.find((w) => w.id === activeId) || list[0] || clonePresets()[0];
   }
 
   static saveWorkflow(workflow: StoredWorkflow): StoredWorkflow {
@@ -526,14 +541,19 @@ export class WorkflowStorage {
       if (!raw) return [this.getActiveWorkflowId()];
       const tabs = JSON.parse(raw);
       return Array.isArray(tabs) && tabs.length > 0 ? tabs : [this.getActiveWorkflowId()];
-    } catch {
+    } catch (e) {
+      console.error('Failed reading open tabs', e);
       return [this.getActiveWorkflowId()];
     }
   }
 
   static saveOpenTabs(tabs: string[]) {
     if (typeof window === 'undefined') return;
-    localStorage.setItem(OPEN_TABS_KEY, JSON.stringify(tabs));
+    try {
+      localStorage.setItem(OPEN_TABS_KEY, JSON.stringify(tabs));
+    } catch (e) {
+      console.error('Failed saving open tabs', e);
+    }
   }
 
   static addOpenTab(id: string) {
