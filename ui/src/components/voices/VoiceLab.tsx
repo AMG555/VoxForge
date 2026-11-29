@@ -419,6 +419,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [autoTransliterateOnSynth, setAutoTransliterateOnSynth] = useState<boolean>(true);
   const [transliterateToast, setTransliterateToast] = useState<string | null>(null);
 
+  // Lightweight in-app toast used in place of blocking `window.alert`.
+  const [labToast, setLabToast] = useState<{ text: string; isError: boolean } | null>(null);
+  const flashToast = (text: string, isError = false) => {
+    setLabToast({ text, isError });
+    setTimeout(() => setLabToast(null), isError ? 5000 : 3200);
+  };
+
   const detectedLang: DetectedLanguage = React.useMemo(() => {
     if (selectedLanguageCode !== 'AUTO') {
       const opt = SUPPORTED_LANGUAGES.find((l) => l.code === selectedLanguageCode);
@@ -752,7 +759,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
   const [languageSearchTerm, setLanguageSearchTerm] = useState<string>('');
   // Multi-sample additional reference audio for enhanced embedding accuracy
-  const [additionalSamples, setAdditionalSamples] = useState<{ name: string; base64: string }[]>([]);
+  const [additionalSamples, setAdditionalSamples] = useState<{ id: string; name: string; base64: string }[]>([]);
   const additionalSampleInputRef = useRef<HTMLInputElement | null>(null);
   // Refine voice state
   const [isRefining, setIsRefining] = useState<boolean>(false);
@@ -1490,13 +1497,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     const file = e.target.files?.[0];
     if (file) {
       if (file.size > 25 * 1024 * 1024) {
-        alert("Selected audio file exceeds 25MB limit. Please choose a shorter reference sample (3-15 seconds recommended).");
+        flashToast("Selected audio file exceeds 25MB limit. Please choose a shorter reference sample (3-15 seconds recommended).", true);
         return;
       }
       const allowedExts = ['.wav', '.mp3', '.m4a', '.ogg', '.flac', '.webm', '.aac'];
       const ext = file.name.substring(file.name.lastIndexOf('.')).toLowerCase();
       if (!file.type.startsWith('audio/') && !allowedExts.includes(ext)) {
-        alert("Please upload a valid audio file (.wav, .mp3, .m4a, .ogg, .flac).");
+        flashToast("Please upload a valid audio file (.wav, .mp3, .m4a, .ogg, .flac).", true);
         return;
       }
 
@@ -1797,7 +1804,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       a.click();
       URL.revokeObjectURL(url);
     } catch (err: any) {
-      alert(`Persona export failed: ${err.message || err}`);
+      flashToast(`Persona export failed: ${err.message || err}`, true);
     }
   };
 
@@ -1822,9 +1829,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       onVoiceCreated?.(newVoice);
       manualVoiceOverrideRef.current = true;
       setSelectedVoiceId(newVoice.id);
-      alert(`Successfully imported voice persona: ${imported.name}`);
+      flashToast(`Successfully imported voice persona: ${imported.name}`);
     } catch (err: any) {
-      alert(`Import failed: ${err.message || err}`);
+      flashToast(`Import failed: ${err.message || err}`, true);
     } finally {
       if (e.target) e.target.value = '';
     }
@@ -2947,6 +2954,26 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               <div className="p-2 rounded bg-success/20 border border-success/40 text-success text-xs font-mono flex items-center space-x-2 animate-in fade-in duration-100">
                 <Check className="w-3.5 h-3.5 shrink-0" />
                 <span>{transliterateToast}</span>
+              </div>
+            )}
+
+            {/* In-app toast (replaces blocking window.alert) */}
+            {labToast && (
+              <div
+                role="status"
+                aria-live="polite"
+                className={`p-2 rounded border text-xs font-mono flex items-center space-x-2 animate-in fade-in duration-100 ${
+                  labToast.isError
+                    ? 'bg-danger/20 border-danger/40 text-danger'
+                    : 'bg-success/20 border-success/40 text-success'
+                }`}
+              >
+                {labToast.isError ? (
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{labToast.text}</span>
               </div>
             )}
 
@@ -5037,17 +5064,17 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
                   {additionalSamples.length > 0 && (
                     <div className="space-y-1.5 mb-2">
-                      {additionalSamples.map((s, idx) => (
+                      {additionalSamples.map((s) => (
                         <div
-                          key={idx}
+                          key={s.id}
                           className="flex items-center justify-between bg-app border border-line rounded-lg px-3 py-2"
                         >
                         <span className="text-2xs font-mono text-content-secondary truncate flex-1 mr-2">{s.name}</span>
                           <button
                             type="button"
-                            onClick={() => setAdditionalSamples((prev) => prev.filter((_, i) => i !== idx))}
+                            onClick={() => setAdditionalSamples((prev) => prev.filter((x) => x.id !== s.id))}
                             className="p-1 rounded text-content-muted hover:text-danger hover:bg-danger/10 transition-colors shrink-0"
-                            aria-label={`Remove sample ${idx + 1}`}
+                            aria-label={`Remove sample ${s.name}`}
                           >
                             <X className="w-3 h-3" />
                           </button>
@@ -5078,7 +5105,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         const result = await AudioProcessor.preprocessForCloning(file);
                         setAdditionalSamples((prev) => [
                           ...prev,
-                          { name: file.name, base64: result.wavBase64 },
+                          { id: crypto.randomUUID(), name: file.name, base64: result.wavBase64 },
                         ]);
                       } catch {
                         const reader = new FileReader();
@@ -5087,7 +5114,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                           const b64 = r.includes(',') ? r.split(',')[1] : r;
                           setAdditionalSamples((prev) => [
                             ...prev,
-                            { name: file.name, base64: b64 },
+                            { id: crypto.randomUUID(), name: file.name, base64: b64 },
                           ]);
                         };
                         reader.readAsDataURL(file);
