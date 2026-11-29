@@ -87,16 +87,12 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    // Fetch readiness / hardware profile
-    api.getReadiness().then(setHardware).catch(() => {
-      // Offline fallback state
-      setHardware({
-        status: 'ready',
-        hardware_tier: 'TIER_2_STANDARD',
-        registered_engines: ['edge-tts', 'mock-tts'],
-        arch: 'x86_64',
-        os: 'Windows',
-      });
+    // Fetch readiness / hardware profile. On failure the profile is genuinely
+    // unknown, so leave it null and let each panel show an offline state rather
+    // than inventing a tier and an engine list that may not exist.
+    api.getReadiness().then(setHardware).catch((e) => {
+      console.warn('Readiness probe failed (backend offline); hardware profile unavailable', e);
+      setHardware(null);
     });
 
     const getCustomVoices = (): Voice[] => {

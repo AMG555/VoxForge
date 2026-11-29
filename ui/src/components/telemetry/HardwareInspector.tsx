@@ -196,14 +196,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
     }
   };
 
-  const registeredEngines = hardware?.registered_engines || [
-    'edge-tts',
-    'kokoro',
-    'piper-tts',
-    'openai-router',
-    'qwen3-tts',
-    'mock-tts',
-  ];
+  const registeredEngines = hardware?.registered_engines ?? [];
 
   const hasAnyPiperWeights = Boolean(
     runtimes?.installed_model_files.some((f) => f.endsWith('.onnx') && !f.includes('whisper') && !f.includes('silero'))
