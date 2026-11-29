@@ -285,46 +285,74 @@ async fn resolve_engine_and_voice(
     }
 }
 
-fn encode_chunk_to_response(
+fn internal_error(
+    problem_type: &str,
+    title: &str,
+    detail: String,
+) -> (StatusCode, Json<ProblemDetails>) {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(ProblemDetails {
+            problem_type: problem_type.to_string(),
+            title: title.to_string(),
+            status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+            detail,
+            instance: "/v1/audio/speech".to_string(),
+        }),
+    )
+}
+
+async fn encode_chunk_to_response(
     audio_chunk: voxforge_core::models::AudioChunk,
     format: AudioContainerFormat,
     precision: Option<u16>,
 ) -> Result<Response, (StatusCode, Json<ProblemDetails>)> {
-    let (audio_bytes, content_type) = match format {
+    // PCM/WAV encoding is CPU-bound; run it on the blocking pool so a long clip
+    // cannot stall the async runtime's worker threads.
+    let (audio_bytes, content_type): (Vec<u8>, &'static str) = match format {
         AudioContainerFormat::Pcm => {
-            let bytes: Vec<u8> = audio_chunk
-                .pcm_data
-                .iter()
-                .flat_map(|s| s.to_le_bytes())
-                .collect();
-            (bytes, "audio/pcm")
+            let pcm = audio_chunk.pcm_data;
+            tokio::task::spawn_blocking(move || {
+                let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+                (bytes, "audio/pcm")
+            })
+            .await
+            .map_err(|e| {
+                internal_error(
+                    "https://voxforge.org/errors/encoding-failure",
+                    "Audio Encoding Error",
+                    e.to_string(),
+                )
+            })?
         }
         AudioContainerFormat::Wav => {
-            let wav_bytes = if let Some(prec) = precision {
-                WavEncoder::encode_pcm_to_wav_with_precision(
-                    &audio_chunk.pcm_data,
-                    audio_chunk.sample_rate,
-                    audio_chunk.channels,
-                    prec,
-                )
-            } else {
-                WavEncoder::encode_pcm16_to_wav(
-                    &audio_chunk.pcm_data,
-                    audio_chunk.sample_rate,
-                    audio_chunk.channels,
-                )
-            }
+            let pcm = audio_chunk.pcm_data;
+            let sample_rate = audio_chunk.sample_rate;
+            let channels = audio_chunk.channels;
+            let encoded = tokio::task::spawn_blocking(move || {
+                if let Some(prec) = precision {
+                    WavEncoder::encode_pcm_to_wav_with_precision(&pcm, sample_rate, channels, prec)
+                } else {
+                    WavEncoder::encode_pcm16_to_wav(&pcm, sample_rate, channels)
+                }
+                .map_err(|e| e.to_string())
+            })
+            .await
             .map_err(|e| {
-                let err = ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/encoding-failure".to_string(),
-                    title: "Audio Encoding Error".to_string(),
-                    status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
-                    detail: e.to_string(),
-                    instance: "/v1/audio/speech".to_string(),
-                };
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
+                internal_error(
+                    "https://voxforge.org/errors/encoding-failure",
+                    "Audio Encoding Error",
+                    e.to_string(),
+                )
+            })?
+            .map_err(|e| {
+                internal_error(
+                    "https://voxforge.org/errors/encoding-failure",
+                    "Audio Encoding Error",
+                    e,
+                )
             })?;
-            (wav_bytes, "audio/wav")
+            (encoded, "audio/wav")
         }
         // MP3, Opus, FLAC, AAC encoding is not yet implemented locally.
         // Return 406 with a clear contract error rather than silently sending
@@ -352,14 +380,11 @@ fn encode_chunk_to_response(
         .header(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"))
         .body(Body::from(audio_bytes))
         .map_err(|e| {
-            let err = ProblemDetails {
-                problem_type: "https://voxforge.org/errors/internal".to_string(),
-                title: "Internal Error".to_string(),
-                status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
-                detail: e.to_string(),
-                instance: "/v1/audio/speech".to_string(),
-            };
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
+            internal_error(
+                "https://voxforge.org/errors/internal",
+                "Internal Error",
+                e.to_string(),
+            )
         })
 }
 
@@ -463,14 +488,8 @@ pub async fn synthesize_speech(
 
     // ── Cloned voice profile synthesis path ──────────────────────────────
     if let Some(profile) = state.voice_profiles.find(&payload.voice).await {
-        let engine_opt = state
-            .engine_registry
-            .get(&profile.engine_id)
-            .await
-            .or_else(|| {
-                // If engine_id is not found directly, try qwen3-tts
-                tokio::task::block_in_place(|| None)
-            });
+        // If `engine_id` is not registered, fall through to the qwen3-tts lookup below.
+        let engine_opt = state.engine_registry.get(&profile.engine_id).await;
         let target_engine = match engine_opt {
             Some(e) => Some(e),
             None => state.engine_registry.get("qwen3-tts").await,
@@ -599,7 +618,8 @@ pub async fn synthesize_speech(
                     audio_chunk,
                     payload.response_format,
                     payload.precision,
-                );
+                )
+                .await;
             }
         }
     }
@@ -733,7 +753,7 @@ pub async fn synthesize_speech(
         channels,
         is_final: true,
     };
-    encode_chunk_to_response(audio_chunk, payload.response_format, payload.precision)
+    encode_chunk_to_response(audio_chunk, payload.response_format, payload.precision).await
 }
 
 fn split_text_into_chunks(text: &str, max_chunk_chars: usize) -> Vec<String> {

@@ -149,8 +149,17 @@ impl McpServer {
                     .unwrap_or(serde_json::json!({}));
 
                 let tool_result = self.execute_tool(tool_name, arguments).await;
-                let val = serde_json::to_value(tool_result).unwrap_or(serde_json::Value::Null);
-                let resp = JsonRpcResponse::success(req.id, val);
+                // A serialization failure must surface as a JSON-RPC error, not a
+                // silent `null` "success" the client cannot distinguish from a
+                // genuinely empty result.
+                let resp = match serde_json::to_value(&tool_result) {
+                    Ok(val) => JsonRpcResponse::success(req.id, val),
+                    Err(e) => JsonRpcResponse::error(
+                        req.id,
+                        -32603,
+                        format!("Failed to serialize tool result: {e}"),
+                    ),
+                };
                 serde_json::to_string(&resp).ok()
             }
 
@@ -647,64 +656,64 @@ impl McpServer {
                     .and_then(|f| f.as_str())
                     .unwrap_or("json");
 
-                let (pcm, sample_rate) = if let Some(path_str) = audio_path {
-                    let safe_path = match validate_safe_input_path(path_str) {
-                        Ok(p) => p,
-                        Err(e) => return ToolCallResult::error(e),
-                    };
-                    if !safe_path.exists() {
+                let audio_raw_owned = audio_raw.map(|s| s.to_string());
+                let audio_path_owned = audio_path.map(|s| s.to_string());
+                // File IO, ffmpeg extraction and WAV decoding are all blocking; run
+                // them on the blocking pool rather than stalling the async runtime.
+                let decode_result =
+                    tokio::task::spawn_blocking(move || -> Result<(Vec<i16>, u32), String> {
+                        if let Some(path_str) = audio_path_owned {
+                            let safe_path = validate_safe_input_path(&path_str)?;
+                            if !safe_path.exists() {
+                                return Err(format!("Audio file does not exist: {:?}", safe_path));
+                            }
+                            let ext = safe_path
+                                .extension()
+                                .and_then(|e| e.to_str())
+                                .unwrap_or("")
+                                .to_lowercase();
+                            if ext == "mp4" || ext == "mkv" || ext == "mov" || ext == "webm" {
+                                MediaProcessor::extract_audio_to_pcm(&safe_path, 16000)
+                                    .map(|(samples, sr, _)| (samples, sr))
+                                    .map_err(|e| {
+                                        format!(
+                                            "Failed extracting audio from video {:?}: {e}",
+                                            safe_path
+                                        )
+                                    })
+                            } else {
+                                let bytes = std::fs::read(&safe_path)
+                                    .map_err(|e| format!("Read error: {e}"))?;
+                                WavEncoder::decode_wav_to_mono_pcm16(&bytes)
+                                    .map_err(|e| format!("WAV decode error: {e}"))
+                            }
+                        } else if let Some(raw) = audio_raw_owned {
+                            let bytes = safe_decode_audio_bytes(&raw)?;
+                            match WavEncoder::decode_wav_to_mono_pcm16(&bytes) {
+                                Ok((samples, sr)) => Ok((samples, sr)),
+                                Err(_) => {
+                                    // Raw 16-bit PCM fallback
+                                    let mut samples = Vec::with_capacity(bytes.len() / 2);
+                                    for chunk in bytes.chunks_exact(2) {
+                                        samples.push(i16::from_le_bytes([chunk[0], chunk[1]]));
+                                    }
+                                    Ok((samples, 16000))
+                                }
+                            }
+                        } else {
+                            Err("Either 'audio_path' or 'audio_base64' is required".to_string())
+                        }
+                    })
+                    .await;
+
+                let (pcm, sample_rate) = match decode_result {
+                    Ok(Ok(pair)) => pair,
+                    Ok(Err(msg)) => return ToolCallResult::error(msg),
+                    Err(join_err) => {
                         return ToolCallResult::error(format!(
-                            "Audio file does not exist: {:?}",
-                            safe_path
-                        ));
+                            "Audio decode task failed: {join_err}"
+                        ))
                     }
-                    let ext = safe_path
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .unwrap_or("")
-                        .to_lowercase();
-                    if ext == "mp4" || ext == "mkv" || ext == "mov" || ext == "webm" {
-                        match MediaProcessor::extract_audio_to_pcm(&safe_path, 16000) {
-                            Ok((samples, sr, _)) => (samples, sr),
-                            Err(e) => {
-                                return ToolCallResult::error(format!(
-                                    "Failed extracting audio from video {:?}: {e}",
-                                    safe_path
-                                ))
-                            }
-                        }
-                    } else {
-                        let bytes = match std::fs::read(&safe_path) {
-                            Ok(b) => b,
-                            Err(e) => return ToolCallResult::error(format!("Read error: {e}")),
-                        };
-                        match WavEncoder::decode_wav_to_mono_pcm16(&bytes) {
-                            Ok((samples, sr)) => (samples, sr),
-                            Err(e) => {
-                                return ToolCallResult::error(format!("WAV decode error: {e}"))
-                            }
-                        }
-                    }
-                } else if let Some(raw) = audio_raw {
-                    let bytes = match safe_decode_audio_bytes(raw) {
-                        Ok(b) => b,
-                        Err(e) => return ToolCallResult::error(e),
-                    };
-                    match WavEncoder::decode_wav_to_mono_pcm16(&bytes) {
-                        Ok((samples, sr)) => (samples, sr),
-                        Err(_) => {
-                            // Raw 16-bit PCM fallback
-                            let mut samples = Vec::with_capacity(bytes.len() / 2);
-                            for chunk in bytes.chunks_exact(2) {
-                                samples.push(i16::from_le_bytes([chunk[0], chunk[1]]));
-                            }
-                            (samples, 16000)
-                        }
-                    }
-                } else {
-                    return ToolCallResult::error(
-                        "Either 'audio_path' or 'audio_base64' is required",
-                    );
                 };
 
                 let engine = if let Some(m) = model {

@@ -51,18 +51,25 @@ impl PipelineExecutor {
             if ctx.input_audio_pcm.is_empty() {
                 let v_path = std::path::Path::new(video_in);
                 if v_path.exists() {
-                    match voxforge_audio::MediaProcessor::extract_audio_to_pcm(
-                        v_path,
-                        ctx.sample_rate.max(16000),
-                    ) {
-                        Ok((pcm, sr, ch)) => {
+                    // ffmpeg is a blocking subprocess; keep it off the async runtime.
+                    let video_buf = v_path.to_path_buf();
+                    let extract_sr = ctx.sample_rate.max(16000);
+                    match tokio::task::spawn_blocking(move || {
+                        voxforge_audio::MediaProcessor::extract_audio_to_pcm(&video_buf, extract_sr)
+                    })
+                    .await
+                    {
+                        Ok(Ok((pcm, sr, ch))) => {
                             ctx.input_audio_pcm = pcm;
                             ctx.sample_rate = sr;
                             ctx.channels = ch;
                             tracing::info!(video = %video_in, "Extracted audio from video container for pipeline processing");
                         }
-                        Err(e) => {
+                        Ok(Err(e)) => {
                             tracing::warn!(error = %e, video = %video_in, "Failed extracting audio from video container");
+                        }
+                        Err(join_err) => {
+                            tracing::warn!(error = %join_err, video = %video_in, "Audio-extraction task failed to complete");
                         }
                     }
                 }
@@ -89,18 +96,27 @@ impl PipelineExecutor {
             })?;
         }
 
-        // Format master audio buffer (auto-merge segments when AudioMerge/OutputSink omitted)
+        // Format master audio buffer (auto-merge segments when AudioMerge/OutputSink omitted).
+        // The merge and the WAV encode are CPU-bound, so run both on the blocking pool.
+        let sample_rate = ctx.sample_rate.max(8000);
+        let channels = ctx.channels.max(1);
+
         if ctx.master_audio_pcm.is_empty() && !ctx.audio_segments.is_empty() {
-            let refs: Vec<&[i16]> = ctx.audio_segments.iter().map(|s| s.as_slice()).collect();
-            ctx.master_audio_pcm =
-                AudioMerger::concatenate_with_pause(&refs, ctx.sample_rate.max(8000), 120);
+            let segments = std::mem::take(&mut ctx.audio_segments);
+            ctx.master_audio_pcm = tokio::task::spawn_blocking(move || {
+                let refs: Vec<&[i16]> = segments.iter().map(|s| s.as_slice()).collect();
+                AudioMerger::concatenate_with_pause(&refs, sample_rate, 120)
+            })
+            .await
+            .map_err(|e| VoxForgeError::Internal(format!("audio-merge task failed: {e}")))?;
         }
 
-        let wav_bytes = WavEncoder::encode_pcm16_to_wav(
-            &ctx.master_audio_pcm,
-            ctx.sample_rate.max(8000),
-            ctx.channels.max(1),
-        )?;
+        let master_pcm = std::mem::take(&mut ctx.master_audio_pcm);
+        let wav_bytes = tokio::task::spawn_blocking(move || {
+            WavEncoder::encode_pcm16_to_wav(&master_pcm, sample_rate, channels)
+        })
+        .await
+        .map_err(|e| VoxForgeError::Internal(format!("wav-encode task failed: {e}")))??;
 
         // If output video path provided, mux master audio into video container
         if let Some(ref video_out) = ctx.output_video_path {
@@ -111,12 +127,23 @@ impl PipelineExecutor {
             let in_path = std::path::Path::new(in_video);
             let out_path = std::path::Path::new(video_out);
             if in_path.exists() {
-                if let Err(e) =
-                    voxforge_audio::MediaProcessor::mux_video_bytes(in_path, &wav_bytes, out_path)
+                let in_buf = in_path.to_path_buf();
+                let out_buf = out_path.to_path_buf();
+                let wav_for_mux = wav_bytes.clone();
+                match tokio::task::spawn_blocking(move || {
+                    voxforge_audio::MediaProcessor::mux_video_bytes(&in_buf, &wav_for_mux, &out_buf)
+                })
+                .await
                 {
-                    tracing::warn!(error = %e, output_video = %video_out, "Failed muxing master audio into video container");
-                } else {
-                    tracing::info!(output_video = %video_out, "Successfully muxed master audio into output video container");
+                    Ok(Ok(())) => {
+                        tracing::info!(output_video = %video_out, "Successfully muxed master audio into output video container");
+                    }
+                    Ok(Err(e)) => {
+                        tracing::warn!(error = %e, output_video = %video_out, "Failed muxing master audio into video container");
+                    }
+                    Err(join_err) => {
+                        tracing::warn!(error = %join_err, output_video = %video_out, "Video-mux task failed to complete");
+                    }
                 }
             }
         }
