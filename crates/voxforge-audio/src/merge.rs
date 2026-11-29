@@ -130,8 +130,11 @@ impl AudioMerger {
         let safe_sample_rate = sample_rate.min(192_000);
         let fade_len = ((safe_sample_rate as f32) * (safe_crossfade_ms as f32 / 1000.0)) as usize;
 
-        let total_len: usize = chunks.iter().map(|c| c.len()).sum::<usize>()
-            - fade_len.saturating_mul(chunks.len().saturating_sub(1));
+        let total_len: usize = chunks
+            .iter()
+            .map(|c| c.len())
+            .sum::<usize>()
+            .saturating_sub(fade_len.saturating_mul(chunks.len().saturating_sub(1)));
 
         let mut out = Vec::with_capacity(total_len.max(1));
         let half_pi = std::f32::consts::FRAC_PI_2;
@@ -195,8 +198,11 @@ impl AudioMerger {
         let safe_sample_rate = sample_rate.min(192_000);
         let fade_len = ((safe_sample_rate as f32) * (safe_crossfade_ms as f32 / 1000.0)) as usize;
 
-        let total_len: usize = chunks.iter().map(|c| c.len()).sum::<usize>()
-            - fade_len.saturating_mul(chunks.len().saturating_sub(1));
+        let total_len: usize = chunks
+            .iter()
+            .map(|c| c.len())
+            .sum::<usize>()
+            .saturating_sub(fade_len.saturating_mul(chunks.len().saturating_sub(1)));
 
         let mut out = Vec::with_capacity(total_len.max(1));
         let half_pi = std::f32::consts::FRAC_PI_2;
