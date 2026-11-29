@@ -12,6 +12,23 @@ export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
+const SAFE_EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
+
+/**
+ * Only http(s) (and mailto) URLs may be handed to the OS/browser. This blocks
+ * javascript:, data:, file: and other scheme-based payloads from reaching
+ * window.open or the Tauri shell open call.
+ */
+export function isSafeExternalUrl(url: string): boolean {
+  if (!url || !url.trim()) return false;
+  try {
+    const parsed = new URL(url, typeof window !== 'undefined' ? window.location.origin : undefined);
+    return SAFE_EXTERNAL_PROTOCOLS.has(parsed.protocol);
+  } catch {
+    return false;
+  }
+}
+
 export async function initDesktopApiTransport(): Promise<DesktopContextInfo | null> {
   const remoteOverride =
     typeof window !== 'undefined' ? localStorage.getItem('voxforge_remote_url') : null;
@@ -61,6 +78,10 @@ export async function pickPythonExecutableDialog(): Promise<string | null> {
 }
 
 export async function openExternalUrl(url: string): Promise<boolean> {
+  if (!isSafeExternalUrl(url)) {
+    console.warn('Refusing to open non-http(s) external URL:', url);
+    return false;
+  }
   if (!isTauriRuntime()) {
     window.open(url, '_blank', 'noopener,noreferrer');
     return true;
