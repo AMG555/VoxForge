@@ -37,12 +37,22 @@ export class AudioProcessor {
    */
   static async preprocessForCloning(audioBlob: Blob): Promise<PreprocessResult> {
     const arrayBuffer = await audioBlob.arrayBuffer();
-    const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)({
-      sampleRate: 24000,
-    });
+    // Decode at the platform's native rate so `decodedBuffer.sampleRate` is the
+    // true source rate and step 6's resample to 24kHz actually runs; forcing the
+    // context to 24kHz made `resampleTo24k` a no-op and misreported the rate.
+    const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
 
     try {
-      const decodedBuffer = await audioContext.decodeAudioData(arrayBuffer.slice(0));
+      let decodedBuffer: AudioBuffer;
+      try {
+        decodedBuffer = await audioContext.decodeAudioData(arrayBuffer.slice(0));
+      } catch (err) {
+        throw new Error(
+          `Unable to decode audio file — unsupported or corrupt format: ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        );
+      }
 
       // 1. Convert to mono channel
       const rawSamples = this.downmixToMono(decodedBuffer);
@@ -174,7 +184,7 @@ export class AudioProcessor {
     // Window scan size ~ 10ms (240 samples at 24kHz)
     const windowSize = 240;
 
-    for (let i = 0; i < samples.length - windowSize; i += windowSize) {
+    for (let i = 0; i + windowSize <= samples.length; i += windowSize) {
       let sum = 0;
       for (let j = 0; j < windowSize; j++) {
         sum += Math.abs(samples[i + j]);
@@ -200,7 +210,8 @@ export class AudioProcessor {
       return samples; // Audio too short or silent, keep original
     }
 
-    return samples.slice(startIndex, endIndex);
+    // `slice` is end-exclusive: +1 keeps the sample at `endIndex`.
+    return samples.slice(startIndex, endIndex + 1);
   }
 
   /**
@@ -452,6 +463,12 @@ export class AudioProcessor {
     let audioBuffer: AudioBuffer;
     try {
       audioBuffer = await tempCtx.decodeAudioData(arrayBuffer.slice(0));
+    } catch (err) {
+      throw new Error(
+        `Unable to decode audio file — unsupported or corrupt format: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
     } finally {
       if (tempCtx.state !== 'closed') tempCtx.close().catch(() => {});
     }

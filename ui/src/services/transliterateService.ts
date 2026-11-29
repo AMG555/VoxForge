@@ -316,6 +316,9 @@ function phoneticFallbackMalayalam(rawWord: string): string {
     ['t', 'ട'], ['d', 'ഡ'], ['n', 'ന'], ['p', 'പ'], ['b', 'ബ'],
     ['m', 'മ'], ['y', 'യ'], ['r', 'ര'], ['l', 'ല'], ['v', 'വ'],
     ['w', 'വ'], ['s', 'സ'], ['h', 'ഹ'],
+    // Letters previously omitted, which leaked raw Latin into the output
+    // (e.g. "coffee" → "coഫ്ഫീ", "box" → "ബോx").
+    ['c', 'ക'], ['f', 'ഫ'], ['q', 'ക'], ['x', 'ക്സ'], ['z', 'സ'],
   ];
 
   const VOWEL_SIGNS: [string, string][] = [
@@ -448,14 +451,18 @@ export function transliterateTanglishToTamil(text: string): string {
  * Universal dispatcher to convert Romanized dialect to its respective native script.
  */
 export function transliterateToNativeScript(text: string, langCode: string): string {
-  const norm = (langCode || '').toLowerCase().replace('_', '-');
-  if (norm.startsWith('ml') || norm === 'manglish') {
+  const norm = (langCode || '').toLowerCase().replaceAll('_', '-');
+  // Only transliterate Romanized inputs: the explicit dialect names, the base
+  // language code, or the `*-Latn` pseudo-codes. Native-script codes such as
+  // `ml-IN` are left untouched (previously `startsWith('ml')` would also match
+  // them and mangle any embedded Latin words).
+  if (norm === 'manglish' || norm === 'ml' || norm === 'ml-latn') {
     return transliterateManglishToMalayalam(text);
   }
-  if (norm.startsWith('hi') || norm === 'hinglish') {
+  if (norm === 'hinglish' || norm === 'hi' || norm === 'hi-latn') {
     return transliterateHinglishToHindi(text);
   }
-  if (norm.startsWith('ta') || norm === 'tanglish') {
+  if (norm === 'tanglish' || norm === 'ta' || norm === 'ta-latn') {
     return transliterateTanglishToTamil(text);
   }
   return text;

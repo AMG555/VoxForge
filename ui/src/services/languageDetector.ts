@@ -160,6 +160,47 @@ export const SUPPORTED_LANGUAGES: LanguageOption[] = [
   { code: 'ha-NG',   name: 'Hausa',                    flag: '🇳🇬' },
   { code: 'ig-NG',   name: 'Igbo',                     flag: '🇳🇬' },
   { code: 'ps-AF',   name: 'Pashto (پښتو)',            flag: '🇦🇫', nativeScript: 'پښتو' },
+
+  // ── Backend locale sync (present in EDGE_TTS_LANG_TABLE / qwen3.rs) ────
+  { code: 'ar-BH',   name: 'Arabic (Bahrain)',           flag: '🇧🇭', nativeScript: 'العربية' },
+  { code: 'ar-DZ',   name: 'Arabic (Algeria)',           flag: '🇩🇿', nativeScript: 'العربية' },
+  { code: 'ar-IQ',   name: 'Arabic (Iraq)',              flag: '🇮🇶', nativeScript: 'العربية' },
+  { code: 'ar-JO',   name: 'Arabic (Jordan)',            flag: '🇯🇴', nativeScript: 'العربية' },
+  { code: 'ar-KW',   name: 'Arabic (Kuwait)',            flag: '🇰🇼', nativeScript: 'العربية' },
+  { code: 'ar-LB',   name: 'Arabic (Lebanon)',           flag: '🇱🇧', nativeScript: 'العربية' },
+  { code: 'ar-LY',   name: 'Arabic (Libya)',             flag: '🇱🇾', nativeScript: 'العربية' },
+  { code: 'ar-OM',   name: 'Arabic (Oman)',              flag: '🇴🇲', nativeScript: 'العربية' },
+  { code: 'ar-QA',   name: 'Arabic (Qatar)',             flag: '🇶🇦', nativeScript: 'العربية' },
+  { code: 'ar-SY',   name: 'Arabic (Syria)',             flag: '🇸🇾', nativeScript: 'العربية' },
+  { code: 'ar-TN',   name: 'Arabic (Tunisia)',           flag: '🇹🇳', nativeScript: 'العربية' },
+  { code: 'ar-YE',   name: 'Arabic (Yemen)',             flag: '🇾🇪', nativeScript: 'العربية' },
+  { code: 'es-BO',   name: 'Spanish (Bolivia)',          flag: '🇧🇴' },
+  { code: 'es-CL',   name: 'Spanish (Chile)',            flag: '🇨🇱' },
+  { code: 'es-CR',   name: 'Spanish (Costa Rica)',       flag: '🇨🇷' },
+  { code: 'es-CU',   name: 'Spanish (Cuba)',             flag: '🇨🇺' },
+  { code: 'es-DO',   name: 'Spanish (Dominican Rep.)',   flag: '🇩🇴' },
+  { code: 'es-EC',   name: 'Spanish (Ecuador)',          flag: '🇪🇨' },
+  { code: 'es-GQ',   name: 'Spanish (Eq. Guinea)',       flag: '🇬🇶' },
+  { code: 'es-GT',   name: 'Spanish (Guatemala)',        flag: '🇬🇹' },
+  { code: 'es-HN',   name: 'Spanish (Honduras)',         flag: '🇭🇳' },
+  { code: 'es-NI',   name: 'Spanish (Nicaragua)',        flag: '🇳🇮' },
+  { code: 'es-PA',   name: 'Spanish (Panama)',           flag: '🇵🇦' },
+  { code: 'es-PE',   name: 'Spanish (Peru)',             flag: '🇵🇪' },
+  { code: 'es-PR',   name: 'Spanish (Puerto Rico)',      flag: '🇵🇷' },
+  { code: 'es-PY',   name: 'Spanish (Paraguay)',         flag: '🇵🇾' },
+  { code: 'es-SV',   name: 'Spanish (El Salvador)',      flag: '🇸🇻' },
+  { code: 'es-UY',   name: 'Spanish (Uruguay)',          flag: '🇺🇾' },
+  { code: 'es-VE',   name: 'Spanish (Venezuela)',        flag: '🇻🇪' },
+  { code: 'el-GR',   name: 'Greek (Ελληνικά)',           flag: '🇬🇷', nativeScript: 'Ελληνικά' },
+  { code: 'fr-CH',   name: 'French (Switzerland)',       flag: '🇨🇭' },
+  { code: 'ht-HT',   name: 'Haitian Creole (Kreyòl)',    flag: '🇭🇹' },
+  { code: 'jv-ID',   name: 'Javanese (Basa Jawa)',       flag: '🇮🇩' },
+  { code: 'mn-CN',   name: 'Mongolian (China)',          flag: '🇨🇳', nativeScript: 'Монгол' },
+  { code: 'qu-PE',   name: 'Quechua (Runasimi)',         flag: '🇵🇪' },
+  { code: 'su-ID',   name: 'Sundanese (Basa Sunda)',     flag: '🇮🇩' },
+  { code: 'wuu-CN',  name: 'Wu Chinese (吴语)',          flag: '🇨🇳', nativeScript: '吴语' },
+  { code: 'yue-CN',  name: 'Cantonese (粵語)',           flag: '🇨🇳', nativeScript: '粵語' },
+  { code: 'zh-CN-liaoning', name: 'Northeastern Mandarin (东北话)', flag: '🇨🇳', nativeScript: '东北话' },
 ];
 
 export const ALL_646_LANGUAGES: LanguageOption[] = [
@@ -230,7 +271,7 @@ const MACRO_ISO_MAP: Record<string, string> = {
 
 export function normalizeLanguageCode(code?: string): string {
   if (!code || code === 'AUTO') return 'AUTO';
-  const parts = code.trim().replace('_', '-').split('-').filter(Boolean);
+  const parts = code.trim().replaceAll('_', '-').split('-').filter(Boolean);
   if (parts.length === 0) return 'AUTO';
   const base = MACRO_ISO_MAP[parts[0].toLowerCase()] || parts[0].toLowerCase();
   if (parts.length >= 2) {
@@ -249,7 +290,7 @@ const MANGLISH_KEYWORDS = new Set([
   'nokku', 'parayu', 'parayam', 'enthaanu', 'entha', 'kidu', 'chumma', 'parayamo',
   'ariyilla', 'sheriyaanu', 'sheriyaa', 'veruthe', 'thante', 'cheyyanam', 'enthoru', 'nalla',
   'kollaam', 'thannathaane', 'kaaryam', 'sukhamano', 'namaskaram', 'oru', 'ithu', 'athu', 'nammude',
-  'naale', 'innu', 'innale', 'varumo', 'poyalo', 'kelkkamo', 'setaayi', 'set aayi', 'aliya', 'aliyan',
+  'naale', 'innu', 'innale', 'varumo', 'poyalo', 'kelkkamo', 'setaayi', 'aliya', 'aliyan',
   'dhaivame', 'ente', 'ponno', 'enteponno', 'kollalo', 'polichu'
 ]);
 
@@ -290,13 +331,14 @@ const GERMAN_KEYWORDS = new Set([
 export function detectLanguage(text: string): DetectedLanguage {
   const trimmed = text.trim();
   if (!trimmed) {
+    // No input means no evidence: report auto-detect with zero confidence
+    // rather than asserting English at full confidence.
     return {
-      code: 'en-US',
-      name: 'English (US)',
-      flag: '🇺🇸',
+      code: 'AUTO',
+      name: 'Auto-detect',
+      flag: '🌐',
       isRomanizedDialect: false,
-      suggestedVoiceId: 'en-US-AriaNeural',
-      confidence: 1.0,
+      confidence: 0,
     };
   }
 
@@ -324,6 +366,8 @@ export function detectLanguage(text: string): DetectedLanguage {
   let khmerChars = 0;
   let laoChars = 0;
   let myanmarChars = 0;
+  let odiaChars = 0;
+  let urduChars = 0;
   let totalScriptChars = 0;
 
   for (let i = 0; i < trimmed.length; i++) {
@@ -336,6 +380,11 @@ export function detectLanguage(text: string): DetectedLanguage {
     // Devanagari (Hindi, Marathi): U+0900 - U+097F
     else if (code >= 0x0900 && code <= 0x097f) {
       devanagariChars++;
+      totalScriptChars++;
+    }
+    // Odia: U+0B00 - U+0B7F
+    else if (code >= 0x0b00 && code <= 0x0b7f) {
+      odiaChars++;
       totalScriptChars++;
     }
     // Tamil: U+0B80 - U+0BFF
@@ -372,6 +421,15 @@ export function detectLanguage(text: string): DetectedLanguage {
     else if (code >= 0x0600 && code <= 0x06ff) {
       arabicChars++;
       totalScriptChars++;
+      // Urdu-specific letters (not used by Arabic) to disambiguate the two.
+      if (
+        code === 0x0679 || code === 0x067e || code === 0x0686 || code === 0x0688 ||
+        code === 0x0691 || code === 0x0698 || code === 0x06a9 || code === 0x06af ||
+        code === 0x06ba || code === 0x06be || code === 0x06c1 || code === 0x06c2 ||
+        code === 0x06c3 || code === 0x06cc || code === 0x06d2
+      ) {
+        urduChars++;
+      }
     }
     // Korean Hangul syllables: U+AC00 - U+D7A3, Hangul Jamo: U+1100 - U+11FF
     else if ((code >= 0xac00 && code <= 0xd7a3) || (code >= 0x1100 && code <= 0x11ff)) {
@@ -534,6 +592,17 @@ export function detectLanguage(text: string): DetectedLanguage {
     };
   }
 
+  if (odiaChars >= 2 || (odiaChars > 0 && totalScriptChars === odiaChars)) {
+    return {
+      code: 'or-IN',
+      name: 'Odia (ଓଡ଼ିଆ)',
+      flag: '🇮🇳',
+      isRomanizedDialect: false,
+      suggestedVoiceId: 'or-IN-SubhasiniNeural',
+      confidence: Math.min(1.0, 0.7 + (odiaChars / trimmed.length) * 0.3),
+    };
+  }
+
   if (koreanChars >= 1) {
     return {
       code: 'ko-KR',
@@ -548,6 +617,16 @@ export function detectLanguage(text: string): DetectedLanguage {
   if (arabicChars >= 2 || (arabicChars > 0 && totalScriptChars === arabicChars)) {
     // Distinguish Arabic (ar-SA) from Urdu (ur-IN) based on context — default to Arabic
     // since we now surface ar-SA in the language selector
+    if (urduChars >= 1) {
+      return {
+        code: 'ur-IN',
+        name: 'Urdu (اردو)',
+        flag: '🇮🇳',
+        isRomanizedDialect: false,
+        suggestedVoiceId: 'ur-IN-GulNeural',
+        confidence: Math.min(1.0, 0.7 + (arabicChars / trimmed.length) * 0.3),
+      };
+    }
     return {
       code: 'ar-SA',
       name: 'Arabic (العربية)',

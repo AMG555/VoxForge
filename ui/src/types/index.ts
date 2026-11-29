@@ -179,7 +179,7 @@ export interface CatalogItem {
   requires_gpu: boolean;
   runtime_requirement?: string;
   supported_languages: string[];
-  status: 'available' | 'downloading' | 'installed' | 'error' | 'Available' | 'Downloading' | 'Installed' | 'Error' | string;
+  status: 'available' | 'downloading' | 'installed' | 'error';
   installed_at?: string;
   local_path?: string;
   system_fit?: SystemFitAssessment;
