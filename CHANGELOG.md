@@ -6,6 +6,24 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.8.0] — 2026-11-29
+
+### 🎨 Forge Instrument Studio Redesign
+- Rebuilt the React studio UI on the **Forge Instrument** design system: a single amber accent, dark studio surfaces, a unified type scale, and a measured WCAG AA contrast floor for muted text.
+- Accessibility sweep: one `h1` per panel, labelled form controls across Voice Lab / A-B Lab / Pipeline Canvas, `role="dialog"` on the agent flyout and paste modal, larger nav scroll targets, and a `robots.txt`.
+
+### ⚡ Performance
+- Code-split the six non-default panels (Voice Lab, Pipeline Canvas, Timeline, Catalog, Hardware, QA Lab) behind a Suspense fallback and widened the vendor chunk. Initial JS dropped from ~900 kB to ~450 kB (entry 683 → 120 kB).
+
+### 🛡️ Reliability & Security
+- **API layer**: every request now carries a 20 s timeout that keeps real cancels intact, success responses parse defensively, and `getVoices` validates the array it receives.
+- **Storage**: workflow and preset helpers deep-clone their presets instead of handing out shared references, guard every `localStorage` read/write, and backfill starter presets added by a newer build.
+- **Component lifecycle**: object URLs are owned by their creator (no more revoking a live take or reference preview), the audio visualizer reference-counts its `AudioContext`, sticky notes are draggable on the canvas, the dictation hotkey opens the bar instead of recording invisibly, and silent `catch {}` blocks now log.
+- **Link safety**: external links are restricted to `http(s)`/`mailto`, and the remote-audio URL field rejects non-`http(s)` schemes.
+- **Backend**: fixed a `mask_secret` panic on multi-byte secrets, repaired the MCP file-path blocklist so it actually covers POSIX paths, gated `probe-python` to files that look like a Python interpreter, and returned `cargo fmt` to green.
+
+---
+
 ## [0.7.3] — 2026-11-27
 
 ### 🛠️ Desktop Runtime, GPU Telemetry & Bug Fixes
