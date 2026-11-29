@@ -785,7 +785,18 @@ pub async fn apply_update_handler(
     let req: UpdateApplyRequest = if body.is_empty() {
         UpdateApplyRequest::default()
     } else {
-        serde_json::from_slice(&body).unwrap_or_default()
+        serde_json::from_slice(&body).map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/malformed-body".to_string(),
+                    title: "Malformed Request Body".to_string(),
+                    status: 400,
+                    detail: format!("Request body is not valid JSON: {e}"),
+                    instance: "/v1/system/update/apply".to_string(),
+                }),
+            )
+        })?
     };
     let auto_restart = req.auto_restart.unwrap_or(false);
     let mut res = download_verify_and_install_update()
@@ -1113,27 +1124,49 @@ pub fn resolve_runtime_install_packages(target: &str) -> Result<Vec<&'static str
     }
 }
 
+/// Pinned Piper release tag. Using `releases/latest/download/...` meant the
+/// installed binary could change (or be swapped) at any time with no version
+/// control; a fixed tag makes the artifact stable and reviewable.
+pub const PIPER_RELEASE_TAG: &str = "2023.11.14-2";
+
 pub fn resolve_native_piper_archive_url(os: &str, arch: &str) -> Result<&'static str, String> {
     match (os, arch) {
-        ("windows", "x86_64" | "aarch64") => {
-            Ok("https://github.com/rhasspy/piper/releases/latest/download/piper_windows_amd64.zip")
-        }
+        ("windows", "x86_64" | "aarch64") => Ok(
+            "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip",
+        ),
         ("linux", "x86_64") => Ok(
-            "https://github.com/rhasspy/piper/releases/latest/download/piper_linux_x86_64.tar.gz",
+            "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz",
         ),
         ("linux", "aarch64") => Ok(
-            "https://github.com/rhasspy/piper/releases/latest/download/piper_linux_aarch64.tar.gz",
+            "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_aarch64.tar.gz",
         ),
         ("macos", "aarch64") => Ok(
-            "https://github.com/rhasspy/piper/releases/latest/download/piper_macos_aarch64.tar.gz",
+            "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_macos_aarch64.tar.gz",
         ),
-        ("macos", "x86_64") => {
-            Ok("https://github.com/rhasspy/piper/releases/latest/download/piper_macos_x64.tar.gz")
-        }
+        ("macos", "x86_64") => Ok(
+            "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_macos_x64.tar.gz",
+        ),
         _ => Err(format!(
             "No standalone native Piper archive for platform {os}/{arch}."
         )),
     }
+}
+
+/// Host allowlist for the standalone Piper binary download. Only the pinned
+/// rhasspy/piper GitHub release (and GitHub's asset CDN) is trusted.
+pub fn is_trusted_piper_download_url(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    let host = parsed.host_str().unwrap_or("");
+    let path = parsed.path();
+    (host.eq_ignore_ascii_case("github.com")
+        && path.starts_with("/rhasspy/piper/releases/download/"))
+        || host.eq_ignore_ascii_case("objects.githubusercontent.com")
+        || host.eq_ignore_ascii_case("release-assets.githubusercontent.com")
 }
 
 /// GET /v1/system/runtimes — inspect Python libraries, CLI tools, sidecar state, and local model files.
@@ -1511,6 +1544,21 @@ pub async fn install_native_runtime_handler(
         )
     })?;
 
+    if !is_trusted_piper_download_url(archive_url) {
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/untrusted-download".to_string(),
+                title: "Untrusted Download Origin".to_string(),
+                status: StatusCode::BAD_GATEWAY.as_u16(),
+                detail: format!(
+                    "Refusing to download Piper archive from untrusted URL: {archive_url}"
+                ),
+                instance: "/v1/system/runtimes/install-native".to_string(),
+            }),
+        ));
+    }
+
     let bin_root = crate::server::resolve_default_data_dir().join("bin");
     tokio::fs::create_dir_all(&bin_root).await.map_err(|e| {
         (
@@ -1580,6 +1628,38 @@ pub async fn install_native_runtime_handler(
             }),
         )
     })?;
+
+    // Digest the downloaded archive. GitHub does not publish checksums for this
+    // release, so by default the digest is logged for the operator to pin via
+    // VOXFORGE_PIPER_SHA256; if that variable is set, verification is enforced.
+    let archive_sha256 = hex::encode(Sha256::digest(&bytes));
+    match std::env::var("VOXFORGE_PIPER_SHA256") {
+        Ok(expected) if !expected.trim().is_empty() => {
+            let expected = expected.trim().to_ascii_lowercase();
+            if expected != archive_sha256 {
+                return Err((
+                    StatusCode::BAD_GATEWAY,
+                    Json(ProblemDetails {
+                        problem_type: "https://voxforge.org/errors/native-checksum-failed".to_string(),
+                        title: "Piper Archive Checksum Failed".to_string(),
+                        status: StatusCode::BAD_GATEWAY.as_u16(),
+                        detail: format!(
+                            "Piper archive SHA-256 mismatch: expected {expected}, got {archive_sha256}"
+                        ),
+                        instance: "/v1/system/runtimes/install-native".to_string(),
+                    }),
+                ));
+            }
+            tracing::info!(sha256 = %archive_sha256, "Verified Piper archive checksum");
+        }
+        _ => {
+            tracing::info!(
+                url = %archive_url,
+                sha256 = %archive_sha256,
+                "Downloaded Piper archive; set VOXFORGE_PIPER_SHA256 to pin this digest"
+            );
+        }
+    }
 
     let ext = if archive_url.ends_with(".zip") {
         "zip"
@@ -1672,6 +1752,46 @@ pub async fn install_native_runtime_handler(
             }),
         )
     })?;
+
+    // Health-probe the extracted binary so a corrupt/truncated archive is never
+    // reported as a successful install. `--version` first, falling back to
+    // `--help` (some Piper builds only implement the latter).
+    let probe_ok = {
+        let mut probe = tokio::process::Command::new(&resolved);
+        suppress_console_window(&mut probe);
+        let first =
+            tokio::time::timeout(Duration::from_secs(20), probe.arg("--version").output()).await;
+        match first {
+            Ok(Ok(o)) if o.status.success() || !o.stdout.is_empty() || !o.stderr.is_empty() => true,
+            _ => {
+                let mut probe_help = tokio::process::Command::new(&resolved);
+                suppress_console_window(&mut probe_help);
+                matches!(
+                    tokio::time::timeout(
+                        Duration::from_secs(20),
+                        probe_help.arg("--help").output()
+                    )
+                    .await,
+                    Ok(Ok(o)) if o.status.success() || !o.stdout.is_empty() || !o.stderr.is_empty()
+                )
+            }
+        }
+    };
+    if !probe_ok {
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/native-binary-unhealthy".to_string(),
+                title: "Installed Piper Binary Failed Health Check".to_string(),
+                status: 500,
+                detail: format!(
+                    "Extracted Piper binary at {} could not be executed (corrupt or incomplete archive).",
+                    resolved.display()
+                ),
+                instance: "/v1/system/runtimes/install-native".to_string(),
+            }),
+        ));
+    }
 
     Ok(Json(json!({
         "status": "installed",
