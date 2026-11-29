@@ -15,6 +15,10 @@ use voxforge_engine::SynthesisRequest;
 
 use crate::state::AppState;
 
+/// Maximum allowed cue start offset (1 hour). Bounds the mixed output buffer so a
+/// client-supplied `start_seconds` cannot force a multi-gigabyte allocation.
+const MAX_CUE_START_SECONDS: f64 = 3600.0;
+
 /// A single dialogue line in the dubbing script.
 #[derive(Debug, Deserialize)]
 pub struct DubScriptLine {
@@ -152,6 +156,26 @@ pub async fn dub_script(
                 }),
             ));
         }
+        // `start_seconds` drives the size of the mixed output buffer, so an
+        // unbounded value would allocate an arbitrarily large `Vec` (OOM /
+        // process abort). Cap each cue to a sane offset.
+        if let Some(secs) = line.start_seconds {
+            if !secs.is_finite() || secs < 0.0 || secs > MAX_CUE_START_SECONDS {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    Json(ProblemDetails {
+                        problem_type: "https://voxforge.org/errors/invalid-start-seconds".to_string(),
+                        title: "Invalid Start Time".to_string(),
+                        status: 400,
+                        detail: format!(
+                            "Script line {} has 'start_seconds' out of range (0..={MAX_CUE_START_SECONDS})",
+                            i
+                        ),
+                        instance: "/v1/audio/dub".to_string(),
+                    }),
+                ));
+            }
+        }
     }
 
     let sample_rate: u32 = 24_000;
@@ -256,12 +280,15 @@ pub async fn dub_script(
         });
     }
 
-    // Compute total length.
+    // Compute total length. Defense-in-depth cap in case a segment's own PCM is
+    // unexpectedly long; `start_seconds` is already range-checked above.
+    let max_total_samples = (MAX_CUE_START_SECONDS as usize + 60) * sample_rate as usize;
     let total_samples = segments
         .iter()
         .map(|s| s.start_sample + s.pcm.len())
         .max()
-        .unwrap_or(0);
+        .unwrap_or(0)
+        .min(max_total_samples);
 
     // Mix into a 32-bit float buffer to eliminate clipping and saturation distortion
     // when multiple speakers overlap or cue timestamps coincide.

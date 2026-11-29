@@ -83,15 +83,33 @@ fn sanitize_job_id(id: &str) -> String {
     }
 }
 
+/// Base directory for longform render checkpoints.
+///
+/// Lives in the app's private data directory rather than the shared system temp
+/// dir, so another local user cannot pre-create it as a symlink and read/redirect
+/// checkpoint writes. Created with owner-only permissions on Unix.
+fn jobs_base_dir() -> PathBuf {
+    let base = crate::routes::setup::active_data_dir().join("jobs");
+    if let Err(e) = std::fs::create_dir_all(&base) {
+        tracing::warn!(error = %e, dir = %base.display(), "Failed creating jobs checkpoint dir");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(e) = std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700)) {
+            tracing::warn!(error = %e, dir = %base.display(), "Failed restricting jobs dir permissions");
+        }
+    }
+    base
+}
+
 fn get_work_dir(job_id: &str) -> PathBuf {
-    std::env::temp_dir()
-        .join("voxforge_jobs")
-        .join(sanitize_job_id(job_id))
+    jobs_base_dir().join(sanitize_job_id(job_id))
 }
 
 /// `GET /v1/jobs/checkpoints` — list recent job checkpoints
 pub async fn list_checkpoints_handler(State(_state): State<AppState>) -> Json<ListJobsResponse> {
-    let base_dir = std::env::temp_dir().join("voxforge_jobs");
+    let base_dir = jobs_base_dir();
     let mut jobs = Vec::new();
 
     if let Ok(entries) = std::fs::read_dir(base_dir) {
@@ -123,6 +141,24 @@ pub async fn create_checkpoint_handler(
                 instance: "/v1/jobs/checkpoint".to_string(),
             }),
         ));
+    }
+
+    // Reject oversized chapter text so the whole manuscript cannot be used to
+    // exhaust memory/disk via the 32 MB body limit.
+    const MAX_CHAPTER_TEXT_BYTES: usize = 5 * 1024 * 1024;
+    for (i, ch) in body.chapters.iter().enumerate() {
+        if ch.text.len() > MAX_CHAPTER_TEXT_BYTES {
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/chapter-too-large".to_string(),
+                    title: "Chapter Text Too Large".to_string(),
+                    status: 413,
+                    detail: format!("Chapter {i} exceeds the 5MB text limit"),
+                    instance: "/v1/jobs/checkpoint".to_string(),
+                }),
+            ));
+        }
     }
 
     let work_dir = get_work_dir(&body.job_id);

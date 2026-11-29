@@ -167,8 +167,13 @@ pub async fn apply_pronunciation(
     State(state): State<AppState>,
     Json(body): Json<ApplyPronunciationRequest>,
 ) -> Json<ApplyPronunciationResponse> {
-    let original = if body.text.len() > MAX_APPLY_TEXT_CHARS {
-        body.text[..MAX_APPLY_TEXT_CHARS].to_string()
+    // `MAX_APPLY_TEXT_CHARS` counts characters, not bytes: slicing the string at
+    // a fixed byte offset panics when it lands mid-scalar (any non-ASCII text).
+    let original = if body.text.chars().count() > MAX_APPLY_TEXT_CHARS {
+        body.text
+            .chars()
+            .take(MAX_APPLY_TEXT_CHARS)
+            .collect::<String>()
     } else {
         body.text
     };
