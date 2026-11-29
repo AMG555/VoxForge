@@ -6,6 +6,24 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.8.1] — 2026-11-29
+
+### 🛡️ Reliability & Security
+- **Rate limiting**: bucket keys now come from the unspoofable TCP peer address; the forwarding headers are only trusted under `VOXFORGE_TRUST_PROXY=1`. Query-string API keys are rejected everywhere except the header-less `GET /mcp` SSE transport, and CORS is an explicit origin/method/header allowlist.
+- **Input bounds**: dubbing cue times are range-checked, pronunciation truncation counts characters (no more non-ASCII panic), longform checkpoints live in the private data dir with per-chapter caps, and malformed JSON bodies return `400` instead of being silently defaulted.
+- **Native installs**: the Piper installer pins a fixed release tag, allowlists the GitHub hosts, logs/enforces a SHA-256, and health-probes the extracted binary. Catalog downloads are restricted to HuggingFace/GitHub, validate the Piper companion config, and fail closed under `VOXFORGE_REQUIRE_MODEL_CHECKSUMS=1`.
+- **uv bootstrap**: the installer is downloaded to a file and run locally with explicit install-dir/PATH env instead of being piped straight into a shell.
+
+### ⚡ Performance
+- Speech PCM/WAV encoding, pipeline media work (video extract/merge/encode/mux), MCP transcription IO/ffmpeg/decode, and the Piper CLI subprocess now run on the blocking pool instead of stalling async worker threads.
+- UI: the canvas shortcut listener binds once via a stable ref; object URLs and reference samples are keyed by stable ids.
+
+### 🐛 Fixes
+- Language detection gains Odia, Urdu disambiguation and 39 backend-synced locales; native-script transliteration is restricted to romanised codes; reference audio decodes at its native rate; `trimSilence` no longer reads past the buffer.
+- Voice Lab errors surface as in-app toasts instead of blocking `alert()`; the app shows an honest offline state when the readiness probe fails.
+
+---
+
 ## [0.8.0] — 2026-11-29
 
 ### 🎨 Forge Instrument Studio Redesign
