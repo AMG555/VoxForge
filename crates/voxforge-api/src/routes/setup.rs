@@ -393,6 +393,16 @@ async fn find_uv_executable() -> Option<String> {
     None
 }
 
+/// Only allow probing files that look like a Python interpreter. The probe runs
+/// the named file, so without this check the endpoint could execute any binary.
+fn looks_like_python_interpreter(path: &Path) -> bool {
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let stem = stem.to_lowercase();
+    stem == "py" || stem.starts_with("python")
+}
+
 async fn read_python_version(exe: &str) -> Option<String> {
     let mut cmd = tokio::process::Command::new(exe);
     suppress_console_window(&mut cmd);
@@ -585,6 +595,17 @@ pub async fn probe_python_handler(Json(req): Json<ProbePythonRequest>) -> Json<V
             "valid": false,
             "path": trimmed,
             "error": "Python executable not found at specified path."
+        }));
+    }
+
+    // The handler executes the chosen file (`<path> --version`), so refuse
+    // anything that does not look like a Python interpreter. Without this the
+    // endpoint would run any binary named by the caller.
+    if !looks_like_python_interpreter(Path::new(trimmed)) {
+        return Json(json!({
+            "valid": false,
+            "path": trimmed,
+            "error": "Selected file does not look like a Python interpreter (expected a 'python' or 'py' executable)."
         }));
     }
 

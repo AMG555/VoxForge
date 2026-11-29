@@ -100,13 +100,16 @@ fn validate_safe_path_internal(
         ));
     }
 
-    // Block sensitive system directories
-    let path_str_lower = trimmed.to_lowercase().replace('/', "\\");
+    // Block sensitive system directories. Normalise separators to '/' on both
+    // sides so the check works on POSIX paths too (the old code rewrote every
+    // '/' to '\', turning "/etc/passwd" into "\etc\passwd" and defeating the
+    // /etc, /proc, /sys ... entries entirely).
+    let path_str_lower = trimmed.to_lowercase().replace('\\', "/");
     let forbidden_prefixes = [
-        "c:\\windows",
-        "c:\\program files",
-        "c:\\program files (x86)",
-        "c:\\system volume information",
+        "c:/windows",
+        "c:/program files",
+        "c:/program files (x86)",
+        "c:/system volume information",
         "/etc",
         "/proc",
         "/sys",

@@ -180,7 +180,10 @@ pub fn resolve_platform_asset_candidates_for_binary(
             ),
             ("macos", "aarch64" | "x86_64") => (
                 "voxforge-desktop-macos-universal",
-                &["voxforge-desktop-macos-universal", "voxforge-macos-universal"],
+                &[
+                    "voxforge-desktop-macos-universal",
+                    "voxforge-macos-universal",
+                ],
             ),
             ("linux", "x86_64") => (
                 "voxforge-desktop-linux-x86_64",
@@ -297,10 +300,9 @@ pub fn cleanup_stale_update_backups() {
         if backup.exists() {
             let _ = std::fs::remove_file(&backup);
         }
-        if let (Some(parent), Some(file_name)) = (
-            exe.parent(),
-            exe.file_name().and_then(|n| n.to_str()),
-        ) {
+        if let (Some(parent), Some(file_name)) =
+            (exe.parent(), exe.file_name().and_then(|n| n.to_str()))
+        {
             let prefix = format!("{file_name}.");
             if let Ok(entries) = std::fs::read_dir(parent) {
                 for entry in entries.flatten() {

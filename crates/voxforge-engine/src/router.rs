@@ -16,10 +16,14 @@ use crate::edge_tts::decode_mp3_to_pcm;
 use crate::traits::{EngineCapabilities, SynthesisRequest, TtsEngine};
 
 pub fn mask_secret(secret: &str) -> String {
-    if secret.len() <= 8 {
+    // Work on chars, not bytes: slicing a multi-byte UTF-8 boundary panics.
+    let chars: Vec<char> = secret.chars().collect();
+    if chars.len() <= 8 {
         "***".to_string()
     } else {
-        format!("{}...{}", &secret[..4], &secret[secret.len() - 4..])
+        let head: String = chars[..4].iter().collect();
+        let tail: String = chars[chars.len() - 4..].iter().collect();
+        format!("{head}...{tail}")
     }
 }
 
