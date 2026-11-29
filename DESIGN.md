@@ -33,8 +33,10 @@ Ableton, and Linear — never a generic "AI SaaS" admin panel.
    the only exception, because they cannot read CSS vars.)
 8. **Monospace is for data**, not decoration: IDs, numbers, code, endpoints,
    measurements. Prose is Inter.
-9. **Contrast floors.** Body/muted text ≥ 4.5:1 on its surface. Never rely on
-   `--vf-text-muted` for text below 12px on the app background without checking.
+9. **Contrast floors.** Body/muted text ≥ 4.5:1 on its surface. The muted token is
+   calibrated to clear AA on the lightest surface it is used on (measured, not
+   eyeballed): `#7D8BA0` passes on every panel. If you darken it, re-measure — the
+   old `#6E7D93` sat at 4.44:1 on the header ink and failed.
 10. **Motion is quiet.** 120–200ms, ease-out, only for state change. Honor
     `prefers-reduced-motion`.
 
@@ -57,7 +59,7 @@ Neutrals are a bespoke cool-ink ramp (no stock Tailwind slate). Defined in
 | `--vf-line-strong` | `#38455C` | Focused/selected borders |
 | `--vf-text` | `#EDF2F8` | Primary text |
 | `--vf-text-secondary` | `#A7B6C8` | Secondary text |
-| `--vf-text-muted` | `#6E7D93` | Muted/tertiary, labels |
+| `--vf-text-muted` | `#7D8BA0` | Muted/tertiary, labels (AA-checked) |
 | `--vf-amber` | `#F5A524` | Hero accent, primary action, active |
 | `--vf-amber-strong` | `#FFB84D` | Hover on accent |
 | `--vf-cyan` | `#4CC2FF` | Info / secondary interactive |

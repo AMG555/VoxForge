@@ -23,7 +23,9 @@
   /* Text */
   --vf-text: #edf2f8;
   --vf-text-secondary: #a7b6c8;
-  --vf-text-muted: #6e7d93;
+  /* #6e7d93 measured 4.44:1 on the header ink — under the 4.5:1 AA floor for
+     the 11–12.5px labels that use it. #7d8ba0 clears AA on every surface. */
+  --vf-text-muted: #7d8ba0;
 
   /* Brand + functional accents */
   --vf-amber: #f5a524;
@@ -47,7 +49,7 @@
   --vf-line-strong-rgb: 56 69 92;
   --vf-text-rgb: 237 242 248;
   --vf-text-secondary-rgb: 167 182 200;
-  --vf-text-muted-rgb: 110 125 147;
+  --vf-text-muted-rgb: 125 139 160;
   --vf-amber-rgb: 245 165 36;
   --vf-amber-strong-rgb: 255 184 77;
   --vf-cyan-rgb: 76 194 255;
