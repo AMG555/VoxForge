@@ -44,7 +44,12 @@ export default defineConfig({
       output: {
         // Vite 8 uses Rolldown which requires manualChunks as a function (not an object)
         manualChunks: (id: string) => {
-          if (id.includes('node_modules/react') || id.includes('node_modules/react-dom')) {
+          if (
+            id.includes('node_modules/react') ||
+            id.includes('node_modules/react-dom') ||
+            id.includes('node_modules/react-redux') ||
+            id.includes('node_modules/@reduxjs')
+          ) {
             return 'vendor';
           }
           if (id.includes('node_modules/lucide-react')) {

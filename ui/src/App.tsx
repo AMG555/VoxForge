@@ -1,12 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { Navigation } from './components/Navigation';
 import { WorkflowsDashboard } from './components/workflows/WorkflowsDashboard';
-import { PipelineCanvas } from './components/canvas/PipelineCanvas';
-import { MultiTrackTimeline } from './components/timeline/MultiTrackTimeline';
-import { VoiceLab } from './components/voices/VoiceLab';
-import { HardwareInspector } from './components/telemetry/HardwareInspector';
-import { AbTestLab } from './components/qa/AbTestLab';
-import { ModelCatalog } from './components/catalog/ModelCatalog';
 import { DictationBar } from './components/dictation/DictationBar';
 import { UpdateCenter } from './components/common/UpdateCenter';
 import { ApiDocsModal } from './components/common/ApiDocsModal';
@@ -18,6 +12,37 @@ import { WorkflowStorage } from './services/workflowStorage';
 import { useAppDispatch } from './store';
 import { useGetSetupStatusQuery } from './store/setupApi';
 import { setWizardOpen } from './store/setupSlice';
+
+// Non-default panels are code-split so the initial bundle only carries the
+// Workflows dashboard. Each loads on first navigation to its tab.
+const PipelineCanvas = lazy(() =>
+  import('./components/canvas/PipelineCanvas').then((m) => ({ default: m.PipelineCanvas }))
+);
+const MultiTrackTimeline = lazy(() =>
+  import('./components/timeline/MultiTrackTimeline').then((m) => ({ default: m.MultiTrackTimeline }))
+);
+const VoiceLab = lazy(() =>
+  import('./components/voices/VoiceLab').then((m) => ({ default: m.VoiceLab }))
+);
+const HardwareInspector = lazy(() =>
+  import('./components/telemetry/HardwareInspector').then((m) => ({ default: m.HardwareInspector }))
+);
+const AbTestLab = lazy(() =>
+  import('./components/qa/AbTestLab').then((m) => ({ default: m.AbTestLab }))
+);
+const ModelCatalog = lazy(() =>
+  import('./components/catalog/ModelCatalog').then((m) => ({ default: m.ModelCatalog }))
+);
+
+const PanelFallback: React.FC<{ label: string }> = ({ label }) => (
+  <div
+    className="flex-1 flex items-center justify-center text-content-muted font-mono text-xs"
+    role="status"
+    aria-live="polite"
+  >
+    Loading {label}…
+  </div>
+);
 
 export const App: React.FC = () => {
   const dispatch = useAppDispatch();
@@ -290,6 +315,7 @@ export const App: React.FC = () => {
       />
 
       <main className="flex-1 flex overflow-hidden">
+        <Suspense fallback={<PanelFallback label={activeTab} />}>
         {activeTab === 'workflows' && (
           <WorkflowsDashboard
             onOpenWorkflow={handleOpenWorkflow}
@@ -328,6 +354,7 @@ export const App: React.FC = () => {
           />
         )}
         {activeTab === 'qa' && <AbTestLab voices={voices} />}
+        </Suspense>
       </main>
 
       <UpdateCenter
