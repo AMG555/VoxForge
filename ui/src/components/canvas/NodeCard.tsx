@@ -197,13 +197,13 @@ export const NodeCard: React.FC<NodeCardProps> = ({
               {nodeCategoryLabels[node.node_type] || 'Node'}
             </span>
             <div className="flex items-center space-x-1.5">
-              <h4
+              <h2
                 className={`text-xs font-semibold text-content truncate max-w-[110px] ${
                   isDisabled ? 'line-through text-content-muted' : ''
                 }`}
               >
                 {node.name}
-              </h4>
+              </h2>
               {isDisabled && (
                 <span className="text-2xs font-mono px-1 rounded bg-brand/15 text-brand border border-brand/30 font-semibold shrink-0">
                   Bypass

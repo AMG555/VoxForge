@@ -133,7 +133,7 @@ export const Navigation: React.FC<NavigationProps> = ({
               type="button"
               onClick={() => scrollBy(-220)}
               aria-label="Scroll tabs left"
-              className="absolute left-0 top-1/2 -translate-y-1/2 flex items-center justify-center h-9 w-7 rounded-md text-content-muted hover:text-content bg-gradient-to-r from-surface via-surface to-transparent"
+              className="absolute left-0 top-1/2 -translate-y-1/2 z-20 flex items-center justify-center h-9 w-8 rounded-md text-content-muted hover:text-content bg-gradient-to-r from-surface via-surface to-transparent"
             >
               <ChevronLeft className="w-4 h-4" strokeWidth={2} />
             </button>
@@ -143,7 +143,7 @@ export const Navigation: React.FC<NavigationProps> = ({
               type="button"
               onClick={() => scrollBy(220)}
               aria-label="Scroll tabs right"
-              className="absolute right-0 top-1/2 -translate-y-1/2 flex items-center justify-center h-9 w-7 rounded-md text-content-muted hover:text-content bg-gradient-to-l from-surface via-surface to-transparent"
+              className="absolute right-0 top-1/2 -translate-y-1/2 z-20 flex items-center justify-center h-9 w-8 rounded-md text-content-muted hover:text-content bg-gradient-to-l from-surface via-surface to-transparent"
             >
               <ChevronRight className="w-4 h-4" strokeWidth={2} />
             </button>

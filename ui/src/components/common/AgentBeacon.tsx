@@ -147,7 +147,11 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
       </button>
 
       {showFlyout && (
-        <div className="absolute right-0 mt-2 w-96 bg-surface border border-line rounded-xl shadow-2xl p-4 z-50 text-content">
+        <div
+          role="dialog"
+          aria-label="MCP agent bridge"
+          className="absolute right-0 mt-2 w-96 bg-surface border border-line rounded-xl shadow-2xl p-4 z-50 text-content"
+        >
           <div className="flex items-center justify-between pb-3 border-b border-line">
             <div className="flex items-center space-x-2">
               <Radio className="w-4 h-4 text-brand" />
@@ -161,6 +165,7 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
             <button
               type="button"
               onClick={() => setShowFlyout(false)}
+              aria-label="Close MCP bridge panel"
               className="text-content-secondary hover:text-content p-1 rounded hover:bg-elevated"
             >
               <X className="w-3.5 h-3.5" />

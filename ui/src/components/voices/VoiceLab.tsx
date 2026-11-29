@@ -1933,6 +1933,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-content-muted" />
             <input
               type="text"
+              aria-label="Search voices and languages"
               placeholder="Search voices, languages..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -1941,7 +1942,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           </div>
         </div>
 
-          <div className="flex-1 overflow-y-auto divide-y divide-line pb-16">
+          <div tabIndex={0} aria-label="Voice library list" className="flex-1 overflow-y-auto divide-y divide-line pb-16">
           {filteredVoices.map((voice) => (
             <div
               key={voice.id}
@@ -2015,9 +2016,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="min-w-0">
               <div className="vf-label">Voice synthesis</div>
-                <h2 className="text-xl font-semibold text-content tracking-tight mt-0.5 truncate">
+                <h1 className="text-xl font-semibold text-content tracking-tight mt-0.5 truncate">
                 {selectedVoice?.name || 'Selected Voice'}
-              </h2>
+              </h1>
                 <p className="text-xs text-content-secondary mt-1 vf-tnum">
                   {selectedVoice?.engine_id} · {selectedVoice?.sample_rate_hz} Hz
               </p>
@@ -2964,6 +2965,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               <div className="flex items-center space-x-2">
                 <input
                   type="text"
+                  aria-label="Delivery instruct / prosody steering"
                   value={instruct}
                   onChange={(e) => setInstruct(e.target.value)}
                   placeholder="e.g. whisper quietly in an intimate tone, urgent fast-paced delivery, cheerful and smiling..."
@@ -3000,6 +3002,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             </div>
 
             <textarea
+              aria-label="Text to synthesize"
               dir="auto"
               rows={4}
               value={text}
@@ -3020,6 +3023,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 min="0.5"
                 max="2.0"
                 step="0.05"
+                aria-label="Speaking rate"
                 value={speed}
                 onChange={(e) => setSpeed(parseFloat(e.target.value))}
                 className="w-full accent-brand cursor-pointer"
@@ -3036,6 +3040,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 min="-12"
                 max="12"
                 step="0.5"
+                aria-label="Pitch shift"
                 value={pitch}
                 onChange={(e) => setPitch(parseFloat(e.target.value))}
                 className="w-full accent-brand cursor-pointer"

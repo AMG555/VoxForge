@@ -163,7 +163,7 @@ export const ModelCatalog: React.FC = () => {
   return (
     <div className="flex-1 flex flex-col h-full bg-app overflow-y-auto vf-scroll">
       <ScreenHeader
-      title="Model Catalogue & Neural Weights"
+      title="Model Catalog & Neural Weights"
       description="Browse open-weights neural speech engines, verify host requirements, and manage local models."
       icon={<Layers className="w-5 h-5 text-brand" />}
       actions={
@@ -399,15 +399,15 @@ export const ModelCatalog: React.FC = () => {
           </div>
         </div>
 
-          {/* Empty state (offline / no catalogue) */}
+          {/* Empty state (offline / no catalog) */}
           {!loading && models.length === 0 && (
             <div className="vf-panel-flat py-16 px-6 text-center">
               <div className="mx-auto w-12 h-12 rounded-xl bg-elevated border border-line flex items-center justify-center mb-4">
                 <Layers className="w-6 h-6 text-content-muted" />
               </div>
-                <h3 className="text-base font-semibold text-content">No models loaded</h3>
+                <h2 className="text-base font-semibold text-content">No models loaded</h2>
                   <p className="text-sm text-content-secondary mt-1 max-w-md mx-auto">
-                    The catalogue is served by the local VoxForge backend. Start the server, or open runtime setup to
+                    The catalog is served by the local VoxForge backend. Start the server, or open runtime setup to
                     install a neural engine, then refresh.
                   </p>
                     <div className="flex items-center justify-center gap-2 mt-5">
@@ -457,9 +457,9 @@ export const ModelCatalog: React.FC = () => {
                           </span>
                         )}
                       </div>
-                      <h3 className="font-bold text-sm text-content mt-2 group-hover:text-brand transition-colors">
+                      <h2 className="font-bold text-sm text-content mt-2 group-hover:text-brand transition-colors">
                         {model.name}
-                      </h3>
+                      </h2>
                         <div className="text-2xs font-mono text-content-muted mt-0.5">{model.id}</div>
                     </div>
 

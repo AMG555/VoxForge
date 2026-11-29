@@ -1569,6 +1569,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
       {/* Main Interactive Studio Canvas */}
       <div className="flex-1 flex flex-col h-full bg-app relative overflow-hidden">
+        {/* Screen title for assistive tech; the canvas has no visible page heading. */}
+        <h1 className="sr-only">Pipeline Canvas</h1>
         {/* Top Multi-Tab Workflow Bar (like in n8n and VSCode) */}
         <div className="h-10 border-b border-line bg-ink-900 px-2 flex items-center justify-between z-20 overflow-x-auto">
           <div className="flex items-center space-x-1 min-w-0">
@@ -1867,6 +1869,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             {/* More menu */}
             <div className="relative">
               <button
+                type="button"
+                aria-label="More canvas actions"
+                aria-expanded={showMoreMenu}
                 onClick={() => setShowMoreMenu((prev) => !prev)}
                 className="p-1.5 rounded-lg bg-elevated hover:bg-line text-content-secondary hover:text-content border border-line transition-colors"
               >
@@ -2213,6 +2218,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                   setPan({ x: Math.round(newPanX), y: Math.round(newPanY) });
                 }}
                 className="w-16 h-1 accent-brand bg-line rounded cursor-pointer mx-1"
+                aria-label="Canvas zoom level"
                 title={`Zoom Slider: ${Math.round(zoom * 100)}%`}
               />
               {/* Prominent Zoom Out Button */}
@@ -2312,7 +2318,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                   <span>Paste Workflow or Node JSON</span>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setShowPasteModal(false)}
+                  aria-label="Close paste JSON dialog"
                   className="p-1 rounded text-content-secondary hover:text-content"
                 >
                   <X className="w-4 h-4" />
@@ -2324,6 +2332,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                   Paste serialized workflow or node JSON directly to instantiate into active canvas:
                 </p>
                 <textarea
+                  aria-label="Workflow or node JSON"
                   rows={8}
                   value={pasteJsonInput}
                   onChange={(e) => setPasteJsonInput(e.target.value)}

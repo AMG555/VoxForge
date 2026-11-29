@@ -10,7 +10,7 @@ export const Logo: React.FC<LogoProps> = ({ size = 28, className = '', showText 
   return (
     <div className={`flex items-center space-x-2.5 select-none ${className}`}>
       <div
-        className="relative flex items-center justify-center rounded-lg overflow-hidden group cursor-pointer"
+        className="relative flex items-center justify-center rounded-lg overflow-hidden group"
         style={{ width: size, height: size }}
       >
         <svg

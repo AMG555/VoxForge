@@ -276,10 +276,10 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
 
           <div className="bg-surface border border-line rounded-lg overflow-hidden">
             <div className="px-4 py-3 border-b border-line bg-app flex items-center justify-between">
-              <h3 className="text-xs font-semibold text-content tracking-wider flex items-center space-x-2">
+              <h2 className="text-xs font-semibold text-content tracking-wider flex items-center space-x-2">
               <Activity className="w-4 h-4 text-brand" />
               <span>Registered Speech Synthesis Engines</span>
-            </h3>
+            </h2>
               <span className="text-2xs font-mono text-content-muted">
               Real-time diagnostic telemetry
             </span>

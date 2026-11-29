@@ -599,10 +599,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               <Layers className="w-4 h-4" />
             </div>
               <div className="min-w-0">
-                <h2 className="text-xs font-bold text-content flex items-center gap-2">
+                <h1 className="text-xs font-bold text-content flex items-center gap-2">
                   <span className="whitespace-nowrap">Stories timeline (DAW)</span>
                     <span className="vf-chip vf-chip-amber">Multi-track</span>
-              </h2>
+              </h1>
                 <p className="text-2xs text-content-secondary truncate">
                   Multi-speaker dialogue editor, podcast sequencer &amp; master audio bounce
               </p>
@@ -713,6 +713,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       <div className="p-3 bg-ink-900 border-b border-line flex flex-wrap items-center gap-3">
         <span className="text-xs font-mono text-content-secondary shrink-0">Insert Dialogue Line:</span>
         <select
+          aria-label="Track to insert the dialogue line into"
           value={activeTrackIdForAdd}
           onChange={(e) => setActiveTrackIdForAdd(e.target.value)}
           className="bg-surface border border-line rounded px-2.5 py-1 text-xs text-content font-mono focus:border-brand focus:outline-none"
@@ -725,6 +726,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         </select>
         <input
           type="text"
+          aria-label="Dialogue line to add"
           value={newClipText}
           onChange={(e) => setNewClipText(e.target.value)}
           onKeyDown={(e) => {
@@ -773,6 +775,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                     />
                     <input
                       type="text"
+                      aria-label="Track name"
                       value={track.name}
                       onChange={(e) =>
                         setTracks((prev) =>
@@ -794,6 +797,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                 {/* Character Voice Dropdown */}
                 <div>
                   <select
+                    aria-label="Track voice"
                     value={track.voiceId}
                     onChange={(e) => {
                       const nextVoice = e.target.value;
@@ -871,6 +875,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                       min="0"
                       max="1"
                       step="0.05"
+                      aria-label="Track volume"
                       value={track.volume}
                       onChange={(e) =>
                         setTracks((prev) =>

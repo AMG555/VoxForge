@@ -171,10 +171,11 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
 
         {/* Input Text Box */}
         <div className="space-y-2">
-          <label className="block text-xs font-semibold tracking-wider text-content-secondary">
+          <label htmlFor="ab-test-corpus" className="block text-xs font-semibold tracking-wider text-content-secondary">
             Test Corpus / Sentence
           </label>
           <textarea
+            id="ab-test-corpus"
             rows={3}
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -197,10 +198,11 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
             </div>
 
             <div>
-              <label className="block text-2xs font-mono text-content-secondary mb-1">
+              <label htmlFor="ab-voice-a" className="block text-2xs font-mono text-content-secondary mb-1">
                 Voice Model
               </label>
               <select
+                id="ab-voice-a"
                 value={voiceA}
                 onChange={(e) => setVoiceA(e.target.value)}
                 className="w-full bg-app border border-line rounded px-3 py-1.5 text-content text-xs font-mono focus:border-info focus:outline-none"
@@ -224,6 +226,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                   min="0.5"
                   max="2.0"
                   step="0.05"
+                  aria-label="Variant A speaking rate"
                   value={speedA}
                   onChange={(e) => setSpeedA(parseFloat(e.target.value))}
                   className="w-full accent-info cursor-pointer"
@@ -240,6 +243,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                   min="-12"
                   max="12"
                   step="0.5"
+                  aria-label="Variant A pitch shift"
                   value={pitchA}
                   onChange={(e) => setPitchA(parseFloat(e.target.value))}
                   className="w-full accent-info cursor-pointer"
@@ -266,10 +270,11 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
             </div>
 
             <div>
-              <label className="block text-2xs font-mono text-content-secondary mb-1">
+              <label htmlFor="ab-voice-b" className="block text-2xs font-mono text-content-secondary mb-1">
                 Voice Model
               </label>
               <select
+                id="ab-voice-b"
                 value={voiceB}
                 onChange={(e) => setVoiceB(e.target.value)}
                 className="w-full bg-app border border-line rounded px-3 py-1.5 text-content text-xs font-mono focus:border-brand focus:outline-none"
@@ -293,6 +298,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                   min="0.5"
                   max="2.0"
                   step="0.05"
+                  aria-label="Variant B speaking rate"
                   value={speedB}
                   onChange={(e) => setSpeedB(parseFloat(e.target.value))}
                   className="w-full accent-brand cursor-pointer"
@@ -309,6 +315,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                   min="-12"
                   max="12"
                   step="0.5"
+                  aria-label="Variant B pitch shift"
                   value={pitchB}
                   onChange={(e) => setPitchB(parseFloat(e.target.value))}
                   className="w-full accent-brand cursor-pointer"
@@ -390,6 +397,8 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                         key={star}
                         type="button"
                         onClick={() => setRatingAlpha(star)}
+                        aria-label={`Rate Sample Alpha ${star} of 5 stars`}
+                        aria-pressed={ratingAlpha === star}
                         className={`p-1 rounded ${ratingAlpha >= star ? 'text-brand' : 'text-line-strong hover:text-brand/50'}`}
                       >
                         <Star className="w-4 h-4 fill-current" />
@@ -417,6 +426,8 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                         key={star}
                         type="button"
                         onClick={() => setRatingBeta(star)}
+                        aria-label={`Rate Sample Beta ${star} of 5 stars`}
+                        aria-pressed={ratingBeta === star}
                         className={`p-1 rounded ${ratingBeta >= star ? 'text-brand' : 'text-line-strong hover:text-brand/50'}`}
                       >
                         <Star className="w-4 h-4 fill-current" />
@@ -451,9 +462,9 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
               <div className="flex items-center space-x-3">
                 <Award className="w-6 h-6 text-success" />
                 <div>
-                  <h4 className="text-sm font-bold text-content">
+                  <h2 className="text-sm font-bold text-content">
                     Winner: Variant {comparison.recommended_variant}
-                  </h4>
+                  </h2>
                     <p className="text-xs text-content-secondary font-mono">{comparison.summary}</p>
                 </div>
               </div>
@@ -526,12 +537,12 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                 <ShieldCheck className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-content tracking-tight flex items-center space-x-2">
+                <h2 className="text-sm font-bold text-content tracking-tight flex items-center space-x-2">
                   <span>Audio Provenance & Watermark Verifier</span>
                     <span className="px-2 py-0.5 rounded text-2xs bg-success/20 text-success border border-success/40">
                     Spread-Spectrum
                   </span>
-                </h3>
+                </h2>
                   <p className="text-xs text-content-secondary">
                   Detect imperceptible 16-bit neural provenance signatures and check for post-synthesis audio tampering
                 </p>

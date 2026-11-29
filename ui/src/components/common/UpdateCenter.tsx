@@ -83,7 +83,7 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/75 backdrop-blur-sm p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="VoxForge Enterprise Release Manager"
+      aria-label="Release and auto-update manager"
     >
     <div className="w-full max-w-2xl bg-surface border border-line rounded-xl shadow-2xl overflow-hidden text-content">
         {/* Header */}

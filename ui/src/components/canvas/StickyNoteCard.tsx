@@ -119,6 +119,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
       {/* Body */}
       <div className="p-3">
         <textarea
+          aria-label="Sticky note"
           rows={3}
           value={note.content}
           onChange={(e) => onUpdate({ ...note, content: e.target.value })}
