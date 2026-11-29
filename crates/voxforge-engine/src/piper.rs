@@ -154,11 +154,13 @@ impl PiperTtsEngine {
     }
 
     /// Synthesize via local CLI subprocess (`piper` binary or `python -m piper`).
+    /// Synchronous Piper CLI invocation. Kept free of `&self` so callers can run
+    /// it on the blocking pool (the subprocess wait blocks the calling thread).
     fn synthesize_via_cli(
-        &self,
         binary: &str,
         model_path: &Path,
         text: &str,
+        sample_rate: u32,
     ) -> Result<AudioChunk> {
         info!(binary = %binary, model = %model_path.display(), "Executing local Piper subprocess");
 
@@ -220,7 +222,7 @@ impl PiperTtsEngine {
 
         Ok(AudioChunk {
             pcm_data,
-            sample_rate: self.sample_rate,
+            sample_rate,
             channels: 1,
             is_final: true,
         })
@@ -489,11 +491,25 @@ impl TtsEngine for PiperTtsEngine {
             .or_else(resolve_runtime_piper_binary);
         if let Some(ref bin) = resolved_bin {
             if let Some(model_path) = self.resolve_model_path(&req.voice_id) {
-                match self.synthesize_via_cli(bin, &model_path, &req.text) {
-                    Ok(chunk) => return Ok(chunk),
-                    Err(e) => {
+                // The Piper CLI is a blocking subprocess; run it off the runtime.
+                let bin = bin.clone();
+                let text = req.text.clone();
+                let sample_rate = self.sample_rate;
+                match tokio::task::spawn_blocking(move || {
+                    Self::synthesize_via_cli(&bin, &model_path, &text, sample_rate)
+                })
+                .await
+                {
+                    Ok(Ok(chunk)) => return Ok(chunk),
+                    Ok(Err(e)) => {
                         warn!(error = %e, "Piper CLI invocation failed");
                         return Err(e);
+                    }
+                    Err(join_err) => {
+                        warn!(error = %join_err, "Piper CLI task failed to complete");
+                        return Err(VoxForgeError::Engine(format!(
+                            "Piper synthesis task failed: {join_err}"
+                        )));
                     }
                 }
             }
