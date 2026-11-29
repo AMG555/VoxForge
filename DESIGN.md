@@ -71,6 +71,14 @@ Status color is always paired with an icon or a word — never color alone.
 
 - **UI / prose:** Inter Variable (self-hosted, `@fontsource-variable/inter`).
 - **Data / code:** JetBrains Mono Variable (self-hosted).
+- **Script fallbacks:** Inter and JetBrains Mono are Latin-only. Voice names and
+  language lists carry Malayalam, Devanagari, Tamil, Telugu, Kannada, Bengali,
+  Gujarati, Gurmukhi and Arabic, so self-hosted `Noto Sans <Script>` variable faces
+  sit in `--vf-font-sans` immediately after Inter. Never let a complex script fall
+  through to an un-hinted OS font — it renders muddy at 12.5px list size. Ship a
+  Noto face (imported in `ui/src/main.tsx`, added to the stack) before shipping a
+  new script; the `unicode-range` in the font package means the subset only loads
+  when text in that script is on screen.
 - **Numbers:** `.vf-tnum` (`font-variant-numeric: tabular-nums`) on any column of figures.
 
 Scale (px / line-height):
@@ -124,9 +132,14 @@ Scale (px / line-height):
 ```
 
 - **Primary nav** is a single segmented control. One active state (amber underline
-  + subtle raised fill). Icons 16px, label `text-xs`, never truncate.
+  + subtle raised fill). Icons 16px, label `text-xs`, never truncate or wrap.
+  When the strip cannot fit, it scrolls horizontally behind a right/left edge fade
+  with a chevron affordance (never a bare hidden scroll); the active tab scrolls
+  itself into view.
 - **Utilities** are quiet icon buttons grouped at the right with a hairline
-  divider before them. They never compete with primary nav for weight.
+  divider before them. They never compete with primary nav for weight. They are
+  **icon-first**: their text labels only appear at `2xl` (≥1536px), so nav always
+  wins the width fight on ordinary laptop/desktop sizes.
 - Every screen opens with a **region header**: sentence-case title (`text-lg`),
   one-line purpose (`text-sm text-secondary`), actions right-aligned.
 

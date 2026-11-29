@@ -141,7 +141,7 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
               </span>
             </span>
           ) : (
-            <span className="hidden md:inline">MCP Bridge</span>
+            <span className="hidden 2xl:inline">MCP Bridge</span>
           )}
         </span>
       </button>

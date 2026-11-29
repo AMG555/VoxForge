@@ -81,7 +81,7 @@ export const Logo: React.FC<LogoProps> = ({ size = 28, className = '', showText 
               v{__APP_VERSION__}
             </span>
           </div>
-          <span className="text-2xs font-medium tracking-[0.16em] uppercase text-content-muted mt-1">
+          <span className="hidden xl:block text-2xs font-medium tracking-[0.16em] uppercase text-content-muted mt-1">
             Neural Speech Studio
           </span>
         </div>

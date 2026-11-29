@@ -80,8 +80,14 @@
   --vf-dur: 180ms;
   --vf-ease: cubic-bezier(0.2, 0.7, 0.3, 1);
 
-  /* Type */
-  --vf-font-sans: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  /* Type — Inter for Latin; self-hosted Noto script faces are the fallback for
+     scripts Inter does not cover (voice names, language lists). */
+  --vf-font-sans:
+    'Inter Variable', 'Inter', 'Noto Sans Devanagari Variable',
+    'Noto Sans Malayalam Variable', 'Noto Sans Tamil Variable', 'Noto Sans Telugu Variable',
+    'Noto Sans Kannada Variable', 'Noto Sans Bengali Variable', 'Noto Sans Gujarati Variable',
+    'Noto Sans Gurmukhi Variable', 'Noto Sans Arabic Variable', -apple-system,
+    BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --vf-font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
 }
 
@@ -92,7 +98,9 @@
 
   html {
     -webkit-text-size-adjust: 100%;
-    text-rendering: optimizeLegibility;
+    /* `auto` (not `optimizeLegibility`): forced legibility turns on optional
+       shaping that muddies complex scripts at small sizes. */
+    text-rendering: auto;
   }
 
   body {
@@ -351,6 +359,14 @@
   }
   .vf-scroll {
     scrollbar-width: thin;
+  }
+  /* Scrollable but no visible bar — for strips that carry their own edge fades. */
+  .vf-scroll-none {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .vf-scroll-none::-webkit-scrollbar {
+    display: none;
   }
 }
 
