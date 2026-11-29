@@ -814,9 +814,38 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     showToast(`Auto-arranged ${pipeline.nodes.length} nodes into clean columns`);
   }, [pipeline.nodes, pipeline.edges, pushHistory, showToast]);
 
+  // Latest shortcut callbacks, kept in a ref so the global listener binds once
+  // instead of unsubscribing/re-subscribing whenever selection or history state
+  // updates these `useCallback` identities.
+  const shortcutActionsRef = useRef({
+    handleSaveWorkflow,
+    handleSelectAll,
+    handleDeleteSelected,
+    handleDuplicateSelected,
+    handleCopySelected,
+    handlePaste,
+    handleUndo,
+    handleRedo,
+    handleAutoLayout,
+  });
+  useEffect(() => {
+    shortcutActionsRef.current = {
+      handleSaveWorkflow,
+      handleSelectAll,
+      handleDeleteSelected,
+      handleDuplicateSelected,
+      handleCopySelected,
+      handlePaste,
+      handleUndo,
+      handleRedo,
+      handleAutoLayout,
+    };
+  });
+
   // Global Keyboard Shortcuts (n8n Standard)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      const actions = shortcutActionsRef.current;
       const activeTag = (document.activeElement as HTMLElement)?.tagName;
       if (
         activeTag === 'INPUT' ||
@@ -835,48 +864,48 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       // Save (Ctrl+S / Cmd+S)
       if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
         e.preventDefault();
-        handleSaveWorkflow();
+        actions.handleSaveWorkflow();
         return;
       }
 
       // Ctrl+A / Cmd+A: Select all
       if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A')) {
         e.preventDefault();
-        handleSelectAll();
+        actions.handleSelectAll();
         return;
       }
 
       // Delete / Backspace: Delete selected
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
-        handleDeleteSelected();
+        actions.handleDeleteSelected();
         return;
       }
 
       // Ctrl+D / Cmd+D: Duplicate selected
       if ((e.ctrlKey || e.metaKey) && (e.key === 'd' || e.key === 'D')) {
         e.preventDefault();
-        handleDuplicateSelected();
+        actions.handleDuplicateSelected();
         return;
       }
 
       // Ctrl+C / Cmd+C: Copy selected
       if ((e.ctrlKey || e.metaKey) && (e.key === 'c' || e.key === 'C')) {
-        handleCopySelected();
+        actions.handleCopySelected();
         return;
       }
 
       // Ctrl+V / Cmd+V: Paste
       if ((e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V')) {
         e.preventDefault();
-        handlePaste();
+        actions.handlePaste();
         return;
       }
 
       // Ctrl+Z: Undo
       if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z') && !e.shiftKey) {
         e.preventDefault();
-        handleUndo();
+        actions.handleUndo();
         return;
       }
 
@@ -886,14 +915,14 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'z' || e.key === 'Z'))
       ) {
         e.preventDefault();
-        handleRedo();
+        actions.handleRedo();
         return;
       }
 
       // Shift+Alt+L: Auto Layout
       if (e.shiftKey && e.altKey && (e.key === 'l' || e.key === 'L')) {
         e.preventDefault();
-        handleAutoLayout();
+        actions.handleAutoLayout();
         return;
       }
 
@@ -924,17 +953,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
     };
-  }, [
-    handleSaveWorkflow,
-    handleSelectAll,
-    handleDeleteSelected,
-    handleDuplicateSelected,
-    handleCopySelected,
-    handlePaste,
-    handleUndo,
-    handleRedo,
-    handleAutoLayout,
-  ]);
+  }, []);
 
   // Sticky Notes Handling
   const handleAddStickyNote = () => {
