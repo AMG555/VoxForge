@@ -6,22 +6,42 @@ interface AudioVisualizerProps {
   isPlaying?: boolean;
 }
 
-const sourceMap = new WeakMap<HTMLAudioElement, { analyser: AnalyserNode; ctx: AudioContext }>();
+interface VisualizerEntry {
+  analyser: AnalyserNode;
+  ctx: AudioContext;
+  refs: number;
+  closeTimer: ReturnType<typeof setTimeout> | null;
+  resumeCtx: () => void;
+}
+
+/**
+ * One shared entry per <audio> element, because createMediaElementSource may only
+ * be called once per element. Entries are reference-counted so a StrictMode
+ * double-mount does not close a context that is about to be reused, while a real
+ * unmount still closes the context instead of leaking it (repeatedly opening the
+ * Voice Lab used to pile up AudioContexts until the browser refused new ones).
+ */
+const sourceMap = new WeakMap<HTMLAudioElement, VisualizerEntry>();
 
 export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({ audioElement, isPlaying }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [mode, setMode] = useState<'bars' | 'wave'>('bars');
   const animFrameId = useRef<number | null>(null);
 
+  // Acquire (or reuse) the analyser for this audio element.
   useEffect(() => {
     if (!audioElement) return;
 
-    let analyserNode: AnalyserNode | null = null;
-
+    let acquired: VisualizerEntry | null = null;
     try {
-      if (sourceMap.has(audioElement)) {
-        const stored = sourceMap.get(audioElement)!;
-        analyserNode = stored.analyser;
+      const existing = sourceMap.get(audioElement);
+      if (existing) {
+        existing.refs += 1;
+        if (existing.closeTimer) {
+          clearTimeout(existing.closeTimer);
+          existing.closeTimer = null;
+        }
+        acquired = existing;
       } else {
         const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
         if (AudioCtxClass) {
@@ -34,32 +54,57 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({ audioElement, 
 
           const resumeCtx = () => {
             if (ctx.state === 'suspended') {
-              ctx.resume().catch(() => {});
+              ctx.resume().catch((e) => console.warn('Failed to resume audio context', e));
             }
           };
           audioElement.addEventListener('play', resumeCtx);
           audioElement.addEventListener('playing', resumeCtx);
 
-          sourceMap.set(audioElement, { analyser, ctx });
-          analyserNode = analyser;
-        }
-      }
-
-      if (sourceMap.has(audioElement)) {
-        const { ctx } = sourceMap.get(audioElement)!;
-        if (ctx.state === 'suspended' && isPlaying) {
-          ctx.resume().catch(() => {});
+          const entry: VisualizerEntry = { analyser, ctx, refs: 1, closeTimer: null, resumeCtx };
+          sourceMap.set(audioElement, entry);
+          acquired = entry;
         }
       }
     } catch (e) {
-      // Audio element might already be connected or CORS restricted
+      // The element may already be connected, or the context was blocked.
+      console.warn('Audio visualizer could not attach to the audio element', e);
     }
 
+    const entry = acquired;
+    return () => {
+      if (!entry) return;
+      entry.refs -= 1;
+      if (entry.refs > 0) return;
+      // Defer the close by a tick so a StrictMode remount can cancel it.
+      entry.closeTimer = setTimeout(() => {
+        if (entry.refs <= 0) {
+          audioElement.removeEventListener('play', entry.resumeCtx);
+          audioElement.removeEventListener('playing', entry.resumeCtx);
+          entry.ctx.close().catch((e) => console.warn('Failed to close audio context', e));
+          sourceMap.delete(audioElement);
+        }
+      }, 0);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audioElement]);
+
+  // Browsers start contexts suspended until a user gesture; resume while playing.
+  useEffect(() => {
+    if (!audioElement || !isPlaying) return;
+    const entry = sourceMap.get(audioElement);
+    if (entry && entry.ctx.state === 'suspended') {
+      entry.ctx.resume().catch((e) => console.warn('Failed to resume audio context', e));
+    }
+  }, [audioElement, isPlaying]);
+
+  // Render loop.
+  useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx2d = canvas.getContext('2d');
     if (!ctx2d) return;
 
+    const analyserNode = audioElement ? sourceMap.get(audioElement)?.analyser ?? null : null;
     const bufferLength = analyserNode ? analyserNode.frequencyBinCount : 64;
     const dataArray = new Uint8Array(bufferLength);
 
@@ -84,13 +129,14 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({ audioElement, 
           const barWidth = (width / bufferLength) * 2.2;
           let x = 0;
 
+          // One gradient per frame instead of one per bar.
+          const gradient = ctx2d.createLinearGradient(0, height, 0, 0);
+          gradient.addColorStop(0, '#F5A524');
+          gradient.addColorStop(1, '#06B6D4');
+          ctx2d.fillStyle = gradient;
+
           for (let i = 0; i < bufferLength; i++) {
             const barHeight = (dataArray[i] / 255) * height * 0.9;
-            const gradient = ctx2d.createLinearGradient(0, height, 0, height - barHeight);
-            gradient.addColorStop(0, '#F5A524');
-            gradient.addColorStop(1, '#06B6D4');
-
-            ctx2d.fillStyle = gradient;
             ctx2d.fillRect(x, height - barHeight, barWidth - 1, barHeight);
             x += barWidth;
           }

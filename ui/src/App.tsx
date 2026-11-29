@@ -342,6 +342,7 @@ export const App: React.FC = () => {
       <DictationBar
         isOpen={isDictationOpen}
         onClose={() => setIsDictationOpen(false)}
+        onOpen={() => setIsDictationOpen(true)}
         onSendToVoiceLab={(text) => {
           if (text) setVoiceLabInitialText(text);
           setActiveTab('voices');

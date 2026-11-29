@@ -295,6 +295,17 @@ export const api = {
     source_url: string;
     normalized_wav: boolean;
   }> {
+    // Only absolute http(s) URLs are valid here; reject javascript:/data:/file:
+    // before they are ever forwarded to the backend fetcher.
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new Error('Enter a valid absolute URL (http:// or https://).');
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Only http(s) audio URLs are supported.');
+    }
     const res = await request(`${BASE_URL}/v1/voices/fetch-url`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),

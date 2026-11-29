@@ -788,7 +788,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       micRafRef.current = null;
     }
     if (micAudioCtxRef.current) {
-      micAudioCtxRef.current.close().catch(() => {});
+      micAudioCtxRef.current.close().catch((e) => console.warn('Failed to close mic audio context', e));
       micAudioCtxRef.current = null;
     }
     if (micStreamRef.current) {
@@ -823,20 +823,34 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     setPreviewCurrentTime(0);
   }, [recordedAudioUrl]);
 
+  // The recorder owns recordedAudioUrl and stsAudioUrl exclusively, so each revokes
+  // straight from its own effect.
+  useEffect(() => () => { if (recordedAudioUrl) URL.revokeObjectURL(recordedAudioUrl); }, [recordedAudioUrl]);
+  useEffect(() => () => { if (stsAudioUrl) URL.revokeObjectURL(stsAudioUrl); }, [stsAudioUrl]);
+
+  // The synthesized / STS URLs are aliased by the takes reel, so the reel owns them
+  // and they are only swept on unmount (or when a take is dropped), never when the
+  // player switches source. Refs hold the latest values for the empty-deps teardown.
+  const teardownRef = useRef({ audioUrl, stsConvertedUrl, takes });
+  teardownRef.current = { audioUrl, stsConvertedUrl, takes };
+
+  // Unmount-only teardown for object URLs, timers, recorders and recognition.
+  // Previously this effect had the URL values as deps, so any change revoked every
+  // live URL (a new synthesis killed the recorded reference preview) and killed the
+  // progress timer mid-render.
   useEffect(() => {
     return () => {
-      if (audioUrl) {
-        URL.revokeObjectURL(audioUrl);
-      }
-      if (recordedAudioUrl) {
-        URL.revokeObjectURL(recordedAudioUrl);
-      }
-      if (stsAudioUrl) {
-        URL.revokeObjectURL(stsAudioUrl);
-      }
-      if (stsConvertedUrl) {
-        URL.revokeObjectURL(stsConvertedUrl);
-      }
+      const { audioUrl: a, stsConvertedUrl: s, takes: t } = teardownRef.current;
+      const revoked = new Set<string>();
+      const revokeOnce = (url: string | null) => {
+        if (url && !revoked.has(url)) {
+          revoked.add(url);
+          URL.revokeObjectURL(url);
+        }
+      };
+      revokeOnce(a);
+      revokeOnce(s);
+      t.forEach((take) => revokeOnce(take.audioUrl));
       if (timerRef.current) {
         clearInterval(timerRef.current);
       }
@@ -847,18 +861,20 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         try {
           stsMediaRecorderRef.current.stream.getTracks().forEach((t) => t.stop());
           stsMediaRecorderRef.current.stop();
-        } catch {}
+        } catch (e) {
+          console.warn('Failed to stop STS recorder during teardown', e);
+        }
       }
       if (speechRecognitionRef.current) {
-        try { speechRecognitionRef.current.stop(); } catch {}
+        try {
+          speechRecognitionRef.current.stop();
+        } catch (e) {
+          console.warn('Failed to stop speech recognition during teardown', e);
+        }
       }
-    };
-  }, [audioUrl, recordedAudioUrl, stsAudioUrl, stsConvertedUrl]);
-
-  useEffect(() => {
-    return () => {
       cleanupMicMonitoring();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Clean neural voices list: eliminate mock sine voices and sort working neural voices to top
@@ -907,7 +923,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     try {
       setIsGenerating(true);
       if (audioUrl) {
-        URL.revokeObjectURL(audioUrl);
+        // Only revoke URLs the player owns; a take's URL is still referenced by
+        // the takes reel and must outlive the player.
+        if (!takes.some((t) => t.audioUrl === audioUrl)) {
+          URL.revokeObjectURL(audioUrl);
+        }
         setAudioUrl(null);
       }
       // Pre-process text with conversational cadence humanization if enabled in Pro Studio mode
@@ -1179,7 +1199,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     try {
       setStsIsConverting(true);
       if (stsConvertedUrl) {
-        URL.revokeObjectURL(stsConvertedUrl);
+        // The converted URL is owned by its takes-reel entry, so it is revoked
+        // when that take is dropped (or on unmount), not here.
         setStsConvertedUrl(null);
       }
 
@@ -1336,7 +1357,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             recognizer.start();
             speechRecognitionRef.current = recognizer;
             setIsAutoTranscribing(true);
-          } catch {}
+          } catch (e) {
+            console.warn('Auto-transcription could not start', e);
+          }
         }
       }
 
@@ -1417,7 +1440,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     if (speechRecognitionRef.current) {
       try {
         speechRecognitionRef.current.stop();
-      } catch {}
+      } catch (e) {
+        console.warn('Failed to stop speech recognition', e);
+      }
       speechRecognitionRef.current = null;
     }
     setIsAutoTranscribing(false);
@@ -1453,7 +1478,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     if (speechRecognitionRef.current) {
       try {
         speechRecognitionRef.current.stop();
-      } catch {}
+      } catch (e) {
+        console.warn('Failed to stop speech recognition', e);
+      }
       speechRecognitionRef.current = null;
     }
     setIsAutoTranscribing(false);
@@ -4065,6 +4092,17 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      // If the player is auditioning a take, detach it before the
+                      // take's object URL is revoked, or the <audio> goes dead.
+                      if (audioUrl && takes.some((t) => t.audioUrl === audioUrl)) {
+                        setAudioUrl(null);
+                        setIsPlaying(false);
+                        if (audioRef.current) {
+                          audioRef.current.pause();
+                          audioRef.current.removeAttribute('src');
+                          audioRef.current.load();
+                        }
+                      }
                       takes.forEach((t) => URL.revokeObjectURL(t.audioUrl));
                       setTakes([]);
                       setActiveTakeId(null);
@@ -4203,11 +4241,20 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                           <button
                             type="button"
                             onClick={() => {
-                              URL.revokeObjectURL(take.audioUrl);
-                              setTakes((prev) => prev.filter((t) => t.id !== take.id));
                               if (activeTakeId === take.id) {
                                 setActiveTakeId(null);
+                                if (audioUrl === take.audioUrl) {
+                                  setAudioUrl(null);
+                                  setIsPlaying(false);
+                                  if (audioRef.current) {
+                                    audioRef.current.pause();
+                                    audioRef.current.removeAttribute('src');
+                                    audioRef.current.load();
+                                  }
+                                }
                               }
+                              URL.revokeObjectURL(take.audioUrl);
+                              setTakes((prev) => prev.filter((t) => t.id !== take.id));
                             }}
                             className="p-1.5 rounded-lg text-content-muted hover:text-danger hover:bg-danger/10 transition-colors"
                             title="Delete Take"

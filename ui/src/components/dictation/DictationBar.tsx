@@ -17,12 +17,14 @@ import { AudioProcessor } from '../../services/audioProcessor';
 interface DictationBarProps {
   isOpen: boolean;
   onClose: () => void;
+  onOpen?: () => void;
   onSendToVoiceLab?: (text: string) => void;
 }
 
 export const DictationBar: React.FC<DictationBarProps> = ({
   isOpen,
   onClose,
+  onOpen,
   onSendToVoiceLab,
 }) => {
   const [isRecording, setIsRecording] = useState<boolean>(false);
@@ -59,7 +61,11 @@ export const DictationBar: React.FC<DictationBarProps> = ({
     }
   }, [isOpen, isRecording]);
 
-  // Global hotkey listener (Ctrl+Shift+D or Space hold when open)
+  // Global hotkey listener. Ctrl+Shift+D opens the bar when it is closed, and
+  // toggles recording only while the bar is actually open, so a hidden bar can no
+  // longer record invisibly.
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
   useEffect(() => {
     isMountedRef.current = true;
 
@@ -67,6 +73,10 @@ export const DictationBar: React.FC<DictationBarProps> = ({
       // Toggle dictation with Ctrl+Shift+D
       if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') {
         e.preventDefault();
+        if (!isOpen) {
+          onOpenRef.current?.();
+          return;
+        }
         if (isRecording) {
           stopRecording();
         } else {
@@ -91,13 +101,15 @@ export const DictationBar: React.FC<DictationBarProps> = ({
         try {
           mediaRecorderRef.current.stream.getTracks().forEach((t) => t.stop());
           mediaRecorderRef.current.stop();
-        } catch (_) {}
+        } catch (err) {
+          console.warn('Failed to stop dictation recorder during teardown', err);
+        }
       }
       if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
-        audioContextRef.current.close().catch(() => {});
+        audioContextRef.current.close().catch((err) => console.warn('Failed to close dictation audio context', err));
       }
     };
-  }, [isRecording]);
+  }, [isRecording, isOpen]);
 
   const startRecording = async () => {
     try {
@@ -217,7 +229,9 @@ export const DictationBar: React.FC<DictationBarProps> = ({
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
-      } catch (_) {}
+      } catch (e) {
+        console.warn('Failed to stop dictation recognition', e);
+      }
       recognitionRef.current = null;
     }
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {

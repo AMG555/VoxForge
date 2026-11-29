@@ -285,6 +285,15 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     nodeStarts: Record<string, { x: number; y: number }>;
   } | null>(null);
 
+  // ── Sticky Note Dragging State ───────────────────────────────────────────
+  const [dragNoteState, setDragNoteState] = useState<{
+    noteId: string;
+    startMouseX: number;
+    startMouseY: number;
+    startX: number;
+    startY: number;
+  } | null>(null);
+
   // ── Wire Connection & Release-Wire Quick-Add State ───────────────────────
   const [connectingFrom, setConnectingFrom] = useState<string | null>(null);
   const [pointerCanvasPos, setPointerCanvasPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -314,6 +323,20 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const pipelineAbortRef = useRef<AbortController | null>(null);
+  // Always-current pipeline, for deferred work (fit-to-view timeout, debounced
+  // sticky-note history) that must not capture a stale render.
+  const pipelineRef = useRef(pipeline);
+  pipelineRef.current = pipeline;
+  const fitToViewRef = useRef<() => void>(() => {});
+  const fitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const noteHistoryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (fitTimeoutRef.current) clearTimeout(fitTimeoutRef.current);
+      if (noteHistoryTimerRef.current) clearTimeout(noteHistoryTimerRef.current);
+    };
+  }, []);
 
   const showToast = useCallback((text: string, type: 'info' | 'error' = 'info') => {
     setToastMessage({ text, type });
@@ -383,7 +406,10 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       }
       setIsDirty(false);
       pushHistory(target);
-      setTimeout(handleFitToView, 60);
+      // Fit after the switch has painted; the ref always calls the latest
+      // handleFitToView (bound to the new pipeline), not this render's stale one.
+      if (fitTimeoutRef.current) clearTimeout(fitTimeoutRef.current);
+      fitTimeoutRef.current = setTimeout(() => fitToViewRef.current(), 60);
       showToast(`Switched to "${target.name}"`);
     },
     [isDirty, pipeline, audioUrl, pushHistory, showToast]
@@ -599,7 +625,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         el.select();
         try {
           document.execCommand('copy');
-        } catch {}
+        } catch (e) {
+          console.warn('Clipboard fallback copy failed', e);
+        }
         document.body.removeChild(el);
       });
     } else {
@@ -611,7 +639,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       el.select();
       try {
         document.execCommand('copy');
-      } catch {}
+      } catch (e) {
+        console.warn('Clipboard fallback copy failed', e);
+      }
       document.body.removeChild(el);
     }
   };
@@ -933,6 +963,26 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     showToast('Added Sticky Note to canvas');
   };
 
+  const handleStickyNotePointerDown = useCallback((e: React.PointerEvent, noteId: string) => {
+    const target = e.target as HTMLElement;
+    // Let the note's own editor and buttons work; only bare card surface drags.
+    if (e.button !== 0 || target.closest('input, textarea, button, a, [contenteditable="true"]')) {
+      return;
+    }
+    const note = pipeline.sticky_notes?.find((n) => n.id === noteId);
+    if (!note) return;
+    e.stopPropagation();
+    setShowAddMenu(false);
+    setShowMoreMenu(false);
+    setDragNoteState({
+      noteId,
+      startMouseX: e.clientX,
+      startMouseY: e.clientY,
+      startX: note.position.x,
+      startY: note.position.y,
+    });
+  }, [pipeline.sticky_notes]);
+
   const handleUpdateStickyNote = (updatedNote: StickyNoteData) => {
     setPipeline((prev) => {
       const updated = {
@@ -942,6 +992,11 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       setIsDirty(true);
       return updated;
     });
+    // Coalesce rapid edits (typing) into a single undo step instead of one per key.
+    if (noteHistoryTimerRef.current) clearTimeout(noteHistoryTimerRef.current);
+    noteHistoryTimerRef.current = setTimeout(() => {
+      pushHistory(pipelineRef.current);
+    }, 600);
   };
 
   const handleDeleteStickyNote = (noteId: string) => {
@@ -1008,7 +1063,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       setPanStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
       try {
         (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-      } catch {}
+      } catch (err) {
+        console.warn('Pointer capture unavailable for canvas pan', err);
+      }
       return;
     }
 
@@ -1016,7 +1073,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     if (e.button === 0) {
       try {
         (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-      } catch {}
+      } catch (err) {
+        console.warn('Pointer capture unavailable for marquee select', err);
+      }
 
       const rect = canvasContainerRef.current?.getBoundingClientRect();
       if (!rect) return;
@@ -1108,6 +1167,24 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         }),
       }));
       setIsDirty(true);
+    } else if (dragNoteState) {
+      const dx = (e.clientX - dragNoteState.startMouseX) / zoom;
+      const dy = (e.clientY - dragNoteState.startMouseY) / zoom;
+      setPipeline((prev) => ({
+        ...prev,
+        sticky_notes: (prev.sticky_notes || []).map((n) =>
+          n.id === dragNoteState.noteId
+            ? {
+                ...n,
+                position: {
+                  x: Math.round(dragNoteState.startX + dx),
+                  y: Math.round(dragNoteState.startY + dy),
+                },
+              }
+            : n
+        ),
+      }));
+      setIsDirty(true);
     } else if (marqueeBox) {
       const rect = canvasContainerRef.current?.getBoundingClientRect();
       if (!rect) return;
@@ -1153,7 +1230,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
   const handlePointerUp = (e: React.PointerEvent) => {
     try {
       (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
-    } catch {}
+    } catch (err) {
+      console.warn('Pointer capture release failed', err);
+    }
 
     if (connectingFrom && canvasContainerRef.current) {
       const rect = canvasContainerRef.current.getBoundingClientRect();
@@ -1165,6 +1244,11 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
     if (dragNodeState) {
       pushHistory(pipeline);
+    }
+
+    if (dragNoteState) {
+      pushHistory(pipelineRef.current);
+      setDragNoteState(null);
     }
 
     setIsMiddlePanning(false);
@@ -1281,6 +1365,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     setZoom(Number(newZoom.toFixed(2)));
     setPan({ x: Math.round(newPanX), y: Math.round(newPanY) });
   }, [pipeline.nodes]);
+
+  // Keep the deferred fit-to-view call pointing at the current handler.
+  fitToViewRef.current = handleFitToView;
 
   // ── Template Insertion ──────────────────────────────────────────────────
   const handleAddNode = (template: typeof NODE_TEMPLATES[0], customPos?: { x: number; y: number }, connectFrom?: string) => {
@@ -2079,6 +2166,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                   note={note}
                   onUpdate={handleUpdateStickyNote}
                   onDelete={handleDeleteStickyNote}
+                  onPointerDown={handleStickyNotePointerDown}
                   style={{
                     left: `${note.position.x}px`,
                     top: `${note.position.y}px`,
