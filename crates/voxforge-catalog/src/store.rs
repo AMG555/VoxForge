@@ -788,8 +788,23 @@ impl ModelCatalogStore {
             if item.download_url.contains("piper-voices") && item.download_url.ends_with(".onnx") {
                 let json_url = format!("{}.json", item.download_url);
                 let json_dest = models_dir.join(format!("{filename}.json"));
-                if let Err(e) = Self::download_file(&json_url, &json_dest, "").await {
-                    tracing::warn!(error = %e, url = %json_url, "Companion Piper JSON config download failed");
+                Self::download_file(&json_url, &json_dest, "")
+                    .await
+                    .map_err(|e| {
+                        VoxForgeError::Engine(format!(
+                            "Failed to download Piper companion config '{json_url}': {e}"
+                        ))
+                    })?;
+                // Validate the config parses as JSON before it is ever handed to
+                // the ONNX runtime; a corrupt/HTML error page must not be kept.
+                let raw = tokio::fs::read_to_string(&json_dest).await.map_err(|e| {
+                    VoxForgeError::AudioProcessing(format!("Failed to read Piper config: {e}"))
+                })?;
+                if serde_json::from_str::<serde_json::Value>(&raw).is_err() {
+                    let _ = tokio::fs::remove_file(&json_dest).await;
+                    return Err(VoxForgeError::Engine(
+                        "Downloaded Piper companion config is not valid JSON".to_string(),
+                    ));
                 }
             }
         }
@@ -809,6 +824,12 @@ impl ModelCatalogStore {
     ) -> Result<()> {
         use sha2::{Digest, Sha256};
         use tokio::io::AsyncWriteExt;
+
+        if !Self::is_allowed_model_host(url) {
+            return Err(VoxForgeError::Engine(format!(
+                "Refusing download from untrusted host: {url}"
+            )));
+        }
 
         if let Some(parent) = dest.parent() {
             tokio::fs::create_dir_all(parent).await.map_err(|e| {
@@ -863,18 +884,59 @@ impl ModelCatalogStore {
         }
 
         let hash = hex::encode(hasher.finalize());
-        if !expected_sha256.is_empty()
-            && !expected_sha256.starts_with("placeholder")
-            && hash != expected_sha256
-        {
-            // Remove corrupted file
-            let _ = tokio::fs::remove_file(dest).await;
-            return Err(VoxForgeError::Engine(format!(
-                "SHA-256 verification failed for downloaded model: expected {expected_sha256}, got {hash}"
-            )));
+        let pinned = !expected_sha256.is_empty() && !expected_sha256.starts_with("placeholder");
+        if pinned {
+            if hash != expected_sha256 {
+                // Remove corrupted/tampered file
+                let _ = tokio::fs::remove_file(dest).await;
+                return Err(VoxForgeError::Engine(format!(
+                    "SHA-256 verification failed for downloaded model: expected {expected_sha256}, got {hash}"
+                )));
+            }
+        } else {
+            // No pinned digest. Setting `VOXFORGE_REQUIRE_MODEL_CHECKSUMS=1` makes
+            // this fail closed (the secure default for shared/multi-tenant hosts);
+            // otherwise the download proceeds but is logged so operators can pin
+            // the reported digest.
+            let strict = std::env::var("VOXFORGE_REQUIRE_MODEL_CHECKSUMS")
+                .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+                .unwrap_or(false);
+            if strict {
+                let _ = tokio::fs::remove_file(dest).await;
+                return Err(VoxForgeError::Engine(format!(
+                    "Refusing to install unverified model from {url}: no pinned SHA-256 \
+                     (download digest was {hash}; pin it to enable this install)"
+                )));
+            }
+            tracing::warn!(
+                url = %url,
+                sha256 = %hash,
+                "Model installed without a pinned SHA-256 checksum; set \
+                 VOXFORGE_REQUIRE_MODEL_CHECKSUMS=1 to enforce verification"
+            );
         }
 
         Ok(())
+    }
+
+    /// Hosts the curated catalog is permitted to fetch weights from.
+    ///
+    /// Rejects a tampered catalog entry or redirect pointing at an arbitrary
+    /// origin (SSRF / supply-chain). All curated URLs are HuggingFace or GitHub.
+    fn is_allowed_model_host(url: &str) -> bool {
+        match reqwest::Url::parse(url) {
+            Ok(u) if u.scheme() == "https" => matches!(
+                u.host_str().unwrap_or("").to_ascii_lowercase().as_str(),
+                "huggingface.co"
+                    | "cdn-lfs.huggingface.co"
+                    | "cdn-lfs-us-1.huggingface.co"
+                    | "cdn-lfs-eu-1.huggingface.co"
+                    | "github.com"
+                    | "raw.githubusercontent.com"
+                    | "objects.githubusercontent.com"
+            ),
+            _ => false,
+        }
     }
 
     /// Uninstall/remove local model weights.
