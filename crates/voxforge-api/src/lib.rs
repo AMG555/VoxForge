@@ -10,12 +10,12 @@ pub mod routes;
 pub mod server;
 pub mod state;
 
-use axum::http::HeaderValue;
+use axum::http::{header, HeaderName, HeaderValue, Method};
 use axum::{
     extract::DefaultBodyLimit, middleware::from_fn, middleware::from_fn_with_state, Router,
 };
 use tower_http::compression::CompressionLayer;
-use tower_http::cors::{AllowOrigin, Any, CorsLayer};
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
 
 pub use state::AppState;
@@ -49,8 +49,26 @@ pub fn create_app(state: AppState) -> Router {
                 false
             },
         ))
-        .allow_methods(Any)
-        .allow_headers(Any);
+        // Enumerate methods/headers rather than `Any` so a page served from any
+        // other localhost port cannot drive arbitrary verbs/headers against the
+        // API (auth still requires a valid key, but this narrows the surface).
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::ACCEPT,
+            header::ORIGIN,
+            HeaderName::from_static("x-api-key"),
+            HeaderName::from_static("x-voxforge-api-key"),
+            HeaderName::from_static("x-request-id"),
+        ]);
 
     routes::build_api_router()
         .layer(from_fn(middleware::host_validation))

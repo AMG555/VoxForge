@@ -34,6 +34,9 @@ pub struct AppState {
     pub api_key: Option<String>,
     pub metrics: Arc<MetricsCollector>,
     pub rate_limiter: RateLimiter,
+    /// When true, rate limiting trusts `X-Forwarded-For`/`X-Real-IP` (set
+    /// `VOXFORGE_TRUST_PROXY=1` only when a trusted proxy rewrites them).
+    pub trust_proxy: bool,
     /// Pre-built MCP server — shared across all requests to avoid per-request engine re-registration.
     pub mcp_server: Arc<McpServer>,
 }
@@ -60,6 +63,9 @@ impl AppState {
         let worker_pool = Arc::new(WorkerPool::new());
         let worker_client = Arc::new(WorkerClient::new());
         let rate_limiter = RateLimiter::from_env();
+        let trust_proxy = std::env::var("VOXFORGE_TRUST_PROXY")
+            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+            .unwrap_or(false);
 
         // Build the MCP server once and share it across all HTTP requests via Arc.
         // Previously, mcp_http.rs constructed a new McpServer on EVERY request, which
@@ -94,6 +100,7 @@ impl AppState {
             api_key,
             metrics,
             rate_limiter,
+            trust_proxy,
             mcp_server,
         }
     }

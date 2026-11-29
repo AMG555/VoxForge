@@ -1,12 +1,13 @@
 use crate::state::AppState;
 use axum::{
-    extract::{Request, State},
+    extract::{ConnectInfo, Request, State},
     http::{header, HeaderName, HeaderValue, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
     Json,
 };
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use subtle::ConstantTimeEq;
@@ -92,7 +93,8 @@ impl RateLimiter {
     }
 }
 
-fn extract_client_key(req: &Request) -> String {
+/// Extract the client address from the forwarding headers, if present.
+fn forwarded_client_key(req: &Request) -> Option<String> {
     if let Some(xff) = req
         .headers()
         .get("x-forwarded-for")
@@ -104,16 +106,62 @@ fn extract_client_key(req: &Request) -> String {
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            return first.to_string();
+            return Some(first.to_string());
         }
     }
     if let Some(real_ip) = req.headers().get("x-real-ip").and_then(|h| h.to_str().ok()) {
         let trimmed = real_ip.trim();
         if !trimmed.is_empty() {
-            return trimmed.to_string();
+            return Some(trimmed.to_string());
         }
     }
-    "local".to_string()
+    None
+}
+
+/// Extract an API token passed as a query parameter (`?api_key=` / `?token=`).
+///
+/// Only used for the header-less `GET /mcp` SSE transport; see [`auth_middleware`].
+fn query_api_token(query: Option<&str>) -> Option<&str> {
+    let query = query?;
+    for pair in query.split('&') {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if (key == "api_key" || key == "token") && !value.is_empty() {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// Resolve the rate-limit bucket key for a request.
+///
+/// Forwarding headers (`X-Forwarded-For`, `X-Real-IP`) are attacker-controlled,
+/// so by default the key comes from the TCP peer address, which a client cannot
+/// forge. They are only preferred when the operator explicitly opts in via
+/// `VOXFORGE_TRUST_PROXY=1` (i.e. the server sits behind a proxy that rewrites
+/// them). Requests that reach the middleware without connect info (unit tests,
+/// direct `Router::oneshot`) fall back to the forwarding headers so per-client
+/// buckets still work, and finally to a shared `"local"` bucket.
+fn extract_client_key(req: &Request, trust_proxy: bool) -> String {
+    let peer = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ci| ci.0.ip().to_string());
+
+    // Behind a trusted proxy the forwarding headers carry the real client.
+    if trust_proxy {
+        if let Some(forwarded) = forwarded_client_key(req) {
+            return forwarded;
+        }
+    }
+
+    // The TCP peer address cannot be spoofed by the client.
+    if let Some(ip) = peer {
+        return ip;
+    }
+
+    // No peer info (unit tests, `Router::oneshot`, transports that strip it):
+    // honour the forwarding headers as a best-effort per-client key.
+    forwarded_client_key(req).unwrap_or_else(|| "local".to_string())
 }
 
 pub async fn rate_limit_middleware(
@@ -133,7 +181,7 @@ pub async fn rate_limit_middleware(
         return next.run(req).await;
     }
 
-    let client_key = extract_client_key(&req);
+    let client_key = extract_client_key(&req, state.trust_proxy);
     let (allowed, remaining, retry_after) = state.rate_limiter.check(&client_key);
 
     if !allowed {
@@ -272,30 +320,23 @@ pub async fn auth_middleware(
         .or_else(|| req.headers().get("x-voxforge-api-key"))
         .and_then(|h| h.to_str().ok());
 
-    let query_token = req.uri().query().and_then(|q| {
-        q.split('&').find_map(|pair| {
-            let mut parts = pair.split('=');
-            let key = parts.next()?;
-            let val = parts.next()?;
-            if key == "api_key" || key == "token" {
-                Some(val)
-            } else {
-                None
-            }
-        })
-    });
-
-    let token = if let Some(auth) = auth_header {
-        if let Some(stripped) = auth.strip_prefix("Bearer ") {
-            Some(stripped)
+    // The API key is only accepted from the `Authorization` or `x-api-key`
+    // headers, plus a single narrow exception: the `GET /mcp` SSE transport,
+    // which browser `EventSource` clients cannot authenticate with headers.
+    // Everywhere else a `?api_key=`/`?token=` secret is rejected, because request
+    // URIs are recorded by the trace layer, reverse proxies and the browser
+    // history/referrer, so a query-string secret leaks everywhere it is used.
+    let sse_query_token =
+        if req.method() == axum::http::Method::GET && (path == "/mcp" || path == "/mcp/") {
+            query_api_token(req.uri().query())
         } else {
-            Some(auth)
-        }
-    } else if let Some(key) = api_key_header {
-        Some(key)
-    } else {
-        query_token
-    };
+            None
+        };
+
+    let token = auth_header
+        .map(|auth| auth.strip_prefix("Bearer ").unwrap_or(auth))
+        .or(api_key_header)
+        .or(sse_query_token);
 
     let is_authorized = match token {
         Some(t) => {

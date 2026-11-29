@@ -224,12 +224,18 @@ pub async fn start_embedded_server(config: EmbeddedServerConfig) -> Result<Start
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let task_handle = tokio::spawn(async move {
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async {
-                let _ = shutdown_rx.await;
-            })
-            .await
-            .map_err(|e| format!("HTTP server error: {e}"))
+        // `into_make_service_with_connect_info` attaches the TCP peer address to
+        // each request so the rate limiter can key on it instead of a spoofable
+        // forwarding header.
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(async {
+            let _ = shutdown_rx.await;
+        })
+        .await
+        .map_err(|e| format!("HTTP server error: {e}"))
     });
 
     Ok(StartedServer {
