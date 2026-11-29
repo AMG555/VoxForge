@@ -233,15 +233,15 @@ export const FirstRunWizard: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#080B10]/95 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto"
+    className="fixed inset-0 z-50 bg-ink-1000 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="voxforge-setup-title"
     >
-      <div className="w-full max-w-2xl bg-[#0D1219] border border-[#242E3D] rounded-xl shadow-2xl overflow-hidden my-auto">
-        <div className="px-6 py-4 border-b border-[#1E2633] flex items-center justify-between bg-[#0B0E14]">
+    <div className="w-full max-w-2xl bg-ink-900 border border-line rounded-xl shadow-2xl overflow-hidden my-auto">
+      <div className="px-6 py-4 border-b border-raised flex items-center justify-between bg-app">
           <div className="flex items-center space-x-3">
-            <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
+            <div className="w-8 h-8 rounded-lg bg-brand/15 border border-brand/30 flex items-center justify-center text-brand">
               {showProgressScreen ? (
                 <Loader2 className={`w-4 h-4 ${isRunning ? 'animate-spin' : ''}`} />
               ) : (
@@ -249,7 +249,7 @@ export const FirstRunWizard: React.FC = () => {
               )}
             </div>
             <div>
-              <h2 id="voxforge-setup-title" className="text-base font-bold text-white">
+              <h2 id="voxforge-setup-title" className="text-base font-bold text-content">
                 {showProgressScreen
                   ? isRunning
                     ? 'Installing optional Python AI sidecar...'
@@ -260,7 +260,7 @@ export const FirstRunWizard: React.FC = () => {
                         : 'Runtime installation interrupted'
                   : 'VoxForge Runtime & Optional AI Extensions'}
               </h2>
-              <p className="text-xs text-[#94A3B8]">
+                <p className="text-xs text-content-secondary">
                 {showProgressScreen
                   ? 'Isolated Python 3.11 + PyTorch sidecar setup via uv.'
                   : 'Core VoxForge runs 100% natively in Rust (zero Python). Add native Piper or optional PyTorch sidecars below.'}
@@ -275,7 +275,7 @@ export const FirstRunWizard: React.FC = () => {
                 setHasTrackedJob(false);
                 dispatch(setWizardOpen(false));
               }}
-              className="p-1.5 rounded text-[#64748B] hover:text-white hover:bg-[#1A222D] transition-colors"
+              className="p-1.5 rounded text-content-muted hover:text-content hover:bg-elevated transition-colors"
               aria-label="Close setup wizard"
             >
               <X className="w-4 h-4" />
@@ -287,17 +287,17 @@ export const FirstRunWizard: React.FC = () => {
           {!showProgressScreen ? (
             <>
               {/* Standalone Zero-Python Piper Native Binary Banner */}
-              <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-lg p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="bg-success/10 border border-success/30 rounded-lg p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-0.5">
-                  <div className="text-xs font-semibold text-emerald-300 flex items-center space-x-1.5">
+                  <div className="text-xs font-semibold text-success flex items-center space-x-1.5">
                     <Zap className="w-3.5 h-3.5" />
                     <span>Zero-Python Native Engine Ready</span>
                   </div>
-                  <p className="text-[11px] text-[#CBD5E1]">
+                    <p className="text-2xs text-content-secondary">
                     Edge-TTS (130+ langs incl. Cantonese), Broadcast DSP &amp; Acoustic Cloning run directly in Rust. Install native Piper C++ (~22 MB) for offline ONNX synthesis with zero Python.
                   </p>
                   {nativePiperMsg && (
-                    <p className="text-[11px] font-mono text-emerald-300 pt-1">{nativePiperMsg}</p>
+                    <p className="text-2xs font-mono text-success pt-1">{nativePiperMsg}</p>
                   )}
                 </div>
                 <button
@@ -313,7 +313,7 @@ export const FirstRunWizard: React.FC = () => {
                       setInstallError(err?.data?.detail || err?.message || 'Native Piper install failed');
                     }
                   }}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#0B0E14] text-xs font-semibold shrink-0 disabled:opacity-50"
+                  className="px-3 py-1.5 rounded-lg bg-success hover:bg-success text-app text-xs font-semibold shrink-0 disabled:opacity-50"
                 >
                   {isInstallingPiper ? 'Downloading Piper...' : 'Install Native Piper'}
                 </button>
@@ -328,7 +328,7 @@ export const FirstRunWizard: React.FC = () => {
                     badge: '0 GB · ZERO PYTHON',
                     desc: 'Edge-TTS (130+ langs), native Piper ONNX, DSP mastering & acoustic voice cloning with zero Python.',
                     icon: Zap,
-                    accent: 'text-emerald-400',
+                    accent: 'text-success',
                   },
                   {
                     id: 'core_neural' as const,
@@ -336,7 +336,7 @@ export const FirstRunWizard: React.FC = () => {
                     badge: '~1.4 GB · PYTHON SIDECAR',
                     desc: 'Optional uv Python 3.11 + Kokoro-82M + Whisper ASR + KittenTTS / Canto-TTS support.',
                     icon: Sparkles,
-                    accent: 'text-amber-400',
+                    accent: 'text-brand',
                   },
                   {
                     id: 'full_cloning' as const,
@@ -344,7 +344,7 @@ export const FirstRunWizard: React.FC = () => {
                     badge: '~4.5 GB · PYTHON SIDECAR',
                     desc: 'Optional PyTorch stack for OmniVoice 646-Lang, Chatterbox-Turbo, and heavy GPU cloning.',
                     icon: Cpu,
-                    accent: 'text-sky-400',
+                    accent: 'text-info',
                   },
                 ].map((opt) => {
                   const Icon = opt.icon;
@@ -356,19 +356,19 @@ export const FirstRunWizard: React.FC = () => {
                       onClick={() => dispatch(setSelectedProfile(opt.id))}
                       className={`text-left p-3.5 rounded-lg border transition-all flex flex-col justify-between space-y-2 ${
                         active
-                          ? 'bg-[#151D29] border-amber-400 ring-1 ring-amber-400/40'
-                          : 'bg-[#111722] border-[#242E3D] hover:border-[#3B485C]'
+                          ? 'bg-surface-2 border-brand ring-1 ring-brand/40'
+                          : 'bg-elevated border-line hover:border-line-strong'
                       }`}
                     >
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between">
                           <Icon className={`w-4 h-4 ${opt.accent}`} />
-                          <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-[#0B0E14] text-[#CBD5E1] border border-[#242E3D]">
+                          <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-app text-content-secondary border border-line">
                             {opt.badge}
                           </span>
                         </div>
-                        <div className="text-xs font-semibold text-white">{opt.title}</div>
-                        <p className="text-[11px] text-[#94A3B8] leading-relaxed">{opt.desc}</p>
+                        <div className="text-xs font-semibold text-content">{opt.title}</div>
+                          <p className="text-2xs text-content-secondary leading-relaxed">{opt.desc}</p>
                       </div>
                     </button>
                   );
@@ -376,13 +376,13 @@ export const FirstRunWizard: React.FC = () => {
               </div>
 
               {/* App Environment & Hardware Summary Card */}
-              <div className="bg-[#111722] border border-[#242E3D] rounded-lg p-4 space-y-2.5">
+              <div className="bg-elevated border border-line rounded-lg p-4 space-y-2.5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1 min-w-0 flex-1">
                     <div className="flex items-center space-x-2">
-                      <FolderOpen className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                      <span className="text-xs font-semibold text-white">App environment</span>
-                      <span className="text-[11px] text-[#64748B]">
+                      <FolderOpen className="w-3.5 h-3.5 text-brand shrink-0" />
+                      <span className="text-xs font-semibold text-content">App environment</span>
+                        <span className="text-2xs text-content-muted">
                         Isolated Python runtime & AI libraries
                       </span>
                     </div>
@@ -391,22 +391,22 @@ export const FirstRunWizard: React.FC = () => {
                         type="text"
                         value={runtimeDirDraft}
                         onChange={(e) => dispatch(setRuntimeDirDraft(e.target.value))}
-                        className="w-full bg-[#0B0E14] border border-[#3B485C] rounded px-2.5 py-1.5 text-xs font-mono text-white"
+                        className="w-full bg-app border border-line-strong rounded px-2.5 py-1.5 text-xs font-mono text-content"
                       />
                     ) : (
-                      <div className="text-xs font-mono text-[#CBD5E1] break-all">
+                      <div className="text-xs font-mono text-content-secondary break-all">
                         {runtimeDirDraft || status?.default_runtime_dir || 'Detecting...'}
                       </div>
                     )}
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#94A3B8] pt-0.5">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-2xs text-content-secondary pt-0.5">
                       <span className="inline-flex items-center space-x-1">
-                        <HardDrive className="w-3 h-3 text-emerald-400" />
+                        <HardDrive className="w-3 h-3 text-success" />
                         <span>
                           {status ? `${formatGb(status.disk_available_bytes)} free on drive` : 'Checking disk...'}
                         </span>
                       </span>
                       <span className="inline-flex items-center space-x-1">
-                        <Cpu className="w-3 h-3 text-sky-400" />
+                        <Cpu className="w-3 h-3 text-info" />
                         <span>{gpuDesc}</span>
                       </span>
                     </div>
@@ -414,7 +414,7 @@ export const FirstRunWizard: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleChooseRuntimeFolder}
-                    className="px-3 py-1.5 rounded bg-[#1A222D] hover:bg-[#242E3D] border border-[#3B485C] text-xs font-medium text-white shrink-0"
+                    className="px-3 py-1.5 rounded bg-elevated hover:bg-line border border-line-strong text-xs font-medium text-content shrink-0"
                   >
                     Change...
                   </button>
@@ -427,7 +427,7 @@ export const FirstRunWizard: React.FC = () => {
                   type="button"
                   onClick={handleStartInstall}
                   disabled={isSavingConfig || isStartingInstall}
-                  className="px-5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0B0E14] font-semibold text-xs inline-flex items-center space-x-2 transition-colors disabled:opacity-50"
+                  className="px-5 py-2.5 rounded-lg bg-brand hover:bg-brand text-app font-semibold text-xs inline-flex items-center space-x-2 transition-colors disabled:opacity-50"
                 >
                   {(isSavingConfig || isStartingInstall) && (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -444,7 +444,7 @@ export const FirstRunWizard: React.FC = () => {
                     <button
                       type="button"
                       onClick={handleLaunchRustCore}
-                      className="px-3 py-2 rounded-lg bg-[#1A222D] hover:bg-[#242E3D] border border-[#242E3D] text-xs text-[#CBD5E1] transition-colors"
+                      className="px-3 py-2 rounded-lg bg-elevated hover:bg-line border border-line text-xs text-content-secondary transition-colors"
                     >
                       Skip for now (Rust Core)
                     </button>
@@ -452,7 +452,7 @@ export const FirstRunWizard: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => dispatch(setOptionsExpanded(!optionsExpanded))}
-                    className="px-3 py-2 rounded-lg bg-[#1A222D] hover:bg-[#242E3D] border border-[#3B485C] text-xs font-medium text-white inline-flex items-center space-x-1.5"
+                    className="px-3 py-2 rounded-lg bg-elevated hover:bg-line border border-line-strong text-xs font-medium text-content inline-flex items-center space-x-1.5"
                   >
                     <span>Options</span>
                     {optionsExpanded ? (
@@ -465,18 +465,18 @@ export const FirstRunWizard: React.FC = () => {
               </div>
 
               {installError && (
-                <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-300">
+                <div className="p-3 rounded-lg bg-danger/10 border border-danger/30 text-xs text-danger">
                   {installError}
                 </div>
               )}
 
               {/* Collapsible Python Interpreter & Options drawer */}
               {optionsExpanded && (
-                <div className="bg-[#111722] border border-[#242E3D] rounded-lg p-4 space-y-3">
+                <div className="bg-elevated border border-line rounded-lg p-4 space-y-3">
                   <div className="flex items-center justify-between">
                     <div>
-                      <div className="text-xs font-semibold text-white">Python Interpreter</div>
-                      <p className="text-[11px] text-[#94A3B8]">
+                      <div className="text-xs font-semibold text-content">Python Interpreter</div>
+                        <p className="text-2xs text-content-secondary">
                         Leave blank to use VoxForge managed Python 3.11 via uv, or reuse an existing interpreter.
                       </p>
                     </div>
@@ -486,9 +486,9 @@ export const FirstRunWizard: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => refetchStatus()}
-                      className="px-2.5 py-1.5 rounded bg-[#1A222D] hover:bg-[#242E3D] border border-[#3B485C] text-xs text-white inline-flex items-center space-x-1.5"
+                      className="px-2.5 py-1.5 rounded bg-elevated hover:bg-line border border-line-strong text-xs text-content inline-flex items-center space-x-1.5"
                     >
-                      <Search className="w-3.5 h-3.5 text-amber-400" />
+                      <Search className="w-3.5 h-3.5 text-brand" />
                       <span>Quick search</span>
                     </button>
                     {isTauriRuntime() && (
@@ -496,9 +496,9 @@ export const FirstRunWizard: React.FC = () => {
                         type="button"
                         onClick={handleChoosePythonFile}
                         disabled={isProbingPython}
-                        className="px-2.5 py-1.5 rounded bg-[#1A222D] hover:bg-[#242E3D] border border-[#3B485C] text-xs text-white inline-flex items-center space-x-1.5"
+                        className="px-2.5 py-1.5 rounded bg-elevated hover:bg-line border border-line-strong text-xs text-content inline-flex items-center space-x-1.5"
                       >
-                        <FolderOpen className="w-3.5 h-3.5 text-sky-400" />
+                        <FolderOpen className="w-3.5 h-3.5 text-info" />
                         <span>Choose interpreter</span>
                       </button>
                     )}
@@ -513,12 +513,12 @@ export const FirstRunWizard: React.FC = () => {
                           onClick={() => handleSelectQuickPython(py.path)}
                           className={`w-full text-left px-3 py-2 rounded border text-xs font-mono flex items-center justify-between ${
                             customPythonDraft === py.path
-                              ? 'bg-amber-500/10 border-amber-500/40 text-white'
-                              : 'bg-[#0B0E14] border-[#242E3D] text-[#94A3B8] hover:text-white'
+                              ? 'bg-brand/10 border-brand/40 text-content'
+                              : 'bg-app border-line text-content-secondary hover:text-content'
                           }`}
                         >
                           <span className="truncate">{py.path}</span>
-                          <span className="text-[10px] text-emerald-400 shrink-0 ml-2">
+                            <span className="text-2xs text-success shrink-0 ml-2">
                             {py.version}
                           </span>
                         </button>
@@ -527,17 +527,17 @@ export const FirstRunWizard: React.FC = () => {
                   )}
 
                   {pythonProbeMsg && (
-                    <div className="text-[11px] font-mono text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded px-2.5 py-1.5">
+                    <div className="text-2xs font-mono text-success bg-success/10 border border-success/30 rounded px-2.5 py-1.5">
                       {pythonProbeMsg}
                     </div>
                   )}
 
-                  <label className="flex items-center space-x-2 text-xs text-[#94A3B8] pt-1 cursor-pointer">
+                  <label className="flex items-center space-x-2 text-xs text-content-secondary pt-1 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={telemetryOptIn}
                       onChange={(e) => dispatch(setTelemetryOptIn(e.target.checked))}
-                      className="rounded border-[#3B485C] bg-[#0B0E14]"
+                      className="rounded border-line-strong bg-app"
                     />
                     <span>Save local hardware & setup failure diagnostics for troubleshooting</span>
                   </label>
@@ -545,13 +545,13 @@ export const FirstRunWizard: React.FC = () => {
               )}
 
               {/* Remote server fallback toggle */}
-              <div className="pt-1 border-t border-[#1E2633]">
+              <div className="pt-1 border-t border-raised">
                 <button
                   type="button"
                   onClick={() => dispatch(setRemoteExpanded(!remoteExpanded))}
-                  className="text-xs text-[#94A3B8] hover:text-white inline-flex items-center space-x-1.5"
+                  className="text-xs text-content-secondary hover:text-content inline-flex items-center space-x-1.5"
                 >
-                  <Globe className="w-3.5 h-3.5 text-sky-400" />
+                  <Globe className="w-3.5 h-3.5 text-info" />
                   <span>Use VoxForge on another computer instead</span>
                   {remoteExpanded ? (
                     <ChevronUp className="w-3.5 h-3.5" />
@@ -561,20 +561,20 @@ export const FirstRunWizard: React.FC = () => {
                 </button>
 
                 {remoteExpanded && (
-                  <div className="mt-3 p-3.5 rounded-lg bg-[#111722] border border-[#242E3D] space-y-2.5">
+                  <div className="mt-3 p-3.5 rounded-lg bg-elevated border border-line space-y-2.5">
                     <div className="flex items-center space-x-2">
                       <input
                         type="url"
                         value={remoteUrlDraft}
                         onChange={(e) => dispatch(setRemoteUrlDraft(e.target.value))}
                         placeholder="http://192.168.1.50:8080"
-                        className="flex-1 bg-[#0B0E14] border border-[#3B485C] rounded px-3 py-1.5 text-xs font-mono text-white"
+                        className="flex-1 bg-app border border-line-strong rounded px-3 py-1.5 text-xs font-mono text-content"
                       />
                       <button
                         type="button"
                         onClick={handleTestRemote}
                         disabled={isTestingRemote || !remoteUrlDraft.trim()}
-                        className="px-3 py-1.5 rounded bg-[#1A222D] hover:bg-[#242E3D] border border-[#3B485C] text-xs text-white"
+                        className="px-3 py-1.5 rounded bg-elevated hover:bg-line border border-line-strong text-xs text-content"
                       >
                         {isTestingRemote ? 'Testing...' : 'Test'}
                       </button>
@@ -582,15 +582,15 @@ export const FirstRunWizard: React.FC = () => {
                         type="button"
                         onClick={handleUseRemoteServer}
                         disabled={!remoteUrlDraft.trim()}
-                        className="px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white"
+                        className="px-3 py-1.5 rounded bg-info hover:bg-info text-xs font-semibold text-content"
                       >
                         Connect
                       </button>
                     </div>
                     {remoteTestResult && (
                       <p
-                        className={`text-[11px] font-mono ${
-                          remoteTestResult.reachable ? 'text-emerald-400' : 'text-red-400'
+                      className={`text-2xs font-mono ${
+                          remoteTestResult.reachable ? 'text-success' : 'text-danger'
                         }`}
                       >
                         {remoteTestResult.message}
@@ -605,46 +605,46 @@ export const FirstRunWizard: React.FC = () => {
             <div className="space-y-4">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs font-mono">
-                  <span className="text-[#CBD5E1]">{progress?.percent ?? 0}%</span>
-                  <span className="text-[#64748B]">{progress?.elapsed_secs ?? 0}s elapsed</span>
+                  <span className="text-content-secondary">{progress?.percent ?? 0}%</span>
+                    <span className="text-content-muted">{progress?.elapsed_secs ?? 0}s elapsed</span>
                 </div>
-                <div className="w-full h-2 rounded-full bg-[#1A222D] overflow-hidden">
+                  <div className="w-full h-2 rounded-full bg-elevated overflow-hidden">
                   <div
                     className={`h-full transition-all duration-300 ${
                       progress?.status === 'failed'
-                        ? 'bg-red-500'
+                        ? 'bg-danger'
                         : progress?.status === 'cancelled'
-                          ? 'bg-amber-500'
-                          : 'bg-sky-500'
+                          ? 'bg-brand'
+                          : 'bg-info'
                     }`}
                     style={{ width: `${Math.max(4, progress?.percent ?? 5)}%` }}
                   />
                 </div>
               </div>
 
-              <div className="bg-[#111722] border border-[#242E3D] rounded-lg divide-y divide-[#1E2633]">
+                <div className="bg-elevated border border-line rounded-lg divide-y divide-raised">
                 {(progress?.steps || []).map((step) => (
                   <div key={step.id} className="px-4 py-2.5 flex items-center justify-between">
                     <div className="flex items-center space-x-3">
                       {step.status === 'done' && (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <CheckCircle2 className="w-4 h-4 text-success shrink-0" />
                       )}
                       {step.status === 'running' && (
-                        <Loader2 className="w-4 h-4 text-sky-400 animate-spin shrink-0" />
+                        <Loader2 className="w-4 h-4 text-info animate-spin shrink-0" />
                       )}
                       {step.status === 'failed' && (
-                        <XCircle className="w-4 h-4 text-red-400 shrink-0" />
+                        <XCircle className="w-4 h-4 text-danger shrink-0" />
                       )}
                       {step.status === 'cancelled' && (
-                        <XCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                        <XCircle className="w-4 h-4 text-brand shrink-0" />
                       )}
                       {step.status === 'pending' && (
-                        <span className="w-4 h-4 rounded-full border border-[#3B485C] inline-block shrink-0" />
+                        <span className="w-4 h-4 rounded-full border border-line-strong inline-block shrink-0" />
                       )}
                       <div>
-                        <div className="text-xs font-medium text-white">{step.label}</div>
+                        <div className="text-xs font-medium text-content">{step.label}</div>
                         {step.detail && (
-                          <div className="text-[10px] font-mono text-[#64748B] truncate max-w-md">
+                          <div className="text-2xs font-mono text-content-muted truncate max-w-md">
                             {step.detail}
                           </div>
                         )}
@@ -658,7 +658,7 @@ export const FirstRunWizard: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => dispatch(setDetailsExpanded(!detailsExpanded))}
-                  className="text-xs font-mono text-[#94A3B8] hover:text-white inline-flex items-center space-x-1.5"
+                  className="text-xs font-mono text-content-secondary hover:text-content inline-flex items-center space-x-1.5"
                 >
                   <Terminal className="w-3.5 h-3.5" />
                   <span>Details</span>
@@ -675,7 +675,7 @@ export const FirstRunWizard: React.FC = () => {
                       type="button"
                       onClick={() => cancelInstall()}
                       disabled={isCancelling}
-                      className="px-3.5 py-1.5 rounded bg-red-600/20 hover:bg-red-600/30 border border-red-500/40 text-xs font-semibold text-red-300"
+                      className="px-3.5 py-1.5 rounded bg-danger/20 hover:bg-danger/30 border border-danger/40 text-xs font-semibold text-danger"
                     >
                       {isCancelling ? 'Cancelling...' : 'Cancel'}
                     </button>
@@ -684,14 +684,14 @@ export const FirstRunWizard: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setHasTrackedJob(false)}
-                        className="px-3.5 py-1.5 rounded bg-[#1A222D] hover:bg-[#242E3D] border border-[#3B485C] text-xs text-white"
+                        className="px-3.5 py-1.5 rounded bg-elevated hover:bg-line border border-line-strong text-xs text-content"
                       >
                         Back
                       </button>
                       <button
                         type="button"
                         onClick={handleFinishProgress}
-                        className="px-4 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-[#0B0E14] text-xs font-semibold"
+                        className="px-4 py-1.5 rounded bg-brand hover:bg-brand text-app text-xs font-semibold"
                       >
                         Open VoxForge Studio
                       </button>
@@ -701,13 +701,13 @@ export const FirstRunWizard: React.FC = () => {
               </div>
 
               {detailsExpanded && (
-                <pre className="p-3 rounded-lg bg-[#080B10] border border-[#1E2633] text-[11px] font-mono text-[#94A3B8] max-h-48 overflow-y-auto whitespace-pre-wrap">
+                <pre className="p-3 rounded-lg bg-ink-1000 border border-raised text-2xs font-mono text-content-secondary max-h-48 overflow-y-auto whitespace-pre-wrap">
                   {(progress?.logs || []).join('\n') || 'Waiting for installer output...'}
                 </pre>
               )}
 
               {progress?.error && (
-                <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-300">
+                <div className="p-3 rounded-lg bg-danger/10 border border-danger/30 text-xs text-danger">
                   {progress.error}
                 </div>
               )}

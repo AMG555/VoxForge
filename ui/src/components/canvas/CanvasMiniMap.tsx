@@ -29,10 +29,10 @@ export const CanvasMiniMap: React.FC<CanvasMiniMapProps> = ({
     return (
       <button
         onClick={onToggleOpen}
-        className="p-2 rounded-xl bg-[#121820]/90 backdrop-blur-md border border-[#242E3D] hover:border-amber-500/50 text-[#94A3B8] hover:text-white shadow-xl transition-all"
+        className="p-2 rounded-xl bg-surface backdrop-blur-md border border-line hover:border-brand/50 text-content-secondary hover:text-content shadow-xl transition-all"
         title="Show Canvas Mini-Map"
       >
-        <MapPin className="w-4 h-4 text-amber-400" />
+        <MapPin className="w-4 h-4 text-brand" />
       </button>
     );
   }
@@ -94,15 +94,15 @@ export const CanvasMiniMap: React.FC<CanvasMiniMapProps> = ({
   };
 
   return (
-    <div className="bg-[#121820]/95 backdrop-blur-md border border-[#242E3D] rounded-xl shadow-2xl p-2 select-none text-xs font-mono">
-      <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-[#242E3D]/80 text-[10px] text-[#64748B]">
-        <div className="flex items-center space-x-1.5 text-amber-400 font-semibold">
+    <div className="bg-surface backdrop-blur-md border border-line rounded-xl shadow-2xl p-2 select-none text-xs font-mono">
+      <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-line text-2xs text-content-muted">
+        <div className="flex items-center space-x-1.5 text-brand font-semibold">
           <MapPin className="w-3 h-3" />
           <span>Mini-Map</span>
         </div>
         <button
           onClick={onToggleOpen}
-          className="text-[#64748B] hover:text-white p-0.5"
+          className="text-content-muted hover:text-content p-0.5"
           title="Hide Mini-map"
         >
           <Minus className="w-3 h-3" />
@@ -112,7 +112,7 @@ export const CanvasMiniMap: React.FC<CanvasMiniMapProps> = ({
       <div
         ref={mapRef}
         onPointerDown={handleMapPointerDown}
-        className="relative bg-[#0B0E14] border border-[#242E3D] rounded-lg overflow-hidden cursor-crosshair"
+        className="relative bg-app border border-line rounded-lg overflow-hidden cursor-crosshair"
         style={{ width: `${mapW}px`, height: `${mapH}px` }}
       >
         {/* Render node dots */}
@@ -125,7 +125,7 @@ export const CanvasMiniMap: React.FC<CanvasMiniMapProps> = ({
           return (
             <div
               key={n.id}
-              className="absolute rounded bg-amber-500/70 border border-amber-400/90 pointer-events-none"
+              className="absolute rounded bg-brand/70 border border-brand/90 pointer-events-none"
               style={{
                 left: `${nx}px`,
                 top: `${ny}px`,
@@ -138,7 +138,7 @@ export const CanvasMiniMap: React.FC<CanvasMiniMapProps> = ({
 
         {/* Viewport rectangle */}
         <div
-          className="absolute border border-sky-400 bg-sky-400/20 rounded pointer-events-none transition-all duration-75"
+          className="absolute border border-info bg-info/20 rounded pointer-events-none transition-all duration-75"
           style={{
             left: `${vpLeft}px`,
             top: `${vpTop}px`,

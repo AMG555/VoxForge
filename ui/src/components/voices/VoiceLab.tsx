@@ -1827,39 +1827,39 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     switch (engineId) {
       case 'edge-tts':
         return (
-          <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center space-x-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            <span>CLOUD RELAY</span>
+          <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-success/10 text-success border border-success/20 flex items-center space-x-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
+            <span>Cloud relay</span>
           </span>
         );
       case 'piper-tts':
         return (
-          <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">
+          <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-brand/10 text-brand border border-brand/20">
             PIPER ONNX
           </span>
         );
       case 'kokoro':
         return (
-          <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+          <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-info/15 text-info border border-info/30">
             KOKORO 82M
           </span>
         );
       case 'openai-router':
         return (
-          <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-400 border border-sky-500/20">
+          <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-info/10 text-info border border-info/20">
             OPENROUTER API
           </span>
         );
       case 'qwen3-tts':
         return (
-          <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-400 border border-purple-500/20">
+          <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-brand/10 text-brand border border-brand/20">
             ZERO-SHOT
           </span>
         );
       case 'mock-tts':
       default:
         return (
-          <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-500/10 text-slate-400 border border-slate-500/20">
+          <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-slate-500/10 text-slate-400 border border-slate-500/20">
             TEST TONE
           </span>
         );
@@ -1867,14 +1867,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   };
 
   return (
-    <div className="flex-1 flex overflow-hidden bg-[#0B0E14] relative">
+    <div className="flex-1 flex overflow-hidden bg-app relative">
       {/* Voices List Sidebar */}
-      <div className="w-80 border-r border-[#242E3D] bg-[#121820] flex flex-col h-full select-none">
-        <div className="p-3 border-b border-[#242E3D] space-y-2">
+      <div className="w-80 border-r border-line bg-surface flex flex-col h-full select-none">
+        <div className="p-3 border-b border-line space-y-2">
           <div className="grid grid-cols-3 gap-1.5">
             <button
               onClick={() => setShowCloneModal(true)}
-              className="flex items-center justify-center space-x-1 py-2 px-1 rounded bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 text-[11px] font-mono font-semibold transition-colors shadow-sm"
+              className="flex items-center justify-center space-x-1 py-2 px-1 rounded bg-brand/10 hover:bg-brand/20 text-brand border border-brand/30 text-2xs font-mono font-semibold transition-colors shadow-sm"
               title="Clone voice profile from microphone or audio file"
             >
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
@@ -1882,7 +1882,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             </button>
             <button
               onClick={() => setShowDesignModal(true)}
-              className="flex items-center justify-center space-x-1 py-2 px-1 rounded bg-purple-500/10 hover:bg-purple-500/20 text-purple-400 border border-purple-500/30 text-[11px] font-mono font-semibold transition-colors shadow-sm"
+              className="flex items-center justify-center space-x-1 py-2 px-1 rounded bg-brand/10 hover:bg-brand/20 text-brand border border-brand/30 text-2xs font-mono font-semibold transition-colors shadow-sm"
               title="Design new voice with prompt & 5-axis Director AI"
             >
               <Wand2 className="w-3.5 h-3.5 shrink-0" />
@@ -1890,7 +1890,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             </button>
             <button
               onClick={() => setShowBlendModal(true)}
-              className="flex items-center justify-center space-x-1 py-2 px-1 rounded bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[11px] font-mono font-semibold transition-colors shadow-sm"
+              className="flex items-center justify-center space-x-1 py-2 px-1 rounded bg-success/10 hover:bg-success/20 text-success border border-success/30 text-2xs font-mono font-semibold transition-colors shadow-sm"
               title="Blend two voice profiles into a new hybrid persona"
             >
               <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" />
@@ -1899,26 +1899,26 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           </div>
           <button
             onClick={() => personaFileInputRef.current?.click()}
-            className="w-full flex items-center justify-center space-x-1.5 py-1.5 px-2 rounded bg-[#161D26] hover:bg-[#1E2633] text-[#94A3B8] hover:text-white border border-[#242E3D] text-[11px] font-mono transition-colors"
+            className="w-full flex items-center justify-center space-x-1.5 py-1.5 px-2 rounded bg-surface-2 hover:bg-raised text-content-secondary hover:text-content border border-line text-2xs font-mono transition-colors"
             title="Import .voxpersona bundle"
           >
-            <FolderDown className="w-3 h-3 text-sky-400" />
+            <FolderDown className="w-3 h-3 text-info" />
             <span>Import .voxpersona Bundle</span>
           </button>
           <button
             onClick={() => setShowPronunciationModal(true)}
-            className="w-full flex items-center justify-center space-x-1.5 py-1.5 px-2 rounded bg-[#161D26] hover:bg-[#1E2633] text-amber-300 hover:text-white border border-[#242E3D] text-[11px] font-mono transition-colors"
+            className="w-full flex items-center justify-center space-x-1.5 py-1.5 px-2 rounded bg-surface-2 hover:bg-raised text-brand hover:text-content border border-line text-2xs font-mono transition-colors"
             title="Manage pronunciation dictionary and phonetic rules"
           >
-            <BookA className="w-3 h-3 text-amber-400" />
+            <BookA className="w-3 h-3 text-brand" />
             <span>Pronunciation Lexicon</span>
           </button>
           <button
             onClick={() => setShowManuscriptModal(true)}
-            className="w-full flex items-center justify-center space-x-1.5 py-1.5 px-2 rounded bg-[#161D26] hover:bg-[#1E2633] text-emerald-300 hover:text-white border border-[#242E3D] text-[11px] font-mono transition-colors"
+            className="w-full flex items-center justify-center space-x-1.5 py-1.5 px-2 rounded bg-surface-2 hover:bg-raised text-success hover:text-content border border-line text-2xs font-mono transition-colors"
             title="Import audiobook markdown manuscript and split chapters with time estimates"
           >
-            <BookOpen className="w-3 h-3 text-emerald-400" />
+            <BookOpen className="w-3 h-3 text-success" />
             <span>Audiobook Manuscript</span>
           </button>
           <input
@@ -1930,18 +1930,18 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           />
 
           <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#64748B]" />
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-content-muted" />
             <input
               type="text"
               placeholder="Search voices, languages..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-[#0B0E14] border border-[#242E3D] rounded pl-8 pr-3 py-1.5 text-xs text-white placeholder-[#64748B] focus:border-amber-500 focus:outline-none"
+              className="w-full bg-app border border-line rounded pl-8 pr-3 py-1.5 text-xs text-content placeholder-content-muted focus:border-brand focus:outline-none"
             />
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto divide-y divide-[#242E3D] pb-16">
+          <div className="flex-1 overflow-y-auto divide-y divide-line pb-16">
           {filteredVoices.map((voice) => (
             <div
               key={voice.id}
@@ -1951,21 +1951,21 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               }}
               className={`p-3 cursor-pointer transition-colors relative group ${
                 selectedVoiceId === voice.id
-                  ? 'bg-amber-500/10 border-l-2 border-amber-500'
-                  : 'hover:bg-[#1A222D]/60'
+                  ? 'bg-brand/10 border-l-2 border-brand'
+                  : 'hover:bg-elevated'
               }`}
             >
               <div className="flex items-center justify-between gap-1.5">
-                <h4 className="text-xs font-semibold text-white truncate flex-1">{voice.name}</h4>
+                <h4 className="text-xs font-semibold text-content truncate flex-1">{voice.name}</h4>
                 <div className="flex items-center space-x-1 shrink-0">
-                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#1A222D] text-[#94A3B8] border border-[#242E3D]">
+                  <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-elevated text-content-secondary border border-line">
                     {voice.language}
                   </span>
                   {isCustomVoice(voice) && (
                     <button
                       type="button"
                       onClick={(e) => handleDeleteCustomVoice(voice.id, voice.name, e)}
-                      className="p-1 rounded text-[#64748B] hover:text-rose-400 hover:bg-rose-500/15 transition-colors opacity-60 group-hover:opacity-100"
+                      className="p-1 rounded text-content-muted hover:text-danger hover:bg-danger/15 transition-colors opacity-60 group-hover:opacity-100"
                       title="Delete custom voice profile"
                     >
                       <Trash2 className="w-3 h-3" />
@@ -1973,7 +1973,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   )}
                 </div>
               </div>
-              <div className="flex items-center justify-between mt-1.5 text-[11px] font-mono text-[#64748B]">
+                <div className="flex items-center justify-between mt-1.5 text-2xs font-mono text-content-muted">
                 <span>{voice.sample_rate_hz} Hz</span>
                 {getEngineBadge(voice.engine_id)}
               </div>
@@ -1982,12 +1982,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
                   {voice.similarity_score !== undefined && (
                     <span
-                      className={`text-[9px] font-mono px-1.5 py-0.5 rounded border flex items-center space-x-1 ${
+                    className={`text-2xs font-mono px-1.5 py-0.5 rounded border flex items-center space-x-1 ${
                         voice.similarity_score >= 0.85
-                          ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                          ? 'bg-success/10 text-success border-success/20'
                           : voice.similarity_score >= 0.70
-                          ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
-                          : 'bg-rose-500/10 text-rose-400 border-rose-500/20'
+                          ? 'bg-brand/10 text-brand border-brand/20'
+                          : 'bg-danger/10 text-danger border-danger/20'
                       }`}
                       title={`Speaker identity similarity score: ${(voice.similarity_score * 100).toFixed(1)}%`}
                     >
@@ -1996,7 +1996,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     </span>
                   )}
                   {voice.version !== undefined && voice.version > 1 && (
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-400 border border-sky-500/20"
+                    <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-info/10 text-info border border-info/20"
                       title={`Profile version ${voice.version} (${voice.sample_count ?? 1} samples)`}
                     >
                       v{voice.version} · {voice.sample_count ?? 1}s
@@ -2012,27 +2012,25 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       {/* Synthesis Playground */}
       <div className="flex-1 p-6 lg:p-8 pb-48 overflow-y-auto space-y-6">
         <div className="w-full max-w-6xl mx-auto space-y-6">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <span className="text-[11px] font-mono uppercase text-amber-500 tracking-wider">
-                Voice Synthesis Playground
-              </span>
-              <h2 className="text-xl font-bold text-white mt-0.5">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0">
+              <div className="vf-label">Voice synthesis</div>
+                <h2 className="text-xl font-semibold text-content tracking-tight mt-0.5 truncate">
                 {selectedVoice?.name || 'Selected Voice'}
               </h2>
-              <p className="text-xs text-[#94A3B8] font-mono mt-1">
-                Engine: {selectedVoice?.engine_id} | Sample Rate: {selectedVoice?.sample_rate_hz}Hz
+                <p className="text-xs text-content-secondary mt-1 vf-tnum">
+                  {selectedVoice?.engine_id} · {selectedVoice?.sample_rate_hz} Hz
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => presetFileInputRef.current?.click()}
-                className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg border border-[#242E3D] bg-[#121820] text-[#94A3B8] hover:text-white hover:border-sky-500/50 hover:bg-sky-500/10 text-xs font-mono transition-colors shadow"
+                className="vf-btn"
                 title="Upload custom voice preset file (.json, .voxpreset)"
               >
-                <Upload className="w-3.5 h-3.5 text-sky-400" />
-                <span>Upload Preset</span>
+              <Upload className="w-4 h-4" />
+              <span>Upload preset</span>
               </button>
               <input
                 ref={presetFileInputRef}
@@ -2046,11 +2044,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 <button
                   type="button"
                   onClick={() => handleExportPersona(selectedVoice.id)}
-                  className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg border border-[#242E3D] bg-[#121820] text-[#94A3B8] hover:text-white hover:border-purple-500/50 hover:bg-purple-500/10 text-xs font-mono transition-colors shadow"
+                  className="vf-btn"
                   title="Export this voice profile as a portable .voxpersona bundle"
                 >
-                  <Download className="w-3.5 h-3.5 text-purple-400" />
-                  <span>Export Persona</span>
+                <Download className="w-4 h-4" />
+                <span>Export persona</span>
                 </button>
               )}
 
@@ -2061,23 +2059,17 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     type="button"
                     onClick={() => refineFileInputRef.current?.click()}
                     disabled={isRefining}
-                    className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-mono transition-colors shadow ${
-                      isRefining
-                        ? 'border-sky-500/40 bg-sky-500/10 text-sky-400 opacity-75 cursor-wait'
-                        : 'border-[#242E3D] bg-[#121820] text-[#94A3B8] hover:text-white hover:border-sky-500/50 hover:bg-sky-500/10'
-                    }`}
+                    className={`vf-btn ${isRefining ? 'opacity-70 cursor-wait' : ''}`}
                     title="Add a new reference audio sample to refine the speaker embedding and improve voice accuracy"
                   >
                     {isRefining ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
+                      <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
-                      <FileUp className="w-3.5 h-3.5 text-sky-400" />
+                      <FileUp className="w-4 h-4" />
                     )}
-                    <span>{isRefining ? 'Refining...' : 'Refine Voice'}</span>
+                    <span>{isRefining ? 'Refining…' : 'Refine voice'}</span>
                     {selectedVoice.version !== undefined && selectedVoice.version > 1 && (
-                      <span className="text-[9px] font-mono px-1 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30">
-                        v{selectedVoice.version}
-                      </span>
+                      <span className="vf-chip vf-tnum">v{selectedVoice.version}</span>
                     )}
                   </button>
                   <input
@@ -2091,7 +2083,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     }}
                   />
                   {refineStatus && (
-                    <span className="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-1 rounded border border-emerald-500/20">
+                    <span className="text-2xs font-mono text-success bg-ink-900 px-2 py-1 rounded border border-line">
                       {refineStatus}
                     </span>
                   )}
@@ -2101,61 +2093,57 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               <button
                 type="button"
                 onClick={toggleStudioMode}
-                className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg border text-xs font-mono transition-all ${
-                  studioMode
-                    ? 'bg-gradient-to-r from-amber-500/20 via-purple-500/15 to-amber-500/20 border-amber-500/50 text-amber-300 shadow-md shadow-amber-500/10'
-                    : 'bg-[#121820] border-[#242E3D] text-[#94A3B8] hover:text-white hover:border-[#3B485A]'
-                }`}
+                className={`vf-btn ${studioMode ? 'vf-tint-brand' : ''}`}
                 title="Toggle Pro Studio Mastering Rack and Multilingual Dialect Tuning"
               >
-                <Sliders className={`w-3.5 h-3.5 ${studioMode ? 'text-amber-400' : 'text-[#64748B]'}`} />
+              <Sliders className="w-4 h-4" />
                 <span>
-                  Studio Mode: <strong className={studioMode ? 'text-amber-400' : 'text-[#94A3B8]'}>{studioMode ? 'PRO STUDIO' : 'DEFAULT'}</strong>
+                  Studio mode: <strong>{studioMode ? 'Pro' : 'Default'}</strong>
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setShowTipsModal(true)}
-                className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 text-xs font-mono font-medium transition-all shadow-sm hover:border-sky-400 group"
+                className="vf-btn"
                 title="Voice Optimization & Realism Tips (Best Output Guide)"
               >
-                <div className="w-4 h-4 rounded-full bg-sky-500/20 border border-sky-400/50 flex items-center justify-center font-bold text-[10px] text-sky-300 group-hover:bg-sky-500 group-hover:text-black transition-colors">
+              <div className="w-4 h-4 rounded-full bg-elevated border border-line flex items-center justify-center font-semibold text-2xs text-content-secondary">
                   i
                 </div>
-                <span>Voice Tips</span>
+                  <span>Voice tips</span>
               </button>
 
               {takes.length > 0 && (
                 <button
                   type="button"
                   onClick={() => takesReelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-                  className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-xs font-mono font-semibold transition-all shadow-sm"
+                  className="vf-btn"
                   title="Jump directly to Takes & Provenance Audition Reel"
                 >
-                  <History className="w-3.5 h-3.5" />
-                  <span>Takes Reel ({takes.length})</span>
+                <History className="w-4 h-4" />
+                <span>Takes reel ({takes.length})</span>
                 </button>
               )}
 
               {activePresetId && (
-                <span className="hidden sm:inline-flex items-center space-x-1 px-2 py-1 rounded text-[10px] font-mono bg-sky-500/10 text-sky-300 border border-sky-500/30">
-                  <span className="text-[#64748B]">Preset:</span>
-                  <strong className="text-white truncate max-w-[120px]">
+                <span className="hidden sm:inline-flex vf-chip">
+                  <span className="text-content-muted">Preset</span>
+                  <strong className="text-content truncate max-w-[120px]">
                     {customPresets.find((p) => p.id === activePresetId)?.name || 'Custom'}
                   </strong>
                 </span>
               )}
 
               {/* Seed Controller */}
-              <div className="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg border border-[#242E3D] bg-[#0B0E14] text-xs font-mono">
-                <span className="text-[#64748B]">Seed:</span>
-                <span className="font-bold text-white">{pinnedSeed ?? activeSeed}</span>
+              <div className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-line bg-ink-900 text-xs shrink-0">
+                <span className="text-content-muted">Seed</span>
+                  <span className="font-semibold text-content vf-tnum">{pinnedSeed ?? activeSeed}</span>
                 <button
                   type="button"
                   onClick={() => setPinnedSeed(pinnedSeed ? null : activeSeed)}
-                  className={`p-1 rounded hover:bg-[#1A222D] transition-colors ${
-                    pinnedSeed ? 'text-amber-400' : 'text-[#64748B]'
+                  className={`p-1 rounded shrink-0 hover:bg-elevated transition-colors ${
+                    pinnedSeed ? 'text-brand' : 'text-content-muted'
                   }`}
                   title={pinnedSeed ? 'Seed pinned (locked across takes). Click to unpin.' : 'Pin this seed to make future takes deterministic'}
                 >
@@ -2165,7 +2153,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   <button
                     type="button"
                     onClick={() => setActiveSeed(Math.floor(Math.random() * 899999) + 100000)}
-                    className="p-1 rounded text-[#64748B] hover:text-white hover:bg-[#1A222D] transition-colors"
+                    className="p-1 rounded shrink-0 text-content-muted hover:text-content hover:bg-elevated transition-colors"
                     title="Roll new random seed"
                   >
                     <Dice5 className="w-3.5 h-3.5" />
@@ -2174,7 +2162,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               </div>
 
               {/* WAV Precision Selector */}
-              <div className="flex items-center bg-[#0B0E14] p-0.5 rounded-lg border border-[#242E3D]">
+              <div className="flex items-center bg-ink-900 p-0.5 rounded-lg border border-line">
                 {[
                   { bits: 16, label: '16-bit' },
                   { bits: 24, label: '24-bit' },
@@ -2184,10 +2172,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     key={p.bits}
                     type="button"
                     onClick={() => setAudioPrecision(p.bits as 16 | 24 | 32)}
-                    className={`px-2 py-1 rounded text-[11px] font-mono transition-colors ${
+                    className={`px-2 py-1 rounded-md text-2xs transition-colors ${
                       audioPrecision === p.bits
-                        ? 'bg-amber-500 text-black font-bold shadow'
-                        : 'text-[#94A3B8] hover:text-white'
+                      ? 'bg-brand text-ink-1000 font-semibold'
+                      : 'text-content-secondary hover:text-content'
                     }`}
                     title={p.bits === 32 ? '32-bit float lossless export' : `${p.bits}-bit PCM export`}
                   >
@@ -2206,14 +2194,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             const fit = assessEngineSystemFit(selectedVoice.engine_id, hardware);
             if (!engRef) return null;
             return (
-              <div className="bg-[#0D1219] border border-[#242E3D] rounded-xl px-3.5 py-2.5 text-xs space-y-2">
+              <div className="bg-ink-900 border border-line rounded-xl px-4 py-3 text-xs space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${getFitBadgeClasses(fit.tier)}`}>
+                    <span className={`text-2xs font-mono font-bold px-2 py-0.5 rounded border ${getFitBadgeClasses(fit.tier)}`}>
                       {fit.label}
                     </span>
-                    <span className="font-semibold text-white">{engRef.name}</span>
-                    <span className="text-[11px] font-mono text-[#94A3B8]">{engRef.footprint}</span>
+                    <span className="font-semibold text-content">{engRef.name}</span>
+                      <span className="text-2xs font-mono text-content-secondary">{engRef.footprint}</span>
                   </div>
                   <div className="flex items-center space-x-2">
                     <a
@@ -2226,7 +2214,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                           void openExternalUrl(engRef.docsUrl);
                         }
                       }}
-                      className="inline-flex items-center space-x-1 px-2 py-1 rounded bg-[#121820] hover:bg-[#1A222D] text-sky-300 border border-[#242E3D] text-[10px] font-mono"
+                      className="inline-flex items-center space-x-1 px-2 py-1 rounded bg-surface hover:bg-elevated text-info border border-line text-2xs font-mono"
                     >
                       <ExternalLink className="w-3 h-3" />
                       <span>{engRef.docsLabel}</span>
@@ -2234,7 +2222,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowEngineGuide((v) => !v)}
-                      className="inline-flex items-center space-x-1 px-2 py-1 rounded bg-[#121820] hover:bg-[#1A222D] text-[#CBD5E1] border border-[#242E3D] text-[10px] font-mono"
+                      className="inline-flex items-center space-x-1 px-2 py-1 rounded bg-surface hover:bg-elevated text-content-secondary border border-line text-2xs font-mono"
                     >
                       <span>{showEngineGuide ? 'Hide Guide' : 'Pros / Cons & Fit'}</span>
                       {showEngineGuide ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
@@ -2242,28 +2230,28 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   </div>
                 </div>
                 {showEngineGuide && (
-                  <div className="pt-2 border-t border-[#1E2633] space-y-2 text-[11px]">
-                    <p className="text-[#CBD5E1] leading-relaxed">{engRef.description}</p>
-                    <p className="text-[10px] font-mono text-[#94A3B8]">
-                      Your System Match: <strong className="text-white">{fit.reason}</strong>
+                  <div className="pt-2 border-t border-raised space-y-2 text-2xs">
+                    <p className="text-content-secondary leading-relaxed">{engRef.description}</p>
+                      <p className="text-2xs font-mono text-content-secondary">
+                      Your System Match: <strong className="text-content">{fit.reason}</strong>
                     </p>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 bg-[#0B0E14] border border-[#1E2633] rounded-lg p-2.5">
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 bg-app border border-raised rounded-lg p-2.5">
                       <div className="space-y-1">
-                        <div className="text-[10px] font-mono uppercase text-emerald-400">Pros</div>
+                        <div className="text-2xs font-mono text-success">Pros</div>
                         {engRef.pros.map((p) => (
-                          <div key={p} className="text-[#CBD5E1]">+ {p}</div>
+                          <div key={p} className="text-content-secondary">+ {p}</div>
                         ))}
                       </div>
                       <div className="space-y-1">
-                        <div className="text-[10px] font-mono uppercase text-amber-400">Cons</div>
+                        <div className="text-2xs font-mono text-brand">Cons</div>
                         {engRef.cons.map((c) => (
-                          <div key={c} className="text-[#94A3B8]">− {c}</div>
+                          <div key={c} className="text-content-secondary">− {c}</div>
                         ))}
                       </div>
                       <div className="space-y-1">
-                        <div className="text-[10px] font-mono uppercase text-sky-400">Best For</div>
+                        <div className="text-2xs font-mono text-info">Best For</div>
                         {engRef.bestFor.map((b) => (
-                          <div key={b} className="text-[#CBD5E1]">• {b}</div>
+                          <div key={b} className="text-content-secondary">• {b}</div>
                         ))}
                       </div>
                     </div>
@@ -2274,44 +2262,46 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           })()}
 
           {/* Studio Playground Mode Switcher: TTS vs Voice Changer (Speech-to-Speech) */}
-          <div className="flex items-center justify-between p-1.5 bg-[#0D1219] border border-[#242E3D] rounded-xl shadow-lg">
-            <div className="flex items-center space-x-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 p-1.5 bg-ink-900 border border-line rounded-xl">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setStudioPlaygroundMode('tts')}
-                className={`flex items-center space-x-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                className={`flex items-center gap-2 px-3.5 h-8 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
                   studioPlaygroundMode === 'tts'
-                    ? 'bg-amber-500 text-black shadow-md shadow-amber-500/20'
-                    : 'text-[#94A3B8] hover:text-white hover:bg-[#121820]'
+                  ? 'bg-brand text-ink-1000'
+                  : 'text-content-secondary hover:text-content hover:bg-elevated'
                 }`}
               >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Text-to-Speech Studio</span>
+              <Sparkles className="w-4 h-4 shrink-0" />
+              <span>Text to speech</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setStudioPlaygroundMode('sts')}
-                className={`flex items-center space-x-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                title="Convert an existing recording into this voice (speech-to-speech)"
+                className={`flex items-center gap-2 px-3.5 h-8 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
                   studioPlaygroundMode === 'sts'
-                    ? 'bg-amber-500 text-black shadow-md shadow-amber-500/20'
-                    : 'text-[#94A3B8] hover:text-white hover:bg-[#121820]'
+                  ? 'bg-brand text-ink-1000'
+                  : 'text-content-secondary hover:text-content hover:bg-elevated'
                 }`}
               >
-                <ArrowRightLeft className="w-3.5 h-3.5" />
-                <span>Voice Changer (Speech-to-Speech)</span>
+              <ArrowRightLeft className="w-4 h-4 shrink-0" />
+              <span>Voice changer</span>
               </button>
             </div>
 
-            <div className="hidden sm:flex items-center space-x-2 pr-2 text-[11px] font-mono text-[#64748B]">
+              <div className="hidden sm:flex items-center gap-2 pr-2 text-2xs text-content-muted shrink-0">
               <span
-                className={`w-2 h-2 rounded-full animate-pulse ${
+              className={`w-2 h-2 rounded-full animate-pulse shrink-0 ${
                   runtimeStatus?.neural_sidecar.running || sidecarStatus?.running
-                    ? 'bg-emerald-400'
-                    : 'bg-amber-400'
+                    ? 'bg-success'
+                    : 'bg-caution'
                 }`}
               />
               <span
+              className="whitespace-nowrap"
                 title={
                   runtimeStatus?.neural_sidecar.running || sidecarStatus?.running
                     ? `Local neural sidecar connected at ${runtimeStatus?.neural_sidecar.url || sidecarStatus?.url}`
@@ -2319,8 +2309,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 }
               >
                 {runtimeStatus?.neural_sidecar.running || sidecarStatus?.running
-                  ? 'Neural Sidecar Live (:9000)'
-                  : 'Standalone Rust Engine'}
+                ? 'Neural sidecar live (:9000)'
+                : 'Standalone Rust engine'}
               </span>
               {!runtimeStatus?.neural_sidecar.running &&
                 !sidecarStatus?.running &&
@@ -2329,32 +2319,32 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     type="button"
                     disabled={runtimeActionBusy !== null}
                     onClick={() => handleStartSidecarQuick('omnivoice', 9000)}
-                    className="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-[10px] transition-colors"
+                    className="px-2 py-0.5 rounded-md vf-chip vf-chip-success hover:brightness-110 transition-[filter] whitespace-nowrap"
                   >
-                    {runtimeActionBusy === 'start-omnivoice' ? 'Starting...' : 'Start Sidecar'}
+                  {runtimeActionBusy === 'start-omnivoice' ? 'Starting…' : 'Start sidecar'}
                   </button>
                 )}
             </div>
           </div>
 
           {studioPlaygroundMode === 'sts' ? (
-            <div className="p-6 rounded-2xl bg-[#0D1219] border border-amber-500/30 space-y-6 shadow-2xl animate-in fade-in duration-200">
-              <div className="flex items-center justify-between border-b border-[#242E3D] pb-3">
+            <div className="p-6 rounded-2xl bg-ink-900 border border-brand/30 space-y-6 shadow-2xl animate-in fade-in duration-200">
+              <div className="flex items-center justify-between border-b border-line pb-3">
                 <div className="flex items-center space-x-2.5">
-                  <span className="p-2 rounded-lg bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                  <span className="p-2 rounded-lg bg-brand/10 text-brand border border-brand/20">
                     <ArrowRightLeft className="w-5 h-5" />
                   </span>
                   <div>
-                    <h3 className="text-sm font-bold text-white uppercase tracking-wider font-mono">
+                    <h3 className="text-sm font-bold text-content tracking-wider font-mono">
                       Voice Changer Studio (Speech-to-Speech)
                     </h3>
-                    <p className="text-xs text-[#94A3B8] mt-0.5">
+                      <p className="text-xs text-content-secondary mt-0.5">
                       Record or upload speech to convert timbre and vocal characteristics into <strong>{selectedVoice?.name || 'Selected Voice'}</strong>.
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center space-x-2">
-                  <span className="px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-300 text-[11px] font-mono font-medium">
+                  <span className="px-2.5 py-1 rounded-full bg-brand/10 border border-brand/20 text-brand text-2xs font-mono font-medium">
                     Zero-Latency Pipeline
                   </span>
                 </div>
@@ -2363,15 +2353,15 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               {/* Step 1: Input Audio */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Microphone Recording Card */}
-                <div className="p-4 rounded-xl bg-[#121820] border border-[#242E3D] flex flex-col justify-between space-y-3">
+                <div className="p-4 rounded-xl bg-surface border border-line flex flex-col justify-between space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-white font-mono flex items-center gap-1.5">
-                      <Mic className="w-4 h-4 text-amber-400" />
+                    <span className="text-xs font-semibold text-content font-mono flex items-center gap-1.5">
+                      <Mic className="w-4 h-4 text-brand" />
                       <span>Live Microphone Input</span>
                     </span>
                     {stsIsRecording && (
-                      <span className="flex items-center space-x-1.5 text-rose-400 text-xs font-mono font-bold animate-pulse">
-                        <span className="w-2 h-2 rounded-full bg-rose-500" />
+                      <span className="flex items-center space-x-1.5 text-danger text-xs font-mono font-bold animate-pulse">
+                        <span className="w-2 h-2 rounded-full bg-danger" />
                         <span>00:{stsRecordingDuration.toString().padStart(2, '0')}</span>
                       </span>
                     )}
@@ -2382,7 +2372,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       <button
                         type="button"
                         onClick={handleStopStsRecording}
-                        className="px-5 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-semibold text-xs flex items-center space-x-2 shadow-lg shadow-rose-500/30 transition-transform active:scale-95"
+                        className="px-5 py-2.5 rounded-xl bg-danger hover:bg-danger text-content font-semibold text-xs flex items-center space-x-2 shadow-lg transition-transform active:scale-95"
                       >
                         <Square className="w-4 h-4 fill-white" />
                         <span>Stop Recording</span>
@@ -2391,7 +2381,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       <button
                         type="button"
                         onClick={handleStartStsRecording}
-                        className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-semibold text-xs flex items-center space-x-2 shadow-md shadow-amber-500/20 transition-transform active:scale-95"
+                        className="px-5 py-2.5 rounded-xl bg-brand hover:bg-brand text-ink-1000 font-semibold text-xs flex items-center space-x-2 shadow-md transition-transform active:scale-95"
                       >
                         <Mic className="w-4 h-4" />
                         <span>Record Microphone</span>
@@ -2399,28 +2389,28 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     )}
                   </div>
 
-                  <p className="text-[11px] text-[#64748B] text-center font-mono">
+                    <p className="text-2xs text-content-muted text-center font-mono">
                     Speak naturally. Speech pauses and dynamics are preserved.
                   </p>
                 </div>
 
                 {/* File Upload Card */}
-                <div className="p-4 rounded-xl bg-[#121820] border border-[#242E3D] flex flex-col justify-between space-y-3">
+                <div className="p-4 rounded-xl bg-surface border border-line flex flex-col justify-between space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-white font-mono flex items-center gap-1.5">
-                      <Upload className="w-4 h-4 text-sky-400" />
+                    <span className="text-xs font-semibold text-content font-mono flex items-center gap-1.5">
+                      <Upload className="w-4 h-4 text-info" />
                       <span>Audio File Input</span>
                     </span>
-                    <span className="text-[10px] text-[#64748B] font-mono">WAV, MP3, OGG, WEBM</span>
+                      <span className="text-2xs text-content-muted font-mono">WAV, MP3, OGG, WEBM</span>
                   </div>
 
                   <div className="flex items-center justify-center py-2">
                     <button
                       type="button"
                       onClick={() => stsFileInputRef.current?.click()}
-                      className="px-5 py-2.5 rounded-xl bg-[#1A222D] hover:bg-[#242E3D] text-white font-semibold text-xs flex items-center space-x-2 border border-[#242E3D] hover:border-sky-500/50 transition-colors shadow"
+                      className="px-5 py-2.5 rounded-xl bg-elevated hover:bg-line text-content font-semibold text-xs flex items-center space-x-2 border border-line hover:border-info/50 transition-colors shadow"
                     >
-                      <FileUp className="w-4 h-4 text-sky-400" />
+                      <FileUp className="w-4 h-4 text-info" />
                       <span>Select Audio File</span>
                     </button>
                     <input
@@ -2432,7 +2422,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     />
                   </div>
 
-                  <p className="text-[11px] text-[#64748B] text-center font-mono truncate">
+                    <p className="text-2xs text-content-muted text-center font-mono truncate">
                     {stsInputFileName || 'No input audio loaded yet'}
                   </p>
                 </div>
@@ -2440,21 +2430,21 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
               {/* Input Audio Preview Player */}
               {stsAudioUrl && (
-                <div className="p-3 bg-[#121820] rounded-xl border border-[#242E3D] flex items-center justify-between gap-3">
+                <div className="p-3 bg-surface rounded-xl border border-line flex items-center justify-between gap-3">
                   <div className="flex items-center space-x-2.5 truncate max-w-sm">
-                    <span className="w-2 h-2 rounded-full bg-amber-400" />
-                    <span className="text-xs text-white font-mono truncate">{stsInputFileName}</span>
+                    <span className="w-2 h-2 rounded-full bg-brand" />
+                    <span className="text-xs text-content font-mono truncate">{stsInputFileName}</span>
                   </div>
-                  <audio controls src={stsAudioUrl} className="h-8 w-64 rounded bg-[#0B0E14]" />
+                    <audio controls src={stsAudioUrl} className="h-8 w-64 rounded bg-app" />
                 </div>
               )}
 
               {/* Controls: Speed & Tempo */}
-              <div className="p-4 bg-[#121820] rounded-xl border border-[#242E3D] grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-mono">
+              <div className="p-4 bg-surface rounded-xl border border-line grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-mono">
                 <div>
-                  <div className="flex justify-between text-[#94A3B8] mb-1">
+                  <div className="flex justify-between text-content-secondary mb-1">
                     <span>Target Voice Playback Speed:</span>
-                    <strong className="text-white">{stsSpeed.toFixed(2)}x</strong>
+                    <strong className="text-content">{stsSpeed.toFixed(2)}x</strong>
                   </div>
                   <input
                     type="range"
@@ -2463,17 +2453,17 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     step="0.05"
                     value={stsSpeed}
                     onChange={(e) => setStsSpeed(parseFloat(e.target.value))}
-                    className="w-full accent-amber-500"
+                    className="w-full accent-brand"
                   />
                 </div>
 
                 <div className="flex items-center justify-between sm:justify-end sm:space-x-4">
-                  <label className="flex items-center space-x-2 text-[#CBD5E1] cursor-pointer">
+                  <label className="flex items-center space-x-2 text-content-secondary cursor-pointer">
                     <input
                       type="checkbox"
                       checked={stsPreserveTempo}
                       onChange={(e) => setStsPreserveTempo(e.target.checked)}
-                      className="accent-amber-500 w-4 h-4"
+                      className="accent-brand w-4 h-4"
                     />
                     <span>Preserve Natural Speech Tempo</span>
                   </label>
@@ -2486,7 +2476,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   type="button"
                   onClick={handleConvertVoice}
                   disabled={!stsInputBase64 || stsIsConverting}
-                  className="flex items-center space-x-2 px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-semibold text-xs transition-all shadow-md shadow-amber-500/20 disabled:opacity-50 active:scale-95"
+                  className="flex items-center space-x-2 px-6 py-3 rounded-xl bg-brand hover:bg-brand text-ink-1000 font-semibold text-xs transition-all shadow-md disabled:opacity-50 active:scale-95"
                 >
                   {stsIsConverting ? (
                     <>
@@ -2504,7 +2494,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   <button
                     type="button"
                     onClick={handleCancelSts}
-                    className="flex items-center space-x-1.5 px-4 py-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/40 font-semibold text-xs transition-colors"
+                    className="flex items-center space-x-1.5 px-4 py-3 rounded-xl bg-danger/15 hover:bg-danger/25 text-danger border border-danger/40 font-semibold text-xs transition-colors"
                   >
                     <Square className="w-3.5 h-3.5 fill-current" />
                     <span>Cancel</span>
@@ -2512,15 +2502,15 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 )}
               </div>
               {stsError && (
-                <div className="p-3 rounded-xl bg-red-950/40 border border-red-500/40 text-red-300 text-xs flex items-center justify-between">
+                <div className="p-3 rounded-xl bg-danger/40 border border-danger/40 text-danger text-xs flex items-center justify-between">
                   <div className="flex items-center space-x-2">
-                    <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                    <AlertTriangle className="w-4 h-4 text-danger shrink-0" />
                     <span>{stsError}</span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setStsError(null)}
-                    className="text-red-400/70 hover:text-red-200 p-1"
+                    className="text-danger/70 hover:text-danger p-1"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -2531,15 +2521,15 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             <>
 
           {presetUploadStatus && (
-            <div className="p-3 rounded-lg bg-sky-500/15 border border-sky-500/30 text-sky-300 text-xs font-mono flex items-center justify-between animate-in fade-in duration-150">
+            <div className="p-3 rounded-lg bg-info/15 border border-info/30 text-info text-xs font-mono flex items-center justify-between animate-in fade-in duration-150">
               <div className="flex items-center space-x-2">
-                <CheckCircle2 className="w-4 h-4 text-sky-400 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-info shrink-0" />
                 <span>{presetUploadStatus}</span>
               </div>
               <button
                 type="button"
                 onClick={() => setPresetUploadStatus(null)}
-                className="text-sky-400/60 hover:text-sky-300"
+                className="text-info/60 hover:text-info"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -2547,12 +2537,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           )}
 
           {runtimeActionInfo && (
-            <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center justify-between">
+            <div className="p-3 rounded-lg bg-success/10 border border-success/30 text-success text-xs flex items-center justify-between">
               <span>{runtimeActionInfo}</span>
               <button
                 type="button"
                 onClick={() => setRuntimeActionInfo(null)}
-                className="text-emerald-400 hover:text-white p-0.5"
+                className="text-success hover:text-content p-0.5"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -2570,14 +2560,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             );
             const cliReady = Boolean(runtimeStatus?.piper_cli_available);
             return (
-              <div className="p-3.5 rounded-lg bg-amber-500/10 border border-amber-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+              <div className="p-3.5 rounded-lg bg-brand/10 border border-brand/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                 <div className="flex items-start space-x-3">
-                  <Layers className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                  <Layers className="w-4 h-4 text-brand flex-shrink-0 mt-0.5" />
                   <div>
-                    <div className="font-semibold text-amber-300">
+                    <div className="font-semibold text-brand">
                       Piper ONNX Local Engine — {cliReady && modelInstalled ? 'Ready Offline' : 'Setup Required'}
                     </div>
-                    <p className="text-[#94A3B8] text-[11px] mt-0.5">
+                      <p className="text-content-secondary text-2xs mt-0.5">
                       {!cliReady && !modelInstalled
                         ? `Requires Piper CLI runtime and '${catalogModelId}' weights.`
                         : !cliReady
@@ -2594,7 +2584,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       type="button"
                       disabled={runtimeActionBusy !== null}
                       onClick={() => handleInstallRuntimeQuick('piper')}
-                      className="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-[11px] transition-colors"
+                      className="px-2.5 py-1 rounded bg-success hover:bg-success text-ink-1000 font-semibold text-2xs transition-colors"
                     >
                       {runtimeActionBusy === 'install-piper' ? 'Installing Piper...' : 'Install Native Piper (No Python)'}
                     </button>
@@ -2604,7 +2594,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       type="button"
                       disabled={runtimeActionBusy !== null}
                       onClick={() => handleInstallModelQuick(catalogModelId)}
-                      className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 font-semibold text-[11px] transition-colors"
+                      className="px-2.5 py-1 rounded bg-brand/20 hover:bg-brand/30 text-brand border border-brand/40 font-semibold text-2xs transition-colors"
                     >
                       {runtimeActionBusy === `model-${catalogModelId}` ? 'Downloading...' : `Download ${voiceId}`}
                     </button>
@@ -2613,7 +2603,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     <button
                       type="button"
                       onClick={() => onNavigateTab('catalog')}
-                      className="px-2.5 py-1 rounded bg-[#1A222D] hover:bg-[#242E3D] text-white border border-[#242E3D] text-[11px]"
+                      className="px-2.5 py-1 rounded bg-elevated hover:bg-line text-content border border-line text-2xs"
                     >
                       Model Catalog
                     </button>
@@ -2627,18 +2617,18 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             <div
               className={`p-3.5 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
                 runtimeStatus?.kokoro_sidecar.running
-                  ? 'bg-emerald-500/10 border-emerald-500/25'
-                  : 'bg-indigo-500/10 border-indigo-500/30'
+                  ? 'bg-success/10 border-success/25'
+                  : 'bg-info/10 border-info/30'
               }`}
             >
               <div className="flex items-start space-x-3">
-                <Layers className="w-4 h-4 text-indigo-300 flex-shrink-0 mt-0.5" />
+                <Layers className="w-4 h-4 text-info flex-shrink-0 mt-0.5" />
                 <div>
-                  <div className="font-semibold text-indigo-200">
+                  <div className="font-semibold text-info">
                     Kokoro-82M Neural Engine —{' '}
                     {runtimeStatus?.kokoro_sidecar.running ? 'Sidecar Running (:8880)' : 'Local Runtime Required'}
                   </div>
-                  <p className="text-[#94A3B8] text-[11px] mt-0.5">
+                    <p className="text-content-secondary text-2xs mt-0.5">
                     {runtimeStatus?.kokoro_sidecar.running
                       ? 'Connected to Kokoro inference server at http://127.0.0.1:8880.'
                       : 'Kokoro voices require the Kokoro Python package & sidecar server on port 8880 (no silent mock beep fallback).'}
@@ -2652,7 +2642,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       type="button"
                       disabled={runtimeActionBusy !== null}
                       onClick={() => handleStartSidecarQuick('kokoro', 8880)}
-                      className="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-[11px] transition-colors"
+                      className="px-2.5 py-1 rounded bg-success hover:bg-success text-ink-1000 font-semibold text-2xs transition-colors"
                     >
                       {runtimeActionBusy === 'start-kokoro' ? 'Starting...' : 'Start Kokoro Sidecar'}
                     </button>
@@ -2661,7 +2651,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       type="button"
                       disabled={runtimeActionBusy !== null}
                       onClick={() => handleInstallRuntimeQuick('kokoro')}
-                      className="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-black font-semibold text-[11px] transition-colors"
+                      className="px-2.5 py-1 rounded bg-brand hover:bg-brand text-ink-1000 font-semibold text-2xs transition-colors"
                     >
                       {runtimeActionBusy === 'install-kokoro' ? 'Installing...' : 'Install Kokoro Runtime'}
                     </button>
@@ -2675,7 +2665,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         setSelectedVoiceId(aria.id);
                       }
                     }}
-                    className="px-2.5 py-1 rounded bg-[#1A222D] hover:bg-[#242E3D] text-white border border-[#242E3D] text-[11px]"
+                    className="px-2.5 py-1 rounded bg-elevated hover:bg-line text-content border border-line text-2xs"
                   >
                     Switch to Aria (Edge-TTS)
                   </button>
@@ -2685,24 +2675,24 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           )}
 
           {selectedVoice?.engine_id === 'openai-router' && (
-            <div className="p-4 rounded-xl bg-[#121820] border border-sky-500/30 space-y-3.5 text-xs shadow-xl">
-              <div className="flex items-center justify-between border-b border-[#242E3D] pb-2">
-                <div className="flex items-center space-x-2 text-sky-400 font-semibold">
+            <div className="p-4 rounded-xl bg-surface border border-info/30 space-y-3.5 text-xs shadow-xl">
+              <div className="flex items-center justify-between border-b border-line pb-2">
+                <div className="flex items-center space-x-2 text-info font-semibold">
                   <Key className="w-4 h-4" />
                   <span>External Router Platform & Credentials</span>
                 </div>
-                <span className="text-[10px] font-mono text-[#64748B]">Stored in browser</span>
+                  <span className="text-2xs font-mono text-content-muted">Stored in browser</span>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] font-mono uppercase text-[#94A3B8] mb-1">
+                  <label className="block text-2xs font-mono text-content-secondary mb-1">
                     Router Provider
                   </label>
                   <select
                     value={routerProvider}
                     onChange={(e) => handleProviderChange(e.target.value as any)}
-                    className="w-full bg-[#0B0E14] border border-[#242E3D] rounded px-2.5 py-1.5 text-white font-mono text-xs focus:border-sky-500 focus:outline-none cursor-pointer"
+                    className="w-full bg-app border border-line rounded px-2.5 py-1.5 text-content font-mono text-xs focus:border-info focus:outline-none cursor-pointer"
                   >
                     <option value="openrouter">OpenRouter (openrouter.ai)</option>
                     <option value="openai">OpenAI Direct (api.openai.com)</option>
@@ -2713,7 +2703,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[10px] font-mono uppercase text-[#94A3B8] mb-1">
+                  <label className="block text-2xs font-mono text-content-secondary mb-1">
                     Exact Model ID *
                   </label>
                   <input
@@ -2721,14 +2711,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     value={routerModelInput}
                     onChange={(e) => setRouterModelInput(e.target.value)}
                     placeholder="e.g. openai/tts-1, tts-1"
-                    className="w-full bg-[#0B0E14] border border-[#242E3D] rounded px-2.5 py-1.5 text-white font-mono text-xs focus:border-sky-500 focus:outline-none"
+                    className="w-full bg-app border border-line rounded px-2.5 py-1.5 text-content font-mono text-xs focus:border-info focus:outline-none"
                   />
                 </div>
               </div>
 
               {routerProvider === 'custom' && (
                 <div>
-                  <label className="block text-[10px] font-mono uppercase text-[#94A3B8] mb-1">
+                  <label className="block text-2xs font-mono text-content-secondary mb-1">
                     Custom Base URL *
                   </label>
                   <input
@@ -2736,13 +2726,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     value={routerCustomUrl}
                     onChange={(e) => setRouterCustomUrl(e.target.value)}
                     placeholder="e.g. http://localhost:8000/v1 or https://my-proxy/v1"
-                    className="w-full bg-[#0B0E14] border border-[#242E3D] rounded px-2.5 py-1.5 text-white font-mono text-xs focus:border-sky-500 focus:outline-none"
+                    className="w-full bg-app border border-line rounded px-2.5 py-1.5 text-content font-mono text-xs focus:border-info focus:outline-none"
                   />
                 </div>
               )}
 
               <div>
-                <label className="block text-[10px] font-mono uppercase text-[#94A3B8] mb-1">
+                <label className="block text-2xs font-mono text-content-secondary mb-1">
                   API Key / Bearer Token *
                 </label>
                 <div className="flex items-center space-x-2">
@@ -2759,11 +2749,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     }
                     value={apiKeyInput}
                     onChange={(e) => setApiKeyInput(e.target.value)}
-                    className="flex-1 bg-[#0B0E14] border border-[#242E3D] rounded px-3 py-1.5 text-xs text-white font-mono focus:border-sky-500 focus:outline-none"
+                    className="flex-1 bg-app border border-line rounded px-3 py-1.5 text-xs text-content font-mono focus:border-info focus:outline-none"
                   />
                   <button
                     onClick={handleSaveRouterConfig}
-                    className="px-3.5 py-1.5 rounded bg-sky-500 hover:bg-sky-400 text-black font-semibold text-xs transition-colors flex items-center space-x-1"
+                    className="px-3.5 py-1.5 rounded bg-info hover:bg-info text-ink-1000 font-semibold text-xs transition-colors flex items-center space-x-1"
                   >
                     {keySaved ? (
                       <>
@@ -2778,8 +2768,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               </div>
 
               {!isRouterConfigured && (
-                <div className="p-2.5 rounded bg-amber-500/10 border border-amber-500/20 text-amber-300 text-[11px] font-mono flex items-center space-x-2">
-                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                <div className="p-2.5 rounded bg-brand/10 border border-brand/20 text-brand text-2xs font-mono flex items-center space-x-2">
+                  <AlertTriangle className="w-4 h-4 text-brand shrink-0" />
                   <span>Enter API key and exact Model ID to enable external neural synthesis.</span>
                 </div>
               )}
@@ -2787,9 +2777,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           )}
 
           {selectedVoice?.engine_id === 'mock-tts' && (
-            <div className="p-3 rounded-lg bg-slate-800/60 border border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs text-[#94A3B8]">
+            <div className="p-3 rounded-lg bg-slate-800/60 border border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs text-content-secondary">
               <div className="flex items-center space-x-2">
-                <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
+                <AlertTriangle className="w-4 h-4 text-brand flex-shrink-0" />
                 <span>
                   <strong>Calibration Test Tone Generator:</strong> Emits a 440 Hz mathematical sine tone for latency/DSP testing (not human speech).
                 </span>
@@ -2803,7 +2793,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     setSelectedVoiceId(aria.id);
                   }
                 }}
-                className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 text-[11px] font-semibold"
+                className="px-2.5 py-1 rounded bg-brand/20 hover:bg-brand/30 text-brand border border-brand/40 text-2xs font-semibold"
               >
                 Switch to Human Voice (Aria)
               </button>
@@ -2830,21 +2820,21 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
             {/* Smart Dialect Assistant Banner (Manglish / Hinglish / Tanglish / Script alignment) */}
             {(detectedLang.isRomanizedDialect || (!isCustomVoice(selectedVoice) && detectedLang.suggestedVoiceId && !selectedVoice?.id.startsWith(detectedLang.code.split('-')[0]))) && (
-              <div className="p-3 rounded-lg bg-[#161D26] border border-amber-500/30 text-xs flex flex-wrap items-center justify-between gap-3 animate-in fade-in duration-150">
+              <div className="p-3 rounded-lg bg-surface-2 border border-brand/30 text-xs flex flex-wrap items-center justify-between gap-3 animate-in fade-in duration-150">
                 <div className="flex items-center space-x-2.5">
                   <span className="text-xl shrink-0">{detectedLang.flag}</span>
                   <div>
-                    <div className="font-semibold text-white flex items-center space-x-2">
+                    <div className="font-semibold text-content flex items-center space-x-2">
                       <span>
                         {detectedLang.isRomanizedDialect
                           ? `${detectedLang.name} Detected`
                           : `${detectedLang.name} Script`}
                       </span>
-                      <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                        <span className="px-1.5 py-0.5 rounded text-2xs font-mono bg-brand/20 text-brand border border-brand/30">
                         {detectedLang.isRomanizedDialect ? 'Romanized Dialect' : 'Native Script'}
                       </span>
                     </div>
-                    <p className="text-[11px] text-[#94A3B8] mt-0.5">
+                      <p className="text-2xs text-content-secondary mt-0.5">
                       {detectedLang.isRomanizedDialect
                         ? 'Convert to native script for ultra-natural prosody, or let the engine auto-transliterate during synthesis.'
                         : `Authentic ${detectedLang.name} speech synthesized with optimal native inflection.`}
@@ -2858,19 +2848,19 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       <button
                         type="button"
                         onClick={handleTransliteratePrompt}
-                        className="flex items-center space-x-1 px-3 py-1 rounded bg-amber-500/20 hover:bg-amber-500 text-amber-200 hover:text-black border border-amber-500/40 text-[11px] font-semibold transition-colors"
+                        className="flex items-center space-x-1 px-3 py-1 rounded bg-brand/20 hover:bg-brand text-brand hover:text-ink-1000 border border-brand/40 text-2xs font-semibold transition-colors"
                         title="Transliterate Romanized dialect directly into native script"
                       >
                         <ArrowRightLeft className="w-3 h-3" />
                         <span>Transliterate to Native Script</span>
                       </button>
 
-                      <label className="flex items-center space-x-1 text-[11px] font-mono text-[#CBD5E1] cursor-pointer px-2 py-1 rounded bg-[#0B0E14] border border-[#242E3D]">
+                        <label className="flex items-center space-x-1 text-2xs font-mono text-content-secondary cursor-pointer px-2 py-1 rounded bg-app border border-line">
                         <input
                           type="checkbox"
                           checked={autoTransliterateOnSynth}
                           onChange={(e) => setAutoTransliterateOnSynth(e.target.checked)}
-                          className="accent-amber-500 w-3 h-3"
+                          className="accent-brand w-3 h-3"
                         />
                         <span>Auto on Synth</span>
                       </label>
@@ -2881,7 +2871,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     <button
                       type="button"
                       onClick={handleSwitchToSuggestedVoice}
-                      className="flex items-center space-x-1 px-3 py-1 rounded bg-amber-500 hover:bg-amber-400 text-black text-[11px] font-semibold transition-colors shadow-sm"
+                      className="flex items-center space-x-1 px-3 py-1 rounded bg-brand hover:bg-brand text-ink-1000 text-2xs font-semibold transition-colors shadow-sm"
                       title={`Switch to recommended ${detectedLang.name} voice`}
                     >
                       <Mic className="w-3 h-3 fill-current" />
@@ -2898,7 +2888,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 (selectedVoice?.language || '').toLowerCase().startsWith('ml')) &&
               /[A-Za-z]/.test(text) &&
               !/[\u0D00-\u0D7F]/.test(text) && (
-                <div className="p-2.5 rounded-lg bg-sky-500/10 border border-sky-500/30 text-sky-200 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                <div className="p-2.5 rounded-lg bg-info/10 border border-info/30 text-info text-2xs flex flex-wrap items-center justify-between gap-2">
                   <span>
                     Malayalam neural voices glitch on plain English characters — English segments automatically route via Indian-English prosody, or switch to a native Indian-English voice.
                   </span>
@@ -2917,7 +2907,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         setSelectedVoiceId(match.id);
                       }
                     }}
-                    className="px-2.5 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 text-sky-100 border border-sky-400/40 font-semibold transition-colors"
+                    className="px-2.5 py-1 rounded bg-info/20 hover:bg-info/30 text-info border border-info/40 font-semibold transition-colors"
                   >
                     Switch to Indian English
                   </button>
@@ -2926,16 +2916,16 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
             {/* Transliteration Toast Alert */}
             {transliterateToast && (
-              <div className="p-2 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-mono flex items-center space-x-2 animate-in fade-in duration-100">
+              <div className="p-2 rounded bg-success/20 border border-success/40 text-success text-xs font-mono flex items-center space-x-2 animate-in fade-in duration-100">
                 <Check className="w-3.5 h-3.5 shrink-0" />
                 <span>{transliterateToast}</span>
               </div>
             )}
 
             {/* Paralinguistic Emotion & Vocal Expression Tags */}
-            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-[#0E131A] border border-[#242E3D]">
-              <div className="flex items-center space-x-1.5 text-[11px] font-mono text-[#94A3B8]">
-                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-ink-900 border border-line">
+              <div className="flex items-center space-x-1.5 text-2xs font-mono text-content-secondary">
+                <Sparkles className="w-3.5 h-3.5 text-brand" />
                 <span>Paralinguistic Emotion Tags:</span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -2953,7 +2943,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     key={item.tag}
                     type="button"
                     onClick={() => handleInsertTag(item.tag)}
-                    className="px-2 py-1 rounded bg-[#161D26] hover:bg-amber-500/20 text-[#CBD5E1] hover:text-amber-300 border border-[#242E3D] hover:border-amber-500/40 text-[10px] font-mono transition-colors shadow-sm"
+                    className="px-2 py-1 rounded bg-surface-2 hover:bg-brand/20 text-content-secondary hover:text-brand border border-line hover:border-brand/40 text-2xs font-mono transition-colors shadow-sm"
                     title={`Insert ${item.tag} into speech prompt`}
                   >
                     {item.label}
@@ -2963,13 +2953,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             </div>
 
             {/* Natural Language Instruct & Delivery Style Steering */}
-            <div className="p-3 rounded-lg bg-[#0E131A] border border-[#242E3D] space-y-2">
+            <div className="p-3 rounded-lg bg-ink-900 border border-line space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-mono uppercase text-[#94A3B8] flex items-center space-x-1.5">
-                  <Sliders className="w-3.5 h-3.5 text-sky-400" />
+                <span className="text-2xs font-mono text-content-secondary flex items-center space-x-1.5">
+                  <Sliders className="w-3.5 h-3.5 text-info" />
                   <span>Delivery Instruct / Prosody Steering</span>
                 </span>
-                <span className="text-[10px] text-[#64748B] font-mono">Qwen CustomVoice / TADA / Expressive</span>
+                  <span className="text-2xs text-content-muted font-mono">Qwen CustomVoice / TADA / Expressive</span>
               </div>
               <div className="flex items-center space-x-2">
                 <input
@@ -2977,13 +2967,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   value={instruct}
                   onChange={(e) => setInstruct(e.target.value)}
                   placeholder="e.g. whisper quietly in an intimate tone, urgent fast-paced delivery, cheerful and smiling..."
-                  className="flex-1 bg-[#121820] border border-[#242E3D] rounded px-3 py-1.5 text-xs text-white placeholder-[#64748B] font-mono focus:border-sky-500 focus:outline-none"
+                  className="flex-1 bg-surface border border-line rounded px-3 py-1.5 text-xs text-content placeholder-content-muted font-mono focus:border-info focus:outline-none"
                 />
                 {instruct && (
                   <button
                     type="button"
                     onClick={() => setInstruct('')}
-                    className="text-[#64748B] hover:text-white text-xs px-2 font-mono"
+                    className="text-content-muted hover:text-content text-xs px-2 font-mono"
                   >
                     Clear
                   </button>
@@ -3001,7 +2991,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     key={preset.label}
                     type="button"
                     onClick={() => setInstruct(preset.val)}
-                    className="px-2 py-0.5 rounded text-[10px] font-mono bg-[#161D26] hover:bg-sky-500/20 text-[#94A3B8] hover:text-sky-300 border border-[#242E3D] hover:border-sky-500/30 transition-colors"
+                    className="px-2 py-0.5 rounded text-2xs font-mono bg-surface-2 hover:bg-info/20 text-content-secondary hover:text-info border border-line hover:border-info/30 transition-colors"
                   >
                     {preset.label}
                   </button>
@@ -3014,16 +3004,16 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               rows={4}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              className="w-full bg-[#121820] border border-[#242E3D] rounded-lg p-3 text-white text-sm focus:border-amber-500 focus:outline-none resize-none leading-relaxed shadow-inner"
+              className="w-full bg-surface border border-line rounded-lg p-3 text-content text-sm focus:border-brand focus:outline-none resize-none leading-relaxed shadow-inner"
               placeholder='Type in any language or dialect (English, മലയാളം, Manglish "adipoli machane", हिन्दी, Hinglish "kya haal hai bhai", Tamil, etc.)...'
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-6 bg-[#121820] p-4 rounded-lg border border-[#242E3D]">
+            <div className="grid grid-cols-2 gap-6 bg-surface p-4 rounded-lg border border-line">
             <div>
               <div className="flex justify-between text-xs font-mono mb-1">
-                <span className="text-[#94A3B8]">Speaking Rate</span>
-                <span className="text-white">{speed.toFixed(2)}x</span>
+                <span className="text-content-secondary">Speaking Rate</span>
+                <span className="text-content">{speed.toFixed(2)}x</span>
               </div>
               <input
                 type="range"
@@ -3032,14 +3022,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 step="0.05"
                 value={speed}
                 onChange={(e) => setSpeed(parseFloat(e.target.value))}
-                className="w-full accent-amber-500 cursor-pointer"
+                className="w-full accent-brand cursor-pointer"
               />
             </div>
 
             <div>
               <div className="flex justify-between text-xs font-mono mb-1">
-                <span className="text-[#94A3B8]">Pitch Shift</span>
-                <span className="text-white">{pitch > 0 ? `+${pitch}` : pitch} st</span>
+                <span className="text-content-secondary">Pitch Shift</span>
+                <span className="text-content">{pitch > 0 ? `+${pitch}` : pitch} st</span>
               </div>
               <input
                 type="range"
@@ -3048,42 +3038,42 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 step="0.5"
                 value={pitch}
                 onChange={(e) => setPitch(parseFloat(e.target.value))}
-                className="w-full accent-amber-500 cursor-pointer"
+                className="w-full accent-brand cursor-pointer"
               />
             </div>
           </div>
 
           {/* Pro Studio Mastering Rack & Multilingual Cadence Humanizer */}
           {studioMode && (
-            <div className="rounded-xl bg-[#0D1219] border border-amber-500/30 overflow-hidden shadow-2xl transition-all animate-in fade-in duration-200">
+            <div className="rounded-xl bg-ink-900 border border-brand/30 overflow-hidden shadow-2xl transition-all animate-in fade-in duration-200">
               {/* Rack Header Tabs */}
-              <div className="bg-[#121820] border-b border-[#242E3D] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="bg-surface border-b border-line px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center space-x-2">
-                  <div className="p-1 rounded bg-amber-500/20 border border-amber-500/40 text-amber-400">
+                  <div className="p-1 rounded bg-brand/20 border border-brand/40 text-brand">
                     <Radio className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-xs font-bold text-white flex items-center space-x-2">
-                      <span>VOXFORGE PRO STUDIO MASTERING RACK</span>
-                      <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                    <h3 className="text-xs font-bold text-content flex items-center space-x-2">
+                      <span>VoxForge Pro Studio mastering rack</span>
+                        <span className="px-1.5 py-0.5 rounded text-2xs font-mono bg-brand/20 text-brand border border-brand/30">
                         DSP 24kHz
                       </span>
                     </h3>
-                    <p className="text-[10px] text-[#94A3B8] font-mono">
+                      <p className="text-2xs text-content-secondary font-mono">
                       Analog harmonics, 4-band parametric EQ, acoustic convolution & multilingual humanizer
                     </p>
                   </div>
                 </div>
 
                 <div className="flex items-center space-x-2">
-                  <div className="flex bg-[#0B0E14] p-1 rounded-lg border border-[#242E3D]">
+                  <div className="flex bg-app p-1 rounded-lg border border-line">
                     <button
                       type="button"
                       onClick={() => setActiveStudioTab('mastering')}
                       className={`flex items-center space-x-1.5 px-3 py-1 rounded text-xs font-mono transition-colors ${
                         activeStudioTab === 'mastering'
-                          ? 'bg-amber-500 text-black font-semibold shadow'
-                          : 'text-[#94A3B8] hover:text-white'
+                          ? 'bg-brand text-ink-1000 font-semibold shadow'
+                          : 'text-content-secondary hover:text-content'
                       }`}
                     >
                       <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -3094,8 +3084,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       onClick={() => setActiveStudioTab('slang')}
                       className={`flex items-center space-x-1.5 px-3 py-1 rounded text-xs font-mono transition-colors ${
                         activeStudioTab === 'slang'
-                          ? 'bg-purple-500 text-white font-semibold shadow'
-                          : 'text-[#94A3B8] hover:text-white'
+                          ? 'bg-brand text-content font-semibold shadow'
+                          : 'text-content-secondary hover:text-content'
                       }`}
                     >
                       <Globe className="w-3.5 h-3.5" />
@@ -3106,8 +3096,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       onClick={() => setActiveStudioTab('presets')}
                       className={`flex items-center space-x-1.5 px-3 py-1 rounded text-xs font-mono transition-colors ${
                         activeStudioTab === 'presets'
-                          ? 'bg-sky-500 text-black font-semibold shadow'
-                          : 'text-[#94A3B8] hover:text-white'
+                          ? 'bg-info text-ink-1000 font-semibold shadow'
+                          : 'text-content-secondary hover:text-content'
                       }`}
                     >
                       <FolderDown className="w-3.5 h-3.5" />
@@ -3115,16 +3105,16 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     </button>
                   </div>
 
-                  <label className="flex items-center space-x-1.5 text-xs font-mono cursor-pointer px-2 py-1 rounded bg-[#0B0E14] border border-[#242E3D] text-[#CBD5E1]">
+                    <label className="flex items-center space-x-1.5 text-xs font-mono cursor-pointer px-2 py-1 rounded bg-app border border-line text-content-secondary">
                     <input
                       type="checkbox"
                       checked={studioConfig.enabled}
                       onChange={(e) =>
                         setStudioConfig((prev) => ({ ...prev, enabled: e.target.checked }))
                       }
-                      className="accent-amber-500 w-3.5 h-3.5"
+                      className="accent-brand w-3.5 h-3.5"
                     />
-                    <span>Master DSP: <strong className={studioConfig.enabled ? 'text-amber-400' : 'text-[#64748B]'}>{studioConfig.enabled ? 'ACTIVE' : 'BYPASS'}</strong></span>
+                    <span>Master DSP: <strong className={studioConfig.enabled ? 'text-brand' : 'text-content-muted'}>{studioConfig.enabled ? 'Active' : 'Bypass'}</strong></span>
                   </label>
                 </div>
               </div>
@@ -3133,37 +3123,37 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               {activeStudioTab === 'mastering' && (
                 <div className="p-4 space-y-4">
                   {/* Quick Preset Bar */}
-                  <div className="flex items-center justify-between bg-[#121820] p-2.5 rounded-lg border border-[#242E3D] text-xs">
-                    <span className="text-[10px] font-mono uppercase text-[#94A3B8] flex items-center space-x-1">
-                      <Wand2 className="w-3 h-3 text-amber-400" />
+                  <div className="flex items-center justify-between bg-surface p-2.5 rounded-lg border border-line text-xs">
+                    <span className="text-2xs font-mono text-content-secondary flex items-center space-x-1">
+                      <Wand2 className="w-3 h-3 text-brand" />
                       <span>Master Presets:</span>
                     </span>
                     <div className="flex items-center space-x-1.5">
                       <button
                         type="button"
                         onClick={() => applyMasteringPreset('podcast')}
-                        className="px-2.5 py-1 rounded bg-[#1A222D] hover:bg-amber-500/20 text-[#CBD5E1] hover:text-amber-300 border border-[#2A3644] text-[11px] font-mono transition-colors"
+                        className="px-2.5 py-1 rounded bg-elevated hover:bg-brand/20 text-content-secondary hover:text-brand border border-line text-2xs font-mono transition-colors"
                       >
                         🎙️ Warm Podcast
                       </button>
                       <button
                         type="button"
                         onClick={() => applyMasteringPreset('radio')}
-                        className="px-2.5 py-1 rounded bg-[#1A222D] hover:bg-amber-500/20 text-[#CBD5E1] hover:text-amber-300 border border-[#2A3644] text-[11px] font-mono transition-colors"
+                        className="px-2.5 py-1 rounded bg-elevated hover:bg-brand/20 text-content-secondary hover:text-brand border border-line text-2xs font-mono transition-colors"
                       >
                         📻 Broadcast DJ
                       </button>
                       <button
                         type="button"
                         onClick={() => applyMasteringPreset('audiophile')}
-                        className="px-2.5 py-1 rounded bg-[#1A222D] hover:bg-amber-500/20 text-[#CBD5E1] hover:text-amber-300 border border-[#2A3644] text-[11px] font-mono transition-colors"
+                        className="px-2.5 py-1 rounded bg-elevated hover:bg-brand/20 text-content-secondary hover:text-brand border border-line text-2xs font-mono transition-colors"
                       >
                         ✨ Audiophile Crisp
                       </button>
                       <button
                         type="button"
                         onClick={() => applyMasteringPreset('flat')}
-                        className="px-2.5 py-1 rounded bg-[#1A222D] hover:bg-[#242E3D] text-[#94A3B8] hover:text-white border border-[#2A3644] text-[11px] font-mono transition-colors"
+                        className="px-2.5 py-1 rounded bg-elevated hover:bg-line text-content-secondary hover:text-content border border-line text-2xs font-mono transition-colors"
                       >
                         Reset Flat
                       </button>
@@ -3173,10 +3163,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   {/* Parameter Sliders Grid */}
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                     {/* Tube Warmth Saturation */}
-                    <div className="bg-[#121820] p-3 rounded-lg border border-[#242E3D] space-y-2">
+                    <div className="bg-surface p-3 rounded-lg border border-line space-y-2">
                       <div className="flex justify-between text-xs font-mono">
-                        <span className="text-[#94A3B8]">Tube Warmth</span>
-                        <span className="text-amber-400 font-bold">{studioConfig.tubeDrive}%</span>
+                        <span className="text-content-secondary">Tube Warmth</span>
+                        <span className="text-brand font-bold">{studioConfig.tubeDrive}%</span>
                       </div>
                       <input
                         type="range"
@@ -3190,18 +3180,18 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                             tubeDrive: parseInt(e.target.value, 10),
                           }))
                         }
-                        className="w-full accent-amber-500 cursor-pointer"
+                        className="w-full accent-brand cursor-pointer"
                       />
-                      <p className="text-[10px] text-[#64748B] font-mono leading-tight">
+                      <p className="text-2xs text-content-muted font-mono leading-tight">
                         Analog 2nd/3rd harmonics & soft-clipping tape drive
                       </p>
                     </div>
 
                     {/* De-Esser */}
-                    <div className="bg-[#121820] p-3 rounded-lg border border-[#242E3D] space-y-2">
+                    <div className="bg-surface p-3 rounded-lg border border-line space-y-2">
                       <div className="flex justify-between text-xs font-mono">
-                        <span className="text-[#94A3B8]">De-Esser (6.5kHz)</span>
-                        <span className="text-sky-400 font-bold">{studioConfig.deEsserStrength}%</span>
+                        <span className="text-content-secondary">De-Esser (6.5kHz)</span>
+                        <span className="text-info font-bold">{studioConfig.deEsserStrength}%</span>
                       </div>
                       <input
                         type="range"
@@ -3215,18 +3205,18 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                             deEsserStrength: parseInt(e.target.value, 10),
                           }))
                         }
-                        className="w-full accent-sky-500 cursor-pointer"
+                        className="w-full accent-info cursor-pointer"
                       />
-                      <p className="text-[10px] text-[#64748B] font-mono leading-tight">
+                      <p className="text-2xs text-content-muted font-mono leading-tight">
                         Attenuates harsh sibilants and mic clicks
                       </p>
                     </div>
 
                     {/* Room Reverb Simulator */}
-                    <div className="bg-[#121820] p-3 rounded-lg border border-[#242E3D] space-y-2">
+                    <div className="bg-surface p-3 rounded-lg border border-line space-y-2">
                       <div className="flex justify-between text-xs font-mono">
-                        <span className="text-[#94A3B8]">Acoustic Room</span>
-                        <span className="text-purple-400 font-bold">{studioConfig.reverbMix}%</span>
+                        <span className="text-content-secondary">Acoustic Room</span>
+                        <span className="text-brand font-bold">{studioConfig.reverbMix}%</span>
                       </div>
                       <select
                         value={studioConfig.roomReverb}
@@ -3236,7 +3226,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                             roomReverb: e.target.value as any,
                           }))
                         }
-                        className="w-full bg-[#0B0E14] border border-[#242E3D] rounded px-2 py-1 text-xs text-white font-mono cursor-pointer"
+                        className="w-full bg-app border border-line rounded px-2 py-1 text-xs text-content font-mono cursor-pointer"
                       >
                         <option value="dry">Dry Booth (Anechoic)</option>
                         <option value="booth">Vocal Booth (Short)</option>
@@ -3256,15 +3246,15 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                             reverbMix: parseInt(e.target.value, 10),
                           }))
                         }
-                        className="w-full accent-purple-500 cursor-pointer"
+                        className="w-full accent-brand cursor-pointer"
                       />
                     </div>
 
                     {/* Compressor & Limiter */}
-                    <div className="bg-[#121820] p-3 rounded-lg border border-[#242E3D] space-y-2">
+                    <div className="bg-surface p-3 rounded-lg border border-line space-y-2">
                       <div className="flex justify-between text-xs font-mono">
-                        <span className="text-[#94A3B8]">Broadcast Limiter</span>
-                        <span className="text-emerald-400 font-bold">{studioConfig.compressorRatio}:1</span>
+                        <span className="text-content-secondary">Broadcast Limiter</span>
+                        <span className="text-success font-bold">{studioConfig.compressorRatio}:1</span>
                       </div>
                       <input
                         type="range"
@@ -3278,9 +3268,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                             compressorRatio: parseFloat(e.target.value),
                           }))
                         }
-                        className="w-full accent-emerald-500 cursor-pointer"
+                        className="w-full accent-success cursor-pointer"
                       />
-                      <div className="flex justify-between text-[10px] text-[#64748B] font-mono">
+                      <div className="flex justify-between text-2xs text-content-muted font-mono">
                         <span>Makeup: +{studioConfig.makeupGainDb}dB</span>
                         <span>Rumble: 80Hz Cut</span>
                       </div>
@@ -3288,22 +3278,22 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   </div>
 
                   {/* 4-Band Parametric Mastering EQ */}
-                  <div className="bg-[#121820] p-3 rounded-lg border border-[#242E3D] space-y-3">
+                  <div className="bg-surface p-3 rounded-lg border border-line space-y-3">
                     <div className="flex items-center justify-between text-xs font-mono">
-                      <span className="text-[#CBD5E1] font-semibold flex items-center space-x-1.5">
-                        <Activity className="w-3.5 h-3.5 text-amber-400" />
+                      <span className="text-content-secondary font-semibold flex items-center space-x-1.5">
+                        <Activity className="w-3.5 h-3.5 text-brand" />
                         <span>4-Band Parametric Mastering Equalizer</span>
                       </span>
-                      <span className="text-[10px] text-amber-400/80 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+                        <span className="text-2xs text-brand/80 bg-brand/10 px-2 py-0.5 rounded border border-brand/20">
                         80Hz High-Pass Active
                       </span>
                     </div>
 
                     <div className="grid grid-cols-3 gap-4">
                       <div>
-                        <div className="flex justify-between text-[11px] font-mono mb-1">
-                          <span className="text-[#94A3B8]">Low Warmth (120Hz)</span>
-                          <span className="text-white">
+                        <div className="flex justify-between text-2xs font-mono mb-1">
+                          <span className="text-content-secondary">Low Warmth (120Hz)</span>
+                          <span className="text-content">
                             {studioConfig.lowWarmthGainDb > 0 ? `+${studioConfig.lowWarmthGainDb}` : studioConfig.lowWarmthGainDb} dB
                           </span>
                         </div>
@@ -3319,15 +3309,15 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                               lowWarmthGainDb: parseFloat(e.target.value),
                             }))
                           }
-                          className="w-full accent-amber-500 cursor-pointer"
+                          className="w-full accent-brand cursor-pointer"
                         />
-                        <span className="text-[9px] text-[#64748B] font-mono">Chest resonance</span>
+                        <span className="text-2xs text-content-muted font-mono">Chest resonance</span>
                       </div>
 
                       <div>
-                        <div className="flex justify-between text-[11px] font-mono mb-1">
-                          <span className="text-[#94A3B8]">Mid Presence (1.2kHz)</span>
-                          <span className="text-white">
+                        <div className="flex justify-between text-2xs font-mono mb-1">
+                          <span className="text-content-secondary">Mid Presence (1.2kHz)</span>
+                          <span className="text-content">
                             {studioConfig.midPresenceGainDb > 0 ? `+${studioConfig.midPresenceGainDb}` : studioConfig.midPresenceGainDb} dB
                           </span>
                         </div>
@@ -3343,15 +3333,15 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                               midPresenceGainDb: parseFloat(e.target.value),
                             }))
                           }
-                          className="w-full accent-amber-500 cursor-pointer"
+                          className="w-full accent-brand cursor-pointer"
                         />
-                        <span className="text-[9px] text-[#64748B] font-mono">Vocal intelligibility</span>
+                        <span className="text-2xs text-content-muted font-mono">Vocal intelligibility</span>
                       </div>
 
                       <div>
-                        <div className="flex justify-between text-[11px] font-mono mb-1">
-                          <span className="text-[#94A3B8]">High Air (10kHz)</span>
-                          <span className="text-white">
+                        <div className="flex justify-between text-2xs font-mono mb-1">
+                          <span className="text-content-secondary">High Air (10kHz)</span>
+                          <span className="text-content">
                             {studioConfig.highAirGainDb > 0 ? `+${studioConfig.highAirGainDb}` : studioConfig.highAirGainDb} dB
                           </span>
                         </div>
@@ -3367,9 +3357,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                               highAirGainDb: parseFloat(e.target.value),
                             }))
                           }
-                          className="w-full accent-amber-500 cursor-pointer"
+                          className="w-full accent-brand cursor-pointer"
                         />
-                        <span className="text-[9px] text-[#64748B] font-mono">Sheen & breath fidelity</span>
+                        <span className="text-2xs text-content-muted font-mono">Sheen & breath fidelity</span>
                       </div>
                     </div>
                   </div>
@@ -3380,7 +3370,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               {activeStudioTab === 'slang' && (
                 <div className="p-4 space-y-4">
                   {/* Human Cadence Micro-Pause Option */}
-                  <div className="flex items-start justify-between bg-[#121820] p-3 rounded-lg border border-[#242E3D]">
+                  <div className="flex items-start justify-between bg-surface p-3 rounded-lg border border-line">
                     <div className="space-y-1">
                       <div className="flex items-center space-x-2">
                         <input
@@ -3388,20 +3378,20 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                           id="humanizeCadenceCheck"
                           checked={humanizeCadence}
                           onChange={(e) => setHumanizeCadence(e.target.checked)}
-                          className="accent-purple-500 w-4 h-4 cursor-pointer mt-0.5"
+                          className="accent-brand w-4 h-4 cursor-pointer mt-0.5"
                         />
                         <label
                           htmlFor="humanizeCadenceCheck"
-                          className="text-xs font-bold text-white cursor-pointer"
+                          className="text-xs font-bold text-content cursor-pointer"
                         >
                           Conversational Cadence & Micro-Pause Humanizer
                         </label>
                       </div>
-                      <p className="text-[11px] text-[#94A3B8] leading-relaxed pl-6">
+                        <p className="text-2xs text-content-secondary leading-relaxed pl-6">
                         Eliminates rigid robotic monotony by synthesizing natural breath points, micro-pauses at conjunctions (and, but, because), and natural sentence cadence.
                       </p>
                     </div>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 shrink-0">
+                      <span className="text-2xs font-mono px-2 py-0.5 rounded bg-brand/20 text-brand border border-brand/30 shrink-0">
                       Anti-Robotic
                     </span>
                   </div>
@@ -3409,10 +3399,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   {/* Slang Dialect Cards Grid */}
                   <div>
                     <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-mono uppercase text-[#94A3B8] font-semibold">
+                      <span className="text-xs font-mono text-content-secondary font-semibold">
                         Global Slang & Dialect Presets (Click to Apply)
                       </span>
-                      <span className="text-[10px] text-[#64748B] font-mono">
+                        <span className="text-2xs text-content-muted font-mono">
                         10 Languages Supported
                       </span>
                     </div>
@@ -3426,27 +3416,27 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                             onClick={() => handleApplySlangPreset(preset)}
                             className={`p-3 rounded-lg border text-left cursor-pointer transition-all ${
                               isSelected
-                                ? 'bg-purple-500/15 border-purple-500/50 shadow-md'
-                                : 'bg-[#121820] border-[#242E3D] hover:border-purple-500/30 hover:bg-[#161E28]'
+                                ? 'bg-brand/15 border-brand/50 shadow-md'
+                                : 'bg-surface border-line hover:border-brand/30 hover:bg-surface-2'
                             }`}
                           >
                             <div className="flex items-center justify-between mb-1">
                               <div className="flex items-center space-x-1.5">
                                 <span className="text-base">{preset.flag}</span>
-                                <span className="text-xs font-bold text-white">{preset.dialect}</span>
+                                <span className="text-xs font-bold text-content">{preset.dialect}</span>
                               </div>
-                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#0B0E14] text-[#94A3B8] border border-[#242E3D]">
+                                <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-app text-content-secondary border border-line">
                                 {preset.langCode}
                               </span>
                             </div>
 
-                            <p className="text-[11px] text-[#CBD5E1] line-clamp-2 italic mb-1.5">
+                              <p className="text-2xs text-content-secondary line-clamp-2 italic mb-1.5">
                               "{preset.sampleText}"
                             </p>
 
-                            <div className="flex items-center justify-between text-[10px] font-mono text-[#64748B]">
+                              <div className="flex items-center justify-between text-2xs font-mono text-content-muted">
                               <span>💡 {preset.cadenceHints}</span>
-                              <span className="text-purple-400 font-semibold">
+                              <span className="text-brand font-semibold">
                                 {preset.speed}x / {preset.pitch > 0 ? `+${preset.pitch}` : preset.pitch}st
                               </span>
                             </div>
@@ -3472,22 +3462,22 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     onClick={() => presetFileInputRef.current?.click()}
                     className={`p-6 rounded-xl border-2 border-dashed text-center cursor-pointer transition-all ${
                       isDraggingPreset
-                        ? 'border-sky-400 bg-sky-500/20 scale-[1.01]'
-                        : 'border-[#2A3644] bg-[#121820]/80 hover:border-sky-500/50 hover:bg-sky-500/5'
+                        ? 'border-info bg-info/20 scale-[1.01]'
+                        : 'border-line bg-surface hover:border-info/50 hover:bg-info/5'
                     }`}
                   >
                     <div className="flex flex-col items-center justify-center space-y-2">
-                      <div className="p-2.5 rounded-full bg-sky-500/10 border border-sky-500/30 text-sky-400">
+                      <div className="p-2.5 rounded-full bg-info/10 border border-info/30 text-info">
                         <FileUp className="w-5 h-5" />
                       </div>
                       <div>
-                        <div className="text-xs font-bold text-white flex items-center justify-center space-x-1.5">
+                        <div className="text-xs font-bold text-content flex items-center justify-center space-x-1.5">
                           <span>Drop custom voice preset file here or click to browse</span>
-                          <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-sky-500/20 text-sky-300 border border-sky-500/30">
+                            <span className="px-1.5 py-0.5 rounded text-2xs font-mono bg-info/20 text-info border border-info/30">
                             .json / .voxpreset
                           </span>
                         </div>
-                        <p className="text-[11px] text-[#94A3B8] mt-1 max-w-md mx-auto">
+                          <p className="text-2xs text-content-secondary mt-1 max-w-md mx-auto">
                           Upload complete studio presets containing voice ID, speed, pitch, analog warmth, 4-band mastering EQ, and acoustic reverb settings.
                         </p>
                       </div>
@@ -3495,10 +3485,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   </div>
 
                   {/* Save Current Configuration Row */}
-                  <div className="bg-[#121820] p-3 rounded-lg border border-[#242E3D] flex flex-wrap items-center justify-between gap-3">
+                  <div className="bg-surface p-3 rounded-lg border border-line flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center space-x-2">
-                      <Save className="w-4 h-4 text-amber-400 shrink-0" />
-                      <span className="text-xs font-semibold text-white">Save Current Setup:</span>
+                      <Save className="w-4 h-4 text-brand shrink-0" />
+                      <span className="text-xs font-semibold text-content">Save Current Setup:</span>
                     </div>
                     <div className="flex-1 flex items-center space-x-2 min-w-[240px]">
                       <input
@@ -3506,12 +3496,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         value={newPresetName}
                         onChange={(e) => setNewPresetName(e.target.value)}
                         placeholder="Preset Name (e.g. My Warm Podcast Studio)"
-                        className="flex-1 bg-[#0B0E14] border border-[#242E3D] rounded px-3 py-1.5 text-xs text-white font-mono focus:border-amber-500 focus:outline-none"
+                        className="flex-1 bg-app border border-line rounded px-3 py-1.5 text-xs text-content font-mono focus:border-brand focus:outline-none"
                       />
                       <button
                         type="button"
                         onClick={handleSaveCurrentPreset}
-                        className="px-3 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-black font-semibold text-xs font-mono transition-colors flex items-center space-x-1.5 shrink-0"
+                        className="px-3 py-1.5 rounded bg-brand hover:bg-brand text-ink-1000 font-semibold text-xs font-mono transition-colors flex items-center space-x-1.5 shrink-0"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Save Preset</span>
@@ -3522,11 +3512,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   {/* Presets List */}
                   <div>
                     <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-mono uppercase text-[#94A3B8] font-semibold flex items-center space-x-1.5">
-                        <FolderDown className="w-3.5 h-3.5 text-sky-400" />
+                      <span className="text-xs font-mono text-content-secondary font-semibold flex items-center space-x-1.5">
+                        <FolderDown className="w-3.5 h-3.5 text-info" />
                         <span>Saved & Uploaded Presets ({customPresets.length})</span>
                       </span>
-                      <span className="text-[10px] text-[#64748B] font-mono">
+                        <span className="text-2xs text-content-muted font-mono">
                         Stored in browser & ready for export
                       </span>
                     </div>
@@ -3539,60 +3529,60 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                             key={preset.id}
                             className={`p-3.5 rounded-lg border text-left transition-all ${
                               isActive
-                                ? 'bg-sky-500/15 border-sky-500/60 shadow-lg shadow-sky-500/10'
-                                : 'bg-[#121820] border-[#242E3D] hover:border-[#3B485A] hover:bg-[#161E28]'
+                                ? 'bg-info/15 border-info/60 shadow-lg shadow-info/10'
+                                : 'bg-surface border-line hover:border-line-strong hover:bg-surface-2'
                             }`}
                           >
                             <div className="flex items-start justify-between gap-2 mb-1.5">
                               <div>
-                                <h4 className="text-xs font-bold text-white flex items-center space-x-1.5">
+                                <h4 className="text-xs font-bold text-content flex items-center space-x-1.5">
                                   <span>{preset.name}</span>
                                   {isActive && (
-                                    <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-sky-500 text-black font-bold">
+                                    <span className="px-1.5 py-0.5 rounded text-2xs font-mono bg-info text-ink-1000 font-bold">
                                       ACTIVE
                                     </span>
                                   )}
                                 </h4>
-                                <p className="text-[10px] text-[#94A3B8] font-mono mt-0.5">
+                                  <p className="text-2xs text-content-secondary font-mono mt-0.5">
                                   Voice: {preset.voiceName || preset.voiceId} ({preset.language || 'en-US'})
                                 </p>
                               </div>
-                              <span className="text-[10px] font-mono text-[#64748B] shrink-0">
+                                <span className="text-2xs font-mono text-content-muted shrink-0">
                                 {preset.author || 'User'}
                               </span>
                             </div>
 
                             {preset.description && (
-                              <p className="text-[11px] text-[#CBD5E1] line-clamp-1 mb-2">
+                              <p className="text-2xs text-content-secondary line-clamp-1 mb-2">
                                 {preset.description}
                               </p>
                             )}
 
                             {/* Preset parameter badges */}
                             <div className="flex flex-wrap gap-1 mb-3">
-                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#0B0E14] text-amber-300 border border-amber-500/20">
+                              <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-app text-brand border border-brand/20">
                                 Warmth: {preset.studioConfig?.tubeDrive ?? 35}%
                               </span>
-                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#0B0E14] text-purple-300 border border-purple-500/20">
+                                <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-app text-brand border border-brand/20">
                                 Room: {preset.studioConfig?.roomReverb || 'booth'}
                               </span>
-                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#0B0E14] text-emerald-300 border border-emerald-500/20">
+                                <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-app text-success border border-success/20">
                                 Speed: {preset.speed}x
                               </span>
-                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#0B0E14] text-sky-300 border border-sky-500/20">
+                                <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-app text-info border border-info/20">
                                 Pitch: {preset.pitch > 0 ? `+${preset.pitch}` : preset.pitch}st
                               </span>
                             </div>
 
                             {/* Action Buttons */}
-                            <div className="flex items-center justify-between border-t border-[#242E3D]/80 pt-2 text-xs font-mono">
+                            <div className="flex items-center justify-between border-t border-line pt-2 text-xs font-mono">
                               <button
                                 type="button"
                                 onClick={() => handleApplyCustomPreset(preset)}
-                                className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors flex items-center space-x-1 ${
+                                className={`px-2.5 py-1 rounded text-2xs font-semibold transition-colors flex items-center space-x-1 ${
                                   isActive
-                                    ? 'bg-sky-500 text-black'
-                                    : 'bg-sky-500/20 text-sky-300 hover:bg-sky-500 hover:text-black'
+                                    ? 'bg-info text-ink-1000'
+                                    : 'bg-info/20 text-info hover:bg-info hover:text-ink-1000'
                                 }`}
                               >
                                 <Play className="w-3 h-3 fill-current" />
@@ -3603,7 +3593,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                                 <button
                                   type="button"
                                   onClick={(e) => handleExportPreset(preset, e)}
-                                  className="p-1.5 rounded hover:bg-[#242E3D] text-[#94A3B8] hover:text-white transition-colors"
+                                  className="p-1.5 rounded hover:bg-line text-content-secondary hover:text-content transition-colors"
                                   title="Export & download preset as .json"
                                 >
                                   <Download className="w-3.5 h-3.5" />
@@ -3611,7 +3601,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                                 <button
                                   type="button"
                                   onClick={(e) => handleDeletePreset(preset.id, e)}
-                                  className="p-1.5 rounded hover:bg-rose-500/20 text-[#64748B] hover:text-rose-400 transition-colors"
+                                  className="p-1.5 rounded hover:bg-danger/20 text-content-muted hover:text-danger transition-colors"
                                   title="Delete preset"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -3630,9 +3620,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
           <div className="space-y-4">
             {slowRenderNotice && (
-              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2.5 text-xs font-mono text-amber-300 animate-in fade-in duration-150">
+              <div className="p-3 rounded-xl bg-brand/10 border border-brand/30 flex flex-wrap items-center justify-between gap-2.5 text-xs font-mono text-brand animate-in fade-in duration-150">
                 <div className="flex items-center space-x-2">
-                  <Gauge className="w-4 h-4 text-amber-400 shrink-0" />
+                  <Gauge className="w-4 h-4 text-brand shrink-0" />
                   <span>
                     Previous take took <strong>{slowRenderNotice.renderTimeSec}s</strong> at {slowRenderNotice.currentSteps} refinement steps. Switch to 16 steps for ~2x faster rendering?
                   </span>
@@ -3644,14 +3634,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       setRefinementSteps(16);
                       setSlowRenderNotice(null);
                     }}
-                    className="px-2.5 py-1 rounded bg-amber-500 text-black font-semibold text-xs hover:bg-amber-400 transition-colors"
+                    className="px-2.5 py-1 rounded bg-brand text-ink-1000 font-semibold text-xs hover:bg-brand transition-colors"
                   >
                     Use 16 Steps (Faster)
                   </button>
                   <button
                     type="button"
                     onClick={() => setSlowRenderNotice(null)}
-                    className="px-2 py-1 rounded bg-[#1A222D] text-[#94A3B8] hover:text-white text-xs transition-colors"
+                    className="px-2 py-1 rounded bg-elevated text-content-secondary hover:text-content text-xs transition-colors"
                   >
                     Keep {slowRenderNotice.currentSteps}
                   </button>
@@ -3660,15 +3650,15 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             )}
 
             {synthError && (
-              <div className="p-3 rounded-xl bg-red-950/40 border border-red-500/40 text-red-300 text-xs flex items-center justify-between animate-in fade-in duration-150">
+              <div className="p-3 rounded-xl bg-danger/40 border border-danger/40 text-danger text-xs flex items-center justify-between animate-in fade-in duration-150">
                 <div className="flex items-center space-x-2">
-                  <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                  <AlertTriangle className="w-4 h-4 text-danger shrink-0" />
                   <span>{synthError}</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSynthError(null)}
-                  className="text-red-400/70 hover:text-red-200 p-1"
+                  className="text-danger/70 hover:text-danger p-1"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -3681,7 +3671,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 <button
                   type="button"
                   onClick={() => setSynthNotice(null)}
-                  className="text-slate-400 hover:text-white p-1"
+                  className="text-slate-400 hover:text-content p-1"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -3694,7 +3684,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   <button
                     onClick={handleGenerate}
                     disabled={isGenerating}
-                    className="flex items-center space-x-2 px-5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-semibold text-xs transition-colors shadow-lg shadow-amber-500/20 disabled:opacity-50"
+                    className="flex items-center space-x-2 px-5 py-2.5 rounded-lg bg-brand hover:bg-brand text-ink-1000 font-semibold text-xs transition-colors shadow-lg disabled:opacity-50"
                   >
                     {isGenerating ? (
                       <>
@@ -3712,7 +3702,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     <button
                       type="button"
                       onClick={handleCancelGenerate}
-                      className="flex items-center space-x-1.5 px-4 py-2.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/40 font-semibold text-xs transition-colors"
+                      className="flex items-center space-x-1.5 px-4 py-2.5 rounded-lg bg-danger/15 hover:bg-danger/25 text-danger border border-danger/40 font-semibold text-xs transition-colors"
                     >
                       <Square className="w-3.5 h-3.5 fill-current" />
                       <span>Cancel</span>
@@ -3720,11 +3710,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   )}
                 </div>
               ) : (
-                <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start space-x-3 text-xs text-amber-300 font-mono">
-                  <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                <div className="p-4 rounded-xl bg-brand/10 border border-brand/30 flex items-start space-x-3 text-xs text-brand font-mono">
+                  <AlertTriangle className="w-5 h-5 text-brand shrink-0 mt-0.5" />
                   <div>
-                    <div className="font-semibold text-white">Generate Audio Hidden: Router Setup Required</div>
-                    <div className="text-[11px] text-[#94A3B8] mt-1 leading-relaxed">
+                    <div className="font-semibold text-content">Generate Audio Hidden: Router Setup Required</div>
+                      <div className="text-2xs text-content-secondary mt-1 leading-relaxed">
                       This voice routes through an external API. Add your working API key and exact Model ID in the configuration panel above to unlock audio generation.
                     </div>
                   </div>
@@ -3734,7 +3724,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
           {audioUrl && (
             <div className="space-y-4">
-              <div className="p-3 bg-[#121820] rounded-xl border border-[#242E3D] flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+              <div className="p-3 bg-surface rounded-xl border border-line flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
                 <audio
                   ref={audioRef}
                   controls
@@ -3753,14 +3743,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   onLoadedMetadata={(e) => {
                     setTeleprompterDuration(e.currentTarget.duration);
                   }}
-                  className="h-9 flex-1 rounded bg-[#0B0E14] min-w-[200px]"
+                  className="h-9 flex-1 rounded bg-app min-w-[200px]"
                 />
                 {Boolean(selectedVoice?.tags?.includes('cloned') || selectedVoice?.id?.startsWith('cloned-') || selectedVoice?.id?.startsWith('qwen3-cloned-') || (selectedVoice as any)?.is_cloned) && (
                   <button
                     type="button"
                     onClick={handleVerifyVoice}
                     disabled={isVerifyingVoice}
-                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
+                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-brand bg-brand/10 hover:bg-brand/20 border border-brand/30 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
                     title="Audit biometric accuracy against reference voice recording"
                   >
                     {isVerifyingVoice ? (
@@ -3779,14 +3769,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap disabled:opacity-50 border ${
                     signalReport && activeSignalTakeId === (activeTakeId || 'active')
                       ? signalReport.is_clean
-                        ? 'text-emerald-300 bg-emerald-500/15 border-emerald-500/40'
-                        : 'text-amber-300 bg-amber-500/15 border-amber-500/40'
-                      : 'text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border-sky-500/30'
+                        ? 'text-success bg-success/15 border-success/40'
+                        : 'text-brand bg-brand/15 border-brand/40'
+                      : 'text-info bg-info/10 hover:bg-info/20 border-info/30'
                   }`}
                   title="Run acoustic signal diagnostics (clipping, silence, volume jumps, DC offset)"
                 >
                   {isScanningSignal && activeSignalTakeId === (activeTakeId || 'active') ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-brand" />
                   ) : (
                     <ShieldCheck className="w-3.5 h-3.5" />
                   )}
@@ -3800,48 +3790,48 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               />
 
               {signalReport && activeSignalTakeId === (activeTakeId || 'active') && (
-                <div className="p-3.5 rounded-xl bg-[#0B0E14] border border-[#242E3D] space-y-2.5 animate-in fade-in duration-150">
+                <div className="p-3.5 rounded-xl bg-app border border-line space-y-2.5 animate-in fade-in duration-150">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center space-x-2">
-                      <ShieldCheck className={`w-4 h-4 ${signalReport.is_clean ? 'text-emerald-400' : 'text-amber-400'}`} />
-                      <span className="text-xs font-bold text-white font-mono uppercase tracking-wider">
+                      <ShieldCheck className={`w-4 h-4 ${signalReport.is_clean ? 'text-success' : 'text-brand'}`} />
+                      <span className="text-xs font-bold text-content font-mono tracking-wider">
                         Signal Health Diagnostic Report
                       </span>
                     </div>
                     <div className="flex items-center space-x-2">
-                      <span className={`text-[10px] font-mono px-2 py-0.5 rounded font-semibold ${
+                      <span className={`text-2xs font-mono px-2 py-0.5 rounded font-semibold ${
                         signalReport.is_clean
-                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                          : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                          ? 'bg-success/20 text-success border border-success/30'
+                          : 'bg-brand/20 text-brand border border-brand/30'
                       }`}>
                         {signalReport.is_clean ? '✓ CLEAN SIGNAL' : `⚠ ${signalReport.warnings_count} ANOMALIES`}
                       </span>
                       <button
                         type="button"
                         onClick={() => setSignalReport(null)}
-                        className="text-[#64748B] hover:text-white p-1"
+                        className="text-content-muted hover:text-content p-1"
                       >
                         <X className="w-3 h-3" />
                       </button>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px] font-mono">
-                    <div className="bg-[#121820] p-2 rounded border border-[#1A222D]">
-                      <span className="text-[#64748B] block">Peak Level</span>
-                      <span className="text-white font-bold">{signalReport.metrics.peak_dbfs.toFixed(1)} dBFS</span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-2xs font-mono">
+                      <div className="bg-surface p-2 rounded border border-elevated">
+                        <span className="text-content-muted block">Peak Level</span>
+                      <span className="text-content font-bold">{signalReport.metrics.peak_dbfs.toFixed(1)} dBFS</span>
                     </div>
-                    <div className="bg-[#121820] p-2 rounded border border-[#1A222D]">
-                      <span className="text-[#64748B] block">RMS Energy</span>
-                      <span className="text-white font-bold">{signalReport.metrics.rms_dbfs.toFixed(1)} dBFS</span>
+                      <div className="bg-surface p-2 rounded border border-elevated">
+                        <span className="text-content-muted block">RMS Energy</span>
+                      <span className="text-content font-bold">{signalReport.metrics.rms_dbfs.toFixed(1)} dBFS</span>
                     </div>
-                    <div className="bg-[#121820] p-2 rounded border border-[#1A222D]">
-                      <span className="text-[#64748B] block">Est. SNR</span>
-                      <span className="text-white font-bold">{signalReport.metrics.snr_estimate_db.toFixed(1)} dB</span>
+                      <div className="bg-surface p-2 rounded border border-elevated">
+                        <span className="text-content-muted block">Est. SNR</span>
+                      <span className="text-content font-bold">{signalReport.metrics.snr_estimate_db.toFixed(1)} dB</span>
                     </div>
-                    <div className="bg-[#121820] p-2 rounded border border-[#1A222D]">
-                      <span className="text-[#64748B] block">Duration / Rate</span>
-                      <span className="text-white font-bold">{signalReport.metrics.duration_seconds.toFixed(2)}s @ {signalReport.metrics.sample_rate / 1000}kHz</span>
+                      <div className="bg-surface p-2 rounded border border-elevated">
+                        <span className="text-content-muted block">Duration / Rate</span>
+                      <span className="text-content font-bold">{signalReport.metrics.duration_seconds.toFixed(2)}s @ {signalReport.metrics.sample_rate / 1000}kHz</span>
                     </div>
                   </div>
 
@@ -3850,17 +3840,17 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       {signalReport.anomalies.map((anomaly: any, idx: number) => (
                         <div
                           key={idx}
-                          className="flex items-center justify-between p-2 rounded bg-[#121820] border border-[#242E3D] text-[11px]"
+                          className="flex items-center justify-between p-2 rounded bg-surface border border-line text-2xs"
                         >
                           <div className="flex items-center space-x-2">
-                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold ${
+                            <span className={`px-1.5 py-0.5 rounded text-2xs font-mono font-bold ${
                               anomaly.severity === 'Critical'
-                                ? 'bg-red-500/20 text-red-300'
-                                : 'bg-amber-500/20 text-amber-300'
+                                ? 'bg-danger/20 text-danger'
+                                : 'bg-brand/20 text-brand'
                             }`}>
                               {anomaly.kind}
                             </span>
-                            <span className="text-[#CBD5E1]">{anomaly.message}</span>
+                              <span className="text-content-secondary">{anomaly.message}</span>
                           </div>
                           <button
                             type="button"
@@ -3870,7 +3860,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                                 audioRef.current.play().catch(() => {});
                               }
                             }}
-                            className="px-2 py-0.5 rounded text-[10px] font-mono bg-[#1A222D] hover:bg-amber-500 hover:text-black text-amber-400 font-semibold border border-amber-500/30 transition-colors"
+                            className="px-2 py-0.5 rounded text-2xs font-mono bg-elevated hover:bg-brand hover:text-ink-1000 text-brand font-semibold border border-brand/30 transition-colors"
                           >
                             Seek {anomaly.timestamp_seconds.toFixed(2)}s
                           </button>
@@ -3878,7 +3868,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       ))}
                     </div>
                   ) : (
-                    <p className="text-[11px] text-emerald-400/90 font-mono">
+                    <p className="text-2xs text-success/90 font-mono">
                       ✓ No clipping runs, no prolonged digital silence holes, no sudden dynamic jumps detected.
                     </p>
                   )}
@@ -3886,15 +3876,15 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               )}
 
               {verificationError && (
-                <div className="p-3 rounded-xl bg-red-950/40 border border-red-500/40 text-red-300 text-xs flex items-center justify-between animate-in fade-in duration-200">
+                <div className="p-3 rounded-xl bg-danger/40 border border-danger/40 text-danger text-xs flex items-center justify-between animate-in fade-in duration-200">
                   <div className="flex items-center space-x-2">
-                    <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                    <AlertTriangle className="w-4 h-4 text-danger shrink-0" />
                     <span>{verificationError}</span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setVerificationError(null)}
-                    className="text-red-400 hover:text-red-200 transition-colors"
+                    className="text-danger hover:text-danger transition-colors"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -3902,81 +3892,81 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               )}
 
               {verificationResult && (
-                <div className="p-4 rounded-xl bg-gradient-to-br from-[#121820] to-[#0D1219] border border-emerald-500/40 shadow-xl space-y-3 animate-in fade-in duration-200">
-                  <div className="flex items-center justify-between border-b border-[#242E3D] pb-2.5">
+                <div className="p-4 rounded-xl bg-surface border border-success/40 space-y-3 animate-in fade-in duration-200">
+                  <div className="flex items-center justify-between border-b border-line pb-2.5">
                     <div className="flex items-center space-x-2.5">
-                      <div className={`p-1.5 rounded-lg ${verificationResult.is_match ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400'}`}>
+                      <div className={`p-1.5 rounded-lg ${verificationResult.is_match ? 'bg-success/20 text-success' : 'bg-brand/20 text-brand'}`}>
                         <CheckCircle2 className="w-4 h-4" />
                       </div>
                       <div>
-                        <div className="text-xs font-bold text-white uppercase tracking-wider font-mono flex items-center gap-2">
+                        <div className="text-xs font-bold text-content tracking-wider font-mono flex items-center gap-2">
                           <span>Biometric Voice Match Audit</span>
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                          <span className={`px-2 py-0.5 rounded text-2xs font-bold tracking-wider ${
                             verificationResult.confidence_rating === 'high'
-                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                              ? 'bg-success/20 text-success border border-success/40'
                               : verificationResult.confidence_rating === 'medium'
-                              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                              : 'bg-red-500/20 text-red-300 border border-red-500/40'
+                              ? 'bg-brand/20 text-brand border border-brand/40'
+                              : 'bg-danger/20 text-danger border border-danger/40'
                           }`}>
                             {verificationResult.confidence_rating} Confidence
                           </span>
                         </div>
-                        <div className="text-[11px] text-[#94A3B8]">
-                          Aggregate Forensic Match: <span className="text-emerald-400 font-bold font-mono">{verificationResult.overall_biometric_score.toFixed(1)}%</span>
+                          <div className="text-2xs text-content-secondary">
+                          Aggregate Forensic Match: <span className="text-success font-bold font-mono">{verificationResult.overall_biometric_score.toFixed(1)}%</span>
                         </div>
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => setVerificationResult(null)}
-                      className="text-[#64748B] hover:text-[#94A3B8] transition-colors"
+                      className="text-content-muted hover:text-content-secondary transition-colors"
                     >
                       <X className="w-4 h-4" />
                     </button>
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
-                    <div className="p-2.5 bg-[#0B0E14] rounded-lg border border-[#242E3D]">
-                      <div className="text-[10px] text-[#64748B] font-mono uppercase">Neural Timbre</div>
-                      <div className="text-sm font-bold text-white font-mono mt-0.5">
+                    <div className="p-2.5 bg-app rounded-lg border border-line">
+                      <div className="text-2xs text-content-muted font-mono">Neural Timbre</div>
+                      <div className="text-sm font-bold text-content font-mono mt-0.5">
                         {verificationResult.timbre_match_percent.toFixed(1)}%
                       </div>
-                      <div className="text-[10px] text-[#94A3B8]">512-D Cosine</div>
+                        <div className="text-2xs text-content-secondary">512-D Cosine</div>
                     </div>
 
-                    <div className="p-2.5 bg-[#0B0E14] rounded-lg border border-[#242E3D]">
-                      <div className="text-[10px] text-[#64748B] font-mono uppercase">Fundamental Pitch</div>
-                      <div className="text-sm font-bold text-white font-mono mt-0.5">
+                      <div className="p-2.5 bg-app rounded-lg border border-line">
+                        <div className="text-2xs text-content-muted font-mono">Fundamental Pitch</div>
+                      <div className="text-sm font-bold text-content font-mono mt-0.5">
                         {verificationResult.pitch_match_percent.toFixed(1)}%
                       </div>
-                      <div className="text-[10px] text-[#94A3B8]">
+                        <div className="text-2xs text-content-secondary">
                         {verificationResult.test_f0_hz.toFixed(0)} Hz vs {verificationResult.reference_f0_hz.toFixed(0)} Hz
                       </div>
                     </div>
 
-                    <div className="p-2.5 bg-[#0B0E14] rounded-lg border border-[#242E3D]">
-                      <div className="text-[10px] text-[#64748B] font-mono uppercase">Vocal Formants</div>
-                      <div className="text-sm font-bold text-white font-mono mt-0.5">
+                      <div className="p-2.5 bg-app rounded-lg border border-line">
+                        <div className="text-2xs text-content-muted font-mono">Vocal Formants</div>
+                      <div className="text-sm font-bold text-content font-mono mt-0.5">
                         {verificationResult.formant_match_percent.toFixed(1)}%
                       </div>
-                      <div className="text-[10px] text-[#94A3B8]">F1/F2 Resonances</div>
+                        <div className="text-2xs text-content-secondary">F1/F2 Resonances</div>
                     </div>
 
-                    <div className="p-2.5 bg-[#0B0E14] rounded-lg border border-[#242E3D]">
-                      <div className="text-[10px] text-[#64748B] font-mono uppercase">Cadence & Rhythm</div>
-                      <div className="text-sm font-bold text-white font-mono mt-0.5">
+                      <div className="p-2.5 bg-app rounded-lg border border-line">
+                        <div className="text-2xs text-content-muted font-mono">Cadence & Rhythm</div>
+                      <div className="text-sm font-bold text-content font-mono mt-0.5">
                         {verificationResult.cadence_match_percent.toFixed(1)}%
                       </div>
-                      <div className="text-[10px] text-[#94A3B8]">Energy Dynamics</div>
+                        <div className="text-2xs text-content-secondary">Energy Dynamics</div>
                     </div>
                   </div>
 
                   {verificationResult.recommendations && verificationResult.recommendations.length > 0 && (
-                    <div className="p-2.5 rounded-lg bg-[#0B0E14]/80 border border-[#242E3D] space-y-1">
-                      <div className="text-[10px] font-mono font-semibold text-amber-400 uppercase tracking-wider">
+                    <div className="p-2.5 rounded-lg bg-app border border-line space-y-1">
+                      <div className="text-2xs font-mono font-semibold text-brand tracking-wider">
                         Acoustic Calibrations & Recommendations:
                       </div>
-                      <ul className="text-[11px] text-[#CBD5E1] space-y-1 list-disc pl-4">
+                        <ul className="text-2xs text-content-secondary space-y-1 list-disc pl-4">
                         {verificationResult.recommendations.map((rec, idx) => (
                           <li key={idx}>{rec}</li>
                         ))}
@@ -3988,33 +3978,33 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
               {/* VoxForge Live Karaoke Teleprompter */}
               {spokenPrompt && (
-                <div className="p-4 rounded-xl bg-gradient-to-br from-[#121820] to-[#0D1219] border border-amber-500/30 space-y-3 shadow-2xl animate-in fade-in duration-200">
-                  <div className="flex items-center justify-between border-b border-[#242E3D] pb-2.5">
+                <div className="p-4 rounded-xl bg-surface border border-brand/30 space-y-3 animate-in fade-in duration-200">
+                  <div className="flex items-center justify-between border-b border-line pb-2.5">
                     <div className="flex items-center space-x-2">
                       <span className="relative flex h-2.5 w-2.5">
                         {isPlaying && (
-                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
+                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand opacity-75"></span>
                         )}
-                        <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500"></span>
+                        <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-brand"></span>
                       </span>
-                      <span className="text-xs font-bold text-white font-mono uppercase tracking-wider flex items-center gap-1.5">
-                        <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                        <span className="text-xs font-bold text-content font-mono tracking-wider flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-brand" />
                         <span>VoxForge Live Karaoke Teleprompter</span>
                       </span>
                     </div>
-                    <div className="flex items-center space-x-3 text-[11px] font-mono text-[#94A3B8]">
-                      <span className="text-amber-400 font-bold">
+                      <div className="flex items-center space-x-3 text-2xs font-mono text-content-secondary">
+                      <span className="text-brand font-bold">
                         {teleprompterCurrentTime.toFixed(1)}s
                       </span>
                       <span>/</span>
                       <span>{teleprompterDuration > 0 ? `${teleprompterDuration.toFixed(1)}s` : '--'}</span>
-                      <span className="hidden sm:inline text-[10px] text-[#64748B] border border-[#242E3D] px-1.5 py-0.5 rounded">
+                        <span className="hidden sm:inline text-2xs text-content-muted border border-line px-1.5 py-0.5 rounded">
                         Click word to seek
                       </span>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-1.5 p-3 rounded-lg bg-[#0B0E14]/90 border border-[#1A222D] max-h-48 overflow-y-auto leading-relaxed select-none">
+                    <div className="flex flex-wrap gap-1.5 p-3 rounded-lg bg-app border border-elevated max-h-48 overflow-y-auto leading-relaxed select-none">
                     {(() => {
                       const words = spokenPrompt.trim().split(/\s+/);
                       const activeIdx = teleprompterDuration > 0
@@ -4039,10 +4029,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                             }}
                             className={`cursor-pointer px-1.5 py-0.5 rounded text-sm transition-all duration-150 ${
                               isCurrent
-                                ? 'bg-amber-500 text-black font-bold scale-110 shadow-lg shadow-amber-500/50 z-10'
+                              ? 'bg-brand text-ink-1000 font-bold scale-110 shadow-lg z-10'
                                 : isPast
-                                ? 'text-amber-400 font-semibold drop-shadow-[0_0_8px_rgba(245,158,11,0.35)] hover:underline'
-                                : 'text-[#94A3B8] hover:text-white hover:bg-[#1A222D]'
+                                ? 'text-brand font-semibold drop-shadow-[0_0_8px_rgba(245,158,11,0.35)] hover:underline'
+                                : 'text-content-secondary hover:text-content hover:bg-elevated'
                             }`}
                             title={`Jump to word ${idx + 1} (${((idx / words.length) * teleprompterDuration).toFixed(1)}s)`}
                           >
@@ -4059,11 +4049,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
             {/* Takes & Provenance Audition Reel */}
             {takes.length > 0 && (
-              <div ref={takesReelRef} className="rounded-xl bg-[#0D1219] border border-[#242E3D] overflow-hidden shadow-xl space-y-0 animate-in fade-in duration-150 scroll-mt-6">
-                <div className="bg-[#121820] border-b border-[#242E3D] px-4 py-2.5 flex items-center justify-between">
+              <div ref={takesReelRef} className="rounded-xl bg-ink-900 border border-line overflow-hidden shadow-xl space-y-0 animate-in fade-in duration-150 scroll-mt-6">
+                <div className="bg-surface border-b border-line px-4 py-2.5 flex items-center justify-between">
                   <div className="flex items-center space-x-2">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                    <span className="text-xs font-bold text-white font-mono uppercase tracking-wider">
+                    <span className="w-2 h-2 rounded-full bg-success animate-pulse" />
+                    <span className="text-xs font-bold text-content font-mono tracking-wider">
                       Takes & Provenance Reel ({takes.length})
                     </span>
                   </div>
@@ -4074,63 +4064,63 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       setTakes([]);
                       setActiveTakeId(null);
                     }}
-                    className="text-[11px] font-mono text-[#64748B] hover:text-red-400 transition-colors flex items-center space-x-1"
+                    className="text-2xs font-mono text-content-muted hover:text-danger transition-colors flex items-center space-x-1"
                   >
                     <Trash2 className="w-3 h-3" />
                     <span>Clear All Takes</span>
                   </button>
                 </div>
 
-                <div className="divide-y divide-[#242E3D] max-h-[520px] overflow-y-auto">
+                  <div className="divide-y divide-line max-h-[520px] overflow-y-auto">
                   {takes.map((take) => {
                     const isActive = activeTakeId === take.id;
                     return (
                       <div
                         key={take.id}
                         className={`p-3.5 flex flex-wrap items-center justify-between gap-3 transition-colors ${
-                          isActive ? 'bg-amber-500/10 border-l-2 border-amber-500' : 'hover:bg-[#121820]/70'
+                          isActive ? 'bg-brand/10 border-l-2 border-brand' : 'hover:bg-surface'
                         }`}
                       >
                         <div className="space-y-1 max-w-md">
                           <div className="flex items-center space-x-2">
-                            <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-[#1A222D] text-amber-400 border border-[#242E3D]">
+                            <span className="px-1.5 py-0.5 rounded text-2xs font-mono font-bold bg-elevated text-brand border border-line">
                               Take #{take.takeNumber}
                             </span>
-                            <span className="text-[11px] text-[#94A3B8] font-mono">{take.timestamp}</span>
-                            <span className="text-xs font-semibold text-white truncate max-w-[140px]">
+                              <span className="text-2xs text-content-secondary font-mono">{take.timestamp}</span>
+                            <span className="text-xs font-semibold text-content truncate max-w-[140px]">
                               {take.voiceName}
                             </span>
                             {take.effectsApplied && (
-                              <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                              <span className="text-2xs font-mono px-1 py-0.2 rounded bg-brand/20 text-brand border border-brand/30">
                                 DSP MASTERED
                               </span>
                             )}
                             {take.precision && (
-                              <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20">
+                              <span className="text-2xs font-mono px-1 py-0.2 rounded bg-brand/10 text-brand border border-brand/20">
                                 {take.precision === 32 ? '32-bit Float' : `${take.precision}-bit`}
                               </span>
                             )}
                             {take.num_step && (
-                              <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+                              <span className="text-2xs font-mono px-1 py-0.2 rounded bg-success/10 text-success border border-success/20">
                                 {take.num_step} steps
                               </span>
                             )}
                             {take.seed && (
-                              <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-[#1A222D] text-[#94A3B8] border border-[#242E3D]">
+                              <span className="text-2xs font-mono px-1 py-0.2 rounded bg-elevated text-content-secondary border border-line">
                                 Seed: {take.seed}
                               </span>
                             )}
                             {take.renderTimeMs && (
-                              <span className="text-[9px] font-mono text-[#64748B]">
+                              <span className="text-2xs font-mono text-content-muted">
                                 {(take.renderTimeMs / 1000).toFixed(1)}s
                               </span>
                             )}
                           </div>
-                          <p className="text-[11px] text-[#CBD5E1] line-clamp-1 italic">
+                            <p className="text-2xs text-content-secondary line-clamp-1 italic">
                             "{take.text}"
                           </p>
                           {take.instruct && (
-                            <span className="inline-block text-[10px] font-mono text-sky-400 bg-sky-500/10 px-1.5 py-0.5 rounded border border-sky-500/20">
+                            <span className="inline-block text-2xs font-mono text-info bg-info/10 px-1.5 py-0.5 rounded border border-info/20">
                               Instruct: {take.instruct}
                             </span>
                           )}
@@ -4144,14 +4134,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                             className={`px-2.5 py-1.5 rounded-lg text-xs font-mono font-medium flex items-center space-x-1 border transition-colors ${
                               activeSignalTakeId === take.id && signalReport
                                 ? signalReport.is_clean
-                                  ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
-                                  : 'bg-amber-500/20 text-amber-400 border-amber-500/40'
-                                : 'bg-[#1A222D] hover:bg-[#242E3D] text-[#94A3B8] hover:text-white border-[#242E3D]'
+                                  ? 'bg-success/20 text-success border-success/40'
+                                  : 'bg-brand/20 text-brand border-brand/40'
+                                  : 'bg-elevated hover:bg-line text-content-secondary hover:text-content border-line'
                             }`}
                             title="Run acoustic signal diagnostics"
                           >
                             {isScanningSignal && activeSignalTakeId === take.id ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-brand" />
                             ) : (
                               <ShieldCheck className="w-3.5 h-3.5" />
                             )}
@@ -4166,7 +4156,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                               setTransliterateToast(`Switched active voice to ${take.voiceName}!`);
                               setTimeout(() => setTransliterateToast(null), 2500);
                             }}
-                            className="px-2.5 py-1.5 rounded-lg text-xs font-mono font-medium bg-[#1A222D] hover:bg-amber-500/20 text-[#94A3B8] hover:text-amber-400 border border-[#242E3D] hover:border-amber-500/40 transition-colors"
+                            className="px-2.5 py-1.5 rounded-lg text-xs font-mono font-medium bg-elevated hover:bg-brand/20 text-content-secondary hover:text-brand border border-line hover:border-brand/40 transition-colors"
                             title="Select this take's voice as active voice"
                           >
                             Use Voice
@@ -4188,8 +4178,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                             }}
                             className={`px-3 py-1.5 rounded-lg text-xs font-mono font-semibold flex items-center space-x-1.5 transition-colors ${
                               isActive
-                                ? 'bg-amber-500 text-black shadow'
-                                : 'bg-[#1A222D] hover:bg-[#242E3D] text-white border border-[#242E3D]'
+                                ? 'bg-brand text-ink-1000 shadow'
+                                : 'bg-elevated hover:bg-line text-content border border-line'
                             }`}
                           >
                             <Play className="w-3.5 h-3.5 fill-current" />
@@ -4199,7 +4189,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                           <a
                             href={take.audioUrl}
                             download={`voxforge_take_${take.takeNumber}_${take.voiceId}.wav`}
-                            className="p-1.5 rounded-lg bg-[#1A222D] hover:bg-[#242E3D] text-[#94A3B8] hover:text-white border border-[#242E3D] transition-colors"
+                            className="p-1.5 rounded-lg bg-elevated hover:bg-line text-content-secondary hover:text-content border border-line transition-colors"
                             title="Download Take WAV"
                           >
                             <Download className="w-3.5 h-3.5" />
@@ -4214,7 +4204,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                                 setActiveTakeId(null);
                               }
                             }}
-                            className="p-1.5 rounded-lg text-[#64748B] hover:text-red-400 hover:bg-red-500/10 transition-colors"
+                            className="p-1.5 rounded-lg text-content-muted hover:text-danger hover:bg-danger/10 transition-colors"
                             title="Delete Take"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -4234,27 +4224,27 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
       {/* Voice Cloning Studio Modal */}
       {showCloneModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 sm:p-6 overflow-y-auto">
-          <div className="bg-[#121820] border border-[#242E3D] rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl animate-in fade-in zoom-in-95 duration-150 overflow-hidden">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/80 backdrop-blur-md p-4 sm:p-6 overflow-y-auto">
+          <div className="bg-surface border border-line rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl animate-in fade-in zoom-in-95 duration-150 overflow-hidden">
             {/* Header: shrink-0 */}
-            <div className="p-4 border-b border-[#242E3D] flex items-center justify-between shrink-0 bg-[#0E131A]">
+            <div className="p-4 border-b border-line flex items-center justify-between shrink-0 bg-ink-900">
               <div className="flex items-center space-x-2.5">
-                <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400">
+                <div className="p-2 rounded-xl bg-brand/10 border border-brand/20 text-brand">
                   <Sparkles className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-white">Voice Cloning Studio</h3>
-                  <p className="text-[11px] text-[#94A3B8] font-mono">Zero-shot speaker acoustic embedding extraction</p>
+                  <h3 className="text-sm font-bold text-content">Voice Cloning Studio</h3>
+                    <p className="text-2xs text-content-secondary font-mono">Zero-shot speaker acoustic embedding extraction</p>
                 </div>
               </div>
               <div className="flex items-center space-x-2">
                 <button
                   type="button"
                   onClick={() => setShowTipsModal(true)}
-                  className="flex items-center space-x-1 px-2.5 py-1 rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 text-xs font-mono transition-colors group"
+                  className="flex items-center space-x-1 px-2.5 py-1 rounded-lg border border-info/40 bg-info/10 hover:bg-info/20 text-info text-xs font-mono transition-colors group"
                   title="Reference Audio & 100% Realism Tips"
                 >
-                  <div className="w-3.5 h-3.5 rounded-full bg-sky-500/20 border border-sky-400/60 flex items-center justify-center text-[9px] font-bold text-sky-300 group-hover:bg-sky-500 group-hover:text-black transition-colors">
+                <div className="w-3.5 h-3.5 rounded-full bg-info/20 border border-info/60 flex items-center justify-center text-2xs font-bold text-info group-hover:bg-info group-hover:text-ink-1000 transition-colors">
                     i
                   </div>
                   <span>Clone Tips</span>
@@ -4266,7 +4256,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     setCloneError(null);
                     setShowCloneModal(false);
                   }}
-                  className="p-1.5 rounded-lg text-[#64748B] hover:text-white hover:bg-[#1A222D] transition-colors"
+                  className="p-1.5 rounded-lg text-content-muted hover:text-content hover:bg-elevated transition-colors"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -4278,7 +4268,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               {/* Scrollable Body */}
               <div className="p-5 space-y-4 overflow-y-auto flex-1">
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#94A3B8] mb-1">
+                  <label className="block text-xs font-semibold tracking-wider text-content-secondary mb-1">
                     Voice Name *
                   </label>
                   <input
@@ -4287,13 +4277,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     value={cloneName}
                     onChange={(e) => setCloneName(e.target.value)}
                     placeholder="e.g. Rachel Nova (Podcaster)"
-                    className="w-full bg-[#0B0E14] border border-[#242E3D] rounded-lg px-3 py-2 text-white text-xs focus:border-amber-500 focus:outline-none"
+                    className="w-full bg-app border border-line rounded-lg px-3 py-2 text-content text-xs focus:border-brand focus:outline-none"
                   />
                 </div>
 
                 {/* Input Mode Selector: Instant Microphone vs File Upload vs From URL */}
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#94A3B8] mb-1.5">
+                  <label className="block text-xs font-semibold tracking-wider text-content-secondary mb-1.5">
                     Reference Audio Source *
                   </label>
                   <div className="grid grid-cols-3 gap-2 mb-3">
@@ -4305,8 +4295,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       }}
                       className={`py-2 px-2.5 rounded-lg text-xs font-medium border flex items-center justify-center space-x-1.5 transition-all ${
                         cloneMode === 'record'
-                          ? 'bg-amber-500/15 border-amber-500 text-amber-400 font-semibold shadow-sm shadow-amber-500/10'
-                          : 'bg-[#0B0E14] border-[#242E3D] text-[#94A3B8] hover:border-[#3B485C]'
+                          ? 'bg-brand/15 border-brand text-brand font-semibold shadow-sm shadow-brand/10'
+                          : 'bg-app border-line text-content-secondary hover:border-line-strong'
                       }`}
                     >
                       <Mic className="w-3.5 h-3.5" />
@@ -4321,8 +4311,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       }}
                       className={`py-2 px-2.5 rounded-lg text-xs font-medium border flex items-center justify-center space-x-1.5 transition-all ${
                         cloneMode === 'upload'
-                          ? 'bg-amber-500/15 border-amber-500 text-amber-400 font-semibold shadow-sm shadow-amber-500/10'
-                          : 'bg-[#0B0E14] border-[#242E3D] text-[#94A3B8] hover:border-[#3B485C]'
+                          ? 'bg-brand/15 border-brand text-brand font-semibold shadow-sm shadow-brand/10'
+                          : 'bg-app border-line text-content-secondary hover:border-line-strong'
                       }`}
                     >
                       <Upload className="w-3.5 h-3.5" />
@@ -4337,8 +4327,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       }}
                       className={`py-2 px-2.5 rounded-lg text-xs font-medium border flex items-center justify-center space-x-1.5 transition-all ${
                         cloneMode === 'url'
-                          ? 'bg-amber-500/15 border-amber-500 text-amber-400 font-semibold shadow-sm shadow-amber-500/10'
-                          : 'bg-[#0B0E14] border-[#242E3D] text-[#94A3B8] hover:border-[#3B485C]'
+                          ? 'bg-brand/15 border-brand text-brand font-semibold shadow-sm shadow-brand/10'
+                          : 'bg-app border-line text-content-secondary hover:border-line-strong'
                       }`}
                     >
                       <Globe className="w-3.5 h-3.5" />
@@ -4347,37 +4337,37 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   </div>
 
                   <div className="flex items-center space-x-2 mb-3 px-1">
-                    <span className="text-[10px] font-mono text-[#64748B] uppercase">Quick Demo:</span>
+                    <span className="text-2xs font-mono text-content-muted">Quick Demo:</span>
                     <button
                       type="button"
                       onClick={() => handleLoadDemoSample('broadcaster')}
-                      className="px-2.5 py-1 text-[11px] font-mono rounded-md bg-[#0B0E14] hover:bg-[#1A222D] text-[#94A3B8] hover:text-amber-400 border border-[#242E3D] hover:border-amber-500/40 transition-colors flex items-center space-x-1"
+                      className="px-2.5 py-1 text-2xs font-mono rounded-md bg-app hover:bg-elevated text-content-secondary hover:text-brand border border-line hover:border-brand/40 transition-colors flex items-center space-x-1"
                     >
-                      <Sparkles className="w-3 h-3 text-amber-400" />
+                      <Sparkles className="w-3 h-3 text-brand" />
                       <span>Studio Host (5.5s)</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleLoadDemoSample('dispatcher')}
-                      className="px-2.5 py-1 text-[11px] font-mono rounded-md bg-[#0B0E14] hover:bg-[#1A222D] text-[#94A3B8] hover:text-sky-400 border border-[#242E3D] hover:border-sky-500/40 transition-colors flex items-center space-x-1"
+                      className="px-2.5 py-1 text-2xs font-mono rounded-md bg-app hover:bg-elevated text-content-secondary hover:text-info border border-line hover:border-info/40 transition-colors flex items-center space-x-1"
                     >
-                      <Sparkles className="w-3 h-3 text-sky-400" />
+                      <Sparkles className="w-3 h-3 text-info" />
                       <span>Orbital Dispatch (4.8s)</span>
                     </button>
                   </div>
 
                   {cloneMode === 'record' ? (
-                    <div className="border border-[#242E3D] bg-[#0B0E14] rounded-xl p-4 flex flex-col items-center justify-center space-y-3">
+                    <div className="border border-line bg-app rounded-xl p-4 flex flex-col items-center justify-center space-y-3">
                       {!recordedAudioUrl && micDevices.length > 0 && (
                         <div className="w-full flex items-center space-x-2">
-                          <label className="text-[10px] font-mono uppercase text-[#94A3B8] shrink-0">
+                          <label className="text-2xs font-mono text-content-secondary shrink-0">
                             Mic Input:
                           </label>
                           <select
                             value={selectedMicDeviceId}
                             onChange={(e) => setSelectedMicDeviceId(e.target.value)}
                             disabled={isRecording}
-                            className="flex-1 bg-[#121820] border border-[#242E3D] rounded-lg px-2.5 py-1 text-[11px] text-white font-mono focus:outline-none focus:border-amber-500 disabled:opacity-50"
+                            className="flex-1 bg-surface border border-line rounded-lg px-2.5 py-1 text-2xs text-content font-mono focus:outline-none focus:border-brand disabled:opacity-50"
                           >
                             <option value="">System Default Microphone</option>
                             {micDevices.map((d, idx) => (
@@ -4391,38 +4381,38 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
                       {isRecording ? (
                         <div className="flex flex-col items-center space-y-3 py-2 w-full">
-                          <div className="flex items-center space-x-2 text-rose-400 animate-pulse font-mono text-xs font-bold">
-                            <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
-                            <span>RECORDING: 00:{recordingSeconds.toString().padStart(2, '0')} / 00:20</span>
+                          <div className="flex items-center space-x-2 text-danger animate-pulse font-mono text-xs font-bold">
+                            <span className="w-2.5 h-2.5 rounded-full bg-danger" />
+                            <span>Recording 00:{recordingSeconds.toString().padStart(2, '0')} / 00:20</span>
                           </div>
                           {/* Live Web Audio VU Meter */}
                           <div className="w-full max-w-xs space-y-1">
-                            <div className="h-2.5 w-full bg-[#121820] border border-[#242E3D] rounded-full overflow-hidden">
+                            <div className="h-2.5 w-full bg-surface border border-line rounded-full overflow-hidden">
                               <div
                                 className={`h-full transition-all duration-75 rounded-full ${
                                   micLevel > 75
-                                    ? 'bg-rose-500'
+                                    ? 'bg-danger'
                                     : micLevel > 15
-                                    ? 'bg-emerald-400'
-                                    : 'bg-amber-500'
+                                    ? 'bg-success'
+                                    : 'bg-brand'
                                 }`}
                                 style={{ width: `${Math.max(4, micLevel)}%` }}
                               />
                             </div>
-                            <div className="flex justify-between text-[10px] font-mono text-[#64748B]">
+                              <div className="flex justify-between text-2xs font-mono text-content-muted">
                               <span>Live Input Level</span>
                               <span>{micLevel}%</span>
                             </div>
                           </div>
                           {micSilentWarning && (
-                            <div className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-1.5 font-mono text-center">
+                            <div className="text-2xs text-brand bg-brand/10 border border-brand/30 rounded-lg px-3 py-1.5 font-mono text-center">
                               No microphone audio detected yet — verify mic isn&apos;t muted or switch Mic Input above.
                             </div>
                           )}
                           <button
                             type="button"
                             onClick={stopRecording}
-                            className="flex items-center space-x-2 px-5 py-2 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold transition-all shadow-lg shadow-rose-500/25 active:scale-95"
+                            className="flex items-center space-x-2 px-5 py-2 rounded-xl bg-danger hover:bg-danger text-content text-xs font-semibold transition-all shadow-lg active:scale-95"
                           >
                             <Square className="w-3.5 h-3.5 fill-white" />
                             <span>Stop Recording</span>
@@ -4433,27 +4423,27 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                           <button
                             type="button"
                             onClick={startRecording}
-                            className="w-14 h-14 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border-2 border-amber-500 text-amber-400 flex items-center justify-center transition-all hover:scale-105 shadow-lg shadow-amber-500/15"
+                            className="w-14 h-14 rounded-full bg-brand/15 hover:bg-brand/25 border-2 border-brand text-brand flex items-center justify-center transition-all hover:scale-105 shadow-lg "
                           >
                             <Mic className="w-7 h-7" />
                           </button>
                           <div className="text-center">
-                            <p className="text-xs font-semibold text-white">Click to Start Recording</p>
-                            <p className="text-[11px] text-[#64748B] font-mono mt-0.5">
+                            <p className="text-xs font-semibold text-content">Click to Start Recording</p>
+                              <p className="text-2xs text-content-muted font-mono mt-0.5">
                               Speak clearly for 5 to 15 seconds to capture vocal timbre
                             </p>
                           </div>
                         </div>
                       ) : (
-                        <div className="w-full flex items-center justify-between text-xs text-[#94A3B8]">
-                          <span className="flex items-center space-x-1.5 text-emerald-400 font-mono">
+                        <div className="w-full flex items-center justify-between text-xs text-content-secondary">
+                          <span className="flex items-center space-x-1.5 text-success font-mono">
                             <CheckCircle2 className="w-4 h-4" />
                             <span>Microphone Recording Ready ({recordingSeconds}s)</span>
                           </span>
                           <button
                             type="button"
                             onClick={resetRecording}
-                            className="flex items-center space-x-1 text-xs text-[#94A3B8] hover:text-amber-400 transition-colors"
+                            className="flex items-center space-x-1 text-xs text-content-secondary hover:text-brand transition-colors"
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
                             <span>Record Again</span>
@@ -4462,20 +4452,20 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       )}
                     </div>
                   ) : cloneMode === 'url' ? (
-                    <div className="border border-[#242E3D] bg-[#0B0E14] rounded-xl p-4 space-y-2.5">
+                    <div className="border border-line bg-app rounded-xl p-4 space-y-2.5">
                       <div className="flex items-center gap-2">
                         <input
                           type="url"
                           value={cloneSourceUrl}
                           onChange={(e) => setCloneSourceUrl(e.target.value)}
                           placeholder="https://example.com/voice-sample.wav or public video/audio URL"
-                          className="flex-1 bg-[#121820] border border-[#242E3D] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                          className="flex-1 bg-surface border border-line rounded-lg px-3 py-2 text-xs text-content focus:outline-none focus:border-brand"
                         />
                         <button
                           type="button"
                           onClick={handleFetchCloneUrl}
                           disabled={isFetchingUrl || !cloneSourceUrl.trim()}
-                          className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-semibold text-xs flex items-center space-x-1.5 disabled:opacity-50"
+                          className="px-3.5 py-2 rounded-lg bg-brand hover:bg-brand text-ink-1000 font-semibold text-xs flex items-center space-x-1.5 disabled:opacity-50"
                         >
                           {isFetchingUrl ? (
                             <>
@@ -4490,19 +4480,19 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                           )}
                         </button>
                       </div>
-                      <p className="text-[10px] text-[#64748B] font-mono">
+                        <p className="text-2xs text-content-muted font-mono">
                         {cloneFileName
                           ? `Loaded: ${cloneFileName}`
                           : 'Supports direct .wav/.mp3/.flac/.m4a/.ogg links or public video URLs (clean speech recommended)'}
                       </p>
                     </div>
                   ) : (
-                    <label className="flex flex-col items-center justify-center border border-dashed border-[#242E3D] hover:border-amber-500/50 bg-[#0B0E14] rounded-xl p-5 cursor-pointer transition-colors group">
-                      <Upload className="w-6 h-6 text-[#64748B] group-hover:text-amber-400 mb-2 transition-colors" />
-                      <span className="text-xs text-[#94A3B8] group-hover:text-white font-medium">
+                    <label className="flex flex-col items-center justify-center border border-dashed border-line hover:border-brand/50 bg-app rounded-xl p-5 cursor-pointer transition-colors group">
+                      <Upload className="w-6 h-6 text-content-muted group-hover:text-brand mb-2 transition-colors" />
+                      <span className="text-xs text-content-secondary group-hover:text-content font-medium">
                         {cloneFileName ? cloneFileName : 'Select WAV, MP3, or FLAC reference audio'}
                       </span>
-                      <span className="text-[10px] text-[#64748B] font-mono mt-1">3 - 15 seconds clean speech recommended</span>
+                        <span className="text-2xs text-content-muted font-mono mt-1">3 - 15 seconds clean speech recommended</span>
                       <input
                         type="file"
                         accept="audio/*"
@@ -4514,15 +4504,15 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
                   {/* Shared Audio Sample Preview Player (Works across Mic, Upload, URL & Quick Demo) */}
                   {recordedAudioUrl && (
-                    <div className="mt-3 space-y-2 bg-[#121820] p-3 rounded-xl border border-[#242E3D]">
-                      <div className="flex items-center justify-between text-[11px] font-mono text-[#94A3B8]">
-                        <span className="truncate text-emerald-400">
+                    <div className="mt-3 space-y-2 bg-surface p-3 rounded-xl border border-line">
+                      <div className="flex items-center justify-between text-2xs font-mono text-content-secondary">
+                        <span className="truncate text-success">
                           Reference Preview{cloneFileName ? `: ${cloneFileName}` : ''}
                         </span>
                         <button
                           type="button"
                           onClick={resetRecording}
-                          className="flex items-center space-x-1 text-[#94A3B8] hover:text-rose-300 shrink-0 ml-2"
+                          className="flex items-center space-x-1 text-content-secondary hover:text-danger shrink-0 ml-2"
                         >
                           <Trash2 className="w-3 h-3" />
                           <span>Clear</span>
@@ -4557,7 +4547,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                                 });
                             }
                           }}
-                          className="w-9 h-9 rounded-lg bg-amber-500 hover:bg-amber-400 text-black flex items-center justify-center transition-all shadow-md shadow-amber-500/20 shrink-0"
+                          className="w-9 h-9 rounded-lg bg-brand hover:bg-brand text-ink-1000 flex items-center justify-center transition-all shadow-md shrink-0"
                           title={isPreviewPlaying ? 'Pause preview' : 'Play audio preview'}
                         >
                           {isPreviewPlaying ? (
@@ -4581,10 +4571,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                               el.currentTime = clickPos * dur;
                               setPreviewCurrentTime(clickPos * dur);
                             }}
-                            className="h-2 w-full bg-[#0B0E14] hover:bg-[#1A222D] rounded-full overflow-hidden cursor-pointer relative transition-colors"
+                            className="h-2 w-full bg-app hover:bg-elevated rounded-full overflow-hidden cursor-pointer relative transition-colors"
                           >
                             <div
-                              className="h-full bg-gradient-to-r from-amber-500 to-amber-300 rounded-full transition-all"
+                            className="h-full bg-brand rounded-full transition-all"
                               style={{
                                 width: `${(() => {
                                   const dur =
@@ -4596,8 +4586,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                               }}
                             />
                           </div>
-                          <div className="flex items-center justify-between text-[11px] font-mono text-[#94A3B8]">
-                            <span className="text-amber-400 font-medium">
+                            <div className="flex items-center justify-between text-2xs font-mono text-content-secondary">
+                            <span className="text-brand font-medium">
                               {Math.floor(previewCurrentTime / 60)}:
                               {Math.floor(previewCurrentTime % 60)
                                 .toString()
@@ -4653,7 +4643,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       </div>
 
                       {previewError && (
-                        <div className="text-[11px] text-rose-300 font-mono">
+                        <div className="text-2xs text-danger font-mono">
                           {previewError}
                         </div>
                       )}
@@ -4662,41 +4652,41 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
                   {/* Real-Time Audio Quality Diagnostics */}
                   {audioQuality && (
-                    <div className="bg-[#0B0E14] border border-amber-500/30 rounded-xl p-3.5 space-y-2.5 font-mono text-xs shadow-inner mt-3">
-                      <div className="flex items-center justify-between border-b border-[#242E3D] pb-1.5">
-                        <div className="flex items-center space-x-1.5 text-amber-400 font-semibold text-[11px] uppercase tracking-wider">
+                    <div className="bg-app border border-brand/30 rounded-xl p-3.5 space-y-2.5 font-mono text-xs shadow-inner mt-3">
+                      <div className="flex items-center justify-between border-b border-line pb-1.5">
+                        <div className="flex items-center space-x-1.5 text-brand font-semibold text-2xs tracking-wider">
                           <Sparkles className="w-3.5 h-3.5" />
                           <span>Acoustic Quality Diagnostics</span>
                         </div>
-                        <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 flex items-center gap-1 font-sans">
+                          <span className="text-2xs text-success bg-success/10 px-2 py-0.5 rounded border border-success/20 flex items-center gap-1 font-sans">
                           <CheckCircle2 className="w-3 h-3" />
                           <span>24kHz Studio WAV</span>
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-3 gap-2 text-[11px]">
-                        <div className="bg-[#121820] p-2.5 rounded-lg border border-[#242E3D]">
-                          <div className="text-[#64748B] text-[10px] uppercase font-sans">Duration</div>
-                          <div className={`font-semibold mt-0.5 ${audioQuality.durationQuality === 'optimal' ? 'text-emerald-400' : 'text-amber-400'}`}>
+                        <div className="grid grid-cols-3 gap-2 text-2xs">
+                          <div className="bg-surface p-2.5 rounded-lg border border-line">
+                            <div className="text-content-muted text-2xs font-sans">Duration</div>
+                          <div className={`font-semibold mt-0.5 ${audioQuality.durationQuality === 'optimal' ? 'text-success' : 'text-brand'}`}>
                             {audioQuality.durationSeconds}s
                           </div>
                         </div>
-                        <div className="bg-[#121820] p-2.5 rounded-lg border border-[#242E3D]">
-                          <div className="text-[#64748B] text-[10px] uppercase font-sans">Clarity SNR</div>
-                          <div className={`font-semibold mt-0.5 truncate ${audioQuality.clarityRating === 'excellent' ? 'text-emerald-400' : 'text-amber-400'}`} title={`~${audioQuality.snrEstimateDb} dB (${audioQuality.clarityRating})`}>
+                          <div className="bg-surface p-2.5 rounded-lg border border-line">
+                            <div className="text-content-muted text-2xs font-sans">Clarity SNR</div>
+                          <div className={`font-semibold mt-0.5 truncate ${audioQuality.clarityRating === 'excellent' ? 'text-success' : 'text-brand'}`} title={`~${audioQuality.snrEstimateDb} dB (${audioQuality.clarityRating})`}>
                             ~{audioQuality.snrEstimateDb} dB ({audioQuality.clarityRating})
                           </div>
                         </div>
-                        <div className="bg-[#121820] p-2.5 rounded-lg border border-[#242E3D]">
-                          <div className="text-[#64748B] text-[10px] uppercase font-sans">Peak Level</div>
-                          <div className="font-semibold text-white mt-0.5">
+                          <div className="bg-surface p-2.5 rounded-lg border border-line">
+                            <div className="text-content-muted text-2xs font-sans">Peak Level</div>
+                          <div className="font-semibold text-content mt-0.5">
                             {audioQuality.peakDbfs} dBFS
                           </div>
                         </div>
                       </div>
 
-                      <div className="text-[10px] text-[#94A3B8] flex items-center space-x-1.5 bg-[#121820] px-2.5 py-1.5 rounded-lg border border-[#242E3D]">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                        <div className="text-2xs text-content-secondary flex items-center space-x-1.5 bg-surface px-2.5 py-1.5 rounded-lg border border-line">
+                        <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse shrink-0" />
                         <span className="truncate">{audioQuality.clarityMessage} • 80Hz rumble filter & -1dBFS normalization applied</span>
                       </div>
                     </div>
@@ -4704,60 +4694,60 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
                   {/* Neural Acoustic Quality Grader from Server Assessment */}
                   {isAssessingQuality ? (
-                    <div className="flex items-center space-x-2 text-xs text-amber-400/80 bg-[#0B0E14] border border-amber-500/20 p-3 rounded-xl font-mono animate-pulse mt-3">
+                    <div className="flex items-center space-x-2 text-xs text-brand/80 bg-app border border-brand/20 p-3 rounded-xl font-mono animate-pulse mt-3">
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       <span>Analyzing neural SNR & acoustic clipping...</span>
                     </div>
                   ) : cloneAssessment ? (
-                    <div className="bg-[#0B0E14] border border-emerald-500/30 rounded-xl p-3.5 space-y-2.5 font-mono text-xs shadow-inner mt-3">
-                      <div className="flex items-center justify-between border-b border-[#242E3D] pb-1.5">
-                        <div className="flex items-center space-x-1.5 text-emerald-400 font-semibold text-[11px] uppercase tracking-wider">
+                    <div className="bg-app border border-success/30 rounded-xl p-3.5 space-y-2.5 font-mono text-xs shadow-inner mt-3">
+                      <div className="flex items-center justify-between border-b border-line pb-1.5">
+                        <div className="flex items-center space-x-1.5 text-success font-semibold text-2xs tracking-wider">
                           <Activity className="w-3.5 h-3.5" />
                           <span>Neural Acoustic Grader</span>
                         </div>
                         <span
-                          className={`text-[10px] px-2 py-0.5 rounded border font-semibold uppercase font-sans ${
+                        className={`text-2xs px-2 py-0.5 rounded border font-semibold font-sans ${
                             cloneAssessment.clarity_rating === 'excellent'
-                              ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
+                              ? 'text-success bg-success/10 border-success/20'
                               : cloneAssessment.clarity_rating === 'good'
-                              ? 'text-sky-400 bg-sky-500/10 border-sky-500/20'
+                              ? 'text-info bg-info/10 border-info/20'
                               : cloneAssessment.clarity_rating === 'fair'
-                              ? 'text-amber-400 bg-amber-500/10 border-amber-500/20'
-                              : 'text-rose-400 bg-rose-500/10 border-rose-500/20'
+                              ? 'text-brand bg-brand/10 border-brand/20'
+                              : 'text-danger bg-danger/10 border-danger/20'
                           }`}
                         >
                           {cloneAssessment.clarity_rating} Grade
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-3 gap-2 text-[11px]">
-                        <div className="bg-[#121820] p-2.5 rounded-lg border border-[#242E3D]">
-                          <div className="text-[#64748B] text-[10px] uppercase font-sans">Neural SNR</div>
-                          <div className="font-semibold text-emerald-400 mt-0.5">
+                        <div className="grid grid-cols-3 gap-2 text-2xs">
+                          <div className="bg-surface p-2.5 rounded-lg border border-line">
+                            <div className="text-content-muted text-2xs font-sans">Neural SNR</div>
+                          <div className="font-semibold text-success mt-0.5">
                             {cloneAssessment.snr_estimate_db.toFixed(1)} dB
                           </div>
                         </div>
-                        <div className="bg-[#121820] p-2.5 rounded-lg border border-[#242E3D]">
-                          <div className="text-[#64748B] text-[10px] uppercase font-sans">Peak / RMS</div>
-                          <div className="font-semibold text-white mt-0.5 truncate" title={`${cloneAssessment.peak_dbfs.toFixed(1)} / ${cloneAssessment.rms_dbfs.toFixed(1)} dBFS`}>
+                          <div className="bg-surface p-2.5 rounded-lg border border-line">
+                            <div className="text-content-muted text-2xs font-sans">Peak / RMS</div>
+                          <div className="font-semibold text-content mt-0.5 truncate" title={`${cloneAssessment.peak_dbfs.toFixed(1)} / ${cloneAssessment.rms_dbfs.toFixed(1)} dBFS`}>
                             {cloneAssessment.peak_dbfs.toFixed(1)} / {cloneAssessment.rms_dbfs.toFixed(1)} dBFS
                           </div>
                         </div>
-                        <div className="bg-[#121820] p-2.5 rounded-lg border border-[#242E3D]">
-                          <div className="text-[#64748B] text-[10px] uppercase font-sans">Headroom</div>
+                          <div className="bg-surface p-2.5 rounded-lg border border-line">
+                            <div className="text-content-muted text-2xs font-sans">Headroom</div>
                           <div
                             className={`font-semibold mt-0.5 flex items-center space-x-1 ${
-                              cloneAssessment.clipping_detected ? 'text-rose-400' : 'text-emerald-400'
+                              cloneAssessment.clipping_detected ? 'text-danger' : 'text-success'
                             }`}
                           >
                             {cloneAssessment.clipping_detected ? (
                               <>
-                                <AlertTriangle className="w-3 h-3 text-rose-400" />
+                                <AlertTriangle className="w-3 h-3 text-danger" />
                                 <span>Clipped</span>
                               </>
                             ) : (
                               <>
-                                <Check className="w-3 h-3 text-emerald-400" />
+                                <Check className="w-3 h-3 text-success" />
                                 <span>Clean</span>
                               </>
                             )}
@@ -4766,9 +4756,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       </div>
 
                       {cloneAssessment.recommendations && cloneAssessment.recommendations.length > 0 && (
-                        <div className="text-[10px] text-[#94A3B8] bg-[#121820] p-2 rounded-lg border border-[#242E3D] space-y-1">
-                          <div className="text-[#64748B] font-semibold uppercase text-[9px] font-sans">Acoustic Tips:</div>
-                          <ul className="list-disc list-inside space-y-0.5 text-[10px]">
+                        <div className="text-2xs text-content-secondary bg-surface p-2 rounded-lg border border-line space-y-1">
+                          <div className="text-content-muted font-semibold text-2xs font-sans">Acoustic Tips:</div>
+                            <ul className="list-disc list-inside space-y-0.5 text-2xs">
                             {cloneAssessment.recommendations.map((rec, idx) => (
                               <li key={idx} className="truncate">{rec}</li>
                             ))}
@@ -4781,18 +4771,18 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label htmlFor="vox-clone-transcript" className="block text-xs font-semibold uppercase tracking-wider text-[#94A3B8]">
+                    <label htmlFor="vox-clone-transcript" className="block text-xs font-semibold tracking-wider text-content-secondary">
                       Reference Transcript{' '}
                       {isAutoTranscribing ? (
-                        <span className="text-amber-400 font-mono text-[10px] animate-pulse">
+                        <span className="text-brand font-mono text-2xs animate-pulse">
                           (Listening &amp; Auto-Transcribing...)
                         </span>
                       ) : cloneTranscript ? (
-                        <span className="text-emerald-400 font-mono text-[10px]">
+                        <span className="text-success font-mono text-2xs">
                           (Transcript Ready)
                         </span>
                       ) : (
-                        <span className="text-[#64748B] lowercase font-normal">(recommended for highest fidelity)</span>
+                        <span className="text-content-muted lowercase font-normal">(recommended for highest fidelity)</span>
                       )}
                     </label>
                     <div className="flex items-center space-x-2">
@@ -4801,7 +4791,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                           type="button"
                           disabled={runtimeActionBusy !== null}
                           onClick={() => handleStartSidecarQuick('omnivoice', 9000)}
-                          className="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-[10px] font-mono text-emerald-300 transition-colors"
+                          className="px-2 py-0.5 rounded bg-success/15 hover:bg-success/25 border border-success/40 text-2xs font-mono text-success transition-colors"
                           title="Start local OmniVoice/Whisper sidecar (:9000) for real Whisper transcription"
                         >
                           {runtimeActionBusy === 'start-omnivoice' ? 'Starting Sidecar...' : 'Start Whisper Sidecar'}
@@ -4811,7 +4801,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         type="button"
                         onClick={handleServerTranscribeClone}
                         disabled={!cloneAudioBase64 || isServerTranscribing}
-                        className="flex items-center space-x-1 px-2 py-0.5 rounded bg-[#121820] hover:bg-[#1E293B] border border-[#242E3D] hover:border-amber-500/50 text-[10px] font-mono text-amber-300 disabled:opacity-40 transition-colors"
+                        className="flex items-center space-x-1 px-2 py-0.5 rounded bg-surface hover:bg-raised border border-line hover:border-brand/50 text-2xs font-mono text-brand disabled:opacity-40 transition-colors"
                         title="Transcribe reference audio via backend Whisper sidecar"
                       >
                         {isServerTranscribing ? (
@@ -4830,12 +4820,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     value={cloneTranscript}
                     onChange={(e) => setCloneTranscript(e.target.value)}
                     placeholder="What was spoken in the reference audio sample..."
-                    className="w-full bg-[#0B0E14] border border-[#242E3D] rounded-lg p-2.5 text-white text-xs focus:border-amber-500 focus:outline-none resize-none leading-relaxed"
+                    className="w-full bg-app border border-line rounded-lg p-2.5 text-content text-xs focus:border-brand focus:outline-none resize-none leading-relaxed"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#94A3B8] mb-1.5">
+                  <label className="block text-xs font-semibold tracking-wider text-content-secondary mb-1.5">
                     Gender Target
                   </label>
                   <div className="grid grid-cols-3 gap-2">
@@ -4844,10 +4834,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         key={g}
                         type="button"
                         onClick={() => setCloneGender(g)}
-                        className={`py-2 px-3 rounded-lg text-xs font-semibold uppercase tracking-wider border transition-all ${
+                        className={`py-2 px-3 rounded-lg text-xs font-semibold tracking-wider border transition-all ${
                           cloneGender === g
-                            ? 'bg-amber-500/15 border-amber-500 text-amber-400 shadow-sm shadow-amber-500/10'
-                            : 'bg-[#0B0E14] border-[#242E3D] text-[#94A3B8] hover:border-[#3B485C] hover:text-white'
+                            ? 'bg-brand/15 border-brand text-brand shadow-sm shadow-brand/10'
+                            : 'bg-app border-line text-content-secondary hover:border-line-strong hover:text-content'
                         }`}
                       >
                         {g}
@@ -4859,27 +4849,27 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 {/* Speaker Primary Language / Dialect Selector (646 Languages) */}
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-[#94A3B8]">
+                    <label className="block text-xs font-semibold tracking-wider text-content-secondary">
                       Speaker Language / Dialect ({ALL_646_LANGUAGES.length} Languages)
                     </label>
-                    <span className="text-[10px] text-amber-400 font-mono bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+                      <span className="text-2xs text-brand font-mono bg-brand/10 px-2 py-0.5 rounded border border-brand/20">
                       646 Multilingual Catalog
                     </span>
                   </div>
                   <div className="relative mb-1.5">
-                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-[#64748B]" />
+                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-content-muted" />
                     <input
                       type="text"
                       value={languageSearchTerm}
                       onChange={(e) => setLanguageSearchTerm(e.target.value)}
                       placeholder="Search 646 languages (e.g. Malayalam, Hindi, Spanish, Arabic, Japanese, Quechua)..."
-                      className="w-full bg-[#0B0E14] border border-[#242E3D] rounded-lg pl-8 pr-3 py-1.5 text-white text-xs focus:border-amber-500 focus:outline-none"
+                      className="w-full bg-app border border-line rounded-lg pl-8 pr-3 py-1.5 text-content text-xs focus:border-brand focus:outline-none"
                     />
                   </div>
                   <select
                     value={cloneLanguage}
                     onChange={(e) => setCloneLanguage(e.target.value)}
-                    className="w-full bg-[#0B0E14] border border-[#242E3D] rounded-lg px-3 py-2 text-white text-xs focus:border-amber-500 focus:outline-none font-mono"
+                    className="w-full bg-app border border-line rounded-lg px-3 py-2 text-content text-xs focus:border-brand focus:outline-none font-mono"
                     size={languageSearchTerm ? 5 : 1}
                   >
                     {ALL_646_LANGUAGES.filter((lang) =>
@@ -4892,11 +4882,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       </option>
                     ))}
                   </select>
-                  <p className="text-[11px] text-[#64748B] font-mono mt-1.5 leading-relaxed">
-                    Powered by OmniVoice & CosyVoice: supports zero-shot cross-lingual cloning across <span className="text-amber-400 font-semibold">646 languages</span> with 581,000+ hours of speech data.
+                    <p className="text-2xs text-content-muted font-mono mt-1.5 leading-relaxed">
+                    Powered by OmniVoice & CosyVoice: supports zero-shot cross-lingual cloning across <span className="text-brand font-semibold">646 languages</span> with 581,000+ hours of speech data.
                   </p>
                   {!runtimeStatus?.neural_sidecar.running && (
-                    <div className="mt-2 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                    <div className="mt-2 p-2.5 rounded-lg bg-brand/10 border border-brand/30 text-2xs text-brand flex flex-wrap items-center justify-between gap-2">
                       <span>
                         Neural Sidecar (:9000) is offline — full 646-language OmniVoice &amp; Refinement Steps require starting the sidecar; standalone mode covers 130+ languages.
                       </span>
@@ -4905,7 +4895,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                           type="button"
                           disabled={runtimeActionBusy !== null}
                           onClick={() => handleStartSidecarQuick('omnivoice', 9000)}
-                          className="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-500/40 font-mono text-[10px]"
+                          className="px-2.5 py-1 rounded bg-success/20 hover:bg-success/30 text-success border border-success/40 font-mono text-2xs"
                         >
                           {runtimeActionBusy === 'start-omnivoice' ? 'Starting...' : 'Start Sidecar'}
                         </button>
@@ -4915,23 +4905,23 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 </div>
 
                 {/* Studio Controls: Refinement & Precision Settings */}
-                <div className="bg-[#0B0E14] border border-[#242E3D] rounded-xl p-3.5 space-y-3">
+                <div className="bg-app border border-line rounded-xl p-3.5 space-y-3">
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center space-x-1.5 text-xs font-semibold uppercase tracking-wider text-amber-400">
+                    <div className="flex items-center space-x-1.5 text-xs font-semibold tracking-wider text-brand">
                       <SlidersHorizontal className="w-3.5 h-3.5" />
                       <span>Studio Refinement & Audio Precision</span>
                     </div>
                     {refinementSteps === 32 && (
-                      <span className="text-[10px] font-mono bg-emerald-500/10 text-emerald-400 px-2 py-0.5 rounded border border-emerald-500/20 font-semibold">
+                      <span className="text-2xs font-mono bg-success/10 text-success px-2 py-0.5 rounded border border-success/20 font-semibold">
                         Best Quality (32 Steps)
                       </span>
                     )}
                   </div>
 
                   <div>
-                    <div className="flex justify-between text-xs text-[#94A3B8] mb-1">
+                    <div className="flex justify-between text-xs text-content-secondary mb-1">
                       <span>Refinement Sampling Steps</span>
-                      <span className="font-mono text-white font-semibold">{refinementSteps} steps {refinementSteps === 32 ? '★ Default' : ''}</span>
+                      <span className="font-mono text-content font-semibold">{refinementSteps} steps {refinementSteps === 32 ? '★ Default' : ''}</span>
                     </div>
                     <input
                       type="range"
@@ -4940,9 +4930,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       step={4}
                       value={refinementSteps}
                       onChange={(e) => setRefinementSteps(Number(e.target.value))}
-                      className="w-full accent-amber-500 h-1.5 bg-[#242E3D] rounded-lg appearance-none cursor-pointer"
+                      className="w-full accent-brand h-1.5 bg-line rounded-lg appearance-none cursor-pointer"
                     />
-                    <div className="flex justify-between text-[10px] font-mono text-[#64748B] mt-1">
+                    <div className="flex justify-between text-2xs font-mono text-content-muted mt-1">
                       <span>8 (Fastest)</span>
                       <span>32 (Best Quality Studio Standard)</span>
                       <span>64 (Max Fidelity)</span>
@@ -4950,7 +4940,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-[#94A3B8] uppercase font-semibold mb-1">
+                    <label className="block text-2xs text-content-secondary font-semibold mb-1">
                       WAV Export Precision
                     </label>
                     <div className="grid grid-cols-3 gap-2">
@@ -4965,12 +4955,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                           onClick={() => setAudioPrecision(p.bits as 16 | 24 | 32)}
                           className={`p-2 rounded-lg border text-left transition-all ${
                             audioPrecision === p.bits
-                              ? 'bg-amber-500/15 border-amber-500 text-amber-400 font-semibold'
-                              : 'bg-[#121820] border-[#242E3D] text-[#94A3B8] hover:border-[#3B485C]'
+                              ? 'bg-brand/15 border-brand text-brand font-semibold'
+                              : 'bg-surface border-line text-content-secondary hover:border-line-strong'
                           }`}
                         >
-                          <div className="text-[11px] font-medium">{p.label}</div>
-                          <div className="text-[9px] text-[#64748B] font-mono mt-0.5">{p.desc}</div>
+                        <div className="text-2xs font-medium">{p.label}</div>
+                          <div className="text-2xs text-content-muted font-mono mt-0.5">{p.desc}</div>
                         </button>
                       ))}
                     </div>
@@ -4980,14 +4970,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 {/* Multi-sample additional reference audio panel */}
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-[#94A3B8]">
+                    <label className="block text-xs font-semibold tracking-wider text-content-secondary">
                       Additional Reference Samples
-                      <span className="ml-2 text-[10px] font-normal text-[#64748B] lowercase tracking-normal">
+                      <span className="ml-2 text-2xs font-normal text-content-muted lowercase tracking-normal">
                         (optional — up to 7 extra clips for a stronger voice identity)
                       </span>
                     </label>
                     {additionalSamples.length > 0 && (
-                      <span className="text-[10px] font-mono text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+                      <span className="text-2xs font-mono text-brand bg-brand/10 px-2 py-0.5 rounded border border-brand/20">
                         {additionalSamples.length} / 7 added
                       </span>
                     )}
@@ -4998,13 +4988,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       {additionalSamples.map((s, idx) => (
                         <div
                           key={idx}
-                          className="flex items-center justify-between bg-[#0B0E14] border border-[#242E3D] rounded-lg px-3 py-2"
+                          className="flex items-center justify-between bg-app border border-line rounded-lg px-3 py-2"
                         >
-                          <span className="text-[11px] font-mono text-[#94A3B8] truncate flex-1 mr-2">{s.name}</span>
+                        <span className="text-2xs font-mono text-content-secondary truncate flex-1 mr-2">{s.name}</span>
                           <button
                             type="button"
                             onClick={() => setAdditionalSamples((prev) => prev.filter((_, i) => i !== idx))}
-                            className="p-1 rounded text-[#64748B] hover:text-rose-400 hover:bg-rose-500/10 transition-colors shrink-0"
+                            className="p-1 rounded text-content-muted hover:text-danger hover:bg-danger/10 transition-colors shrink-0"
                             aria-label={`Remove sample ${idx + 1}`}
                           >
                             <X className="w-3 h-3" />
@@ -5018,7 +5008,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     <button
                       type="button"
                       onClick={() => additionalSampleInputRef.current?.click()}
-                      className="w-full flex items-center justify-center space-x-2 py-2 px-3 rounded-lg bg-[#0B0E14] border border-dashed border-[#3B485C] hover:border-amber-500/40 text-[#64748B] hover:text-amber-400 text-xs font-mono transition-colors"
+                      className="w-full flex items-center justify-center space-x-2 py-2 px-3 rounded-lg bg-app border border-dashed border-line-strong hover:border-brand/40 text-content-muted hover:text-brand text-xs font-mono transition-colors"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Add another reference clip</span>
@@ -5057,18 +5047,18 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               </div>
 
               {/* Sticky Modal Footer */}
-              <div className="p-4 border-t border-[#242E3D] bg-[#0E131A] shrink-0">
+              <div className="p-4 border-t border-line bg-ink-900 shrink-0">
                 {cloneError && (
                   <div
                     role="alert"
-                    className="mb-2.5 px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center space-x-2"
+                    className="mb-2.5 px-3 py-2 rounded-lg bg-danger/10 border border-danger/30 text-danger text-xs flex items-center space-x-2"
                   >
-                    <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-danger" />
                     <span>{cloneError}</span>
                   </div>
                 )}
                 {additionalSamples.length > 0 && (
-                  <p className="text-[10px] font-mono text-amber-400 mb-2 text-right">
+                  <p className="text-2xs font-mono text-brand mb-2 text-right">
                     Using {1 + additionalSamples.length} reference samples — embedding centroid will be averaged for higher accuracy.
                   </p>
                 )}
@@ -5080,7 +5070,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     setShowCloneModal(false);
                     setAdditionalSamples([]);
                   }}
-                  className="px-4 py-2 rounded-lg bg-[#1A222D] hover:bg-[#242E3D] text-[#94A3B8] hover:text-white text-xs font-semibold transition-colors"
+                  className="px-4 py-2 rounded-lg bg-elevated hover:bg-line text-content-secondary hover:text-content text-xs font-semibold transition-colors"
                 >
                   Cancel
                 </button>
@@ -5097,7 +5087,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       ? 'Reference clip is silent — record or upload audible speech first'
                       : undefined
                   }
-                  className="flex items-center space-x-2 px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-black text-xs font-semibold transition-all shadow-md shadow-amber-500/20 disabled:opacity-50 active:scale-95"
+                  className="flex items-center space-x-2 px-5 py-2 rounded-lg bg-brand hover:bg-brand text-ink-1000 text-xs font-semibold transition-all shadow-md disabled:opacity-50 active:scale-95"
                 >
                   {isCloning ? (
                     <>
@@ -5120,21 +5110,21 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
       {/* Voice Design Studio Modal */}
       {showDesignModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-          <div className="bg-[#121820] border border-[#242E3D] rounded-xl w-full max-w-xl overflow-hidden shadow-2xl animate-in fade-in zoom-in duration-150 max-h-[90vh] flex flex-col">
-            <div className="p-4 border-b border-[#242E3D] flex items-center justify-between shrink-0 bg-[#0E131A]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/75 backdrop-blur-sm p-4">
+          <div className="bg-surface border border-line rounded-xl w-full max-w-xl overflow-hidden shadow-2xl animate-in fade-in zoom-in duration-150 max-h-[90vh] flex flex-col">
+            <div className="p-4 border-b border-line flex items-center justify-between shrink-0 bg-ink-900">
               <div className="flex items-center space-x-2">
-                <div className="p-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-400">
+                <div className="p-1.5 rounded-lg bg-brand/10 border border-brand/20 text-brand">
                   <Wand2 className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-white">Voice Design Studio</h3>
-                  <p className="text-[11px] text-[#94A3B8] font-mono">Synthesize 512-D neural acoustic embedding from text & 5-axis Director AI</p>
+                  <h3 className="text-sm font-bold text-content">Voice Design Studio</h3>
+                    <p className="text-2xs text-content-secondary font-mono">Synthesize 512-D neural acoustic embedding from text & 5-axis Director AI</p>
                 </div>
               </div>
               <button
                 onClick={() => setShowDesignModal(false)}
-                className="p-1 rounded-lg text-[#64748B] hover:text-white hover:bg-[#1A222D] transition-colors"
+                className="p-1 rounded-lg text-content-muted hover:text-content hover:bg-elevated transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -5142,8 +5132,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
             <form id="voice-design-form" onSubmit={handleDesignSubmit} className="p-5 space-y-4 overflow-y-auto flex-1">
               <div>
-                <label className="block text-xs font-semibold text-[#CBD5E1] mb-1.5">
-                  Natural Language Voice Description <span className="text-amber-400">*</span>
+                <label className="block text-xs font-semibold text-content-secondary mb-1.5">
+                  Natural Language Voice Description <span className="text-brand">*</span>
                 </label>
                 <textarea
                   dir="auto"
@@ -5151,7 +5141,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   value={designPrompt}
                   onChange={(e) => setDesignPrompt(e.target.value)}
                   placeholder="e.g. Warm, soothing British podcast narrator with slight chest resonance and calm, intimate cadence"
-                  className="w-full bg-[#0B0E14] border border-[#242E3D] rounded-lg p-2.5 text-xs text-white placeholder-[#64748B] focus:border-amber-500 focus:outline-none resize-none"
+                  className="w-full bg-app border border-line rounded-lg p-2.5 text-xs text-content placeholder-content-muted focus:border-brand focus:outline-none resize-none"
                   required
                 />
                 <div className="flex flex-wrap gap-1.5 mt-2">
@@ -5167,7 +5157,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       key={preset}
                       type="button"
                       onClick={() => setDesignPrompt(preset)}
-                      className="px-2 py-0.5 rounded text-[10px] font-mono bg-[#161D26] hover:bg-purple-500/20 text-[#94A3B8] hover:text-purple-300 border border-[#242E3D] transition-colors"
+                      className="px-2 py-0.5 rounded text-2xs font-mono bg-surface-2 hover:bg-brand/20 text-content-secondary hover:text-brand border border-line transition-colors"
                     >
                       {preset}
                     </button>
@@ -5177,21 +5167,21 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#CBD5E1] mb-1.5">Voice Name (Optional)</label>
+                  <label className="block text-xs font-semibold text-content-secondary mb-1.5">Voice Name (Optional)</label>
                   <input
                     type="text"
                     value={designName}
                     onChange={(e) => setDesignName(e.target.value)}
                     placeholder="e.g. Aurelius Storyteller"
-                    className="w-full bg-[#0B0E14] border border-[#242E3D] rounded-lg px-3 py-1.5 text-xs text-white placeholder-[#64748B] focus:border-purple-500 focus:outline-none"
+                    className="w-full bg-app border border-line rounded-lg px-3 py-1.5 text-xs text-content placeholder-content-muted focus:border-brand focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#CBD5E1] mb-1.5">Vocal Gender</label>
+                  <label className="block text-xs font-semibold text-content-secondary mb-1.5">Vocal Gender</label>
                   <select
                     value={designGender}
                     onChange={(e) => setDesignGender(e.target.value as any)}
-                    className="w-full bg-[#0B0E14] border border-[#242E3D] rounded-lg px-3 py-1.5 text-xs text-white focus:border-purple-500 focus:outline-none"
+                    className="w-full bg-app border border-line rounded-lg px-3 py-1.5 text-xs text-content focus:border-brand focus:outline-none"
                   >
                     <option value="male">Male Archetypes</option>
                     <option value="female">Female Archetypes</option>
@@ -5199,11 +5189,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#CBD5E1] mb-1.5">Language</label>
+                  <label className="block text-xs font-semibold text-content-secondary mb-1.5">Language</label>
                   <select
                     value={designLanguage}
                     onChange={(e) => setDesignLanguage(e.target.value)}
-                    className="w-full bg-[#0B0E14] border border-[#242E3D] rounded-lg px-3 py-1.5 text-xs text-white focus:border-purple-500 focus:outline-none"
+                    className="w-full bg-app border border-line rounded-lg px-3 py-1.5 text-xs text-content focus:border-brand focus:outline-none"
                   >
                     <option value="en-US">English (US)</option>
                     <option value="en-GB">English (UK)</option>
@@ -5220,20 +5210,20 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               </div>
 
               {/* Director AI 5-Axis Taxonomic Sliders */}
-              <div className="p-3.5 bg-[#0B0E14] rounded-xl border border-[#242E3D] space-y-3 font-mono text-xs">
-                <div className="flex items-center justify-between border-b border-[#1A222D] pb-1.5">
-                  <span className="text-[11px] font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+              <div className="p-3.5 bg-app rounded-xl border border-line space-y-3 font-mono text-xs">
+                <div className="flex items-center justify-between border-b border-elevated pb-1.5">
+                  <span className="text-2xs font-bold text-brand tracking-wider flex items-center gap-1.5">
                     <Sliders className="w-3.5 h-3.5" />
                     <span>Director AI 5-Axis Taxonomy</span>
                   </span>
-                  <span className="text-[10px] text-[#64748B]">Latent Bias Modifiers</span>
+                    <span className="text-2xs text-content-muted">Latent Bias Modifiers</span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <div className="flex justify-between text-[11px] text-[#94A3B8] mb-0.5">
+                    <div className="flex justify-between text-2xs text-content-secondary mb-0.5">
                       <span>Energy:</span>
-                      <strong className={designDirector.energy >= 0 ? 'text-amber-400' : 'text-sky-400'}>
+                      <strong className={designDirector.energy >= 0 ? 'text-brand' : 'text-info'}>
                         {designDirector.energy > 0 ? `+${designDirector.energy.toFixed(2)}` : designDirector.energy.toFixed(2)}
                       </strong>
                     </div>
@@ -5244,14 +5234,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       step="0.05"
                       value={designDirector.energy}
                       onChange={(e) => setDesignDirector((prev) => ({ ...prev, energy: parseFloat(e.target.value) }))}
-                      className="w-full accent-amber-500"
+                      className="w-full accent-brand"
                     />
                   </div>
 
                   <div>
-                    <div className="flex justify-between text-[11px] text-[#94A3B8] mb-0.5">
+                    <div className="flex justify-between text-2xs text-content-secondary mb-0.5">
                       <span>Pace / Tempo:</span>
-                      <strong className={designDirector.pace >= 0 ? 'text-amber-400' : 'text-sky-400'}>
+                      <strong className={designDirector.pace >= 0 ? 'text-brand' : 'text-info'}>
                         {designDirector.pace > 0 ? `+${designDirector.pace.toFixed(2)}` : designDirector.pace.toFixed(2)}
                       </strong>
                     </div>
@@ -5262,14 +5252,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       step="0.05"
                       value={designDirector.pace}
                       onChange={(e) => setDesignDirector((prev) => ({ ...prev, pace: parseFloat(e.target.value) }))}
-                      className="w-full accent-amber-500"
+                      className="w-full accent-brand"
                     />
                   </div>
 
                   <div>
-                    <div className="flex justify-between text-[11px] text-[#94A3B8] mb-0.5">
+                    <div className="flex justify-between text-2xs text-content-secondary mb-0.5">
                       <span>Intimacy:</span>
-                      <strong className={designDirector.intimacy >= 0 ? 'text-amber-400' : 'text-sky-400'}>
+                      <strong className={designDirector.intimacy >= 0 ? 'text-brand' : 'text-info'}>
                         {designDirector.intimacy > 0 ? `+${designDirector.intimacy.toFixed(2)}` : designDirector.intimacy.toFixed(2)}
                       </strong>
                     </div>
@@ -5280,14 +5270,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       step="0.05"
                       value={designDirector.intimacy}
                       onChange={(e) => setDesignDirector((prev) => ({ ...prev, intimacy: parseFloat(e.target.value) }))}
-                      className="w-full accent-amber-500"
+                      className="w-full accent-brand"
                     />
                   </div>
 
                   <div>
-                    <div className="flex justify-between text-[11px] text-[#94A3B8] mb-0.5">
+                    <div className="flex justify-between text-2xs text-content-secondary mb-0.5">
                       <span>Formality:</span>
-                      <strong className={designDirector.formality >= 0 ? 'text-amber-400' : 'text-sky-400'}>
+                      <strong className={designDirector.formality >= 0 ? 'text-brand' : 'text-info'}>
                         {designDirector.formality > 0 ? `+${designDirector.formality.toFixed(2)}` : designDirector.formality.toFixed(2)}
                       </strong>
                     </div>
@@ -5298,25 +5288,25 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       step="0.05"
                       value={designDirector.formality}
                       onChange={(e) => setDesignDirector((prev) => ({ ...prev, formality: parseFloat(e.target.value) }))}
-                      className="w-full accent-amber-500"
+                      className="w-full accent-brand"
                     />
                   </div>
                 </div>
               </div>
 
               {designStatus && (
-                <div className="p-2.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-mono">
+                <div className="p-2.5 rounded bg-brand/10 border border-brand/30 text-brand text-xs font-mono">
                   {designStatus}
                 </div>
               )}
             </form>
 
             {/* Sticky Action Footer */}
-            <div className="p-4 border-t border-[#242E3D] bg-[#0E131A] shrink-0 flex items-center justify-end space-x-3">
+            <div className="p-4 border-t border-line bg-ink-900 shrink-0 flex items-center justify-end space-x-3">
               <button
                 type="button"
                 onClick={() => setShowDesignModal(false)}
-                className="px-4 py-2 rounded-lg bg-[#1A222D] hover:bg-[#242E3D] text-[#94A3B8] hover:text-white text-xs font-semibold transition-colors"
+                className="px-4 py-2 rounded-lg bg-elevated hover:bg-line text-content-secondary hover:text-content text-xs font-semibold transition-colors"
               >
                 Cancel
               </button>
@@ -5324,7 +5314,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 type="submit"
                 form="voice-design-form"
                 disabled={isDesigning || !designPrompt.trim()}
-                className="flex items-center space-x-2 px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-black text-xs font-semibold transition-colors shadow-md shadow-amber-500/20 disabled:opacity-50"
+                className="flex items-center space-x-2 px-5 py-2 rounded-lg bg-brand hover:bg-brand text-ink-1000 text-xs font-semibold transition-colors shadow-md disabled:opacity-50"
               >
                 {isDesigning ? (
                   <>
@@ -5345,23 +5335,23 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
       {/* Voice Blend Studio Modal */}
       {showBlendModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-          <div className="bg-[#121820] border border-[#242E3D] rounded-xl w-full max-w-xl overflow-hidden shadow-2xl animate-in fade-in zoom-in duration-150 max-h-[90vh] flex flex-col">
-            <div className="p-4 border-b border-[#242E3D] flex items-center justify-between shrink-0 bg-[#0E131A]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/75 backdrop-blur-sm p-4">
+          <div className="bg-surface border border-line rounded-xl w-full max-w-xl overflow-hidden shadow-2xl animate-in fade-in zoom-in duration-150 max-h-[90vh] flex flex-col">
+            <div className="p-4 border-b border-line flex items-center justify-between shrink-0 bg-ink-900">
               <div className="flex items-center space-x-2">
-                <div className="p-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
+                <div className="p-1.5 rounded-lg bg-success/10 border border-success/20 text-success">
                   <ArrowRightLeft className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-white">Voice Blend Studio</h3>
-                  <p className="text-[11px] text-[#94A3B8] font-mono">
+                  <h3 className="text-sm font-bold text-content">Voice Blend Studio</h3>
+                    <p className="text-2xs text-content-secondary font-mono">
                     Interpolate 512-D neural speaker embeddings between two voice profiles
                   </p>
                 </div>
               </div>
               <button
                 onClick={() => setShowBlendModal(false)}
-                className="p-1 rounded-lg text-[#64748B] hover:text-white hover:bg-[#1A222D] transition-colors"
+                className="p-1 rounded-lg text-content-muted hover:text-content hover:bg-elevated transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -5370,12 +5360,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             <form id="voice-blend-form" onSubmit={handleBlendSubmit} className="p-5 space-y-4 overflow-y-auto flex-1">
               {/* Check if at least 2 custom voices exist */}
               {localVoices.filter(isCustomVoice).length < 2 && (
-                <div className="p-4 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-300 text-xs space-y-2">
+                <div className="p-4 rounded-lg bg-brand/10 border border-brand/20 text-brand text-xs space-y-2">
                   <div className="flex items-center space-x-2 font-semibold">
-                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                    <AlertTriangle className="w-4 h-4 text-brand shrink-0" />
                     <span>Two or more custom profiles required</span>
                   </div>
-                  <p className="text-[#94A3B8] leading-relaxed">
+                    <p className="text-content-secondary leading-relaxed">
                     Voice blending interpolates continuous acoustic speaker embeddings between custom voices. Please
                     clone or design at least two custom voice profiles first, or import a .voxpersona bundle.
                   </p>
@@ -5384,15 +5374,15 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
               {/* Hybrid Voice Name */}
               <div>
-                <label className="block text-xs font-semibold text-[#CBD5E1] mb-1.5">
-                  Blended Persona Name <span className="text-emerald-400">*</span>
+                <label className="block text-xs font-semibold text-content-secondary mb-1.5">
+                  Blended Persona Name <span className="text-success">*</span>
                 </label>
                 <input
                   type="text"
                   value={blendName}
                   onChange={(e) => setBlendName(e.target.value)}
                   placeholder="e.g. Silas & Sarah Hybrid"
-                  className="w-full bg-[#0B0E14] border border-[#242E3D] rounded-lg p-2.5 text-xs text-white placeholder-[#64748B] focus:border-emerald-500 focus:outline-none"
+                  className="w-full bg-app border border-line rounded-lg p-2.5 text-xs text-content placeholder-content-muted focus:border-success focus:outline-none"
                   required
                 />
               </div>
@@ -5400,13 +5390,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               {/* Parent Voice Selectors */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#CBD5E1] mb-1.5">
-                    Parent Voice A <span className="text-emerald-400">*</span>
+                  <label className="block text-xs font-semibold text-content-secondary mb-1.5">
+                    Parent Voice A <span className="text-success">*</span>
                   </label>
                   <select
                     value={blendVoiceA}
                     onChange={(e) => setBlendVoiceA(e.target.value)}
-                    className="w-full bg-[#0B0E14] border border-[#242E3D] rounded-lg p-2.5 text-xs text-white focus:border-emerald-500 focus:outline-none font-mono"
+                    className="w-full bg-app border border-line rounded-lg p-2.5 text-xs text-content focus:border-success focus:outline-none font-mono"
                     required
                   >
                     <option value="" disabled>Select Voice A</option>
@@ -5418,13 +5408,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#CBD5E1] mb-1.5">
-                    Parent Voice B <span className="text-emerald-400">*</span>
+                  <label className="block text-xs font-semibold text-content-secondary mb-1.5">
+                    Parent Voice B <span className="text-success">*</span>
                   </label>
                   <select
                     value={blendVoiceB}
                     onChange={(e) => setBlendVoiceB(e.target.value)}
-                    className="w-full bg-[#0B0E14] border border-[#242E3D] rounded-lg p-2.5 text-xs text-white focus:border-emerald-500 focus:outline-none font-mono"
+                    className="w-full bg-app border border-line rounded-lg p-2.5 text-xs text-content focus:border-success focus:outline-none font-mono"
                     required
                   >
                     <option value="" disabled>Select Voice B</option>
@@ -5438,23 +5428,23 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               </div>
 
               {/* Interpolation Weight Slider */}
-              <div className="p-3.5 rounded-lg bg-[#0E131A] border border-[#242E3D] space-y-3">
+              <div className="p-3.5 rounded-lg bg-ink-900 border border-line space-y-3">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-[#CBD5E1]">Interpolation Balance</span>
-                  <span className="font-mono text-emerald-400 font-bold">
+                  <span className="font-semibold text-content-secondary">Interpolation Balance</span>
+                  <span className="font-mono text-success font-bold">
                     {((1 - blendWeightB) * 100).toFixed(0)}% A / {(blendWeightB * 100).toFixed(0)}% B
                   </span>
                 </div>
 
                 {/* Visual Ratio Bar */}
-                <div className="h-2 w-full bg-[#1A222D] rounded-full overflow-hidden flex">
+                <div className="h-2 w-full bg-elevated rounded-full overflow-hidden flex">
                   <div
-                    className="h-full bg-gradient-to-r from-cyan-500 to-sky-400 transition-all duration-150"
+                  className="h-full bg-info transition-all duration-150"
                     style={{ width: `${(1 - blendWeightB) * 100}%` }}
                     title={`Voice A: ${((1 - blendWeightB) * 100).toFixed(0)}%`}
                   />
                   <div
-                    className="h-full bg-gradient-to-r from-emerald-400 to-teal-500 transition-all duration-150"
+                  className="h-full bg-success transition-all duration-150"
                     style={{ width: `${blendWeightB * 100}%` }}
                     title={`Voice B: ${(blendWeightB * 100).toFixed(0)}%`}
                   />
@@ -5467,7 +5457,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   step="0.05"
                   value={blendWeightB}
                   onChange={(e) => setBlendWeightB(parseFloat(e.target.value))}
-                  className="w-full accent-emerald-500 cursor-pointer"
+                  className="w-full accent-success cursor-pointer"
                 />
 
                 {/* Quick Preset Buttons */}
@@ -5475,10 +5465,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   <button
                     type="button"
                     onClick={() => setBlendWeightB(0.25)}
-                    className={`px-2 py-1 rounded text-[10px] font-mono transition-colors ${
+                    className={`px-2 py-1 rounded text-2xs font-mono transition-colors ${
                       blendWeightB === 0.25
-                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
-                        : 'bg-[#161D26] text-[#94A3B8] hover:text-white border border-[#242E3D]'
+                        ? 'bg-success/20 text-success border border-success/40'
+                        : 'bg-surface-2 text-content-secondary hover:text-content border border-line'
                     }`}
                   >
                     75% A / 25% B
@@ -5486,10 +5476,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   <button
                     type="button"
                     onClick={() => setBlendWeightB(0.5)}
-                    className={`px-2 py-1 rounded text-[10px] font-mono transition-colors ${
+                    className={`px-2 py-1 rounded text-2xs font-mono transition-colors ${
                       blendWeightB === 0.5
-                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
-                        : 'bg-[#161D26] text-[#94A3B8] hover:text-white border border-[#242E3D]'
+                        ? 'bg-success/20 text-success border border-success/40'
+                        : 'bg-surface-2 text-content-secondary hover:text-content border border-line'
                     }`}
                   >
                     50% / 50% (Balanced)
@@ -5497,10 +5487,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   <button
                     type="button"
                     onClick={() => setBlendWeightB(0.75)}
-                    className={`px-2 py-1 rounded text-[10px] font-mono transition-colors ${
+                    className={`px-2 py-1 rounded text-2xs font-mono transition-colors ${
                       blendWeightB === 0.75
-                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
-                        : 'bg-[#161D26] text-[#94A3B8] hover:text-white border border-[#242E3D]'
+                        ? 'bg-success/20 text-success border border-success/40'
+                        : 'bg-surface-2 text-content-secondary hover:text-content border border-line'
                     }`}
                   >
                     25% A / 75% B
@@ -5510,15 +5500,15 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
               {/* Description */}
               <div>
-                <label className="block text-xs font-semibold text-[#CBD5E1] mb-1.5">
-                  Description / Notes <span className="text-[#64748B] font-normal">(optional)</span>
+                <label className="block text-xs font-semibold text-content-secondary mb-1.5">
+                  Description / Notes <span className="text-content-muted font-normal">(optional)</span>
                 </label>
                 <input
                   type="text"
                   value={blendDescription}
                   onChange={(e) => setBlendDescription(e.target.value)}
                   placeholder="e.g. Blended archetype for corporate tech narration"
-                  className="w-full bg-[#0B0E14] border border-[#242E3D] rounded-lg p-2.5 text-xs text-white placeholder-[#64748B] focus:border-emerald-500 focus:outline-none"
+                  className="w-full bg-app border border-line rounded-lg p-2.5 text-xs text-content placeholder-content-muted focus:border-success focus:outline-none"
                 />
               </div>
 
@@ -5527,8 +5517,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 <div
                   className={`p-3 rounded-lg text-xs font-mono flex items-center space-x-2 ${
                     blendStatus.includes('failed')
-                      ? 'bg-rose-500/10 border border-rose-500/20 text-rose-400'
-                      : 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-400'
+                      ? 'bg-danger/10 border border-danger/20 text-danger'
+                      : 'bg-success/10 border border-success/20 text-success'
                   }`}
                 >
                   {blendStatus.includes('failed') ? (
@@ -5541,23 +5531,23 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               )}
 
               {blendResultMetrics && (
-                <div className="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-[#0E131A] border border-[#242E3D] text-[11px] font-mono">
-                  <div className="text-[#94A3B8]">
-                    Sim to Voice A: <span className="text-emerald-400 font-bold">{(blendResultMetrics.simA * 100).toFixed(1)}%</span>
+                <div className="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-ink-900 border border-line text-2xs font-mono">
+                  <div className="text-content-secondary">
+                    Sim to Voice A: <span className="text-success font-bold">{(blendResultMetrics.simA * 100).toFixed(1)}%</span>
                   </div>
-                  <div className="text-[#94A3B8]">
-                    Sim to Voice B: <span className="text-emerald-400 font-bold">{(blendResultMetrics.simB * 100).toFixed(1)}%</span>
+                    <div className="text-content-secondary">
+                    Sim to Voice B: <span className="text-success font-bold">{(blendResultMetrics.simB * 100).toFixed(1)}%</span>
                   </div>
                 </div>
               )}
             </form>
 
             {/* Sticky Action Footer */}
-            <div className="p-4 border-t border-[#242E3D] bg-[#0E131A] shrink-0 flex items-center justify-end space-x-3">
+            <div className="p-4 border-t border-line bg-ink-900 shrink-0 flex items-center justify-end space-x-3">
               <button
                 type="button"
                 onClick={() => setShowBlendModal(false)}
-                className="px-4 py-2 rounded-lg bg-[#1A222D] hover:bg-[#242E3D] text-[#94A3B8] hover:text-white text-xs font-semibold transition-colors"
+                className="px-4 py-2 rounded-lg bg-elevated hover:bg-line text-content-secondary hover:text-content text-xs font-semibold transition-colors"
               >
                 Cancel
               </button>
@@ -5572,7 +5562,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   blendVoiceA === blendVoiceB ||
                   localVoices.filter(isCustomVoice).length < 2
                 }
-                className="flex items-center space-x-2 px-5 py-2 rounded-lg bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white text-xs font-semibold transition-colors shadow-lg shadow-emerald-500/20 disabled:opacity-50"
+                className="flex items-center space-x-2 px-5 py-2 rounded-lg bg-brand hover:brightness-110 text-ink-1000 text-xs font-semibold transition-[filter] disabled:opacity-50"
               >
                 {isBlending ? (
                   <>

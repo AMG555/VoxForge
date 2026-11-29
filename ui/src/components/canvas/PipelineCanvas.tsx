@@ -75,7 +75,7 @@ const NODE_TEMPLATES = [
     type: 'character_voice' as NodeType,
     name: 'Character Voice & Line',
     category: 'Character',
-    icon: <Mic className="w-3.5 h-3.5 text-amber-400" />,
+    icon: <Mic className="w-3.5 h-3.5 text-brand" />,
     defaultParams: {
       character_name: 'Speaker',
       voice_id: 'en-US-AriaNeural',
@@ -88,98 +88,98 @@ const NODE_TEMPLATES = [
     type: 'text_input' as NodeType,
     name: 'Text Script Input',
     category: 'Ingestion',
-    icon: <FileText className="w-3.5 h-3.5 text-sky-400" />,
+    icon: <FileText className="w-3.5 h-3.5 text-info" />,
     defaultParams: { text: 'New synthesized line.' },
   },
   {
     type: 'asr_transcriber' as NodeType,
     name: 'Audio Ingestion (ASR)',
     category: 'Audio Ingestion',
-    icon: <Headphones className="w-3.5 h-3.5 text-violet-400" />,
+    icon: <Headphones className="w-3.5 h-3.5 text-brand" />,
     defaultParams: { model: 'whisper-large-v3', language: 'en' },
   },
   {
     type: 'document_chunker' as NodeType,
     name: 'Document Chunker',
     category: 'Preprocessing',
-    icon: <FileText className="w-3.5 h-3.5 text-teal-400" />,
+    icon: <FileText className="w-3.5 h-3.5 text-info" />,
     defaultParams: { chunk_size: 500, overlap_words: 30 },
   },
   {
     type: 'speaker_parser' as NodeType,
     name: 'Speaker Script Parser',
     category: 'Analysis',
-    icon: <Users className="w-3.5 h-3.5 text-purple-400" />,
+    icon: <Users className="w-3.5 h-3.5 text-brand" />,
     defaultParams: {},
   },
   {
     type: 'diarization' as NodeType,
     name: 'Speaker Diarization',
     category: 'Analysis',
-    icon: <UserCheck className="w-3.5 h-3.5 text-cyan-400" />,
+    icon: <UserCheck className="w-3.5 h-3.5 text-info" />,
     defaultParams: { max_speakers: 2, speaker_prefix: 'Speaker' },
   },
   {
     type: 'voice_assigner' as NodeType,
     name: 'Voice Assigner',
     category: 'Routing',
-    icon: <UserCheck className="w-3.5 h-3.5 text-amber-400" />,
+    icon: <UserCheck className="w-3.5 h-3.5 text-brand" />,
     defaultParams: { default_voice: 'en-US-AriaNeural' },
   },
   {
     type: 'synthesizer' as NodeType,
     name: 'Neural Synthesizer',
     category: 'Synthesis',
-    icon: <Cpu className="w-3.5 h-3.5 text-emerald-400" />,
+    icon: <Cpu className="w-3.5 h-3.5 text-success" />,
     defaultParams: { speed: 1.0, pitch: 0.0 },
   },
   {
     type: 'audio_filter' as NodeType,
     name: 'DSP Filter Chain',
     category: 'DSP Filter',
-    icon: <Sliders className="w-3.5 h-3.5 text-pink-400" />,
+    icon: <Sliders className="w-3.5 h-3.5 text-brand" />,
     defaultParams: { trim_silence: true, normalize_peak: 0.95 },
   },
   {
     type: 'audio_time_stretch' as NodeType,
     name: 'Audio Time Stretch',
     category: 'DSP Warp',
-    icon: <Clock className="w-3.5 h-3.5 text-amber-400" />,
+    icon: <Clock className="w-3.5 h-3.5 text-brand" />,
     defaultParams: { stretch_ratio: 1.05, preserve_pitch: true },
   },
   {
     type: 'voice_conversion' as NodeType,
     name: 'Voice Morph / Pitch',
     category: 'Voice Morph',
-    icon: <Wand2 className="w-3.5 h-3.5 text-purple-400" />,
+    icon: <Wand2 className="w-3.5 h-3.5 text-brand" />,
     defaultParams: { pitch_shift_semitones: 0, timbre_warmth: 0.45 },
   },
   {
     type: 'watermark' as NodeType,
     name: 'Audio Watermark',
     category: 'Provenance',
-    icon: <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />,
+    icon: <ShieldCheck className="w-3.5 h-3.5 text-success" />,
     defaultParams: { payload: 0x5658, strength: 0.0035 },
   },
   {
     type: 'audio_merge' as NodeType,
     name: 'Audio Track Merge',
     category: 'Mastering',
-    icon: <Layers className="w-3.5 h-3.5 text-indigo-400" />,
+    icon: <Layers className="w-3.5 h-3.5 text-info" />,
     defaultParams: { pause_ms: 150 },
   },
   {
     type: 'audio_mux' as NodeType,
     name: 'Audio/Video Muxer',
     category: 'Video Dubbing',
-    icon: <Film className="w-3.5 h-3.5 text-rose-400" />,
+    icon: <Film className="w-3.5 h-3.5 text-danger" />,
     defaultParams: { mix_mode: 'stereo_master', ducking_db: -12 },
   },
   {
     type: 'output_sink' as NodeType,
     name: 'Master Audio Sink',
     category: 'Output Sink',
-    icon: <Save className="w-3.5 h-3.5 text-rose-400" />,
+    icon: <Save className="w-3.5 h-3.5 text-danger" />,
     defaultParams: { format: 'wav' },
   },
 ];
@@ -1568,9 +1568,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       />
 
       {/* Main Interactive Studio Canvas */}
-      <div className="flex-1 flex flex-col h-full bg-[#0B0E14] relative overflow-hidden">
+      <div className="flex-1 flex flex-col h-full bg-app relative overflow-hidden">
         {/* Top Multi-Tab Workflow Bar (like in n8n and VSCode) */}
-        <div className="h-10 border-b border-[#242E3D] bg-[#0E131A] px-2 flex items-center justify-between z-20 overflow-x-auto">
+        <div className="h-10 border-b border-line bg-ink-900 px-2 flex items-center justify-between z-20 overflow-x-auto">
           <div className="flex items-center space-x-1 min-w-0">
             {openTabs.map((tabId) => {
               const tabWf = WorkflowStorage.getWorkflows().find((w) => w.id === tabId) || {
@@ -1585,18 +1585,18 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                   onClick={() => handleSelectWorkflow(tabId)}
                   className={`group/tab flex items-center space-x-1.5 px-3 py-1.5 rounded-t-lg border-t-2 text-xs font-mono cursor-pointer transition-colors ${
                     isTabActive
-                      ? 'bg-[#121820] border-amber-500 text-white font-semibold shadow-sm'
-                      : 'border-transparent text-[#94A3B8] hover:bg-[#1A222D]/60 hover:text-white'
+                    ? 'bg-surface border-brand text-content font-semibold shadow-sm'
+                    : 'border-transparent text-content-secondary hover:bg-elevated hover:text-content'
                   }`}
                 >
                   <span className="truncate max-w-[140px]">{tabWf.name}</span>
                   {isTabActive && isDirty && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400" title="Unsaved changes" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-brand" title="Unsaved changes" />
                   )}
                   {openTabs.length > 1 && (
                     <button
                       onClick={(e) => handleCloseTab(e, tabId)}
-                      className="p-0.5 rounded hover:bg-white/10 text-[#64748B] hover:text-white opacity-0 group-hover/tab:opacity-100 transition-opacity"
+                      className="p-0.5 rounded hover:bg-content/10 text-content-muted hover:text-content opacity-0 group-hover/tab:opacity-100 transition-opacity"
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -1607,7 +1607,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
             <button
               onClick={handleCreateNewWorkflow}
-              className="p-1.5 rounded text-[#64748B] hover:text-amber-400 hover:bg-[#1A222D] transition-colors"
+              className="p-1.5 rounded text-content-muted hover:text-brand hover:bg-elevated transition-colors"
               title="Create new workflow tab"
             >
               <Plus className="w-4 h-4" />
@@ -1617,9 +1617,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
           <div className="flex items-center space-x-1.5">
             <button
               onClick={() => setShowManagerModal(true)}
-              className="flex items-center space-x-1 px-2 py-1 rounded bg-[#1A222D] hover:bg-[#242E3D] text-[#94A3B8] hover:text-white text-[11px] font-mono border border-[#242E3D] transition-colors"
+              className="flex items-center space-x-1 px-2 py-1 rounded bg-elevated hover:bg-line text-content-secondary hover:text-content text-2xs font-mono border border-line transition-colors"
             >
-              <FolderOpen className="w-3 h-3 text-amber-400" />
+              <FolderOpen className="w-3 h-3 text-brand" />
               <span>Projects</span>
             </button>
 
@@ -1627,8 +1627,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
               onClick={handleSaveWorkflow}
               className={`flex items-center space-x-1.5 px-3 py-1 rounded text-xs font-mono font-semibold transition-colors ${
                 isDirty
-                  ? 'bg-amber-500 text-black hover:bg-amber-400 shadow-sm'
-                  : 'bg-[#1A222D] text-[#94A3B8] hover:text-white border border-[#242E3D]'
+                  ? 'bg-brand text-ink-1000 hover:bg-brand shadow-sm'
+                  : 'bg-elevated text-content-secondary hover:text-content border border-line'
               }`}
               title="Save workflow (Ctrl+S)"
             >
@@ -1639,12 +1639,12 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         </div>
 
         {/* Studio Primary Toolbar */}
-        <div className="h-11 border-b border-[#242E3D] bg-[#121820]/95 backdrop-blur px-4 flex items-center justify-between z-20">
+        <div className="h-11 border-b border-line bg-surface backdrop-blur px-4 flex items-center justify-between z-20">
           <div className="flex items-center space-x-3">
             {onBackToWorkflows && (
               <button
                 onClick={onBackToWorkflows}
-                className="flex items-center space-x-1.5 px-2.5 py-1 rounded bg-[#1A222D] hover:bg-amber-500 hover:text-black text-[#94A3B8] text-xs font-mono border border-[#242E3D] transition-colors group"
+                className="flex items-center space-x-1.5 px-2.5 py-1 rounded bg-elevated hover:bg-brand hover:text-ink-1000 text-content-secondary text-xs font-mono border border-line transition-colors group"
                 title="Back to Workflows Dashboard"
               >
                 <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
@@ -1670,7 +1670,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                     if (e.key === 'Escape') setIsEditingName(false);
                   }}
                   autoFocus
-                  className="bg-[#0B0E14] border border-amber-500 rounded px-2 py-0.5 text-xs text-white font-mono focus:outline-none"
+                  className="bg-app border border-brand rounded px-2 py-0.5 text-xs text-content font-mono focus:outline-none"
                 />
                 <button
                   onClick={() => {
@@ -1680,7 +1680,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                     }
                     setIsEditingName(false);
                   }}
-                  className="p-1 text-emerald-400 hover:text-white"
+                  className="p-1 text-success hover:text-content"
                 >
                   <Check className="w-3.5 h-3.5" />
                 </button>
@@ -1691,32 +1691,32 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                   setNameInput(pipeline.name);
                   setIsEditingName(true);
                 }}
-                className="flex items-center space-x-1.5 cursor-pointer group hover:bg-[#1A222D] px-2 py-1 rounded transition-colors"
+                className="flex items-center space-x-1.5 cursor-pointer group hover:bg-elevated px-2 py-1 rounded transition-colors"
                 title="Click to rename workflow"
               >
-                <span className="text-xs font-mono font-bold text-white group-hover:text-amber-400">
+                <span className="text-xs font-mono font-bold text-content group-hover:text-brand">
                   {pipeline.name}
                 </span>
-                <Edit2 className="w-3 h-3 text-[#64748B] group-hover:text-amber-400 opacity-0 group-hover:opacity-100 transition-opacity" />
+                  <Edit2 className="w-3 h-3 text-content-muted group-hover:text-brand opacity-0 group-hover:opacity-100 transition-opacity" />
               </div>
             )}
 
-            <span className="text-[11px] font-mono text-[#64748B] bg-[#0B0E14] px-2 py-0.5 rounded border border-[#242E3D]">
+            <span className="text-2xs font-mono text-content-muted bg-app px-2 py-0.5 rounded border border-line">
               {pipeline.nodes.length} nodes
             </span>
 
             {/* Undo / Redo */}
-            <div className="flex items-center space-x-0.5 border-l border-[#242E3D] pl-2">
+            <div className="flex items-center space-x-0.5 border-l border-line pl-2">
               <button
                 onClick={handleUndo}
-                className="p-1 rounded text-[#64748B] hover:text-white hover:bg-[#1A222D] transition-colors"
+                className="p-1 rounded text-content-muted hover:text-content hover:bg-elevated transition-colors"
                 title="Undo (Ctrl+Z)"
               >
                 <Undo2 className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={handleRedo}
-                className="p-1 rounded text-[#64748B] hover:text-white hover:bg-[#1A222D] transition-colors"
+                className="p-1 rounded text-content-muted hover:text-content hover:bg-elevated transition-colors"
                 title="Redo (Ctrl+Y)"
               >
                 <Redo2 className="w-3.5 h-3.5" />
@@ -1725,25 +1725,25 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
             {/* Selection badge */}
             {selectedNodeIds.size > 0 && (
-              <div className="flex items-center space-x-1.5 bg-[#1A222D] px-2.5 py-0.5 rounded border border-amber-500/30 text-[11px] font-mono">
-                <span className="text-amber-300 font-semibold">
+              <div className="flex items-center space-x-1.5 bg-elevated px-2.5 py-0.5 rounded border border-brand/30 text-2xs font-mono">
+                <span className="text-brand font-semibold">
                   {selectedNodeIds.size === pipeline.nodes.length
                     ? `All ${pipeline.nodes.length} selected`
                     : `${selectedNodeIds.size} selected`}
                 </span>
                 <button
                   onClick={handleDeleteSelected}
-                  className="p-1 hover:bg-rose-500/20 text-[#94A3B8] hover:text-rose-400 rounded"
+                  className="p-1 hover:bg-danger/20 text-content-secondary hover:text-danger rounded"
                   title="Delete selection (Del)"
                 >
                   <Trash2 className="w-3 h-3" />
                 </button>
                 <button
                   onClick={handleDuplicateSelected}
-                  className="p-1 hover:bg-[#242E3D] text-[#94A3B8] hover:text-white rounded"
+                  className="p-1 hover:bg-line text-content-secondary hover:text-content rounded"
                   title="Duplicate selection (Ctrl+D)"
                 >
-                  <Copy className="w-3 h-3 text-amber-400" />
+                  <Copy className="w-3 h-3 text-brand" />
                 </button>
               </div>
             )}
@@ -1754,22 +1754,22 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             <div className="relative">
               <button
                 onClick={() => setShowAddMenu((prev) => !prev)}
-                className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 text-xs font-mono font-semibold border border-amber-500/40 transition-colors"
+                className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-brand/10 hover:bg-brand/20 text-brand text-xs font-mono font-semibold border border-brand/40 transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Node</span>
               </button>
 
               {showAddMenu && (
-                <div className="absolute right-0 top-full mt-1.5 w-72 bg-[#121820] border border-[#242E3D] rounded-xl shadow-2xl z-50 p-2 font-mono text-xs max-h-[28rem] flex flex-col animate-in fade-in zoom-in-95">
+                <div className="absolute right-0 top-full mt-1.5 w-72 bg-surface border border-line rounded-xl shadow-2xl z-50 p-2 font-mono text-xs max-h-[28rem] flex flex-col animate-in fade-in zoom-in-95">
                   <div className="relative mb-2">
-                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[#64748B]" />
+                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-content-muted" />
                     <input
                       type="text"
                       value={nodeSearchQuery}
                       onChange={(e) => setNodeSearchQuery(e.target.value)}
                       placeholder="Search nodes (e.g. ASR, Diarize, DSP)..."
-                      className="w-full bg-[#0B0E14] border border-[#242E3D] rounded-lg pl-8 pr-3 py-1.5 text-white placeholder-[#64748B] text-xs focus:border-amber-500 focus:outline-none"
+                      className="w-full bg-app border border-line rounded-lg pl-8 pr-3 py-1.5 text-content placeholder-content-muted text-xs focus:border-brand focus:outline-none"
                       autoFocus
                       onKeyDown={(e) => {
                         if (e.key === 'Escape') {
@@ -1790,9 +1790,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                     />
                   </div>
 
-                  <div className="px-2 py-1 text-[10px] font-semibold text-[#64748B] uppercase tracking-wider border-b border-[#242E3D] flex items-center justify-between">
+                    <div className="px-2 py-1 text-2xs font-semibold text-content-muted tracking-wider border-b border-line flex items-center justify-between">
                     <span>Studio DAG Nodes</span>
-                    <span className="text-[9px] text-[#475569]">Tab to open</span>
+                      <span className="text-2xs text-content-muted">Tab to open</span>
                   </div>
 
                   <div className="overflow-y-auto space-y-1 mt-1 max-h-72">
@@ -1807,16 +1807,16 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                           handleAddNode(tmpl);
                           setNodeSearchQuery('');
                         }}
-                        className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-[#1A222D] flex items-center space-x-2.5 text-[#F0F4F8] transition-colors group/item"
+                        className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-elevated flex items-center space-x-2.5 text-content transition-colors group/item"
                       >
-                        <div className="p-1 rounded bg-[#0B0E14] border border-[#242E3D] group-hover/item:border-amber-500/50">
+                      <div className="p-1 rounded bg-app border border-line group-hover/item:border-brand/50">
                           {tmpl.icon}
                         </div>
                         <div className="flex-1 min-w-0">
-                          <div className="truncate font-semibold text-xs text-white group-hover/item:text-amber-400">
+                          <div className="truncate font-semibold text-xs text-content group-hover/item:text-brand">
                             {tmpl.name}
                           </div>
-                          <div className="text-[10px] text-[#64748B] uppercase">{tmpl.category}</div>
+                            <div className="text-2xs text-content-muted">{tmpl.category}</div>
                         </div>
                       </button>
                     ))}
@@ -1828,10 +1828,10 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             {/* Add Sticky Note */}
             <button
               onClick={handleAddStickyNote}
-              className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg bg-[#1A222D] hover:bg-[#242E3D] text-[#94A3B8] hover:text-white text-xs font-mono border border-[#242E3D] transition-colors"
+              className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-lg bg-elevated hover:bg-line text-content-secondary hover:text-content text-xs font-mono border border-line transition-colors"
               title="Add documentation note to canvas"
             >
-              <StickyNote className="w-3.5 h-3.5 text-amber-400" />
+              <StickyNote className="w-3.5 h-3.5 text-brand" />
               <span>Note</span>
             </button>
 
@@ -1839,7 +1839,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             <button
               onClick={handleRunPipeline}
               disabled={isRunning}
-              className="flex items-center space-x-2 px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-semibold text-xs transition-colors shadow-lg shadow-amber-500/20 disabled:opacity-50"
+              className="flex items-center space-x-2 px-4 py-1.5 rounded-lg bg-brand hover:bg-brand text-ink-1000 font-semibold text-xs transition-colors shadow-lg disabled:opacity-50"
             >
               {isRunning ? (
                 <>
@@ -1857,7 +1857,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
               <button
                 type="button"
                 onClick={handleCancelPipeline}
-                className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/40 font-semibold text-xs transition-colors"
+                className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-danger/15 hover:bg-danger/25 text-danger border border-danger/40 font-semibold text-xs transition-colors"
               >
                 <Square className="w-3 h-3 fill-current" />
                 <span>Cancel</span>
@@ -1868,21 +1868,21 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             <div className="relative">
               <button
                 onClick={() => setShowMoreMenu((prev) => !prev)}
-                className="p-1.5 rounded-lg bg-[#1A222D] hover:bg-[#242E3D] text-[#94A3B8] hover:text-white border border-[#242E3D] transition-colors"
+                className="p-1.5 rounded-lg bg-elevated hover:bg-line text-content-secondary hover:text-content border border-line transition-colors"
               >
                 <MoreHorizontal className="w-4 h-4" />
               </button>
 
               {showMoreMenu && (
-                <div className="absolute right-0 top-full mt-1.5 w-52 bg-[#121820] border border-[#242E3D] rounded-xl shadow-2xl z-50 py-1.5 font-mono text-xs">
+                <div className="absolute right-0 top-full mt-1.5 w-52 bg-surface border border-line rounded-xl shadow-2xl z-50 py-1.5 font-mono text-xs">
                   <button
                     onClick={() => {
                       setShowMoreMenu(false);
                       handleSelectAll();
                     }}
-                    className="w-full px-3 py-2 text-left hover:bg-[#1A222D] flex items-center space-x-2 text-[#94A3B8] hover:text-white"
+                    className="w-full px-3 py-2 text-left hover:bg-elevated flex items-center space-x-2 text-content-secondary hover:text-content"
                   >
-                    <CheckSquare className="w-3.5 h-3.5 text-amber-400" />
+                    <CheckSquare className="w-3.5 h-3.5 text-brand" />
                     <span>Select All (Ctrl+A)</span>
                   </button>
                   <button
@@ -1890,7 +1890,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                       setShowMoreMenu(false);
                       WorkflowStorage.exportWorkflowJson(pipeline);
                     }}
-                    className="w-full px-3 py-2 text-left hover:bg-[#1A222D] flex items-center space-x-2 text-[#94A3B8] hover:text-white"
+                    className="w-full px-3 py-2 text-left hover:bg-elevated flex items-center space-x-2 text-content-secondary hover:text-content"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Export JSON</span>
@@ -1900,9 +1900,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                       setShowMoreMenu(false);
                       fileInputRef.current?.click();
                     }}
-                    className="w-full px-3 py-2 text-left hover:bg-[#1A222D] flex items-center space-x-2 text-[#94A3B8] hover:text-white"
+                    className="w-full px-3 py-2 text-left hover:bg-elevated flex items-center space-x-2 text-content-secondary hover:text-content"
                   >
-                    <Upload className="w-3.5 h-3.5 text-sky-400" />
+                    <Upload className="w-3.5 h-3.5 text-info" />
                     <span>Import JSON File...</span>
                   </button>
                   <button
@@ -1910,7 +1910,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                       setShowMoreMenu(false);
                       setShowPasteModal(true);
                     }}
-                    className="w-full px-3 py-2 text-left hover:bg-[#1A222D] flex items-center space-x-2 text-amber-400 hover:text-amber-300"
+                    className="w-full px-3 py-2 text-left hover:bg-elevated flex items-center space-x-2 text-brand hover:text-brand"
                   >
                     <Clipboard className="w-3.5 h-3.5" />
                     <span>Paste JSON (Ctrl+V)</span>
@@ -1958,13 +1958,13 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             >
               <defs>
                 <linearGradient id="activeWireGradient" x1="0%" y1="0%" x2="100%" y2="0%">
-                  <stop offset="0%" stopColor="#38BDF8" />
-                  <stop offset="50%" stopColor="#F59E0B" />
-                  <stop offset="100%" stopColor="#10B981" />
+                  <stop offset="0%" stopColor="#4CC2FF" />
+                  <stop offset="50%" stopColor="#F5A524" />
+                  <stop offset="100%" stopColor="#2DD4A7" />
                 </linearGradient>
                 <linearGradient id="glowWireGradient" x1="0%" y1="0%" x2="100%" y2="0%">
                   <stop offset="0%" stopColor="#0284C7" stopOpacity="0.8" />
-                  <stop offset="50%" stopColor="#F59E0B" stopOpacity="0.9" />
+                  <stop offset="50%" stopColor="#F5A524" stopOpacity="0.9" />
                   <stop offset="100%" stopColor="#059669" stopOpacity="0.8" />
                 </linearGradient>
               </defs>
@@ -2011,7 +2011,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                       <path
                         d={pathData}
                         fill="none"
-                        stroke="#F59E0B"
+                        stroke="#F5A524"
                         strokeWidth="3.5"
                         strokeDasharray="8 6"
                         strokeLinecap="round"
@@ -2020,7 +2020,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                     )}
                     {/* Flowing animated pulse energy packet */}
                     {isEdgeActive && (
-                      <circle r="5" fill="#FBBF24" className="filter drop-shadow-[0_0_6px_#F59E0B]">
+                      <circle r="5" fill="#F5C451" className="filter drop-shadow-[0_0_6px_#F5A524]">
                         <animateMotion dur="1.4s" repeatCount="indefinite" path={pathData} />
                       </circle>
                     )}
@@ -2035,9 +2035,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                     >
                       <title>Click to disconnect wire</title>
                       <circle r="14" fill="transparent" />
-                      <circle r="8" fill="#0F172A" stroke="#EF4444" strokeWidth="1.5" className="filter drop-shadow-md" />
-                      <line x1="-2.5" y1="-2.5" x2="2.5" y2="2.5" stroke="#EF4444" strokeWidth="1.5" strokeLinecap="round" />
-                      <line x1="2.5" y1="-2.5" x2="-2.5" y2="2.5" stroke="#EF4444" strokeWidth="1.5" strokeLinecap="round" />
+                      <circle r="8" fill="#0F172A" stroke="#F26D6D" strokeWidth="1.5" className="filter drop-shadow-md" />
+                      <line x1="-2.5" y1="-2.5" x2="2.5" y2="2.5" stroke="#F26D6D" strokeWidth="1.5" strokeLinecap="round" />
+                      <line x1="2.5" y1="-2.5" x2="-2.5" y2="2.5" stroke="#F26D6D" strokeWidth="1.5" strokeLinecap="round" />
                     </g>
                   </g>
                 );
@@ -2058,7 +2058,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                   <path
                     d={d}
                     fill="none"
-                    stroke="#F59E0B"
+                    stroke="#F5A524"
                     strokeWidth="3.5"
                     strokeDasharray="6 4"
                     strokeLinecap="round"
@@ -2120,7 +2120,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
               return (
                 <div
-                  className="absolute border-2 border-dashed border-amber-400 bg-amber-500/10 rounded-lg pointer-events-none shadow-sm"
+                  className="absolute border-2 border-dashed border-brand bg-brand/10 rounded-lg pointer-events-none shadow-sm"
                   style={{
                     left: `${minX}px`,
                     top: `${minY}px`,
@@ -2135,17 +2135,17 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
           {/* Floating Release-Wire Quick Add Menu */}
           {quickAddPos && (
             <div
-              className="absolute z-50 bg-[#121820] border border-amber-500/50 rounded-xl shadow-2xl p-2 font-mono text-xs w-60 animate-in fade-in zoom-in-95"
+            className="absolute z-50 bg-surface border border-brand/50 rounded-xl shadow-2xl p-2 font-mono text-xs w-60 animate-in fade-in zoom-in-95"
               style={{
                 left: `${quickAddPos.x * zoom + pan.x}px`,
                 top: `${quickAddPos.y * zoom + pan.y}px`,
               }}
             >
-              <div className="flex items-center justify-between pb-1.5 border-b border-[#242E3D] text-[10px] text-[#64748B] uppercase">
+            <div className="flex items-center justify-between pb-1.5 border-b border-line text-2xs text-content-muted">
                 <span>Connect Next Step</span>
                 <button
                   onClick={() => setQuickAddPos(null)}
-                  className="p-0.5 text-[#64748B] hover:text-white"
+                  className="p-0.5 text-content-muted hover:text-content"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -2161,9 +2161,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                         quickAddPos.connectFromId
                       )
                     }
-                    className="w-full text-left p-1.5 rounded hover:bg-[#1A222D] flex items-center space-x-2 text-white"
+                    className="w-full text-left p-1.5 rounded hover:bg-elevated flex items-center space-x-2 text-content"
                   >
-                    <div className="p-1 rounded bg-[#0B0E14] border border-[#242E3D]">
+                  <div className="p-1 rounded bg-app border border-line">
                       {tmpl.icon}
                     </div>
                     <span className="truncate">{tmpl.name}</span>
@@ -2188,10 +2188,10 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             />
 
             {/* Zoom Controls HUD */}
-            <div className="flex items-center bg-[#121820]/95 backdrop-blur-md border border-[#242E3D] rounded-xl shadow-2xl p-1 space-x-1.5">
+            <div className="flex items-center bg-surface backdrop-blur-md border border-line rounded-xl shadow-2xl p-1 space-x-1.5">
               <button
                 onClick={handleZoomIn}
-                className="p-1.5 rounded hover:bg-[#1A222D] text-[#94A3B8] hover:text-white transition-colors"
+                className="p-1.5 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
                 title="Zoom In"
               >
                 <ZoomIn className="w-4 h-4" />
@@ -2212,50 +2212,50 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                   setZoom(Number(newZoom.toFixed(2)));
                   setPan({ x: Math.round(newPanX), y: Math.round(newPanY) });
                 }}
-                className="w-16 h-1 accent-amber-400 bg-[#242E3D] rounded cursor-pointer mx-1"
+                className="w-16 h-1 accent-brand bg-line rounded cursor-pointer mx-1"
                 title={`Zoom Slider: ${Math.round(zoom * 100)}%`}
               />
               {/* Prominent Zoom Out Button */}
               <button
                 onClick={handleZoomOut}
-                className="p-1.5 rounded hover:bg-amber-500/20 text-[#94A3B8] hover:text-amber-300 transition-colors"
+                className="p-1.5 rounded hover:bg-brand/20 text-content-secondary hover:text-brand transition-colors"
                 title="Zoom Out (Button)"
               >
                 <ZoomOut className="w-4 h-4" />
               </button>
               <button
                 onClick={handleResetZoom}
-                className="px-2 py-1 rounded hover:bg-[#1A222D] text-[11px] font-mono text-[#94A3B8] hover:text-white transition-colors"
+                className="px-2 py-1 rounded hover:bg-elevated text-2xs font-mono text-content-secondary hover:text-content transition-colors"
                 title="Reset to 100%"
               >
                 {Math.round(zoom * 100)}%
               </button>
-              <div className="w-px h-4 bg-[#242E3D]" />
+                <div className="w-px h-4 bg-line" />
               <button
                 onClick={handleFitToView}
-                className="p-1.5 rounded hover:bg-[#1A222D] text-[#94A3B8] hover:text-white transition-colors"
+                className="p-1.5 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
                 title="Fit to Screen"
               >
                 <Maximize2 className="w-4 h-4" />
               </button>
               <button
                 onClick={handleResetZoom}
-                className="p-1.5 rounded hover:bg-[#1A222D] text-[#94A3B8] hover:text-white transition-colors"
+                className="p-1.5 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
                 title="Center Origin"
               >
                 <RotateCcw className="w-4 h-4" />
               </button>
-              <div className="w-px h-4 bg-[#242E3D]" />
+                <div className="w-px h-4 bg-line" />
               <button
                 onClick={handleAutoLayout}
-                className="p-1.5 rounded hover:bg-[#1A222D] text-[#94A3B8] hover:text-amber-400 transition-colors"
+                className="p-1.5 rounded hover:bg-elevated text-content-secondary hover:text-brand transition-colors"
                 title="Auto-Layout DAG (Shift+Alt+L)"
               >
                 <LayoutGrid className="w-4 h-4" />
               </button>
               <button
                 onClick={() => setShowShortcutsModal(true)}
-                className="p-1.5 rounded hover:bg-[#1A222D] text-[#94A3B8] hover:text-sky-400 transition-colors"
+                className="p-1.5 rounded hover:bg-elevated text-content-secondary hover:text-info transition-colors"
                 title="Keyboard Shortcuts Guide (?)"
               >
                 <HelpCircle className="w-4 h-4" />
@@ -2265,8 +2265,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
           {/* Bottom Hint Banner */}
           {selectedNodeIds.size <= 1 && (
-            <div className="absolute bottom-5 left-5 z-10 hidden sm:flex items-center space-x-2 px-3 py-1.5 bg-[#121820]/80 backdrop-blur-sm border border-[#242E3D]/60 rounded-full text-[11px] font-mono text-[#64748B] pointer-events-none transition-opacity duration-150">
-              <Move className="w-3 h-3 text-amber-500" />
+            <div className="absolute bottom-5 left-5 z-10 hidden sm:flex items-center space-x-2 px-3 py-1.5 bg-surface backdrop-blur-sm border border-line rounded-full text-2xs font-mono text-content-muted pointer-events-none transition-opacity duration-150">
+              <Move className="w-3 h-3 text-brand" />
               <span>
                 Marquee select • 2D swipe • Double-click zoom • Zoom-out on button
               </span>
@@ -2292,11 +2292,11 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
         {/* Toast Notification Banner */}
         {toastMessage && (
-          <div className="absolute top-16 right-6 z-50 flex items-center space-x-2 px-3.5 py-2 rounded-lg bg-[#121820] border border-amber-500/40 text-white shadow-2xl backdrop-blur text-xs font-mono animate-in fade-in slide-in-from-top-2 duration-200">
+          <div className="absolute top-16 right-6 z-50 flex items-center space-x-2 px-3.5 py-2 rounded-lg bg-surface border border-brand/40 text-content shadow-2xl backdrop-blur text-xs font-mono animate-in fade-in slide-in-from-top-2 duration-200">
             {toastMessage.type === 'error' ? (
-              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+              <AlertCircle className="w-4 h-4 text-danger shrink-0" />
             ) : (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-success shrink-0" />
             )}
             <span>{toastMessage.text}</span>
           </div>
@@ -2304,23 +2304,23 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
         {/* Paste JSON Modal */}
         {showPasteModal && (
-          <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-[#121820] border border-[#242E3D] rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col font-mono text-xs overflow-hidden animate-in fade-in zoom-in duration-150">
-              <div className="flex items-center justify-between border-b border-[#242E3D] p-5 pb-4 shrink-0 bg-[#0E131A]">
-                <div className="flex items-center space-x-2 text-amber-400 font-semibold text-sm">
+          <div className="fixed inset-0 z-50 bg-ink-1000/75 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-surface border border-line rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col font-mono text-xs overflow-hidden animate-in fade-in zoom-in duration-150">
+              <div className="flex items-center justify-between border-b border-line p-5 pb-4 shrink-0 bg-ink-900">
+                <div className="flex items-center space-x-2 text-brand font-semibold text-sm">
                   <Clipboard className="w-4 h-4" />
                   <span>Paste Workflow or Node JSON</span>
                 </div>
                 <button
                   onClick={() => setShowPasteModal(false)}
-                  className="p-1 rounded text-[#94A3B8] hover:text-white"
+                  className="p-1 rounded text-content-secondary hover:text-content"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
               <div className="p-5 flex-1 overflow-y-auto space-y-3">
-                <p className="text-[11px] text-[#94A3B8]">
+                <p className="text-2xs text-content-secondary">
                   Paste serialized workflow or node JSON directly to instantiate into active canvas:
                 </p>
                 <textarea
@@ -2328,15 +2328,15 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                   value={pasteJsonInput}
                   onChange={(e) => setPasteJsonInput(e.target.value)}
                   placeholder="Paste JSON here..."
-                  className="w-full bg-[#0B0E14] border border-[#242E3D] rounded-lg p-3 text-white font-mono text-xs focus:border-amber-500 focus:outline-none resize-none leading-relaxed"
+                  className="w-full bg-app border border-line rounded-lg p-3 text-content font-mono text-xs focus:border-brand focus:outline-none resize-none leading-relaxed"
                   autoFocus
                 />
               </div>
 
-              <div className="flex items-center justify-end space-x-2 p-4 border-t border-[#242E3D] shrink-0 bg-[#0E131A]">
+                <div className="flex items-center justify-end space-x-2 p-4 border-t border-line shrink-0 bg-ink-900">
                 <button
                   onClick={() => setShowPasteModal(false)}
-                  className="px-3 py-1.5 rounded bg-[#1A222D] text-[#94A3B8] hover:text-white transition-colors"
+                  className="px-3 py-1.5 rounded bg-elevated text-content-secondary hover:text-content transition-colors"
                 >
                   Cancel
                 </button>
@@ -2354,7 +2354,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                       showToast(`Invalid JSON: ${e.message}`, 'error');
                     }
                   }}
-                  className="px-4 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-black font-semibold transition-colors"
+                  className="px-4 py-1.5 rounded bg-brand hover:bg-brand text-ink-1000 font-semibold transition-colors"
                 >
                   Import to Canvas
                 </button>
@@ -2365,21 +2365,21 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
         {/* Keyboard Shortcuts & Gestures Guide Modal */}
         {showShortcutsModal && (
-          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-[#121820] border border-[#242E3D] rounded-2xl shadow-2xl w-full max-w-xl max-h-[85vh] flex flex-col overflow-hidden animate-in fade-in zoom-in duration-150 text-xs font-mono">
-              <div className="p-4 border-b border-[#242E3D] flex items-center justify-between bg-[#0B0E14] shrink-0">
+          <div className="fixed inset-0 z-50 bg-ink-1000/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-surface border border-line rounded-2xl shadow-2xl w-full max-w-xl max-h-[85vh] flex flex-col overflow-hidden animate-in fade-in zoom-in duration-150 text-xs font-mono">
+              <div className="p-4 border-b border-line flex items-center justify-between bg-app shrink-0">
                 <div className="flex items-center space-x-2">
-                  <div className="p-1.5 rounded-lg bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                  <div className="p-1.5 rounded-lg bg-brand/10 text-brand border border-brand/20">
                     <HelpCircle className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold text-white">DAG Canvas Gestures & Shortcuts</h3>
-                    <p className="text-[11px] text-[#94A3B8]">Fast studio navigation and editing</p>
+                    <h3 className="text-sm font-bold text-content">DAG Canvas Gestures & Shortcuts</h3>
+                      <p className="text-2xs text-content-secondary">Fast studio navigation and editing</p>
                   </div>
                 </div>
                 <button
                   onClick={() => setShowShortcutsModal(false)}
-                  className="p-1.5 rounded-lg text-[#94A3B8] hover:text-white hover:bg-[#1A222D] transition-colors"
+                  className="p-1.5 rounded-lg text-content-secondary hover:text-content hover:bg-elevated transition-colors"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -2387,98 +2387,98 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
               <div className="p-5 space-y-4 flex-1 overflow-y-auto">
                 <div>
-                  <div className="text-[11px] uppercase font-semibold text-amber-400 tracking-wider mb-2">
+                  <div className="text-2xs font-semibold text-brand tracking-wider mb-2">
                     Canvas Navigation & Viewport
                   </div>
-                  <div className="grid grid-cols-2 gap-2 text-[11px]">
-                    <div className="p-2.5 rounded-lg bg-[#0B0E14] border border-[#242E3D] flex justify-between items-center">
-                      <span className="text-[#94A3B8]">2D Swipe Pan</span>
-                      <span className="text-white font-semibold">Scroll / Trackpad</span>
+                    <div className="grid grid-cols-2 gap-2 text-2xs">
+                      <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
+                        <span className="text-content-secondary">2D Swipe Pan</span>
+                      <span className="text-content font-semibold">Scroll / Trackpad</span>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-[#0B0E14] border border-[#242E3D] flex justify-between items-center">
-                      <span className="text-[#94A3B8]">Drag Pan</span>
-                      <span className="text-white font-semibold">Space / Mid-Click</span>
+                      <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
+                        <span className="text-content-secondary">Drag Pan</span>
+                      <span className="text-content font-semibold">Space / Mid-Click</span>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-[#0B0E14] border border-[#242E3D] flex justify-between items-center">
-                      <span className="text-[#94A3B8]">Zoom In</span>
-                      <span className="text-white font-semibold">Double Click</span>
+                      <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
+                        <span className="text-content-secondary">Zoom In</span>
+                      <span className="text-content font-semibold">Double Click</span>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-[#0B0E14] border border-[#242E3D] flex justify-between items-center">
-                      <span className="text-[#94A3B8]">Zoom Out</span>
-                      <span className="text-amber-400 font-semibold">HUD [-] Button</span>
+                      <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
+                        <span className="text-content-secondary">Zoom Out</span>
+                      <span className="text-brand font-semibold">HUD [-] Button</span>
                     </div>
                   </div>
                 </div>
 
                 <div>
-                  <div className="text-[11px] uppercase font-semibold text-sky-400 tracking-wider mb-2">
+                  <div className="text-2xs font-semibold text-info tracking-wider mb-2">
                     Node Selection & Editing
                   </div>
-                  <div className="grid grid-cols-2 gap-2 text-[11px]">
-                    <div className="p-2.5 rounded-lg bg-[#0B0E14] border border-[#242E3D] flex justify-between items-center">
-                      <span className="text-[#94A3B8]">Marquee Selection</span>
-                      <span className="text-white font-semibold">Drag empty canvas</span>
+                    <div className="grid grid-cols-2 gap-2 text-2xs">
+                      <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
+                        <span className="text-content-secondary">Marquee Selection</span>
+                      <span className="text-content font-semibold">Drag empty canvas</span>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-[#0B0E14] border border-[#242E3D] flex justify-between items-center">
-                      <span className="text-[#94A3B8]">Multi-Select Add</span>
-                      <span className="text-white font-semibold">Shift + Drag / Click</span>
+                      <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
+                        <span className="text-content-secondary">Multi-Select Add</span>
+                      <span className="text-content font-semibold">Shift + Drag / Click</span>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-[#0B0E14] border border-[#242E3D] flex justify-between items-center">
-                      <span className="text-[#94A3B8]">Select All Nodes</span>
-                      <span className="text-white font-semibold">Ctrl + A</span>
+                      <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
+                        <span className="text-content-secondary">Select All Nodes</span>
+                      <span className="text-content font-semibold">Ctrl + A</span>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-[#0B0E14] border border-[#242E3D] flex justify-between items-center">
-                      <span className="text-[#94A3B8]">Delete Selected</span>
-                      <span className="text-rose-400 font-semibold">Del / Backspace</span>
+                      <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
+                        <span className="text-content-secondary">Delete Selected</span>
+                      <span className="text-danger font-semibold">Del / Backspace</span>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-[#0B0E14] border border-[#242E3D] flex justify-between items-center">
-                      <span className="text-[#94A3B8]">Duplicate Selected</span>
-                      <span className="text-white font-semibold">Ctrl + D</span>
+                      <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
+                        <span className="text-content-secondary">Duplicate Selected</span>
+                      <span className="text-content font-semibold">Ctrl + D</span>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-[#0B0E14] border border-[#242E3D] flex justify-between items-center">
-                      <span className="text-[#94A3B8]">Copy JSON</span>
-                      <span className="text-white font-semibold">Ctrl + C</span>
+                      <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
+                        <span className="text-content-secondary">Copy JSON</span>
+                      <span className="text-content font-semibold">Ctrl + C</span>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-[#0B0E14] border border-[#242E3D] flex justify-between items-center">
-                      <span className="text-[#94A3B8]">Paste Nodes</span>
-                      <span className="text-emerald-400 font-semibold">Ctrl + V</span>
+                      <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
+                        <span className="text-content-secondary">Paste Nodes</span>
+                      <span className="text-success font-semibold">Ctrl + V</span>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-[#0B0E14] border border-[#242E3D] flex justify-between items-center">
-                      <span className="text-[#94A3B8]">Auto-Layout DAG</span>
-                      <span className="text-amber-400 font-semibold">Shift + Alt + L</span>
+                      <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
+                        <span className="text-content-secondary">Auto-Layout DAG</span>
+                      <span className="text-brand font-semibold">Shift + Alt + L</span>
                     </div>
                   </div>
                 </div>
 
                 <div>
-                  <div className="text-[11px] uppercase font-semibold text-emerald-400 tracking-wider mb-2">
+                  <div className="text-2xs font-semibold text-success tracking-wider mb-2">
                     History & Workflow
                   </div>
-                  <div className="grid grid-cols-2 gap-2 text-[11px]">
-                    <div className="p-2.5 rounded-lg bg-[#0B0E14] border border-[#242E3D] flex justify-between items-center">
-                      <span className="text-[#94A3B8]">Undo</span>
-                      <span className="text-white font-semibold">Ctrl + Z</span>
+                    <div className="grid grid-cols-2 gap-2 text-2xs">
+                      <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
+                        <span className="text-content-secondary">Undo</span>
+                      <span className="text-content font-semibold">Ctrl + Z</span>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-[#0B0E14] border border-[#242E3D] flex justify-between items-center">
-                      <span className="text-[#94A3B8]">Redo</span>
-                      <span className="text-white font-semibold">Ctrl + Y</span>
+                      <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
+                        <span className="text-content-secondary">Redo</span>
+                      <span className="text-content font-semibold">Ctrl + Y</span>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-[#0B0E14] border border-[#242E3D] flex justify-between items-center">
-                      <span className="text-[#94A3B8]">Test Single Node</span>
-                      <span className="text-white font-semibold">Play Icon on Node</span>
+                      <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
+                        <span className="text-content-secondary">Test Single Node</span>
+                      <span className="text-content font-semibold">Play Icon on Node</span>
                     </div>
-                    <div className="p-2.5 rounded-lg bg-[#0B0E14] border border-[#242E3D] flex justify-between items-center">
-                      <span className="text-[#94A3B8]">Sticky Notes</span>
-                      <span className="text-white font-semibold">Click Note in HUD</span>
+                      <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
+                        <span className="text-content-secondary">Sticky Notes</span>
+                      <span className="text-content font-semibold">Click Note in HUD</span>
                     </div>
                   </div>
                 </div>
               </div>
 
-              <div className="p-3 border-t border-[#242E3D] bg-[#0E131A] shrink-0 flex justify-end">
+                <div className="p-3 border-t border-line bg-ink-900 shrink-0 flex justify-end">
                 <button
                   onClick={() => setShowShortcutsModal(false)}
-                  className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-semibold transition-colors"
+                  className="px-4 py-1.5 rounded-lg bg-brand hover:bg-brand text-ink-1000 font-semibold transition-colors"
                 >
                   Got It
                 </button>
@@ -2516,15 +2516,15 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
       {/* Floating Multi-Node Selection Pill (n8n Style) */}
       {selectedNodeIds.size > 1 && (
-        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center space-x-3 px-4 py-2 rounded-xl bg-[#121820]/95 border border-amber-500/50 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-bottom-3 duration-150 text-xs font-mono text-white">
+        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center space-x-3 px-4 py-2 rounded-xl bg-surface border border-brand/50 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-bottom-3 duration-150 text-xs font-mono text-content">
           <div className="flex items-center space-x-2">
-            <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
-            <span className="font-bold text-amber-400">{selectedNodeIds.size} nodes selected</span>
+            <span className="w-2 h-2 rounded-full bg-brand animate-ping" />
+            <span className="font-bold text-brand">{selectedNodeIds.size} nodes selected</span>
           </div>
-          <div className="h-4 w-px bg-[#242E3D]" />
+            <div className="h-4 w-px bg-line" />
           <button
             onClick={handleCopySelected}
-            className="flex items-center space-x-1.5 px-2.5 py-1 rounded bg-[#1A222D] hover:bg-[#242E3D] text-amber-300 hover:text-white border border-amber-500/30 transition-colors"
+            className="flex items-center space-x-1.5 px-2.5 py-1 rounded bg-elevated hover:bg-line text-brand hover:text-content border border-brand/30 transition-colors"
             title="Copy selected nodes as workflow JSON (Ctrl+C)"
           >
             <Copy className="w-3.5 h-3.5" />
@@ -2532,7 +2532,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
           </button>
           <button
             onClick={handleDuplicateSelected}
-            className="flex items-center space-x-1.5 px-2.5 py-1 rounded bg-[#1A222D] hover:bg-[#242E3D] text-[#94A3B8] hover:text-white border border-[#242E3D] transition-colors"
+            className="flex items-center space-x-1.5 px-2.5 py-1 rounded bg-elevated hover:bg-line text-content-secondary hover:text-content border border-line transition-colors"
             title="Duplicate selected nodes (Ctrl+D)"
           >
             <Layers className="w-3.5 h-3.5" />
@@ -2540,7 +2540,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
           </button>
           <button
             onClick={handleDeleteSelected}
-            className="flex items-center space-x-1.5 px-2.5 py-1 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 hover:text-rose-100 border border-rose-500/30 transition-colors"
+            className="flex items-center space-x-1.5 px-2.5 py-1 rounded bg-danger/15 hover:bg-danger/30 text-danger hover:text-danger border border-danger/30 transition-colors"
             title="Delete selected nodes (Del)"
           >
             <Trash2 className="w-3.5 h-3.5" />
@@ -2548,7 +2548,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
           </button>
           <button
             onClick={() => setSelectedNodeIds(new Set())}
-            className="p-1 rounded text-[#64748B] hover:text-white hover:bg-white/10 ml-1"
+            className="p-1 rounded text-content-muted hover:text-content hover:bg-content/10 ml-1"
             title="Clear selection (Esc)"
           >
             <X className="w-3.5 h-3.5" />

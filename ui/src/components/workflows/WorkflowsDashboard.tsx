@@ -136,7 +136,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
       description: 'Script ingestion, automatic multi-speaker parser, character voice allocation, neural synthesis, and master crossfade.',
       category: 'Dialogue',
       nodeCount: 6,
-      icon: <Mic className="w-5 h-5 text-amber-400" />,
+      icon: <Mic className="w-5 h-5 text-brand" />,
       action: () => {
         const found = workflows.find((w) => w.id === 'preset-narrative');
         if (found) {
@@ -152,7 +152,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
       description: 'Host & guest conversational turn-taking, inter-speaker pauses, and high-fidelity DSP mastering filter.',
       category: 'Podcast',
       nodeCount: 6,
-      icon: <Radio className="w-5 h-5 text-sky-400" />,
+      icon: <Radio className="w-5 h-5 text-info" />,
       action: () => {
         const found = workflows.find((w) => w.id === 'preset-podcast');
         if (found) {
@@ -168,7 +168,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
       description: 'Whisper ASR transcription, diarization, neural translation, time-stretching, and FFmpeg video muxing.',
       category: 'Video Dubbing',
       nodeCount: 7,
-      icon: <Film className="w-5 h-5 text-rose-400" />,
+      icon: <Film className="w-5 h-5 text-danger" />,
       action: () => {
         const found = workflows.find((w) => w.id === 'preset-dubbing');
         if (found) {
@@ -181,132 +181,131 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
   ];
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-[#0B0E14] overflow-y-auto select-none">
-      {/* Top Banner Header */}
-      <div className="border-b border-[#242E3D] bg-[#0E131A] px-8 py-6">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+    <div className="flex-1 flex flex-col h-full bg-app overflow-y-auto vf-scroll">
+      {/* Region header */}
+      <div className="border-b border-line bg-surface px-8 py-5">
+        <div className="max-w-[1200px] mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
-            <div className="flex items-center space-x-3">
-              <h1 className="text-xl font-bold text-white tracking-tight">Workflows</h1>
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-mono bg-amber-500/10 text-amber-400 border border-amber-500/25">
-                {workflows.length} Total
-              </span>
+            <div className="flex items-center gap-3">
+              <h1 className="text-xl font-semibold text-content tracking-tight">Workflows</h1>
+                <span className="vf-chip vf-tnum">{workflows.length} total</span>
             </div>
-            <p className="text-xs text-[#94A3B8] mt-1 font-mono">
-              Build, automate, and orchestrate multi-engine neural speech and audio pipelines
+              <p className="text-sm text-content-secondary mt-1">
+                Build, automate, and orchestrate multi-engine speech pipelines.
             </p>
           </div>
 
-          <div className="flex items-center space-x-3">
+            <div className="flex items-center gap-2">
             <button
               onClick={() => setShowImportModal(true)}
-              className="flex items-center space-x-2 px-3.5 py-2 rounded-lg bg-[#1A222D] hover:bg-[#242E3D] text-white text-xs font-mono border border-[#242E3D] transition-colors"
-              title="Import workflow from JSON"
+              className="vf-btn"
+              title="Import a workflow from JSON"
             >
-              <Upload className="w-3.5 h-3.5 text-[#94A3B8]" />
+            <Upload className="w-4 h-4" />
               <span>Import JSON</span>
             </button>
 
             <button
               onClick={onCreateWorkflow}
-              className="flex items-center space-x-2 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-semibold text-xs font-mono shadow-lg shadow-amber-500/20 transition-all hover:scale-[1.02] active:scale-[0.98]"
-              title="Create brand new workflow canvas"
+              className="vf-btn vf-btn-primary"
+              title="Create a new workflow"
             >
-              <Plus className="w-4 h-4 text-black stroke-[2.5]" />
-              <span>Add workflow</span>
+            <Plus className="w-4 h-4" />
+            <span>New workflow</span>
             </button>
           </div>
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto w-full px-8 py-8 space-y-8 flex-1">
+        <div className="max-w-[1200px] mx-auto w-full px-8 py-8 space-y-8 flex-1">
         {notice && (
           <div
-            className={`px-4 py-2.5 rounded-lg border text-xs font-mono flex items-center justify-between ${
-              notice.type === 'error'
-                ? 'bg-red-500/10 border-red-500/30 text-red-300'
-                : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+          role="status"
+          className={`px-4 py-2.5 rounded-lg border text-sm flex items-center justify-between ${
+            notice.type === 'error' ? 'vf-tint-danger' : 'vf-tint-brand'
             }`}
           >
             <span>{notice.text}</span>
-            <button onClick={() => setNotice(null)} className="text-[#94A3B8] hover:text-white">
-              <X className="w-3.5 h-3.5" />
+              <button
+              onClick={() => setNotice(null)}
+              className="text-content-muted hover:text-content"
+              aria-label="Dismiss"
+              >
+              <X className="w-4 h-4" />
             </button>
           </div>
         )}
-        {/* Quick-Start Templates Section (n8n Style) */}
-        <div>
-          <div className="flex items-center space-x-2 mb-4">
-            <Sparkles className="w-4 h-4 text-amber-400" />
-            <h2 className="text-sm font-semibold uppercase tracking-wider text-white font-mono">
-              Start with a Template
-            </h2>
+
+        {/* Templates */}
+        <section>
+          <div className="flex items-center gap-2 mb-4">
+            <Sparkles className="w-4 h-4 text-brand" />
+            <h2 className="text-sm font-semibold text-content">Start with a template</h2>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {TEMPLATES.map((tmpl) => (
-              <div
+              <button
                 key={tmpl.id}
+                type="button"
                 onClick={tmpl.action}
-                className="group p-4 rounded-xl bg-[#121820] border border-[#242E3D] hover:border-amber-500/60 hover:shadow-xl hover:shadow-amber-500/5 transition-all cursor-pointer flex flex-col justify-between"
+                className="group vf-panel p-4 text-left transition-colors hover:border-line-strong flex flex-col justify-between"
               >
-                <div className="space-y-2.5">
+              <div className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <div className="p-2 rounded-lg bg-[#1A222D] border border-[#242E3D]">
-                      {tmpl.icon}
-                    </div>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#1A222D] text-[#94A3B8] border border-[#242E3D]">
-                      {tmpl.nodeCount} nodes
-                    </span>
+                    <div className="p-2 rounded-lg bg-elevated border border-line">{tmpl.icon}</div>
+                      <span className="vf-chip vf-tnum">{tmpl.nodeCount} nodes</span>
                   </div>
-                  <h3 className="text-sm font-semibold text-white group-hover:text-amber-400 transition-colors">
+                  <h3 className="text-sm font-semibold text-content group-hover:text-brand transition-colors">
                     {tmpl.title}
                   </h3>
-                  <p className="text-xs text-[#94A3B8] line-clamp-2 leading-relaxed">
+                    <p className="text-xs text-content-secondary line-clamp-2 leading-relaxed">
                     {tmpl.description}
                   </p>
                 </div>
 
-                <div className="pt-4 mt-2 flex items-center justify-between text-xs font-mono text-amber-400 group-hover:translate-x-1 transition-transform">
-                  <span>Open Pipeline</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </div>
+                  <div className="pt-4 mt-2 flex items-center justify-between text-xs font-medium text-brand">
+                    <span>Open pipeline</span>
+                      <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
               </div>
+              </button>
             ))}
           </div>
-        </div>
+          </section>
 
-        {/* Search & Category Filter Bar */}
-        <div className="space-y-4">
+            {/* Search & category filter */}
+            <section className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="relative flex-1 max-w-md">
-              <Search className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-content-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search workflows by name or tag..."
-                className="w-full bg-[#121820] border border-[#242E3D] rounded-xl pl-9 pr-4 py-2 text-xs text-white placeholder-[#64748B] font-mono focus:border-amber-500 focus:outline-none transition-colors"
+                placeholder="Search workflows by name or tag"
+                aria-label="Search workflows"
+                className="vf-input pl-9"
               />
               {searchQuery && (
                 <button
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-white"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-content-muted hover:text-content"
+                  aria-label="Clear search"
                 >
-                  <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
                 </button>
               )}
             </div>
 
-            <div className="flex items-center space-x-1 overflow-x-auto pb-1 sm:pb-0">
+              <div className="flex items-center gap-1 overflow-x-auto vf-scroll pb-1 sm:pb-0">
               {categories.map((cat) => (
                 <button
                   key={cat}
                   onClick={() => setSelectedCategory(cat)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-mono transition-colors ${
+                  className={`px-3 h-7 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors ${
                     selectedCategory === cat
-                      ? 'bg-amber-500 text-black font-semibold shadow-sm'
-                      : 'bg-[#121820] text-[#94A3B8] hover:text-white hover:bg-[#1A222D] border border-[#242E3D]'
+                    ? 'bg-brand text-ink-1000 border-transparent font-semibold'
+                    : 'bg-elevated text-content-secondary border-line hover:text-content hover:border-line-strong'
                   }`}
                 >
                   {cat}
@@ -315,19 +314,19 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
             </div>
           </div>
 
-          {/* Workflows List Table / Card Grid */}
-          <div className="rounded-xl border border-[#242E3D] bg-[#121820] overflow-hidden shadow-xl">
-            <div className="grid grid-cols-12 gap-4 px-5 py-3 border-b border-[#242E3D] bg-[#0E131A] text-[11px] font-mono uppercase tracking-wider text-[#64748B]">
-              <div className="col-span-5 sm:col-span-4">Workflow Name</div>
+            {/* Workflow list */}
+            <div className="vf-panel-flat overflow-hidden">
+              <div className="grid grid-cols-12 gap-4 px-5 h-10 items-center border-b border-line bg-ink-900 vf-label">
+                <div className="col-span-5 sm:col-span-4">Workflow</div>
               <div className="col-span-3 sm:col-span-2 hidden sm:block">Category</div>
-              <div className="col-span-3 sm:col-span-2">Nodes & Structure</div>
-              <div className="col-span-2 hidden md:block">Last Updated</div>
+                <div className="col-span-3 sm:col-span-2">Structure</div>
+                  <div className="col-span-2 hidden md:block">Updated</div>
               <div className="col-span-4 sm:col-span-2 text-right">Actions</div>
             </div>
 
-            <div className="divide-y divide-[#242E3D]/50">
+              <div className="divide-y divide-line">
               {filteredWorkflows.length === 0 ? (
-                <div className="p-12 text-center text-xs font-mono text-[#64748B]">
+                <div className="p-12 text-center text-sm text-content-muted">
                   No workflows match your search or filter.
                 </div>
               ) : (
@@ -335,18 +334,18 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
                   <div
                     key={w.id}
                     onClick={() => onOpenWorkflow(w.id)}
-                    className="group grid grid-cols-12 gap-4 px-5 py-3.5 items-center hover:bg-[#1A222D]/60 transition-colors cursor-pointer"
+                    className="group grid grid-cols-12 gap-4 px-5 py-3 items-center hover:bg-elevated transition-colors cursor-pointer"
                   >
                     {/* Name & description */}
-                    <div className="col-span-5 sm:col-span-4 flex items-center space-x-3 min-w-0">
-                      <div className="p-2 rounded-lg bg-[#1A222D] border border-[#242E3D] group-hover:border-amber-500/40 transition-colors shrink-0">
-                        <FolderOpen className="w-4 h-4 text-amber-400" />
+                    <div className="col-span-5 sm:col-span-4 flex items-center gap-3 min-w-0">
+                      <div className="p-2 rounded-lg bg-elevated border border-line group-hover:border-brand transition-colors shrink-0">
+                        <FolderOpen className="w-4 h-4 text-brand" />
                       </div>
 
                       <div className="min-w-0 flex-1">
                         {editingId === w.id ? (
                           <div
-                            className="flex items-center space-x-1"
+                          className="flex items-center gap-1"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <input
@@ -358,93 +357,90 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
                                 if (e.key === 'Escape') setEditingId(null);
                               }}
                               autoFocus
-                              className="bg-[#0B0E14] border border-amber-500 rounded px-2 py-0.5 text-xs text-white font-mono focus:outline-none w-full"
+                              className="bg-ink-900 border border-brand rounded-md px-2 py-1 text-xs text-content focus:outline-none w-full"
                             />
                             <button
                               onClick={(e) => saveEditing(w.id, e)}
-                              className="p-1 text-emerald-400 hover:text-white"
+                              className="p-1 text-success hover:text-content"
+                              aria-label="Save name"
                             >
-                              <Check className="w-3.5 h-3.5" />
+                            <Check className="w-4 h-4" />
                             </button>
                           </div>
                         ) : (
-                          <div className="flex items-center space-x-1.5">
-                            <span className="text-xs font-mono font-semibold text-white group-hover:text-amber-400 transition-colors truncate">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-sm font-medium text-content group-hover:text-brand transition-colors truncate">
                               {w.name}
                             </span>
                             <button
                               onClick={(e) => startEditing(w, e)}
-                              className="p-0.5 rounded text-[#64748B] hover:text-white opacity-0 group-hover:opacity-100 transition-opacity"
+                              className="p-0.5 rounded text-content-muted hover:text-content opacity-0 group-hover:opacity-100 transition-opacity"
                               title="Rename workflow"
                             >
-                              <Edit2 className="w-3 h-3" />
+                            <Edit2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
                         )}
-                        <p className="text-[11px] text-[#64748B] truncate mt-0.5 font-mono">
+                        <p className="text-2xs text-content-muted truncate mt-0.5">
                           {w.description || `${w.nodes.length} stage audio processing network`}
                         </p>
                       </div>
                     </div>
 
-                    {/* Category & tags */}
-                    <div className="col-span-3 sm:col-span-2 hidden sm:flex items-center space-x-1.5 flex-wrap">
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-950/60 text-sky-400 border border-sky-800/40">
-                        {w.category || 'General'}
-                      </span>
+                      {/* Category */}
+                      <div className="col-span-3 sm:col-span-2 hidden sm:flex items-center gap-1.5">
+                        <span className="vf-chip">{w.category || 'General'}</span>
                     </div>
 
                     {/* Nodes & structure */}
-                    <div className="col-span-3 sm:col-span-2 flex items-center space-x-2 text-xs font-mono text-[#94A3B8]">
-                      <span className="px-2 py-0.5 rounded bg-[#1A222D] text-amber-300 font-semibold border border-[#242E3D]">
+                    <div className="col-span-3 sm:col-span-2 flex items-center gap-2 text-xs text-content-secondary vf-tnum">
+                      <span className="px-2 py-0.5 rounded-md bg-elevated text-brand font-medium border border-line">
                         {w.nodes.length} nodes
                       </span>
-                      <span className="text-[#64748B] text-[11px]">
-                        {w.edges.length} wires
-                      </span>
+                        <span className="text-2xs text-content-muted">{w.edges.length} wires</span>
                     </div>
 
                     {/* Last updated */}
-                    <div className="col-span-2 hidden md:flex items-center space-x-1 text-xs font-mono text-[#64748B]">
-                      <Clock className="w-3 h-3" />
+                    <div className="col-span-2 hidden md:flex items-center gap-1.5 text-xs text-content-muted vf-tnum">
+                      <Clock className="w-3.5 h-3.5" />
                       <span>{new Date(w.updated_at || w.created_at).toLocaleDateString()}</span>
                     </div>
 
                     {/* Actions */}
-                    <div className="col-span-4 sm:col-span-2 flex items-center justify-end space-x-1">
+                    <div className="col-span-4 sm:col-span-2 flex items-center justify-end gap-0.5">
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
                           onOpenWorkflow(w.id);
                         }}
-                        className="px-2.5 py-1 rounded bg-[#1A222D] hover:bg-amber-500 hover:text-black text-[#94A3B8] text-[11px] font-mono transition-colors"
-                        title="Open DAG Studio"
+                        className="px-2.5 h-7 rounded-md bg-elevated hover:bg-brand hover:text-ink-1000 text-content-secondary text-xs font-medium border border-line transition-colors"
+                        title="Open in canvas"
                       >
                         Open
                       </button>
 
                       <button
                         onClick={(e) => handleDuplicate(w.id, e)}
-                        className="p-1.5 rounded hover:bg-[#1A222D] text-[#64748B] hover:text-amber-400 transition-colors"
+                        className="p-1.5 rounded-md hover:bg-elevated text-content-muted hover:text-brand transition-colors"
                         title="Duplicate workflow"
                       >
-                        <Copy className="w-3.5 h-3.5" />
+                      <Copy className="w-4 h-4" />
                       </button>
 
                       <button
                         onClick={(e) => handleExport(w, e)}
-                        className="p-1.5 rounded hover:bg-[#1A222D] text-[#64748B] hover:text-sky-400 transition-colors"
+                        className="p-1.5 rounded-md hover:bg-elevated text-content-muted hover:text-info transition-colors"
                         title="Export JSON"
                       >
-                        <Download className="w-3.5 h-3.5" />
+                      <Download className="w-4 h-4" />
                       </button>
 
                       <button
                         onClick={(e) => handleDelete(w.id, w.name, e)}
-                        className="p-1.5 rounded hover:bg-[#1A222D] text-[#64748B] hover:text-rose-400 transition-colors"
+                        className="p-1.5 rounded-md hover:bg-elevated text-content-muted hover:text-danger transition-colors"
                         title="Delete workflow"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
@@ -452,52 +448,47 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
               )}
             </div>
           </div>
-        </div>
+          </section>
       </div>
 
       {/* Import JSON Modal */}
       {showImportModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#121820] border border-[#242E3D] rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col font-mono text-xs overflow-hidden animate-in fade-in zoom-in duration-150">
-            <div className="flex items-center justify-between border-b border-[#242E3D] p-5 pb-4 shrink-0 bg-[#0E131A]">
-              <div className="flex items-center space-x-2 text-amber-400 font-semibold text-sm">
-                <Upload className="w-4 h-4" />
-                <span>Import Workflow JSON</span>
+        <div className="fixed inset-0 z-50 bg-ink-1000/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="vf-panel w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden shadow-elev2 vf-enter">
+            <div className="flex items-center justify-between border-b border-line px-5 h-14 shrink-0 bg-ink-900">
+              <div className="flex items-center gap-2 text-content font-semibold text-sm">
+                <Upload className="w-4 h-4 text-brand" />
+                <span>Import workflow JSON</span>
               </div>
               <button
                 onClick={() => setShowImportModal(false)}
-                className="p-1 rounded text-[#94A3B8] hover:text-white"
+                className="vf-icon-btn"
+                aria-label="Close"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-5 flex-1 overflow-y-auto space-y-3">
-              <p className="text-[11px] text-[#94A3B8]">
-                Paste exported workflow DAG JSON with node configurations and connections:
+              <div className="p-5 flex-1 overflow-y-auto vf-scroll space-y-3">
+                <p className="text-xs text-content-secondary">
+                  Paste exported workflow DAG JSON with node configurations and connections.
               </p>
               <textarea
                 rows={9}
                 value={importJsonInput}
                 onChange={(e) => setImportJsonInput(e.target.value)}
                 placeholder="Paste exported workflow JSON here..."
-                className="w-full bg-[#0B0E14] border border-[#242E3D] rounded-lg p-3 text-white font-mono text-xs focus:border-amber-500 focus:outline-none resize-none leading-relaxed"
+                className="vf-input font-mono text-xs resize-none leading-relaxed"
                 autoFocus
               />
             </div>
 
-            <div className="flex items-center justify-end space-x-2 p-4 border-t border-[#242E3D] shrink-0 bg-[#0E131A]">
-              <button
-                onClick={() => setShowImportModal(false)}
-                className="px-3 py-1.5 rounded bg-[#1A222D] text-[#94A3B8] hover:text-white transition-colors"
-              >
+              <div className="flex items-center justify-end gap-2 px-5 h-16 border-t border-line shrink-0 bg-ink-900">
+                <button onClick={() => setShowImportModal(false)} className="vf-btn">
                 Cancel
               </button>
-              <button
-                onClick={handleImportJson}
-                className="px-4 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-black font-semibold transition-colors"
-              >
-                Import & Open
+                <button onClick={handleImportJson} className="vf-btn vf-btn-primary">
+                  Import &amp; open
               </button>
             </div>
           </div>

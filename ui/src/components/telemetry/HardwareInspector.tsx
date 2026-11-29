@@ -17,6 +17,7 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { HardwareInfo, RuntimeStatusResponse, SystemUpdateInfo } from '../../types';
+import { ScreenHeader } from '../common/ScreenHeader';
 import { isTauriRuntime, openExternalUrl } from '../../services/desktopBridge';
 import { api } from '../../services/api';
 import {
@@ -55,10 +56,10 @@ const ENGINE_DESCRIPTORS: Record<string, EngineDescriptor> = {
     category: 'Cloud WebSocket Relay',
     description: 'High-fidelity zero-cost neural speech relay with real-time streaming chunking.',
     statusBadge: {
-      label: 'ONLINE & READY',
-      bg: 'bg-emerald-500/10',
-      text: 'text-emerald-400',
-      border: 'border-emerald-500/30',
+      label: 'Online & ready',
+      bg: 'bg-success/10',
+      text: 'text-success',
+      border: 'border-success/30',
     },
   },
   'piper-tts': {
@@ -66,10 +67,10 @@ const ENGINE_DESCRIPTORS: Record<string, EngineDescriptor> = {
     category: 'Offline On-Device Neural',
     description: 'Ultra-fast native ONNX runtime running locally without cloud dependency. Requires model weights.',
     statusBadge: {
-      label: 'WEIGHTS CONFIGURED',
-      bg: 'bg-amber-500/10',
-      text: 'text-amber-400',
-      border: 'border-amber-500/30',
+      label: 'Weights configured',
+      bg: 'bg-brand/10',
+      text: 'text-brand',
+      border: 'border-brand/30',
     },
     action: {
       label: 'Manage in Catalog',
@@ -81,10 +82,10 @@ const ENGINE_DESCRIPTORS: Record<string, EngineDescriptor> = {
     category: 'Local ONNX / Python Sidecar',
     description: '82M-parameter natural voice engine (af_heart, af_bella, etc.). Requires local Kokoro sidecar running on port 8880.',
     statusBadge: {
-      label: 'SIDECAR REQUIRED',
-      bg: 'bg-amber-500/10',
-      text: 'text-amber-400',
-      border: 'border-amber-500/30',
+      label: 'Sidecar required',
+      bg: 'bg-brand/10',
+      text: 'text-brand',
+      border: 'border-brand/30',
     },
     action: {
       label: 'Open Catalog',
@@ -96,10 +97,10 @@ const ENGINE_DESCRIPTORS: Record<string, EngineDescriptor> = {
     category: 'Upstream Model Router',
     description: 'Dynamic load-balancer and fall-through proxy for OpenRouter and OpenAI neural voices.',
     statusBadge: {
-      label: 'ROUTER READY',
-      bg: 'bg-sky-500/10',
-      text: 'text-sky-400',
-      border: 'border-sky-500/30',
+      label: 'Router ready',
+      bg: 'bg-info/10',
+      text: 'text-info',
+      border: 'border-info/30',
     },
     action: {
       label: 'Configure Key',
@@ -111,10 +112,10 @@ const ENGINE_DESCRIPTORS: Record<string, EngineDescriptor> = {
     category: 'Acoustic Conditioning Transformer',
     description: 'Speaker embedding extraction and zero-shot voice cloning transformer pipeline.',
     statusBadge: {
-      label: 'CLONING READY',
-      bg: 'bg-purple-500/10',
-      text: 'text-purple-400',
-      border: 'border-purple-500/30',
+      label: 'Cloning ready',
+      bg: 'bg-brand/10',
+      text: 'text-brand',
+      border: 'border-brand/30',
     },
   },
   'mock-tts': {
@@ -122,7 +123,7 @@ const ENGINE_DESCRIPTORS: Record<string, EngineDescriptor> = {
     category: 'Mathematical Test Harness',
     description: 'Deterministic sine wave harmonic generator for unit testing, buffer verification, and latency benchmarks.',
     statusBadge: {
-      label: 'BENCHMARK HARNESS',
+      label: 'Benchmark harness',
       bg: 'bg-slate-500/10',
       text: 'text-slate-400',
       border: 'border-slate-500/30',
@@ -209,54 +210,48 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
   );
 
   return (
-    <div className="flex-1 p-6 lg:p-8 pb-36 overflow-y-auto bg-[#0B0E14] space-y-6">
-      <div className="w-full max-w-6xl mx-auto space-y-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <span className="text-[11px] font-mono uppercase text-amber-500 tracking-wider">
-              System Telemetry & Engines
-            </span>
-            <h2 className="text-xl font-bold text-white mt-0.5">Hardware Capability Profile</h2>
-            <p className="text-xs text-[#94A3B8] font-mono mt-1">
-              Automated host probe detecting SIMD vector extensions, accelerators, and active synthesis engines.
-            </p>
-          </div>
-          {onOpenRuntimeSetup && (
-            <button
-              type="button"
-              onClick={onOpenRuntimeSetup}
-              className="px-3 py-1.5 rounded-lg bg-[#1A222D] hover:bg-[#242E3D] border border-[#3B485C] text-xs font-mono text-white transition-colors"
-            >
-              Runtime Setup Wizard
+    <div className="flex-1 flex flex-col h-full bg-app overflow-y-auto vf-scroll">
+      <ScreenHeader
+      overline="System telemetry"
+      title="Hardware Capability Profile"
+      description="Automated host probe for SIMD vector extensions, accelerators, and active synthesis engines."
+      icon={<Cpu className="w-5 h-5 text-brand" />}
+      actions={
+        onOpenRuntimeSetup ? (
+          <button type="button" onClick={onOpenRuntimeSetup} className="vf-btn">
+            Runtime setup
             </button>
-          )}
-        </div>
+            ) : null
+          }
+          />
+
+          <div className="max-w-[1200px] mx-auto w-full px-8 py-6 pb-36 space-y-6">
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="bg-[#121820] border border-[#242E3D] p-4 rounded-lg space-y-2">
-            <div className="flex items-center space-x-2 text-[#94A3B8]">
-              <Server className="w-4 h-4 text-sky-400" />
-              <span className="text-xs font-mono uppercase">Assigned Tier &amp; RAM</span>
+          <div className="bg-surface border border-line p-4 rounded-lg space-y-2">
+            <div className="flex items-center space-x-2 text-content-secondary">
+              <Server className="w-4 h-4 text-info" />
+              <span className="text-xs font-mono">Assigned Tier &amp; RAM</span>
             </div>
-            <p className="text-lg font-bold font-mono text-white">
+            <p className="text-lg font-bold font-mono text-content">
               {hardware?.hardware_tier || 'TIER_3_PRO'}
             </p>
-            <p className="text-[11px] text-[#64748B]">
+              <p className="text-2xs text-content-muted">
               {hardware?.hardware_profile
                 ? `${(hardware.hardware_profile.total_memory_mb / 1024).toFixed(1)} GB RAM · ${(hardware.hardware_profile.available_memory_mb / 1024).toFixed(1)} GB free`
                 : 'Optimal local and cloud engines unlocked'}
             </p>
           </div>
 
-          <div className="bg-[#121820] border border-[#242E3D] p-4 rounded-lg space-y-2">
-            <div className="flex items-center space-x-2 text-[#94A3B8]">
-              <Cpu className="w-4 h-4 text-emerald-400" />
-              <span className="text-xs font-mono uppercase">Platform, CPU &amp; GPU</span>
+            <div className="bg-surface border border-line p-4 rounded-lg space-y-2">
+              <div className="flex items-center space-x-2 text-content-secondary">
+              <Cpu className="w-4 h-4 text-success" />
+              <span className="text-xs font-mono">Platform, CPU &amp; GPU</span>
             </div>
-            <p className="text-lg font-bold font-mono text-white">
+            <p className="text-lg font-bold font-mono text-content">
               {hardware ? `${hardware.os} (${hardware.arch})` : 'Windows (x86_64)'}
             </p>
-            <p className="text-[11px] text-[#64748B] truncate">
+              <p className="text-2xs text-content-muted truncate">
               {hardware?.hardware_profile
                 ? `${hardware.hardware_profile.cpu_logical_threads} threads · ${
                     hardware.hardware_profile.gpus?.[0]
@@ -267,40 +262,40 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
             </p>
           </div>
 
-          <div className="bg-[#121820] border border-[#242E3D] p-4 rounded-lg space-y-2">
-            <div className="flex items-center space-x-2 text-[#94A3B8]">
-              <Zap className="w-4 h-4 text-amber-400" />
-              <span className="text-xs font-mono uppercase">Registered Engines</span>
+            <div className="bg-surface border border-line p-4 rounded-lg space-y-2">
+              <div className="flex items-center space-x-2 text-content-secondary">
+              <Zap className="w-4 h-4 text-brand" />
+              <span className="text-xs font-mono">Registered Engines</span>
             </div>
-            <p className="text-lg font-bold font-mono text-white">
+            <p className="text-lg font-bold font-mono text-content">
               {registeredEngines.length} Online
             </p>
-            <p className="text-[11px] text-[#64748B]">Multi-engine dispatch active</p>
+              <p className="text-2xs text-content-muted">Multi-engine dispatch active</p>
           </div>
         </div>
 
-        <div className="bg-[#121820] border border-[#242E3D] rounded-lg overflow-hidden">
-          <div className="px-4 py-3 border-b border-[#242E3D] bg-[#0B0E14]/40 flex items-center justify-between">
-            <h3 className="text-xs font-semibold text-white uppercase tracking-wider flex items-center space-x-2">
-              <Activity className="w-4 h-4 text-amber-500" />
+          <div className="bg-surface border border-line rounded-lg overflow-hidden">
+            <div className="px-4 py-3 border-b border-line bg-app flex items-center justify-between">
+              <h3 className="text-xs font-semibold text-content tracking-wider flex items-center space-x-2">
+              <Activity className="w-4 h-4 text-brand" />
               <span>Registered Speech Synthesis Engines</span>
             </h3>
-            <span className="text-[10px] font-mono text-[#64748B]">
+              <span className="text-2xs font-mono text-content-muted">
               Real-time diagnostic telemetry
             </span>
           </div>
 
-          <div className="divide-y divide-[#242E3D]">
+            <div className="divide-y divide-line">
             {registeredEngines.map((engineId) => {
               const baseDesc = ENGINE_DESCRIPTORS[engineId] || {
                 name: engineId,
                 category: 'Synthesis Engine',
                 description: 'Speech generation engine registered in kernel.',
                 statusBadge: {
-                  label: 'ONLINE',
-                  bg: 'bg-emerald-500/10',
-                  text: 'text-emerald-400',
-                  border: 'border-emerald-500/30',
+                  label: 'Online',
+                  bg: 'bg-success/10',
+                  text: 'text-success',
+                  border: 'border-success/30',
                 },
               };
 
@@ -309,23 +304,23 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
               if (engineId === 'kokoro' && runtimes) {
                 isReady = runtimes.kokoro_sidecar.running;
                 statusBadge = isReady
-                  ? { label: 'SIDECAR LIVE (:8880)', bg: 'bg-emerald-500/10', text: 'text-emerald-400', border: 'border-emerald-500/30' }
+                ? { label: 'Sidecar live (:8880)', bg: 'bg-success/10', text: 'text-success', border: 'border-success/30' }
                   : runtimes.python_packages.kokoro
-                  ? { label: 'INSTALLED (STOPPED)', bg: 'bg-amber-500/10', text: 'text-amber-300', border: 'border-amber-500/30' }
-                  : { label: 'NOT INSTALLED', bg: 'bg-red-500/10', text: 'text-red-300', border: 'border-red-500/30' };
+                  ? { label: 'Installed (stopped)', bg: 'bg-brand/10', text: 'text-brand', border: 'border-brand/30' }
+                  : { label: 'Not installed', bg: 'bg-danger/10', text: 'text-danger', border: 'border-danger/30' };
               } else if (engineId === 'piper-tts' && runtimes) {
                 isReady = runtimes.piper_cli_available && hasAnyPiperWeights;
                 statusBadge = isReady
-                  ? { label: 'RUNTIME & MODEL READY', bg: 'bg-emerald-500/10', text: 'text-emerald-400', border: 'border-emerald-500/30' }
+                ? { label: 'Runtime & model ready', bg: 'bg-success/10', text: 'text-success', border: 'border-success/30' }
                   : !runtimes.piper_cli_available
-                  ? { label: 'PIPER CLI MISSING', bg: 'bg-red-500/10', text: 'text-red-300', border: 'border-red-500/30' }
-                  : { label: 'WEIGHTS MISSING', bg: 'bg-amber-500/10', text: 'text-amber-300', border: 'border-amber-500/30' };
+                  ? { label: 'Piper CLI missing', bg: 'bg-danger/10', text: 'text-danger', border: 'border-danger/30' }
+                  : { label: 'Weights missing', bg: 'bg-brand/10', text: 'text-brand', border: 'border-brand/30' };
               } else if (engineId === 'qwen3-tts' && runtimes) {
                 statusBadge = runtimes.neural_sidecar.running
-                  ? { label: 'NEURAL SIDECAR LIVE (:9000)', bg: 'bg-emerald-500/10', text: 'text-emerald-400', border: 'border-emerald-500/30' }
+                ? { label: 'Neural sidecar live (:9000)', bg: 'bg-success/10', text: 'text-success', border: 'border-success/30' }
                   : runtimes.python_packages.omnivoice
-                  ? { label: 'OMNIVOICE READY (STOPPED)', bg: 'bg-amber-500/10', text: 'text-amber-300', border: 'border-amber-500/30' }
-                  : { label: 'CROSS-LINGUAL MODE', bg: 'bg-purple-500/10', text: 'text-purple-300', border: 'border-purple-500/30' };
+                  ? { label: 'OmniVoice ready (stopped)', bg: 'bg-brand/10', text: 'text-brand', border: 'border-brand/30' }
+                  : { label: 'Cross-lingual mode', bg: 'bg-brand/10', text: 'text-brand', border: 'border-brand/30' };
               }
 
               const ref = ENGINE_REFERENCE_MAP[engineId];
@@ -333,27 +328,27 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
               const isExpanded = expandedEngines.has(engineId);
 
               return (
-                <div key={engineId} className="px-4 py-3.5 space-y-2.5 hover:bg-[#1A222D]/40 transition-colors">
+                <div key={engineId} className="px-4 py-3.5 space-y-2.5 hover:bg-elevated transition-colors">
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                     <div className="flex items-start space-x-3 min-w-0 flex-1">
                       {isReady ? (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" />
+                        <CheckCircle2 className="w-4 h-4 text-success flex-shrink-0 mt-0.5" />
                       ) : (
-                        <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                        <AlertTriangle className="w-4 h-4 text-brand flex-shrink-0 mt-0.5" />
                       )}
                       <div className="space-y-1 min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs font-mono font-bold text-white">{ref?.name || baseDesc.name}</span>
-                          <span className={`text-[10px] font-mono font-semibold px-2 py-0.5 rounded border ${getFitBadgeClasses(fit.tier)}`}>
+                          <span className="text-xs font-mono font-bold text-content">{ref?.name || baseDesc.name}</span>
+                            <span className={`text-2xs font-mono font-semibold px-2 py-0.5 rounded border ${getFitBadgeClasses(fit.tier)}`}>
                             {fit.label}
                           </span>
                           {ref && (
-                            <span className="text-[10px] font-mono text-[#64748B]">
+                            <span className="text-2xs font-mono text-content-muted">
                               {ref.footprint}
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] text-[#CBD5E1] line-clamp-1">
+                          <p className="text-2xs text-content-secondary line-clamp-1">
                           {ref?.description || baseDesc.description}
                         </p>
                       </div>
@@ -366,7 +361,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
                           type="button"
                           disabled={busyAction !== null}
                           onClick={() => handleStartSidecar('kokoro', 8880)}
-                          className="inline-flex items-center space-x-1 text-[10px] font-mono px-2 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40"
+                          className="inline-flex items-center space-x-1 text-2xs font-mono px-2 py-1 rounded bg-success/15 hover:bg-success/25 text-success border border-success/40"
                         >
                           {busyAction === 'start-kokoro' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
                           <span>Start Kokoro</span>
@@ -376,7 +371,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
                           type="button"
                           disabled={busyAction !== null}
                           onClick={() => handleInstallRuntime('kokoro')}
-                          className="inline-flex items-center space-x-1 text-[10px] font-mono px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40"
+                          className="inline-flex items-center space-x-1 text-2xs font-mono px-2 py-1 rounded bg-brand/15 hover:bg-brand/25 text-brand border border-brand/40"
                         >
                           {busyAction === 'install-kokoro' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
                           <span>Install Kokoro</span>
@@ -388,7 +383,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
                         type="button"
                         disabled={busyAction !== null}
                         onClick={() => handleInstallRuntime('piper')}
-                        className="inline-flex items-center space-x-1 text-[10px] font-mono px-2 py-1 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40"
+                        className="inline-flex items-center space-x-1 text-2xs font-mono px-2 py-1 rounded bg-success/15 hover:bg-success/25 text-success border border-success/40"
                       >
                         {busyAction === 'install-piper' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
                         <span>Install Native Piper</span>
@@ -399,7 +394,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
                         type="button"
                         disabled={busyAction !== null}
                         onClick={() => handleStartSidecar('omnivoice', 9000)}
-                        className="inline-flex items-center space-x-1 text-[10px] font-mono px-2 py-1 rounded bg-purple-500/15 hover:bg-purple-500/25 text-purple-200 border border-purple-500/40"
+                        className="inline-flex items-center space-x-1 text-2xs font-mono px-2 py-1 rounded bg-brand/15 hover:bg-brand/25 text-brand border border-brand/40"
                       >
                         {busyAction === 'start-omnivoice' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
                         <span>Start OmniVoice</span>
@@ -408,13 +403,13 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
                     {baseDesc.action && onNavigateTab && (
                       <button
                         onClick={() => onNavigateTab(baseDesc.action!.tab)}
-                        className="text-[10px] font-mono px-2 py-1 rounded bg-[#1A222D] hover:bg-[#242E3D] text-amber-400 border border-amber-500/30 hover:border-amber-400 transition-colors"
+                        className="text-2xs font-mono px-2 py-1 rounded bg-elevated hover:bg-line text-brand border border-brand/30 hover:border-brand transition-colors"
                       >
                         {baseDesc.action.label}
                       </button>
                     )}
                     <span
-                      className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${statusBadge.bg} ${statusBadge.text} ${statusBadge.border}`}
+                    className={`text-2xs font-mono font-bold px-2 py-0.5 rounded border ${statusBadge.bg} ${statusBadge.text} ${statusBadge.border}`}
                     >
                       {statusBadge.label}
                     </span>
@@ -422,7 +417,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
                       <button
                         type="button"
                         onClick={() => toggleEngineDetails(engineId)}
-                        className="inline-flex items-center space-x-1 text-[10px] font-mono px-2 py-1 rounded bg-[#0B0E14] hover:bg-[#1A222D] text-[#94A3B8] hover:text-white border border-[#242E3D]"
+                        className="inline-flex items-center space-x-1 text-2xs font-mono px-2 py-1 rounded bg-app hover:bg-elevated text-content-secondary hover:text-content border border-line"
                       >
                         <span>{isExpanded ? 'Less' : 'More'}</span>
                         {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
@@ -432,9 +427,9 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
                   </div>
 
                   {ref && isExpanded && (
-                    <div className="ml-7 space-y-2.5 bg-[#0B0E14] border border-[#1E2633] rounded-lg p-3 text-[11px]">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-[#94A3B8]">
-                        <span>System Check: <span className="text-white">{fit.reason}</span></span>
+                    <div className="ml-7 space-y-2.5 bg-app border border-raised rounded-lg p-3 text-2xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-2xs font-mono text-content-secondary">
+                        <span>System Check: <span className="text-content">{fit.reason}</span></span>
                         {ref.docsUrl && (
                           <a
                             href={ref.docsUrl}
@@ -446,7 +441,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
                                 void openExternalUrl(ref.docsUrl);
                               }
                             }}
-                            className="inline-flex items-center space-x-1 text-sky-300 hover:text-sky-200"
+                            className="inline-flex items-center space-x-1 text-info hover:text-info"
                           >
                             <ExternalLink className="w-3 h-3" />
                             <span>Official Docs</span>
@@ -455,27 +450,27 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                         <div className="space-y-1">
-                          <div className="text-[10px] font-mono uppercase text-emerald-400">Pros</div>
+                          <div className="text-2xs font-mono text-success">Pros</div>
                           {ref.pros.map((p) => (
-                            <div key={p} className="flex items-start space-x-1 text-[#CBD5E1]">
-                              <Check className="w-3 h-3 text-emerald-400 mt-0.5 shrink-0" />
+                            <div key={p} className="flex items-start space-x-1 text-content-secondary">
+                              <Check className="w-3 h-3 text-success mt-0.5 shrink-0" />
                               <span>{p}</span>
                             </div>
                           ))}
                         </div>
                         <div className="space-y-1">
-                          <div className="text-[10px] font-mono uppercase text-amber-400">Cons</div>
+                          <div className="text-2xs font-mono text-brand">Cons</div>
                           {ref.cons.map((c) => (
-                            <div key={c} className="flex items-start space-x-1 text-[#94A3B8]">
-                              <span className="font-mono font-bold text-amber-400 shrink-0">−</span>
+                            <div key={c} className="flex items-start space-x-1 text-content-secondary">
+                              <span className="font-mono font-bold text-brand shrink-0">−</span>
                               <span>{c}</span>
                             </div>
                           ))}
                         </div>
                         <div className="space-y-1">
-                          <div className="text-[10px] font-mono uppercase text-sky-400">Best For</div>
+                          <div className="text-2xs font-mono text-info">Best For</div>
                           {ref.bestFor.map((b) => (
-                            <div key={b} className="text-[#CBD5E1]">• {b}</div>
+                            <div key={b} className="text-content-secondary">• {b}</div>
                           ))}
                         </div>
                       </div>
@@ -486,33 +481,33 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
             })}
           </div>
           {actionNotice && (
-            <div className={`px-4 py-2.5 border-t border-[#242E3D] text-xs font-mono ${actionNotice.isError ? 'bg-red-950/30 text-red-300' : 'bg-emerald-950/30 text-emerald-300'}`}>
+            <div className={`px-4 py-2.5 border-t border-line text-xs font-mono ${actionNotice.isError ? 'bg-danger/30 text-danger' : 'bg-success/30 text-success'}`}>
               {actionNotice.text}
             </div>
           )}
         </div>
 
         {/* Software Release & Enterprise Self-Update Card */}
-        <div className="bg-[#121820] border border-[#242E3D] rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="bg-surface border border-line rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start space-x-3">
-            <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-400 shrink-0">
+            <div className="p-2 rounded-lg bg-brand/10 border border-brand/30 text-brand shrink-0">
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center space-x-2">
-                <span className="text-xs font-mono font-bold text-white uppercase">
+                <span className="text-xs font-mono font-bold text-content">
                   Release Channel & Binary Integrity
                 </span>
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#0B0E14] text-[#94A3B8] border border-[#242E3D]">
+                  <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-app text-content-secondary border border-line">
                   v{updateInfo?.current_version || __APP_VERSION__}
                 </span>
                 {updateInfo?.update_available && updateInfo.latest_version && (
-                  <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/40">
+                  <span className="text-2xs font-mono font-bold px-2 py-0.5 rounded bg-brand/15 text-brand border border-brand/40">
                     v{updateInfo.latest_version} Available
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-[#94A3B8] font-mono mt-1">
+                <p className="text-2xs text-content-secondary font-mono mt-1">
                 {updateInfo?.update_hint ||
                   'Checks GitHub Releases with SHA-256 digest verification and atomic executable swap.'}
               </p>
@@ -523,7 +518,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
             <button
               type="button"
               onClick={onOpenUpdates}
-              className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded bg-[#1A222D] hover:bg-[#242E3D] border border-[#3B485C] text-xs font-mono text-amber-400 hover:text-amber-300 transition-colors shrink-0 self-start sm:self-auto"
+              className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded bg-elevated hover:bg-line border border-line-strong text-xs font-mono text-brand hover:text-brand transition-colors shrink-0 self-start sm:self-auto"
             >
               <ArrowUpCircle className="w-4 h-4" />
               <span>{updateInfo?.update_available ? 'Inspect & Install Update' : 'Check Releases'}</span>

@@ -250,13 +250,13 @@ export function assessEngineSystemFit(
 export function getFitBadgeClasses(tier?: SystemFitAssessment['tier']): string {
   switch (tier) {
     case 'optimal':
-      return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35';
+      return 'bg-success/15 text-success border-success/35';
     case 'good':
-      return 'bg-sky-500/15 text-sky-300 border-sky-500/35';
+      return 'bg-info/15 text-info border-info/35';
     case 'cpu_slow':
-      return 'bg-amber-500/15 text-amber-300 border-amber-500/35';
+      return 'bg-brand/15 text-brand border-brand/35';
     case 'insufficient':
     default:
-      return 'bg-red-500/15 text-red-300 border-red-500/35';
+      return 'bg-danger/15 text-danger border-danger/35';
   }
 }

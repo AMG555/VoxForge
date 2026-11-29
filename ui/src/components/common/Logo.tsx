@@ -21,7 +21,7 @@ export const Logo: React.FC<LogoProps> = ({ size = 28, className = '', showText 
         >
           <defs>
             <linearGradient id="navShield" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#F59E0B" />
+              <stop offset="0%" stopColor="#F5A524" />
               <stop offset="45%" stopColor="#EA580C" />
               <stop offset="100%" stopColor="#9A3412" />
             </linearGradient>
@@ -35,7 +35,7 @@ export const Logo: React.FC<LogoProps> = ({ size = 28, className = '', showText 
           </defs>
 
           {/* Dark Obsidian Tile */}
-          <rect width="256" height="256" rx="56" fill="#0B0E14" />
+          <rect width="256" height="256" rx="56" fill="#0A0D13" />
           <circle cx="128" cy="128" r="106" stroke="#1E293B" strokeWidth="2" />
 
           {/* Molten Forge Shield */}
@@ -72,17 +72,17 @@ export const Logo: React.FC<LogoProps> = ({ size = 28, className = '', showText 
       </div>
 
       {showText && (
-        <div className="flex flex-col">
-          <div className="flex items-center space-x-1.5">
-            <span className="font-extrabold tracking-wider text-sm font-mono text-white">
-              VOX<span className="text-amber-400">FORGE</span>
+        <div className="flex flex-col justify-center leading-none">
+          <div className="flex items-center gap-1.5">
+            <span className="font-semibold tracking-tight text-base text-content">
+              VoxForge
             </span>
-            <span className="text-[9px] uppercase font-mono px-1 py-0.2 rounded bg-[#1A222D] text-[#94A3B8] border border-[#242E3D]">
+            <span className="text-2xs font-mono font-medium px-1.5 py-0.5 rounded-md bg-elevated text-content-muted border border-line">
               v{__APP_VERSION__}
             </span>
           </div>
-          <span className="text-[9px] text-[#64748B] font-mono tracking-tight -mt-0.5">
-            NEURAL SPEECH STUDIO
+          <span className="text-2xs font-medium tracking-[0.16em] uppercase text-content-muted mt-1">
+            Neural Speech Studio
           </span>
         </div>
       )}

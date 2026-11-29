@@ -157,26 +157,26 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-[#121820] border border-[#242E3D] rounded-2xl shadow-2xl w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-50 bg-ink-1000/80 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-surface border border-line rounded-2xl shadow-2xl w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-[#242E3D] bg-[#0B0E14]/70 flex items-center justify-between shrink-0">
+        <div className="px-6 py-4 border-b border-line bg-app flex items-center justify-between shrink-0">
           <div className="flex items-center space-x-3">
-            <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400">
+            <div className="p-2 rounded-xl bg-brand/10 border border-brand/30 text-brand">
               <FolderOpen className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-white tracking-wide">
+              <h2 className="text-base font-bold text-content tracking-wide">
                 Workflow Project Studio
               </h2>
-              <p className="text-xs font-mono text-[#94A3B8] mt-0.5">
+                <p className="text-xs font-mono text-content-secondary mt-0.5">
                 Organize, switch, and manage separate production DAG projects
               </p>
             </div>
           </div>
 
           <div className="flex items-center space-x-2">
-            <label className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-[#1A222D] hover:bg-[#242E3D] text-[#94A3B8] hover:text-white text-xs font-mono border border-[#242E3D] cursor-pointer transition-colors">
+            <label className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-elevated hover:bg-line text-content-secondary hover:text-content text-xs font-mono border border-line cursor-pointer transition-colors">
               <Upload className="w-3.5 h-3.5" />
               <span>Import JSON</span>
               <input
@@ -189,7 +189,7 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
 
             <button
               onClick={handleCreateNew}
-              className="flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black text-xs font-semibold font-mono transition-colors shadow-sm"
+              className="flex items-center space-x-1.5 px-3.5 py-1.5 rounded-lg bg-brand hover:bg-brand text-ink-1000 text-xs font-semibold font-mono transition-colors shadow-sm"
             >
               <Plus className="w-4 h-4" />
               <span>New Workflow</span>
@@ -197,7 +197,7 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
 
             <button
               onClick={onClose}
-              className="p-1.5 rounded-lg text-[#64748B] hover:text-white hover:bg-[#1A222D] transition-colors"
+              className="p-1.5 rounded-lg text-content-muted hover:text-content hover:bg-elevated transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
@@ -205,23 +205,23 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
         </div>
 
         {/* Toolbar Filter */}
-        <div className="px-6 py-3 border-b border-[#242E3D] bg-[#121820] flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-6 py-3 border-b border-line bg-surface flex flex-wrap items-center justify-between gap-3 shrink-0">
           {modalNotice && (
-            <div className="w-full text-xs font-mono text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-1.5 rounded flex items-center justify-between">
+            <div className="w-full text-xs font-mono text-brand bg-brand/10 border border-brand/30 px-3 py-1.5 rounded flex items-center justify-between">
               <span>{modalNotice}</span>
-              <button onClick={() => setModalNotice(null)} className="text-[#94A3B8] hover:text-white">
+                <button onClick={() => setModalNotice(null)} className="text-content-secondary hover:text-content">
                 <X className="w-3 h-3" />
               </button>
             </div>
           )}
           <div className="relative flex-1 max-w-sm">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#64748B]" />
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-content-muted" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search workflows, tags, categories..."
-              className="w-full bg-[#0B0E14] border border-[#242E3D] rounded-lg pl-8 pr-3 py-1.5 text-xs text-white placeholder-[#64748B] focus:border-amber-500 focus:outline-none font-mono"
+              className="w-full bg-app border border-line rounded-lg pl-8 pr-3 py-1.5 text-xs text-content placeholder-content-muted focus:border-brand focus:outline-none font-mono"
             />
           </div>
 
@@ -230,10 +230,10 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
               <button
                 key={cat}
                 onClick={() => setSelectedCategory(cat)}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-mono transition-colors ${
+                className={`px-2.5 py-1 rounded-md text-2xs font-mono transition-colors ${
                   selectedCategory === cat
-                    ? 'bg-amber-500/15 border border-amber-500 text-amber-400 font-semibold'
-                    : 'bg-[#0B0E14] border border-[#242E3D] text-[#94A3B8] hover:text-white hover:border-[#38485C]'
+                    ? 'bg-brand/15 border border-brand text-brand font-semibold'
+                    : 'bg-app border border-line text-content-secondary hover:text-content hover:border-line-strong'
                 }`}
               >
                 {cat}
@@ -255,15 +255,15 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
                   onSelectWorkflow(w.id);
                   onClose();
                 }}
-                className={`group relative rounded-xl border p-4 bg-[#0B0E14] hover:bg-[#121820] cursor-pointer transition-all ${
+                className={`group relative rounded-xl border p-4 bg-app hover:bg-surface cursor-pointer transition-all ${
                   isActive
-                    ? 'border-amber-500 ring-1 ring-amber-500/40 bg-amber-500/[0.03]'
-                    : 'border-[#242E3D] hover:border-[#3B485C]'
+                    ? 'border-brand ring-1 ring-brand/40 bg-brand/[0.03]'
+                    : 'border-line hover:border-line-strong'
                 }`}
               >
                 {/* Active Indicator Pin */}
                 {isActive && (
-                  <div className="absolute top-3 right-3 flex items-center space-x-1 px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 text-[10px] font-mono font-semibold">
+                  <div className="absolute top-3 right-3 flex items-center space-x-1 px-2 py-0.5 rounded-full bg-brand/10 border border-brand/30 text-brand text-2xs font-mono font-semibold">
                     <Check className="w-3 h-3" />
                     <span>Active on Canvas</span>
                   </div>
@@ -285,11 +285,11 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
                           if (e.key === 'Escape') setEditingId(null);
                         }}
                         autoFocus
-                        className="bg-[#121820] border border-amber-500 rounded px-2 py-0.5 text-xs text-white font-mono focus:outline-none"
+                        className="bg-surface border border-brand rounded px-2 py-0.5 text-xs text-content font-mono focus:outline-none"
                       />
                       <button
                         onClick={(e) => saveEditing(w.id, e)}
-                        className="p-1 text-emerald-400 hover:text-white"
+                        className="p-1 text-success hover:text-content"
                       >
                         <Check className="w-3.5 h-3.5" />
                       </button>
@@ -298,19 +298,19 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
                           e.stopPropagation();
                           setEditingId(null);
                         }}
-                        className="p-1 text-[#64748B] hover:text-white"
+                        className="p-1 text-content-muted hover:text-content"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   ) : (
                     <div className="flex items-center space-x-2">
-                      <h3 className="font-semibold text-white text-sm group-hover:text-amber-400 transition-colors truncate">
+                      <h3 className="font-semibold text-content text-sm group-hover:text-brand transition-colors truncate">
                         {w.name}
                       </h3>
                       <button
                         onClick={(e) => startEditing(w, e)}
-                        className="opacity-0 group-hover:opacity-100 p-1 rounded text-[#64748B] hover:text-amber-400 transition-opacity"
+                        className="opacity-0 group-hover:opacity-100 p-1 rounded text-content-muted hover:text-brand transition-opacity"
                         title="Rename"
                       >
                         <Edit2 className="w-3 h-3" />
@@ -318,8 +318,8 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
                     </div>
                   )}
 
-                  <div className="flex items-center space-x-2 mt-1.5 text-[11px] font-mono text-[#64748B]">
-                    <span className="px-1.5 py-0.5 rounded bg-[#1A222D] text-[#94A3B8] border border-[#242E3D]">
+                  <div className="flex items-center space-x-2 mt-1.5 text-2xs font-mono text-content-muted">
+                    <span className="px-1.5 py-0.5 rounded bg-elevated text-content-secondary border border-line">
                       {w.category || 'General'}
                     </span>
                     <span>•</span>
@@ -338,7 +338,7 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
                     {w.tags.map((t) => (
                       <span
                         key={t}
-                        className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#1A222D]/60 text-[#94A3B8]"
+                        className="text-2xs font-mono px-1.5 py-0.5 rounded bg-elevated text-content-secondary"
                       >
                         #{t}
                       </span>
@@ -347,7 +347,7 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
                 )}
 
                 {/* Footer Controls */}
-                <div className="mt-4 pt-3 border-t border-[#242E3D]/70 flex items-center justify-between text-xs font-mono text-[#64748B]">
+                <div className="mt-4 pt-3 border-t border-line flex items-center justify-between text-xs font-mono text-content-muted">
                   <div className="flex items-center space-x-1">
                     <Calendar className="w-3 h-3" />
                     <span>
@@ -358,14 +358,14 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
                   <div className="flex items-center space-x-1">
                     <button
                       onClick={(e) => handleDuplicate(w.id, e)}
-                      className="p-1 rounded hover:bg-[#1A222D] text-[#94A3B8] hover:text-amber-400 transition-colors"
+                      className="p-1 rounded hover:bg-elevated text-content-secondary hover:text-brand transition-colors"
                       title="Duplicate workflow"
                     >
                       <Copy className="w-3.5 h-3.5" />
                     </button>
                     <button
                       onClick={(e) => handleExport(w, e)}
-                      className="p-1 rounded hover:bg-[#1A222D] text-[#94A3B8] hover:text-white transition-colors"
+                      className="p-1 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
                       title="Export JSON"
                     >
                       <Download className="w-3.5 h-3.5" />
@@ -373,19 +373,19 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
                     {workflows.length > 1 && (
                       <button
                         onClick={(e) => handleDelete(w.id, w.name, e)}
-                        className="p-1 rounded hover:bg-rose-500/10 text-[#64748B] hover:text-rose-400 transition-colors"
+                        className="p-1 rounded hover:bg-danger/10 text-content-muted hover:text-danger transition-colors"
                         title="Delete workflow"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     )}
-                    <div className="w-px h-3 bg-[#242E3D] mx-1" />
+                    <div className="w-px h-3 bg-line mx-1" />
                     <button
                       onClick={() => {
                         onSelectWorkflow(w.id);
                         onClose();
                       }}
-                      className="flex items-center space-x-1 px-2 py-1 rounded bg-[#1A222D] group-hover:bg-amber-500 group-hover:text-black text-white text-[11px] font-semibold transition-colors"
+                      className="flex items-center space-x-1 px-2 py-1 rounded bg-elevated group-hover:bg-brand group-hover:text-ink-1000 text-content text-2xs font-semibold transition-colors"
                     >
                       <span>Open</span>
                       <ArrowRight className="w-3 h-3" />
@@ -398,9 +398,9 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
         </div>
 
         {/* Footer Note */}
-        <div className="px-6 py-3 border-t border-[#242E3D] bg-[#0B0E14]/40 flex items-center justify-between text-xs font-mono text-[#64748B]">
+        <div className="px-6 py-3 border-t border-line bg-app flex items-center justify-between text-xs font-mono text-content-muted">
           <div className="flex items-center space-x-2">
-            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+            <Sparkles className="w-3.5 h-3.5 text-brand" />
             <span>Workflows auto-persist in browser localStorage</span>
           </div>
           <span>{workflows.length} total projects</span>

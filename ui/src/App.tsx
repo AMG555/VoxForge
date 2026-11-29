@@ -268,7 +268,7 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#0B0E14]">
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-app text-content">
       <TitleBar />
       <Navigation
         activeTab={activeTab}

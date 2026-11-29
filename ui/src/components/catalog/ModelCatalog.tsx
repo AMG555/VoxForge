@@ -20,6 +20,7 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { CatalogItem, HardwareProfile, RuntimeStatusResponse } from '../../types';
+import { ScreenHeader } from '../common/ScreenHeader';
 import { getFitBadgeClasses } from '../../services/engineMetadata';
 import { isTauriRuntime, openExternalUrl } from '../../services/desktopBridge';
 import { api } from '../../services/api';
@@ -160,39 +161,28 @@ export const ModelCatalog: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-[#0B0E14] overflow-y-auto">
-      <div className="max-w-7xl w-full mx-auto p-6 pb-36 space-y-6">
-        {/* Header */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#242E3D] pb-6">
-          <div>
-            <h1 className="text-xl font-bold tracking-tight text-white flex items-center space-x-2">
-              <Layers className="w-5 h-5 text-amber-500" />
-              <span>Model Catalogue & Neural Weights</span>
-            </h1>
-            <p className="text-xs text-[#94A3B8] mt-1">
-              Browse open-weights neural speech engines, verify host hardware requirements, and manage local models.
-            </p>
-          </div>
-
-          <div className="flex items-center space-x-3">
-            <button
-              onClick={fetchModels}
-              disabled={loading}
-              className="flex items-center space-x-1.5 px-3 py-1.5 rounded text-xs font-mono bg-[#1A222D] text-[#94A3B8] hover:text-white border border-[#242E3D] transition-colors"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+    <div className="flex-1 flex flex-col h-full bg-app overflow-y-auto vf-scroll">
+      <ScreenHeader
+      title="Model Catalogue & Neural Weights"
+      description="Browse open-weights neural speech engines, verify host requirements, and manage local models."
+      icon={<Layers className="w-5 h-5 text-brand" />}
+      actions={
+        <button onClick={fetchModels} disabled={loading} className="vf-btn">
+          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
             </button>
-          </div>
-        </div>
+            }
+            />
+
+            <div className="max-w-[1200px] w-full mx-auto px-8 py-6 pb-36 space-y-6">
 
         {/* Status Message */}
         {message && (
           <div
             className={`p-3 rounded text-xs flex items-center space-x-2 ${
               message.type === 'success'
-                ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                : 'bg-red-500/10 text-red-400 border border-red-500/20'
+                ? 'bg-success/10 text-success border border-success/20'
+                : 'bg-danger/10 text-danger border border-danger/20'
             }`}
           >
             {message.type === 'success' ? (
@@ -206,33 +196,33 @@ export const ModelCatalog: React.FC = () => {
 
         {/* Host Runtimes & Inference Sidecars */}
         {runtimes && (
-          <div className="bg-[#121820] border border-[#242E3D] rounded-lg p-4 space-y-3">
+          <div className="bg-surface border border-line rounded-lg p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center space-x-2 text-xs font-mono font-bold text-white uppercase">
-                <Terminal className="w-4 h-4 text-amber-400" />
+              <div className="flex items-center space-x-2 text-xs font-mono font-bold text-content">
+                <Terminal className="w-4 h-4 text-brand" />
                 <span>Local Neural Runtimes & Sidecars ({runtimes.python_executable || 'Python not detected'})</span>
               </div>
-              <span className="text-[11px] font-mono text-[#94A3B8]">
+                <span className="text-2xs font-mono text-content-secondary">
                 {runtimes.installed_model_files.length} local weight file(s) in models/
               </span>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-              <div className="p-3 rounded-lg bg-[#0B0E14] border border-[#242E3D] flex flex-col justify-between space-y-2.5">
+              <div className="p-3 rounded-lg bg-app border border-line flex flex-col justify-between space-y-2.5">
                 <div>
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-white">OmniVoice + Whisper Sidecar</span>
-                    <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                    <span className="font-semibold text-content">OmniVoice + Whisper Sidecar</span>
+                    <span className={`text-2xs font-mono px-1.5 py-0.5 rounded border ${
                       runtimes.neural_sidecar.running
-                        ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                        ? 'bg-success/10 text-success border-success/30'
                         : runtimes.python_packages.omnivoice
-                        ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                        ? 'bg-brand/10 text-brand border-brand/30'
                         : 'bg-slate-800 text-slate-400 border-slate-700'
                     }`}>
-                      {runtimes.neural_sidecar.running ? 'RUNNING :9000' : runtimes.python_packages.omnivoice ? 'INSTALLED' : 'MISSING'}
+                      {runtimes.neural_sidecar.running ? 'Running :9000' : runtimes.python_packages.omnivoice ? 'Installed' : 'Missing'}
                     </span>
                   </div>
-                  <p className="text-[11px] text-[#94A3B8] mt-1">
+                    <p className="text-2xs text-content-secondary mt-1">
                     Enables 646-language cloning, refinement steps, &amp; Auto-Transcribe Whisper ASR.
                   </p>
                 </div>
@@ -242,7 +232,7 @@ export const ModelCatalog: React.FC = () => {
                       type="button"
                       disabled={runtimeBusy !== null}
                       onClick={() => handleStartSidecar('omnivoice', 9000)}
-                      className="flex-1 inline-flex items-center justify-center space-x-1.5 px-2.5 py-1.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 font-mono text-[11px]"
+                      className="flex-1 inline-flex items-center justify-center space-x-1.5 px-2.5 py-1.5 rounded bg-success/15 hover:bg-success/25 text-success border border-success/40 font-mono text-2xs"
                     >
                       {runtimeBusy === 'start-omnivoice' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
                       <span>Start Sidecar (:9000)</span>
@@ -253,7 +243,7 @@ export const ModelCatalog: React.FC = () => {
                       type="button"
                       disabled={runtimeBusy !== null}
                       onClick={() => handleInstallRuntime('whisper')}
-                      className="inline-flex items-center space-x-1 px-2.5 py-1.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 font-mono text-[11px]"
+                      className="inline-flex items-center space-x-1 px-2.5 py-1.5 rounded bg-brand/15 hover:bg-brand/25 text-brand border border-brand/40 font-mono text-2xs"
                     >
                       {runtimeBusy === 'install-whisper' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
                       <span>Install Whisper</span>
@@ -262,21 +252,21 @@ export const ModelCatalog: React.FC = () => {
                 </div>
               </div>
 
-              <div className="p-3 rounded-lg bg-[#0B0E14] border border-[#242E3D] flex flex-col justify-between space-y-2.5">
+                <div className="p-3 rounded-lg bg-app border border-line flex flex-col justify-between space-y-2.5">
                 <div>
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-white">Kokoro-82M Sidecar</span>
-                    <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                    <span className="font-semibold text-content">Kokoro-82M Sidecar</span>
+                    <span className={`text-2xs font-mono px-1.5 py-0.5 rounded border ${
                       runtimes.kokoro_sidecar.running
-                        ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                        ? 'bg-success/10 text-success border-success/30'
                         : runtimes.python_packages.kokoro
-                        ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
-                        : 'bg-red-500/10 text-red-300 border-red-500/30'
+                        ? 'bg-brand/10 text-brand border-brand/30'
+                        : 'bg-danger/10 text-danger border-danger/30'
                     }`}>
-                      {runtimes.kokoro_sidecar.running ? 'RUNNING :8880' : runtimes.python_packages.kokoro ? 'INSTALLED' : 'NOT INSTALLED'}
+                      {runtimes.kokoro_sidecar.running ? 'Running :8880' : runtimes.python_packages.kokoro ? 'Installed' : 'Not installed'}
                     </span>
                   </div>
-                  <p className="text-[11px] text-[#94A3B8] mt-1">
+                  <p className="text-2xs text-content-secondary mt-1">
                     Required for Kokoro voices (Heart, Bella, Sarah, Adam).
                   </p>
                 </div>
@@ -287,7 +277,7 @@ export const ModelCatalog: React.FC = () => {
                         type="button"
                         disabled={runtimeBusy !== null}
                         onClick={() => handleStartSidecar('kokoro', 8880)}
-                        className="flex-1 inline-flex items-center justify-center space-x-1.5 px-2.5 py-1.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 font-mono text-[11px]"
+                        className="flex-1 inline-flex items-center justify-center space-x-1.5 px-2.5 py-1.5 rounded bg-success/15 hover:bg-success/25 text-success border border-success/40 font-mono text-2xs"
                       >
                         {runtimeBusy === 'start-kokoro' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
                         <span>Start Kokoro (:8880)</span>
@@ -297,7 +287,7 @@ export const ModelCatalog: React.FC = () => {
                         type="button"
                         disabled={runtimeBusy !== null}
                         onClick={() => handleInstallRuntime('kokoro')}
-                        className="flex-1 inline-flex items-center justify-center space-x-1.5 px-2.5 py-1.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 font-mono text-[11px]"
+                        className="flex-1 inline-flex items-center justify-center space-x-1.5 px-2.5 py-1.5 rounded bg-brand/15 hover:bg-brand/25 text-brand border border-brand/40 font-mono text-2xs"
                       >
                         {runtimeBusy === 'install-kokoro' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
                         <span>Install Kokoro Package</span>
@@ -307,19 +297,19 @@ export const ModelCatalog: React.FC = () => {
                 </div>
               </div>
 
-              <div className="p-3 rounded-lg bg-[#0B0E14] border border-[#242E3D] flex flex-col justify-between space-y-2.5">
+                <div className="p-3 rounded-lg bg-app border border-line flex flex-col justify-between space-y-2.5">
                 <div>
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-white">Piper Local ONNX CLI</span>
-                    <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                    <span className="font-semibold text-content">Piper Local ONNX CLI</span>
+                    <span className={`text-2xs font-mono px-1.5 py-0.5 rounded border ${
                       runtimes.piper_cli_available
-                        ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                        : 'bg-red-500/10 text-red-300 border-red-500/30'
+                        ? 'bg-success/10 text-success border-success/30'
+                        : 'bg-danger/10 text-danger border-danger/30'
                     }`}>
-                      {runtimes.piper_cli_available ? 'CLI READY' : 'CLI MISSING'}
+                      {runtimes.piper_cli_available ? 'CLI ready' : 'CLI missing'}
                     </span>
                   </div>
-                  <p className="text-[11px] text-[#94A3B8] mt-1">
+                  <p className="text-2xs text-content-secondary mt-1">
                     Required alongside downloaded `.onnx` voice weights for Piper voices.
                   </p>
                 </div>
@@ -328,7 +318,7 @@ export const ModelCatalog: React.FC = () => {
                     type="button"
                     disabled={runtimeBusy !== null}
                     onClick={() => handleInstallRuntime('piper')}
-                    className="inline-flex items-center justify-center space-x-1.5 px-2.5 py-1.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 font-mono text-[11px]"
+                    className="inline-flex items-center justify-center space-x-1.5 px-2.5 py-1.5 rounded bg-success/15 hover:bg-success/25 text-success border border-success/40 font-mono text-2xs"
                   >
                     {runtimeBusy === 'install-piper' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
                     <span>Install Native Piper (No Python)</span>
@@ -341,44 +331,44 @@ export const ModelCatalog: React.FC = () => {
 
         {/* Host Hardware Fit Telemetry Banner */}
         {hostHardware && (
-          <div className="bg-[#121820] border border-[#242E3D] rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[#CBD5E1]">
+          <div className="bg-surface border border-line rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-content-secondary">
               <span className="inline-flex items-center space-x-1.5">
-                <Cpu className="w-3.5 h-3.5 text-amber-400" />
+                <Cpu className="w-3.5 h-3.5 text-brand" />
                 <span>{hostHardware.cpu_brand} ({hostHardware.cpu_logical_threads} threads)</span>
               </span>
               <span className="inline-flex items-center space-x-1.5">
-                <HardDrive className="w-3.5 h-3.5 text-emerald-400" />
+                <HardDrive className="w-3.5 h-3.5 text-success" />
                 <span>{(hostHardware.total_memory_mb / 1024).toFixed(1)} GB RAM</span>
               </span>
               <span>
                 GPU:{' '}
-                <strong className="text-sky-300">
+                <strong className="text-info">
                   {hostHardware.gpus.length > 0
                     ? `${hostHardware.gpus[0].name} (${(hostHardware.gpus[0].vram_mb / 1024).toFixed(1)} GB VRAM)`
                     : 'CPU-Only Host'}
                 </strong>
               </span>
             </div>
-            <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
+              <span className="text-2xs px-2 py-0.5 rounded bg-success/10 text-success border border-success/30">
               Models sorted best fit first ({hostHardware.assigned_tier})
             </span>
           </div>
         )}
 
         {/* Filter Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-4 bg-[#121820] p-3 rounded-lg border border-[#242E3D]">
+        <div className="flex flex-wrap items-center justify-between gap-4 bg-surface p-3 rounded-lg border border-line">
           <div className="flex items-center space-x-2">
-            <Filter className="w-3.5 h-3.5 text-amber-500" />
-            <span className="text-xs font-mono text-[#94A3B8]">Domain:</span>
+            <Filter className="w-3.5 h-3.5 text-brand" />
+            <span className="text-xs font-mono text-content-secondary">Domain:</span>
             {(['all', 'tts', 'asr', 'vad'] as const).map((type) => (
               <button
                 key={type}
                 onClick={() => setFilterType(type)}
-                className={`px-2.5 py-1 rounded text-xs font-mono uppercase transition-colors ${
+                className={`px-2.5 py-1 rounded text-xs font-mono transition-colors ${
                   filterType === type
-                    ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
-                    : 'text-[#94A3B8] hover:text-white hover:bg-[#1A222D]'
+                    ? 'bg-brand/20 text-brand border border-brand/40'
+                    : 'text-content-secondary hover:text-content hover:bg-elevated'
                 }`}
               >
                 {type}
@@ -387,27 +377,47 @@ export const ModelCatalog: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-4">
-            <label className="flex items-center space-x-2 text-xs text-[#94A3B8] cursor-pointer select-none">
+            <label className="flex items-center space-x-2 text-xs text-content-secondary cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={bestFitOnly}
                 onChange={(e) => setBestFitOnly(e.target.checked)}
-                className="rounded bg-[#1A222D] border-[#242E3D] text-emerald-500 focus:ring-0 focus:ring-offset-0"
+                className="rounded bg-elevated border-line text-success focus:ring-0 focus:ring-offset-0"
               />
               <span>Recommended for my system</span>
             </label>
 
-            <label className="flex items-center space-x-2 text-xs text-[#94A3B8] cursor-pointer select-none">
+              <label className="flex items-center space-x-2 text-xs text-content-secondary cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={installedOnly}
                 onChange={(e) => setInstalledOnly(e.target.checked)}
-                className="rounded bg-[#1A222D] border-[#242E3D] text-amber-500 focus:ring-0 focus:ring-offset-0"
+                className="rounded bg-elevated border-line text-brand focus:ring-0 focus:ring-offset-0"
               />
               <span>Show installed models only</span>
             </label>
           </div>
         </div>
+
+          {/* Empty state (offline / no catalogue) */}
+          {!loading && models.length === 0 && (
+            <div className="vf-panel-flat py-16 px-6 text-center">
+              <div className="mx-auto w-12 h-12 rounded-xl bg-elevated border border-line flex items-center justify-center mb-4">
+                <Layers className="w-6 h-6 text-content-muted" />
+              </div>
+                <h3 className="text-base font-semibold text-content">No models loaded</h3>
+                  <p className="text-sm text-content-secondary mt-1 max-w-md mx-auto">
+                    The catalogue is served by the local VoxForge backend. Start the server, or open runtime setup to
+                    install a neural engine, then refresh.
+                  </p>
+                    <div className="flex items-center justify-center gap-2 mt-5">
+                      <button onClick={fetchModels} className="vf-btn vf-btn-primary">
+                        <RefreshCw className="w-4 h-4" />
+                        <span>Retry</span>
+                        </button>
+                        </div>
+                        </div>
+                        )}
 
         {/* Models Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -429,44 +439,44 @@ export const ModelCatalog: React.FC = () => {
             return (
               <div
                 key={model.id}
-                className="bg-[#121820] rounded-lg border border-[#242E3D] p-5 flex flex-col justify-between hover:border-[#3B485C] transition-colors group"
+                className="bg-surface rounded-lg border border-line p-5 flex flex-col justify-between hover:border-line-strong transition-colors group"
               >
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[10px] font-mono px-2 py-0.5 rounded uppercase font-bold bg-[#1A222D] text-amber-400 border border-[#242E3D]">
+                        <span className="text-2xs font-mono px-2 py-0.5 rounded font-bold bg-elevated text-brand border border-line">
                           {model.model_type}
                         </span>
-                        <span className="text-[10px] font-mono uppercase text-[#64748B]">
+                          <span className="text-2xs font-mono text-content-muted">
                           {model.format}
                         </span>
                         {model.license && (
-                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#0B0E14] text-[#94A3B8] border border-[#242E3D]">
+                          <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-app text-content-secondary border border-line">
                             {model.license}
                           </span>
                         )}
                       </div>
-                      <h3 className="font-bold text-sm text-white mt-2 group-hover:text-amber-400 transition-colors">
+                      <h3 className="font-bold text-sm text-content mt-2 group-hover:text-brand transition-colors">
                         {model.name}
                       </h3>
-                      <div className="text-[11px] font-mono text-[#64748B] mt-0.5">{model.id}</div>
+                        <div className="text-2xs font-mono text-content-muted mt-0.5">{model.id}</div>
                     </div>
 
                     {isInstalled ? (
-                      <span className="flex items-center space-x-1 text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 shrink-0">
+                      <span className="flex items-center space-x-1 text-2xs font-mono px-2 py-0.5 rounded bg-success/10 text-success border border-success/20 shrink-0">
                         <CheckCircle2 className="w-3 h-3" />
-                        <span>READY</span>
+                        <span>Ready</span>
                       </span>
                     ) : (
-                      <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-[#1A222D] text-[#94A3B8] border border-[#242E3D] shrink-0">
+                      <span className="text-2xs font-mono px-2 py-0.5 rounded bg-elevated text-content-secondary border border-line shrink-0">
                         AVAILABLE
                       </span>
                     )}
                   </div>
 
                   {/* Compact System Fit Pill + Primary Summary */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-2xs font-mono">
                     {fit && (
                       <span className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded border font-semibold ${getFitBadgeClasses(fit.tier)}`}>
                         {fit.tier === 'optimal' || fit.tier === 'good' ? (
@@ -477,23 +487,23 @@ export const ModelCatalog: React.FC = () => {
                         <span>{fit.label} · {fit.score}/100</span>
                       </span>
                     )}
-                    <span className="text-[#94A3B8]">
+                    <span className="text-content-secondary">
                       {sizeMb} MB · {(model.min_ram_mb / 1024).toFixed(1)}GB RAM · {vramRecommended}
                     </span>
                   </div>
 
-                  <p className="text-xs text-[#CBD5E1] leading-relaxed line-clamp-2">
+                    <p className="text-xs text-content-secondary leading-relaxed line-clamp-2">
                     {model.description}
                   </p>
 
                   {expandedIds.has(model.id) && (
-                    <div className="space-y-3 pt-2 border-t border-[#1E2633]">
+                    <div className="space-y-3 pt-2 border-t border-raised">
                       {fit?.reason && (
-                        <p className="text-[11px] text-[#94A3B8] leading-snug">{fit.reason}</p>
+                        <p className="text-2xs text-content-secondary leading-snug">{fit.reason}</p>
                       )}
                       {model.runtime_requirement && (
-                        <div className="text-[11px] font-mono text-[#94A3B8]">
-                          Runtime: <span className="text-white">{RUNTIME_LABELS[model.runtime_requirement] || model.runtime_requirement}</span>
+                        <div className="text-2xs font-mono text-content-secondary">
+                          Runtime: <span className="text-content">{RUNTIME_LABELS[model.runtime_requirement] || model.runtime_requirement}</span>
                         </div>
                       )}
                       {model.best_for && model.best_for.length > 0 && (
@@ -501,7 +511,7 @@ export const ModelCatalog: React.FC = () => {
                           {model.best_for.map((use) => (
                             <span
                               key={use}
-                              className="text-[10px] px-2 py-0.5 rounded bg-[#0B0E14] text-[#CBD5E1] border border-[#242E3D]"
+                              className="text-2xs px-2 py-0.5 rounded bg-app text-content-secondary border border-line"
                             >
                               {use}
                             </span>
@@ -509,15 +519,15 @@ export const ModelCatalog: React.FC = () => {
                         </div>
                       )}
                       {((model.pros && model.pros.length > 0) || (model.cons && model.cons.length > 0)) && (
-                        <div className="grid grid-cols-1 gap-1 bg-[#0B0E14] border border-[#1E2633] rounded p-2.5 text-[11px]">
+                        <div className="grid grid-cols-1 gap-1 bg-app border border-raised rounded p-2.5 text-2xs">
                           {model.pros?.map((p) => (
-                            <div key={p} className="flex items-start space-x-1.5 text-emerald-300/90">
+                            <div key={p} className="flex items-start space-x-1.5 text-success/90">
                               <Check className="w-3 h-3 mt-0.5 shrink-0" />
                               <span>{p}</span>
                             </div>
                           ))}
                           {model.cons?.map((c) => (
-                            <div key={c} className="flex items-start space-x-1.5 text-amber-300/80">
+                            <div key={c} className="flex items-start space-x-1.5 text-brand/80">
                               <span className="font-mono font-bold shrink-0">−</span>
                               <span>{c}</span>
                             </div>
@@ -528,7 +538,7 @@ export const ModelCatalog: React.FC = () => {
                         {model.supported_languages.map((lang) => (
                           <span
                             key={lang}
-                            className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#1A222D] text-[#94A3B8]"
+                            className="text-2xs font-mono px-1.5 py-0.5 rounded bg-elevated text-content-secondary"
                           >
                             {lang}
                           </span>
@@ -545,7 +555,7 @@ export const ModelCatalog: React.FC = () => {
                               void openExternalUrl(model.docs_url!);
                             }
                           }}
-                          className="w-full inline-flex items-center justify-center space-x-1.5 py-1.5 px-3 rounded bg-[#0B0E14] hover:bg-[#1A222D] text-sky-300 hover:text-sky-200 border border-[#242E3D] font-mono text-[11px] transition-colors"
+                          className="w-full inline-flex items-center justify-center space-x-1.5 py-1.5 px-3 rounded bg-app hover:bg-elevated text-info hover:text-info border border-line font-mono text-2xs transition-colors"
                         >
                           <ExternalLink className="w-3 h-3" />
                           <span>Official Docs &amp; Model Card</span>
@@ -555,20 +565,20 @@ export const ModelCatalog: React.FC = () => {
                   )}
                 </div>
 
-                <div className="mt-4 pt-3 border-t border-[#242E3D] flex items-center justify-between gap-2">
+                  <div className="mt-4 pt-3 border-t border-line flex items-center justify-between gap-2">
                   <div className="flex-1 min-w-0">
                     {isInstalled ? (
                       <div className="flex items-center justify-between">
-                        <div className="text-[11px] font-mono text-emerald-400/90 flex items-center space-x-1.5 min-w-0">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+                        <div className="text-2xs font-mono text-success/90 flex items-center space-x-1.5 min-w-0">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-success flex-shrink-0" />
                           <span className="truncate">{model.local_path || 'Ready'}</span>
                         </div>
                         <button
                           onClick={() => handleUninstall(model.id)}
                           className={`p-1.5 rounded transition-colors ${
                             confirmUninstallId === model.id
-                              ? 'text-rose-300 bg-rose-500/20'
-                              : 'text-[#64748B] hover:text-rose-400 hover:bg-rose-500/10'
+                              ? 'text-danger bg-danger/20'
+                              : 'text-content-muted hover:text-danger hover:bg-danger/10'
                           }`}
                           title={confirmUninstallId === model.id ? 'Click again to confirm uninstall' : 'Uninstall local weights'}
                         >
@@ -579,7 +589,7 @@ export const ModelCatalog: React.FC = () => {
                       <button
                         onClick={() => handleInstall(model.id)}
                         disabled={isInstalling}
-                        className="w-full flex items-center justify-center space-x-1.5 py-1.5 px-3 rounded bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 font-mono text-xs font-semibold transition-colors disabled:opacity-50"
+                        className="w-full flex items-center justify-center space-x-1.5 py-1.5 px-3 rounded bg-brand/10 hover:bg-brand/20 text-brand border border-brand/30 font-mono text-xs font-semibold transition-colors disabled:opacity-50"
                       >
                         {isInstalling ? (
                           <>
@@ -599,7 +609,7 @@ export const ModelCatalog: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => toggleExpanded(model.id)}
-                    className="inline-flex items-center space-x-1 px-2.5 py-1.5 rounded bg-[#0B0E14] hover:bg-[#1A222D] text-[#94A3B8] hover:text-white border border-[#242E3D] text-[11px] font-mono shrink-0"
+                    className="inline-flex items-center space-x-1 px-2.5 py-1.5 rounded bg-app hover:bg-elevated text-content-secondary hover:text-content border border-line text-2xs font-mono shrink-0"
                   >
                     <span>{expandedIds.has(model.id) ? 'Less' : 'More'}</span>
                     {expandedIds.has(model.id) ? (

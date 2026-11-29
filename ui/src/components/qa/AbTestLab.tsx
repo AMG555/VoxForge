@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { Award, Loader2, Scale, Eye, EyeOff, Sparkles, Star, ShieldCheck, Upload, CheckCircle2, AlertTriangle, FileAudio, Square } from 'lucide-react';
 import { AbTestComparison, Voice } from '../../types';
+import { ScreenHeader } from '../common/ScreenHeader';
 import { api, isAbortError } from '../../services/api';
 
 interface AbTestLabProps {
@@ -144,47 +145,40 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
   };
 
   return (
-    <div className="flex-1 p-6 lg:p-8 pb-36 overflow-y-auto bg-[#0B0E14] space-y-6">
-      <div className="w-full max-w-6xl mx-auto space-y-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <div className="flex items-center space-x-2 text-amber-500 font-mono text-xs uppercase tracking-wider">
-              <Scale className="w-4 h-4" />
-              <span>Automated QA & Comparative Evaluation</span>
-            </div>
-            <h2 className="text-xl font-bold text-white mt-1">Voice & Engine A/B Testing Lab</h2>
-            <p className="text-xs text-[#94A3B8] font-mono mt-1">
-              Conduct double-blind synthesis comparisons, analyze real-time factor, and detect clipping.
-            </p>
-          </div>
-
+    <div className="flex-1 flex flex-col h-full bg-app overflow-y-auto vf-scroll">
+      <ScreenHeader
+      overline="Automated QA"
+      title="Voice & Engine A/B Testing Lab"
+      description="Run double-blind synthesis comparisons, analyze real-time factor, and detect clipping."
+      icon={<Scale className="w-5 h-5 text-brand" />}
+      actions={
           <button
             type="button"
             onClick={() => {
               setIsBlindTest(!isBlindTest);
               setIsUnblinded(false);
             }}
-            className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg border text-xs font-mono transition-all ${
-              isBlindTest
-                ? 'bg-purple-500/20 text-purple-300 border-purple-500/50 shadow-md shadow-purple-500/10'
-                : 'bg-[#121820] text-[#94A3B8] border-[#242E3D] hover:text-white'
-            }`}
+            aria-pressed={isBlindTest}
+            className={isBlindTest ? 'vf-btn vf-tint-brand' : 'vf-btn'}
           >
-            {isBlindTest ? <EyeOff className="w-3.5 h-3.5 text-purple-400" /> : <Eye className="w-3.5 h-3.5 text-[#64748B]" />}
-            <span>Double-Blind Trial: {isBlindTest ? 'ACTIVE' : 'OFF'}</span>
+          {isBlindTest ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+          <span>Double-blind: {isBlindTest ? 'active' : 'off'}</span>
           </button>
-        </div>
+          }
+          />
+
+          <div className="max-w-[1200px] mx-auto w-full px-8 py-6 pb-36 space-y-6">
 
         {/* Input Text Box */}
         <div className="space-y-2">
-          <label className="block text-xs font-semibold uppercase tracking-wider text-[#94A3B8]">
+          <label className="block text-xs font-semibold tracking-wider text-content-secondary">
             Test Corpus / Sentence
           </label>
           <textarea
             rows={3}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            className="w-full bg-[#121820] border border-[#242E3D] rounded-lg p-3 text-white text-xs focus:border-amber-500 focus:outline-none resize-none leading-relaxed shadow-inner"
+            className="w-full bg-surface border border-line rounded-lg p-3 text-content text-xs focus:border-brand focus:outline-none resize-none leading-relaxed shadow-inner"
             placeholder="Enter benchmark text..."
           />
         </div>
@@ -192,24 +186,24 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
         {/* Side-by-side Variant Configuration */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {/* Variant A */}
-          <div className="bg-[#121820] border border-[#242E3D] p-5 rounded-lg space-y-4">
-            <div className="flex items-center justify-between border-b border-[#242E3D] pb-3">
-              <span className="font-mono text-xs font-bold text-sky-400 uppercase tracking-wider">
+          <div className="bg-surface border border-line p-5 rounded-lg space-y-4">
+            <div className="flex items-center justify-between border-b border-line pb-3">
+              <span className="font-mono text-xs font-bold text-info tracking-wider">
                 Variant A (Baseline)
               </span>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-500/10 text-sky-400 border border-sky-500/30">
-                PROD
+                <span className="vf-chip border-info/30 text-info">
+                  Reference
               </span>
             </div>
 
             <div>
-              <label className="block text-[11px] font-mono text-[#94A3B8] mb-1">
+              <label className="block text-2xs font-mono text-content-secondary mb-1">
                 Voice Model
               </label>
               <select
                 value={voiceA}
                 onChange={(e) => setVoiceA(e.target.value)}
-                className="w-full bg-[#0B0E14] border border-[#242E3D] rounded px-3 py-1.5 text-white text-xs font-mono focus:border-sky-500 focus:outline-none"
+                className="w-full bg-app border border-line rounded px-3 py-1.5 text-content text-xs font-mono focus:border-info focus:outline-none"
               >
                 {voices.map((v) => (
                   <option key={v.id} value={v.id}>
@@ -221,9 +215,9 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <div className="flex justify-between text-[11px] font-mono mb-1 text-[#94A3B8]">
+                <div className="flex justify-between text-2xs font-mono mb-1 text-content-secondary">
                   <span>Speed</span>
-                  <span className="text-white">{speedA.toFixed(2)}x</span>
+                  <span className="text-content">{speedA.toFixed(2)}x</span>
                 </div>
                 <input
                   type="range"
@@ -232,14 +226,14 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                   step="0.05"
                   value={speedA}
                   onChange={(e) => setSpeedA(parseFloat(e.target.value))}
-                  className="w-full accent-sky-400 cursor-pointer"
+                  className="w-full accent-info cursor-pointer"
                 />
               </div>
 
               <div>
-                <div className="flex justify-between text-[11px] font-mono mb-1 text-[#94A3B8]">
+                <div className="flex justify-between text-2xs font-mono mb-1 text-content-secondary">
                   <span>Pitch</span>
-                  <span className="text-white">{pitchA > 0 ? `+${pitchA}` : pitchA}st</span>
+                  <span className="text-content">{pitchA > 0 ? `+${pitchA}` : pitchA}st</span>
                 </div>
                 <input
                   type="range"
@@ -248,37 +242,37 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                   step="0.5"
                   value={pitchA}
                   onChange={(e) => setPitchA(parseFloat(e.target.value))}
-                  className="w-full accent-sky-400 cursor-pointer"
+                  className="w-full accent-info cursor-pointer"
                 />
               </div>
             </div>
 
             {!isBlindTest && audioUrlA && (
               <div className="pt-2">
-                <audio controls src={audioUrlA} className="h-8 w-full rounded bg-[#0B0E14]" />
+                <audio controls src={audioUrlA} className="h-8 w-full rounded bg-app" />
               </div>
             )}
           </div>
 
           {/* Variant B */}
-          <div className="bg-[#121820] border border-[#242E3D] p-5 rounded-lg space-y-4">
-            <div className="flex items-center justify-between border-b border-[#242E3D] pb-3">
-              <span className="font-mono text-xs font-bold text-amber-400 uppercase tracking-wider">
+          <div className="bg-surface border border-line p-5 rounded-lg space-y-4">
+            <div className="flex items-center justify-between border-b border-line pb-3">
+              <span className="font-mono text-xs font-bold text-brand tracking-wider">
                 Variant B (Challenger)
               </span>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/30">
-                CANDIDATE
+                <span className="vf-chip border-brand/30 text-brand">
+                  Candidate
               </span>
             </div>
 
             <div>
-              <label className="block text-[11px] font-mono text-[#94A3B8] mb-1">
+              <label className="block text-2xs font-mono text-content-secondary mb-1">
                 Voice Model
               </label>
               <select
                 value={voiceB}
                 onChange={(e) => setVoiceB(e.target.value)}
-                className="w-full bg-[#0B0E14] border border-[#242E3D] rounded px-3 py-1.5 text-white text-xs font-mono focus:border-amber-500 focus:outline-none"
+                className="w-full bg-app border border-line rounded px-3 py-1.5 text-content text-xs font-mono focus:border-brand focus:outline-none"
               >
                 {voices.map((v) => (
                   <option key={v.id} value={v.id}>
@@ -290,9 +284,9 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <div className="flex justify-between text-[11px] font-mono mb-1 text-[#94A3B8]">
+                <div className="flex justify-between text-2xs font-mono mb-1 text-content-secondary">
                   <span>Speed</span>
-                  <span className="text-white">{speedB.toFixed(2)}x</span>
+                  <span className="text-content">{speedB.toFixed(2)}x</span>
                 </div>
                 <input
                   type="range"
@@ -301,14 +295,14 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                   step="0.05"
                   value={speedB}
                   onChange={(e) => setSpeedB(parseFloat(e.target.value))}
-                  className="w-full accent-amber-400 cursor-pointer"
+                  className="w-full accent-brand cursor-pointer"
                 />
               </div>
 
               <div>
-                <div className="flex justify-between text-[11px] font-mono mb-1 text-[#94A3B8]">
+                <div className="flex justify-between text-2xs font-mono mb-1 text-content-secondary">
                   <span>Pitch</span>
-                  <span className="text-white">{pitchB > 0 ? `+${pitchB}` : pitchB}st</span>
+                  <span className="text-content">{pitchB > 0 ? `+${pitchB}` : pitchB}st</span>
                 </div>
                 <input
                   type="range"
@@ -317,14 +311,14 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                   step="0.5"
                   value={pitchB}
                   onChange={(e) => setPitchB(parseFloat(e.target.value))}
-                  className="w-full accent-amber-400 cursor-pointer"
+                  className="w-full accent-brand cursor-pointer"
                 />
               </div>
             </div>
 
             {!isBlindTest && audioUrlB && (
               <div className="pt-2">
-                <audio controls src={audioUrlB} className="h-8 w-full rounded bg-[#0B0E14]" />
+                <audio controls src={audioUrlB} className="h-8 w-full rounded bg-app" />
               </div>
             )}
           </div>
@@ -335,7 +329,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
           <button
             onClick={handleRunEvaluation}
             disabled={isRunning}
-            className="flex items-center space-x-2 px-6 py-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-semibold text-xs transition-colors shadow-lg shadow-amber-500/20 disabled:opacity-50"
+            className="flex items-center space-x-2 px-6 py-3 rounded-lg bg-brand hover:bg-brand text-ink-1000 font-semibold text-xs transition-colors shadow-lg disabled:opacity-50"
           >
             {isRunning ? (
               <>
@@ -353,7 +347,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
             <button
               type="button"
               onClick={handleCancelEvaluation}
-              className="flex items-center space-x-1.5 px-4 py-3 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/40 font-semibold text-xs transition-colors"
+              className="flex items-center space-x-1.5 px-4 py-3 rounded-lg bg-danger/15 hover:bg-danger/25 text-danger border border-danger/40 font-semibold text-xs transition-colors"
             >
               <Square className="w-3.5 h-3.5 fill-current" />
               <span>Cancel</span>
@@ -363,45 +357,45 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
 
         {/* Double-Blind Audition Deck */}
         {isBlindTest && audioUrlA && audioUrlB && !isUnblinded && (
-          <div className="p-6 rounded-xl bg-[#0E131A] border border-amber-500/40 space-y-6 shadow-2xl animate-in fade-in duration-200">
-            <div className="flex items-center justify-between border-b border-[#242E3D] pb-3">
+          <div className="p-6 rounded-xl bg-ink-900 border border-brand/40 space-y-6 shadow-2xl animate-in fade-in duration-200">
+            <div className="flex items-center justify-between border-b border-line pb-3">
               <div className="flex items-center space-x-2">
-                <EyeOff className="w-4 h-4 text-purple-400" />
-                <span className="text-xs font-bold text-white font-mono uppercase tracking-wider">
+                <EyeOff className="w-4 h-4 text-brand" />
+                <span className="text-xs font-bold text-content font-mono tracking-wider">
                   Blind Audition Session (Randomized Playback)
                 </span>
               </div>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-purple-500/10 text-purple-300 border border-purple-500/20">
+                <span className="text-2xs font-mono px-2 py-0.5 rounded bg-brand/10 text-brand border border-brand/20">
                 Double-Blind Active
               </span>
             </div>
 
-            <p className="text-xs text-[#94A3B8]">
+              <p className="text-xs text-content-secondary">
               Listen to both anonymized samples below. Rate the perceived naturalness and clarity of each sample (MOS 1–5), then unblind to reveal models.
             </p>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {/* Sample Alpha */}
-              <div className="p-4 rounded-lg bg-[#0B0E14] border border-[#242E3D] space-y-3">
+              <div className="p-4 rounded-lg bg-app border border-line space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-purple-400 font-mono">Sample Alpha</span>
-                  <span className="text-[10px] text-[#64748B] font-mono">Anonymized</span>
+                  <span className="text-xs font-bold text-brand font-mono">Sample Alpha</span>
+                    <span className="text-2xs text-content-muted font-mono">Anonymized</span>
                 </div>
-                <audio controls src={blindSwap ? audioUrlB : audioUrlA} className="w-full h-8 rounded bg-[#121820]" />
+                  <audio controls src={blindSwap ? audioUrlB : audioUrlA} className="w-full h-8 rounded bg-surface" />
                 <div>
-                  <div className="text-[11px] font-mono text-[#94A3B8] mb-1">Perceived Naturalness (MOS):</div>
+                  <div className="text-2xs font-mono text-content-secondary mb-1">Perceived Naturalness (MOS):</div>
                   <div className="flex items-center space-x-1">
                     {[1, 2, 3, 4, 5].map((star) => (
                       <button
                         key={star}
                         type="button"
                         onClick={() => setRatingAlpha(star)}
-                        className={`p-1 rounded ${ratingAlpha >= star ? 'text-amber-400' : 'text-[#334155] hover:text-amber-400/50'}`}
+                        className={`p-1 rounded ${ratingAlpha >= star ? 'text-brand' : 'text-line-strong hover:text-brand/50'}`}
                       >
                         <Star className="w-4 h-4 fill-current" />
                       </button>
                     ))}
-                    <span className="text-xs font-mono font-bold text-white ml-2">
+                    <span className="text-xs font-mono font-bold text-content ml-2">
                       {ratingAlpha > 0 ? `${ratingAlpha}.0` : '--'}
                     </span>
                   </div>
@@ -409,26 +403,26 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
               </div>
 
               {/* Sample Beta */}
-              <div className="p-4 rounded-lg bg-[#0B0E14] border border-[#242E3D] space-y-3">
+              <div className="p-4 rounded-lg bg-app border border-line space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-sky-400 font-mono">Sample Beta</span>
-                  <span className="text-[10px] text-[#64748B] font-mono">Anonymized</span>
+                  <span className="text-xs font-bold text-info font-mono">Sample Beta</span>
+                    <span className="text-2xs text-content-muted font-mono">Anonymized</span>
                 </div>
-                <audio controls src={blindSwap ? audioUrlA : audioUrlB} className="w-full h-8 rounded bg-[#121820]" />
+                  <audio controls src={blindSwap ? audioUrlA : audioUrlB} className="w-full h-8 rounded bg-surface" />
                 <div>
-                  <div className="text-[11px] font-mono text-[#94A3B8] mb-1">Perceived Naturalness (MOS):</div>
+                  <div className="text-2xs font-mono text-content-secondary mb-1">Perceived Naturalness (MOS):</div>
                   <div className="flex items-center space-x-1">
                     {[1, 2, 3, 4, 5].map((star) => (
                       <button
                         key={star}
                         type="button"
                         onClick={() => setRatingBeta(star)}
-                        className={`p-1 rounded ${ratingBeta >= star ? 'text-amber-400' : 'text-[#334155] hover:text-amber-400/50'}`}
+                        className={`p-1 rounded ${ratingBeta >= star ? 'text-brand' : 'text-line-strong hover:text-brand/50'}`}
                       >
                         <Star className="w-4 h-4 fill-current" />
                       </button>
                     ))}
-                    <span className="text-xs font-mono font-bold text-white ml-2">
+                    <span className="text-xs font-mono font-bold text-content ml-2">
                       {ratingBeta > 0 ? `${ratingBeta}.0` : '--'}
                     </span>
                   </div>
@@ -440,7 +434,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
               <button
                 type="button"
                 onClick={() => setIsUnblinded(true)}
-                className="flex items-center space-x-2 px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md transition-all active:scale-95"
+                className="flex items-center space-x-2 px-5 py-2.5 rounded-lg bg-success hover:bg-success text-content font-bold text-xs shadow-md transition-all active:scale-95"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>Reveal Identities & Verdict</span>
@@ -451,19 +445,19 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
 
         {/* Results Scorecard */}
         {comparison && (
-          <div className="bg-[#121820] border border-[#242E3D] rounded-lg p-6 space-y-6 shadow-xl">
+          <div className="bg-surface border border-line rounded-lg p-6 space-y-6 shadow-xl">
             {/* Winner Callout */}
-            <div className="flex items-center justify-between p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/30">
+            <div className="flex items-center justify-between p-4 rounded-lg bg-success/10 border border-success/30">
               <div className="flex items-center space-x-3">
-                <Award className="w-6 h-6 text-emerald-400" />
+                <Award className="w-6 h-6 text-success" />
                 <div>
-                  <h4 className="text-sm font-bold text-white">
+                  <h4 className="text-sm font-bold text-content">
                     Winner: Variant {comparison.recommended_variant}
                   </h4>
-                  <p className="text-xs text-[#94A3B8] font-mono">{comparison.summary}</p>
+                    <p className="text-xs text-content-secondary font-mono">{comparison.summary}</p>
                 </div>
               </div>
-              <span className="text-xs font-mono font-bold text-emerald-400 uppercase tracking-wider">
+                <span className="text-xs font-mono font-bold text-success tracking-wider">
                 Automated QA Passed
               </span>
             </div>
@@ -472,51 +466,51 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
             <div className="overflow-x-auto">
               <table className="w-full text-xs font-mono">
                 <thead>
-                  <tr className="border-b border-[#242E3D] text-[#94A3B8] text-left">
+                  <tr className="border-b border-line text-content-secondary text-left">
                     <th className="py-2">Metric</th>
-                    <th className="py-2 text-sky-400">Variant A ({comparison.variant_a.voice_id})</th>
-                    <th className="py-2 text-amber-400">Variant B ({comparison.variant_b.voice_id})</th>
+                    <th className="py-2 text-info">Variant A ({comparison.variant_a.voice_id})</th>
+                    <th className="py-2 text-brand">Variant B ({comparison.variant_b.voice_id})</th>
                     <th className="py-2">Delta / Winner</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#242E3D] text-white">
+                  <tbody className="divide-y divide-line text-content">
                   <tr>
-                    <td className="py-2.5 text-[#94A3B8]">Engine Backend</td>
+                    <td className="py-2.5 text-content-secondary">Engine Backend</td>
                     <td>{comparison.variant_a.engine_id}</td>
                     <td>{comparison.variant_b.engine_id}</td>
-                    <td className="text-[#64748B]">-</td>
+                      <td className="text-content-muted">-</td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 text-[#94A3B8]">Synthesis Latency</td>
+                    <td className="py-2.5 text-content-secondary">Synthesis Latency</td>
                     <td>{comparison.variant_a.latency_ms.toFixed(2)} ms</td>
                     <td>{comparison.variant_b.latency_ms.toFixed(2)} ms</td>
-                    <td className={comparison.latency_delta_ms < 0 ? 'text-sky-400' : 'text-amber-400'}>
+                    <td className={comparison.latency_delta_ms < 0 ? 'text-info' : 'text-brand'}>
                       {comparison.latency_delta_ms.toFixed(2)} ms (Variant {comparison.faster_variant} faster)
                     </td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 text-[#94A3B8]">Real-Time Factor (RTF)</td>
+                    <td className="py-2.5 text-content-secondary">Real-Time Factor (RTF)</td>
                     <td>{comparison.variant_a.realtime_factor.toFixed(4)}</td>
                     <td>{comparison.variant_b.realtime_factor.toFixed(4)}</td>
-                    <td className="text-emerald-400">Low Latency</td>
+                    <td className="text-success">Low Latency</td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 text-[#94A3B8]">Peak Amplitude</td>
+                    <td className="py-2.5 text-content-secondary">Peak Amplitude</td>
                     <td>{comparison.variant_a.metrics.peak_dbfs.toFixed(1)} dBFS</td>
                     <td>{comparison.variant_b.metrics.peak_dbfs.toFixed(1)} dBFS</td>
-                    <td className="text-[#64748B]">-</td>
+                      <td className="text-content-muted">-</td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 text-[#94A3B8]">RMS Loudness</td>
+                    <td className="py-2.5 text-content-secondary">RMS Loudness</td>
                     <td>{comparison.variant_a.metrics.rms_dbfs.toFixed(1)} dBFS</td>
                     <td>{comparison.variant_b.metrics.rms_dbfs.toFixed(1)} dBFS</td>
                     <td>Δ {comparison.rms_delta_db.toFixed(1)} dB</td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 text-[#94A3B8]">Clipping Samples</td>
+                    <td className="py-2.5 text-content-secondary">Clipping Samples</td>
                     <td>{comparison.variant_a.metrics.clipping_samples_count}</td>
                     <td>{comparison.variant_b.metrics.clipping_samples_count}</td>
-                    <td className="text-emerald-400">Clean / No distortion</td>
+                    <td className="text-success">Clean / No distortion</td>
                   </tr>
                 </tbody>
               </table>
@@ -525,26 +519,26 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
         )}
 
         {/* Audio Provenance & Watermark Verifier */}
-        <div className="p-6 rounded-2xl bg-[#121820] border border-[#242E3D] space-y-4 shadow-xl">
+        <div className="p-6 rounded-2xl bg-surface border border-line space-y-4 shadow-xl">
           <div className="flex items-center justify-between">
             <div className="flex items-center space-x-3">
-              <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
+              <div className="p-2 rounded-xl bg-success/10 border border-success/30 text-success">
                 <ShieldCheck className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-white tracking-tight flex items-center space-x-2">
+                <h3 className="text-sm font-bold text-content tracking-tight flex items-center space-x-2">
                   <span>Audio Provenance & Watermark Verifier</span>
-                  <span className="px-2 py-0.5 rounded text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                    <span className="px-2 py-0.5 rounded text-2xs bg-success/20 text-success border border-success/40">
                     Spread-Spectrum
                   </span>
                 </h3>
-                <p className="text-xs text-[#94A3B8]">
+                  <p className="text-xs text-content-secondary">
                   Detect imperceptible 16-bit neural provenance signatures and check for post-synthesis audio tampering
                 </p>
               </div>
             </div>
-            <label className="flex items-center space-x-2 px-3.5 py-2 rounded-xl bg-[#1A222D] hover:bg-[#242E3D] border border-[#242E3D] text-xs text-white cursor-pointer transition-colors shadow-sm">
-              <Upload className="w-3.5 h-3.5 text-emerald-400" />
+              <label className="flex items-center space-x-2 px-3.5 py-2 rounded-xl bg-elevated hover:bg-line border border-line text-xs text-content cursor-pointer transition-colors shadow-sm">
+              <Upload className="w-3.5 h-3.5 text-success" />
               <span>Verify Audio File</span>
               <input
                 type="file"
@@ -556,57 +550,57 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
           </div>
 
           {verifyingWatermark && (
-            <div className="p-4 rounded-xl bg-[#0B0E14] border border-[#242E3D] flex items-center justify-center space-x-2 text-xs text-amber-400">
+            <div className="p-4 rounded-xl bg-app border border-line flex items-center justify-center space-x-2 text-xs text-brand">
               <Loader2 className="w-4 h-4 animate-spin" />
               <span>Computing cross-correlation with spread-spectrum chip sequence...</span>
             </div>
           )}
 
           {watermarkResult && !verifyingWatermark && (
-            <div className="p-4 rounded-xl bg-[#0B0E14] border border-[#242E3D] space-y-3">
+            <div className="p-4 rounded-xl bg-app border border-line space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center space-x-2">
-                  <FileAudio className="w-4 h-4 text-sky-400" />
-                  <span className="text-xs font-mono font-semibold text-white truncate max-w-xs">
+                  <FileAudio className="w-4 h-4 text-info" />
+                  <span className="text-xs font-mono font-semibold text-content truncate max-w-xs">
                     {watermarkFileName}
                   </span>
-                  <span className="text-[10px] text-[#64748B] font-mono">
+                    <span className="text-2xs text-content-muted font-mono">
                     ({watermarkResult.duration_seconds.toFixed(2)}s @ {watermarkResult.sample_rate}Hz)
                   </span>
                 </div>
                 {watermarkResult.is_detected && watermarkResult.signature_match ? (
-                  <span className="px-2.5 py-1 rounded-full text-xs font-mono font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 flex items-center space-x-1">
+                  <span className="px-2.5 py-1 rounded-full text-xs font-mono font-bold bg-success/20 text-success border border-success/40 flex items-center space-x-1">
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>AUTHENTIC VOXFORGE SIGNATURE</span>
+                    <span>Authentic VoxForge signature</span>
                   </span>
                 ) : (
-                  <span className="px-2.5 py-1 rounded-full text-xs font-mono font-bold bg-amber-500/20 text-amber-400 border border-amber-500/40 flex items-center space-x-1">
+                  <span className="px-2.5 py-1 rounded-full text-xs font-mono font-bold bg-brand/20 text-brand border border-brand/40 flex items-center space-x-1">
                     <AlertTriangle className="w-3.5 h-3.5" />
-                    <span>NO PROVENANCE WATERMARK</span>
+                    <span>No provenance watermark</span>
                   </span>
                 )}
               </div>
 
-              <div className="grid grid-cols-3 gap-3 pt-2 border-t border-[#242E3D]/50 text-xs font-mono">
-                <div className="p-3 rounded-lg bg-[#161F2C] border border-[#242E3D]">
-                  <span className="text-[10px] text-[#94A3B8] block">Correlation Confidence</span>
-                  <span className="text-base font-bold text-white">
+                <div className="grid grid-cols-3 gap-3 pt-2 border-t border-line text-xs font-mono">
+                  <div className="p-3 rounded-lg bg-surface-2 border border-line">
+                    <span className="text-2xs text-content-secondary block">Correlation Confidence</span>
+                  <span className="text-base font-bold text-content">
                     {(watermarkResult.confidence * 100).toFixed(1)}%
                   </span>
                 </div>
-                <div className="p-3 rounded-lg bg-[#161F2C] border border-[#242E3D]">
-                  <span className="text-[10px] text-[#94A3B8] block">Decoded Payload</span>
-                  <span className="text-base font-bold text-amber-400">
+                  <div className="p-3 rounded-lg bg-surface-2 border border-line">
+                    <span className="text-2xs text-content-secondary block">Decoded Payload</span>
+                  <span className="text-base font-bold text-brand">
                     {watermarkResult.payload
                       ? `0x${watermarkResult.payload.toString(16).toUpperCase()}`
                       : 'None'}
                   </span>
                 </div>
-                <div className="p-3 rounded-lg bg-[#161F2C] border border-[#242E3D]">
-                  <span className="text-[10px] text-[#94A3B8] block">Tamper Check</span>
+                  <div className="p-3 rounded-lg bg-surface-2 border border-line">
+                    <span className="text-2xs text-content-secondary block">Tamper Check</span>
                   <span
                     className={`text-base font-bold ${
-                      watermarkResult.signature_match ? 'text-emerald-400' : 'text-[#64748B]'
+                      watermarkResult.signature_match ? 'text-success' : 'text-content-muted'
                     }`}
                   >
                     {watermarkResult.signature_match ? 'PASS (Untampered)' : 'N/A'}
