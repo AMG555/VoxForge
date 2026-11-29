@@ -15,6 +15,8 @@ const dynamicBaseQuery: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryE
 ) => {
   const rawQuery = fetchBaseQuery({
     baseUrl: getApiBaseUrl(),
+    // Abort a stalled request instead of letting the UI hang forever.
+    timeout: 20000,
     prepareHeaders: (headers) => {
       const auth = getHeaders();
       Object.entries(auth).forEach(([k, v]) => headers.set(k, v));

@@ -40,25 +40,74 @@ export const isAbortError = (err: unknown): boolean =>
     'name' in err &&
     (err as { name?: string }).name === 'AbortError');
 
+const DEFAULT_TIMEOUT_MS = 20000;
+
+/**
+ * fetch with a hard timeout. A caller-supplied AbortSignal is chained so manual
+ * cancellation still works, while a timeout surfaces as a plain Error (never an
+ * AbortError) so callers never mistake a stalled request for a user cancel.
+ */
+export async function request(
+  input: string,
+  init: RequestInit = {},
+  timeoutMs: number = DEFAULT_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController();
+  const external = init.signal ?? null;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  if (external) {
+    if (external.aborted) controller.abort();
+    else external.addEventListener('abort', onExternalAbort);
+  }
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (timedOut) throw new Error(`Request to ${input} timed out after ${timeoutMs}ms`);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    external?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+/** Parses a JSON body, turning a malformed/empty body into a clear Error. */
+export async function parseJson<T = any>(res: Response): Promise<T> {
+  try {
+    return (await res.json()) as T;
+  } catch {
+    throw new Error(`Malformed JSON response (HTTP ${res.status})`);
+  }
+}
+
+/** Narrows an untrusted value to an array, so UI code never iterates undefined. */
+export function asArray<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : [];
+}
+
 export const api = {
   async getHealth(): Promise<{
     status: string;
     version: string;
     neural_sidecar?: { running: boolean; url?: string };
   }> {
-    const res = await fetch(`${BASE_URL}/health`, {
+    const res = await request(`${BASE_URL}/health`, {
       headers: getHeaders(),
     });
     if (!res.ok) throw new Error('Failed to fetch health');
-    return res.json();
+    return parseJson(res);
   },
 
   async getReadiness(): Promise<HardwareInfo> {
-    const res = await fetch(`${BASE_URL}/health/ready`, {
+    const res = await request(`${BASE_URL}/health/ready`, {
       headers: getHeaders(),
     });
     if (!res.ok) throw new Error('Failed to fetch readiness');
-    return res.json();
+    return parseJson(res);
   },
 
   async getVoices(language?: string, engine?: string): Promise<Voice[]> {
@@ -66,12 +115,12 @@ export const api = {
     if (language) params.append('language', language);
     if (engine) params.append('engine', engine);
 
-    const res = await fetch(`${BASE_URL}/v1/voices?${params.toString()}`, {
+    const res = await request(`${BASE_URL}/v1/voices?${params.toString()}`, {
       headers: getHeaders(),
     });
     if (!res.ok) throw new Error('Failed to fetch voices');
-    const data = await res.json();
-    return data.voices;
+    const data = await parseJson<{ voices?: Voice[] }>(res);
+    return asArray<Voice>(data?.voices);
   },
 
   async synthesizeDirect(options: {
@@ -88,7 +137,7 @@ export const api = {
     seed?: number;
     signal?: AbortSignal;
   }): Promise<Blob> {
-    const res = await fetch(`${BASE_URL}/v1/audio/speech`, {
+    const res = await request(`${BASE_URL}/v1/audio/speech`, {
       method: 'POST',
       signal: options.signal,
       headers: getHeaders({ 'Content-Type': 'application/json' }),
@@ -130,7 +179,7 @@ export const api = {
     text?: string,
     signal?: AbortSignal
   ): Promise<Blob> {
-    const res = await fetch(`${BASE_URL}/v1/pipeline/execute`, {
+    const res = await request(`${BASE_URL}/v1/pipeline/execute`, {
       method: 'POST',
       signal,
       headers: getHeaders({ 'Content-Type': 'application/json' }),
@@ -152,7 +201,7 @@ export const api = {
     scenario: AbTestScenario,
     signal?: AbortSignal
   ): Promise<AbTestComparison> {
-    const res = await fetch(`${BASE_URL}/v1/qa/ab-test`, {
+    const res = await request(`${BASE_URL}/v1/qa/ab-test`, {
       method: 'POST',
       signal,
       headers: getHeaders({ 'Content-Type': 'application/json' }),
@@ -181,7 +230,7 @@ export const api = {
       throw new Error(err.detail || 'A/B Test failed');
     }
 
-    return res.json();
+    return parseJson(res);
   },
 
   async getCatalogDetails(type?: string, installedOnly?: boolean): Promise<CatalogListPayload> {
@@ -189,11 +238,11 @@ export const api = {
     if (type) params.append('type', type);
     if (installedOnly) params.append('installed_only', 'true');
 
-    const res = await fetch(`${BASE_URL}/v1/catalog/models?${params.toString()}`, {
+    const res = await request(`${BASE_URL}/v1/catalog/models?${params.toString()}`, {
       headers: getHeaders(),
     });
     if (!res.ok) throw new Error('Failed to fetch catalog models');
-    return res.json();
+    return parseJson(res);
   },
 
   async getCatalogModels(type?: string, installedOnly?: boolean): Promise<CatalogItem[]> {
@@ -202,7 +251,7 @@ export const api = {
   },
 
   async installModel(id: string): Promise<CatalogItem> {
-    const res = await fetch(`${BASE_URL}/v1/catalog/models/${encodeURIComponent(id)}/install`, {
+    const res = await request(`${BASE_URL}/v1/catalog/models/${encodeURIComponent(id)}/install`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
     });
@@ -210,11 +259,11 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Model install failed' }));
       throw new Error(err.detail || 'Model install failed');
     }
-    return res.json();
+    return parseJson(res);
   },
 
   async uninstallModel(id: string): Promise<CatalogItem> {
-    const res = await fetch(`${BASE_URL}/v1/catalog/models/${encodeURIComponent(id)}`, {
+    const res = await request(`${BASE_URL}/v1/catalog/models/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: getHeaders(),
     });
@@ -222,11 +271,11 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Model uninstall failed' }));
       throw new Error(err.detail || 'Model uninstall failed');
     }
-    return res.json();
+    return parseJson(res);
   },
 
   async cloneVoice(payload: CloneVoicePayload): Promise<VoiceProfile> {
-    const res = await fetch(`${BASE_URL}/v1/voices/clone`, {
+    const res = await request(`${BASE_URL}/v1/voices/clone`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
@@ -235,7 +284,7 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Voice cloning failed' }));
       throw new Error(err.detail || err.title || 'Voice cloning failed');
     }
-    return res.json();
+    return parseJson(res);
   },
 
   async fetchRemoteAudioUrl(url: string): Promise<{
@@ -246,7 +295,7 @@ export const api = {
     source_url: string;
     normalized_wav: boolean;
   }> {
-    const res = await fetch(`${BASE_URL}/v1/voices/fetch-url`, {
+    const res = await request(`${BASE_URL}/v1/voices/fetch-url`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ url }),
@@ -255,11 +304,11 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Remote audio fetch failed' }));
       throw new Error(err.detail || err.title || 'Remote audio fetch failed');
     }
-    return res.json();
+    return parseJson(res);
   },
 
   async refineVoice(profileId: string, payload: RefineVoicePayload): Promise<VoiceProfile> {
-    const res = await fetch(`${BASE_URL}/v1/voices/profiles/${encodeURIComponent(profileId)}/refine`, {
+    const res = await request(`${BASE_URL}/v1/voices/profiles/${encodeURIComponent(profileId)}/refine`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
@@ -268,7 +317,7 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Voice refinement failed' }));
       throw new Error(err.detail || 'Voice refinement failed');
     }
-    return res.json();
+    return parseJson(res);
   },
 
   async transcribeAudio(
@@ -276,7 +325,7 @@ export const api = {
     model = 'whisper-base',
     language?: string
   ): Promise<{ text: string; duration_seconds?: number; source?: string }> {
-    const res = await fetch(`${BASE_URL}/v1/audio/transcriptions`, {
+    const res = await request(`${BASE_URL}/v1/audio/transcriptions`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
@@ -291,7 +340,7 @@ export const api = {
       throw new Error(err.detail || 'Audio transcription failed');
     }
     const source = res.headers.get('X-VoxForge-ASR-Source') || undefined;
-    const data = await res.json();
+    const data = await parseJson(res);
     return { ...data, source };
   },
 
@@ -299,7 +348,7 @@ export const api = {
     text: string,
     options: { remove_fillers?: boolean; fix_repetitions?: boolean; punctuation_pass?: boolean } = {}
   ): Promise<{ refined_text: string; removed_fillers: number; cleaned_repetitions: number }> {
-    const res = await fetch(`${BASE_URL}/v1/audio/refine`, {
+    const res = await request(`${BASE_URL}/v1/audio/refine`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
@@ -313,7 +362,7 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Text refinement failed' }));
       throw new Error(err.detail || 'Text refinement failed');
     }
-    const data = await res.json();
+    const data = await parseJson(res);
     return {
       refined_text: data.refined_text ?? text,
       removed_fillers: Number(data.fillers_removed ?? data.removed_fillers ?? 0),
@@ -332,7 +381,7 @@ export const api = {
     precision?: number;
     signal?: AbortSignal;
   }): Promise<Blob> {
-    const res = await fetch(`${BASE_URL}/v1/audio/speech-to-speech`, {
+    const res = await request(`${BASE_URL}/v1/audio/speech-to-speech`, {
       method: 'POST',
       signal: payload.signal,
       headers: getHeaders({ 'Content-Type': 'application/json' }),
@@ -367,7 +416,7 @@ export const api = {
     clarity_rating: 'excellent' | 'good' | 'fair' | 'noisy';
     recommendations: string[];
   }> {
-    const res = await fetch(`${BASE_URL}/v1/voices/assess`, {
+    const res = await request(`${BASE_URL}/v1/voices/assess`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ audio_base64 }),
@@ -376,7 +425,7 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Audio assessment failed' }));
       throw new Error(err.detail || 'Audio assessment failed');
     }
-    return res.json();
+    return parseJson(res);
   },
 
   async designVoice(payload: {
@@ -392,7 +441,7 @@ export const api = {
       formality: number;
     };
   }): Promise<Voice> {
-    const res = await fetch(`${BASE_URL}/v1/voices/design`, {
+    const res = await request(`${BASE_URL}/v1/voices/design`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
@@ -401,22 +450,22 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Voice design failed' }));
       throw new Error(err.detail || 'Voice design failed');
     }
-    return res.json();
+    return parseJson(res);
   },
 
   async exportPersona(voiceId: string): Promise<any> {
-    const res = await fetch(`${BASE_URL}/v1/voices/${encodeURIComponent(voiceId)}/export`, {
+    const res = await request(`${BASE_URL}/v1/voices/${encodeURIComponent(voiceId)}/export`, {
       headers: getHeaders(),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ detail: 'Failed to export persona bundle' }));
       throw new Error(err.detail || 'Failed to export persona bundle');
     }
-    return res.json();
+    return parseJson(res);
   },
 
   async importPersona(bundle: any): Promise<Voice> {
-    const res = await fetch(`${BASE_URL}/v1/voices/import`, {
+    const res = await request(`${BASE_URL}/v1/voices/import`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(bundle),
@@ -425,11 +474,11 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Failed to import persona bundle' }));
       throw new Error(err.detail || 'Failed to import persona bundle');
     }
-    return res.json();
+    return parseJson(res);
   },
 
   async blendVoices(payload: BlendVoicesPayload): Promise<BlendVoicesResponse> {
-    const res = await fetch(`${BASE_URL}/v1/voices/profiles/blend`, {
+    const res = await request(`${BASE_URL}/v1/voices/profiles/blend`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
@@ -438,29 +487,29 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Failed to blend voice profiles' }));
       throw new Error(err.detail || 'Failed to blend voice profiles');
     }
-    return res.json();
+    return parseJson(res);
   },
 
   async getDictionary(): Promise<{ count: number; entries: Array<{ term: string; replacement: string; note?: string }> }> {
-    const res = await fetch(`${BASE_URL}/v1/pronunciation/dictionary`, {
+    const res = await request(`${BASE_URL}/v1/pronunciation/dictionary`, {
       headers: getHeaders(),
     });
     if (!res.ok) throw new Error('Failed to fetch pronunciation dictionary');
-    return res.json();
+    return parseJson(res);
   },
 
   async upsertDictionary(entry: { term: string; replacement: string; note?: string }): Promise<any> {
-    const res = await fetch(`${BASE_URL}/v1/pronunciation/dictionary`, {
+    const res = await request(`${BASE_URL}/v1/pronunciation/dictionary`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(entry),
     });
     if (!res.ok) throw new Error('Failed to save pronunciation entry');
-    return res.json();
+    return parseJson(res);
   },
 
   async deleteDictionary(term: string): Promise<void> {
-    const res = await fetch(`${BASE_URL}/v1/pronunciation/dictionary/${encodeURIComponent(term)}`, {
+    const res = await request(`${BASE_URL}/v1/pronunciation/dictionary/${encodeURIComponent(term)}`, {
       method: 'DELETE',
       headers: getHeaders(),
     });
@@ -468,50 +517,50 @@ export const api = {
   },
 
   async applyPronunciation(text: string, language?: string): Promise<{ original: string; processed: string; replacements_count: number }> {
-    const res = await fetch(`${BASE_URL}/v1/pronunciation/apply`, {
+    const res = await request(`${BASE_URL}/v1/pronunciation/apply`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ text, language }),
     });
     if (!res.ok) throw new Error('Failed to apply pronunciation rules');
-    return res.json();
+    return parseJson(res);
   },
 
   async embedWatermark(audioBase64: string, payload?: number, strength?: number): Promise<{ audio_base64: string; payload: number; repetitions: number; duration_seconds: number }> {
-    const res = await fetch(`${BASE_URL}/v1/audio/watermark`, {
+    const res = await request(`${BASE_URL}/v1/audio/watermark`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ audio_base64: audioBase64, payload, strength }),
     });
     if (!res.ok) throw new Error('Failed to embed audio watermark');
-    return res.json();
+    return parseJson(res);
   },
 
   async verifyWatermark(audioBase64: string): Promise<{ is_detected: boolean; confidence: number; payload?: number; signature_match: boolean; sample_rate: number; duration_seconds: number }> {
-    const res = await fetch(`${BASE_URL}/v1/audio/verify-watermark`, {
+    const res = await request(`${BASE_URL}/v1/audio/verify-watermark`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ audio_base64: audioBase64 }),
     });
     if (!res.ok) throw new Error('Failed to verify audio watermark');
-    return res.json();
+    return parseJson(res);
   },
 
   async getJobCheckpoints(): Promise<{ jobs: any[] }> {
-    const res = await fetch(`${BASE_URL}/v1/jobs/checkpoints`, {
+    const res = await request(`${BASE_URL}/v1/jobs/checkpoints`, {
       headers: getHeaders(),
     });
     if (!res.ok) throw new Error('Failed to fetch job checkpoints');
-    return res.json();
+    return parseJson(res);
   },
 
   async resumeJob(jobId: string): Promise<{ manifest: any; remaining_indices: number[]; is_finished: boolean }> {
-    const res = await fetch(`${BASE_URL}/v1/jobs/${encodeURIComponent(jobId)}/resume`, {
+    const res = await request(`${BASE_URL}/v1/jobs/${encodeURIComponent(jobId)}/resume`, {
       method: 'POST',
       headers: getHeaders(),
     });
     if (!res.ok) throw new Error('Failed to resume job checkpoint');
-    return res.json();
+    return parseJson(res);
   },
 
   async dubScript(payload: {
@@ -530,7 +579,7 @@ export const api = {
     lines: Array<{ speaker: string; start_seconds: number; duration_seconds: number }>;
     sample_rate: number;
   }> {
-    const res = await fetch(`${BASE_URL}/v1/audio/dub`, {
+    const res = await request(`${BASE_URL}/v1/audio/dub`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
@@ -539,7 +588,7 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Script dubbing failed' }));
       throw new Error(err.detail || 'Script dubbing failed');
     }
-    return res.json();
+    return parseJson(res);
   },
 
   async verifyVoice(payload: {
@@ -559,7 +608,7 @@ export const api = {
     overall_biometric_score: number;
     recommendations: string[];
   }> {
-    const res = await fetch(`${BASE_URL}/v1/voices/verify`, {
+    const res = await request(`${BASE_URL}/v1/voices/verify`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
@@ -568,7 +617,7 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Voice verification failed' }));
       throw new Error(err.detail || 'Voice verification failed');
     }
-    return res.json();
+    return parseJson(res);
   },
 
   async checkAudioSignal(audioBase64: string): Promise<{
@@ -597,7 +646,7 @@ export const api = {
     }>;
     scan_bounded: boolean;
   }> {
-    const res = await fetch(`${BASE_URL}/v1/audio/check`, {
+    const res = await request(`${BASE_URL}/v1/audio/check`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ audio_base64: audioBase64 }),
@@ -606,7 +655,7 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Audio signal check failed' }));
       throw new Error(err.detail || 'Audio signal check failed');
     }
-    return res.json();
+    return parseJson(res);
   },
 
   async parseManuscript(options: {
@@ -629,7 +678,7 @@ export const api = {
       sha256_hash?: string;
     }>;
   }> {
-    const res = await fetch(`${BASE_URL}/v1/jobs/parse-manuscript`, {
+    const res = await request(`${BASE_URL}/v1/jobs/parse-manuscript`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(options),
@@ -638,23 +687,23 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Manuscript parse failed' }));
       throw new Error(err.detail || 'Manuscript parse failed');
     }
-    return res.json();
+    return parseJson(res);
   },
 
   async checkSystemUpdate(force = false): Promise<SystemUpdateInfo> {
     const query = force ? '?force=true' : '';
-    const res = await fetch(`${BASE_URL}/v1/system/update${query}`, {
+    const res = await request(`${BASE_URL}/v1/system/update${query}`, {
       headers: getHeaders(),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ detail: 'Failed checking for updates' }));
       throw new Error(err.detail || 'Failed checking for updates');
     }
-    return res.json();
+    return parseJson(res);
   },
 
   async applySystemUpdate(autoRestart = false): Promise<SystemUpdateApplyResult> {
-    const res = await fetch(`${BASE_URL}/v1/system/update/apply`, {
+    const res = await request(`${BASE_URL}/v1/system/update/apply`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ auto_restart: autoRestart }),
@@ -663,11 +712,11 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Update installation failed' }));
       throw new Error(err.detail || 'Update installation failed');
     }
-    return res.json();
+    return parseJson(res);
   },
 
   async restartSystemServer(): Promise<{ status: string; message: string }> {
-    const res = await fetch(`${BASE_URL}/v1/system/restart`, {
+    const res = await request(`${BASE_URL}/v1/system/restart`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({}),
@@ -676,25 +725,25 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Server restart failed' }));
       throw new Error(err.detail || 'Server restart failed');
     }
-    return res.json();
+    return parseJson(res);
   },
 
   async getRuntimeStatus(): Promise<RuntimeStatusResponse> {
-    const res = await fetch(`${BASE_URL}/v1/system/runtimes`, {
+    const res = await request(`${BASE_URL}/v1/system/runtimes`, {
       headers: getHeaders(),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ detail: 'Failed querying host runtimes' }));
       throw new Error(err.detail || 'Failed querying host runtimes');
     }
-    return res.json();
+    return parseJson(res);
   },
 
   async startSidecar(
     backend: 'auto' | 'omnivoice' | 'chatterbox' | 'cosyvoice' | 'f5tts' | 'kokoro' | 'kitten' | 'canto' = 'auto',
     port?: number
   ): Promise<{ status: string; backend: string; port: number; url: string; message: string }> {
-    const res = await fetch(`${BASE_URL}/v1/system/sidecar/start`, {
+    const res = await request(`${BASE_URL}/v1/system/sidecar/start`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ backend, port }),
@@ -703,13 +752,13 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Failed starting neural sidecar' }));
       throw new Error(err.detail || 'Failed starting neural sidecar');
     }
-    return res.json();
+    return parseJson(res);
   },
 
   async installNativeRuntime(
     target: 'piper'
   ): Promise<{ status: string; target: string; python_required: boolean; binary_path: string; message: string }> {
-    const res = await fetch(`${BASE_URL}/v1/system/runtimes/install-native`, {
+    const res = await request(`${BASE_URL}/v1/system/runtimes/install-native`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ target }),
@@ -718,13 +767,13 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: `Failed installing native ${target} binary` }));
       throw new Error(err.detail || `Failed installing native ${target} binary`);
     }
-    return res.json();
+    return parseJson(res);
   },
 
   async installRuntimePackage(
     pkg: 'kokoro' | 'piper' | 'whisper' | 'chatterbox' | 'kitten' | 'canto'
   ): Promise<{ status: string; package: string; installed_specs: string[]; message: string }> {
-    const res = await fetch(`${BASE_URL}/v1/system/runtimes/install`, {
+    const res = await request(`${BASE_URL}/v1/system/runtimes/install`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ package: pkg }),
@@ -733,6 +782,6 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: `Failed installing ${pkg} runtime` }));
       throw new Error(err.detail || `Failed installing ${pkg} runtime`);
     }
-    return res.json();
+    return parseJson(res);
   },
 };
