@@ -198,7 +198,7 @@ fn initial_steps() -> Vec<SetupStepProgress> {
     ]
 }
 
-fn active_data_dir() -> PathBuf {
+pub(crate) fn active_data_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("VOXFORGE_DATA_DIR") {
         let p = PathBuf::from(dir);
         if !p.as_os_str().is_empty() {
@@ -815,35 +815,76 @@ async fn bootstrap_uv_if_missing() -> Result<String, String> {
     let bin_dir = active_data_dir().join("bin");
     std::fs::create_dir_all(&bin_dir).map_err(|e| format!("Failed creating bin directory: {e}"))?;
 
-    #[cfg(target_os = "windows")]
-    {
-        let script = format!(
-            "$env:UV_INSTALL_DIR = '{}'; irm https://astral.sh/uv/install.ps1 | iex",
-            bin_dir.display().to_string().replace('\'', "''")
-        );
+    // Fetch the official installer to a local file and only ever execute that
+    // file — never pipe remote content straight into a shell (`irm | iex`,
+    // `curl | sh`). The host is pinned and HTTPS-enforced, and the install
+    // directory is passed as an environment variable instead of being
+    // interpolated into a command string (which was injectable on Unix).
+    let (script_url, script_name) = if cfg!(windows) {
+        (
+            "https://astral.sh/uv/install.ps1",
+            "voxforge-uv-install.ps1",
+        )
+    } else {
+        ("https://astral.sh/uv/install.sh", "voxforge-uv-install.sh")
+    };
+    let parsed = reqwest::Url::parse(script_url)
+        .map_err(|e| format!("Invalid uv installer URL {script_url}: {e}"))?;
+    if parsed.scheme() != "https" || parsed.host_str() != Some("astral.sh") {
+        return Err(format!(
+            "Refusing to run uv installer from unexpected origin: {script_url}"
+        ));
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client for uv installer: {e}"))?;
+    let resp = client
+        .get(script_url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to download uv installer: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "uv installer download failed with HTTP {}",
+            resp.status()
+        ));
+    }
+    let script_bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed to read uv installer body: {e}"))?;
+    let script_path =
+        std::env::temp_dir().join(format!("{}-{script_name}", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&script_path, &script_bytes).map_err(|e| {
+        format!(
+            "Failed to write uv installer to {}: {e}",
+            script_path.display()
+        )
+    })?;
+
+    let bin_str = bin_dir.to_string_lossy().to_string();
+    let envs: [(&str, &str); 2] = [("UV_INSTALL_DIR", &bin_str), ("UV_NO_MODIFY_PATH", "1")];
+    let script_arg = script_path.to_string_lossy().to_string();
+    let run_result = if cfg!(windows) {
         run_logged_command(
             "powershell",
             &[
                 "-NoProfile",
                 "-ExecutionPolicy",
                 "Bypass",
-                "-Command",
-                &script,
+                "-File",
+                &script_arg,
             ],
-            &[],
+            &envs,
         )
-        .await?;
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let bin_str = bin_dir.to_string_lossy().to_string();
-        let cmd = format!(
-            "UV_INSTALL_DIR=\"{}\" curl -LsSf https://astral.sh/uv/install.sh | sh",
-            bin_str
-        );
-        run_logged_command("sh", &["-c", &cmd], &[]).await?;
-    }
+        .await
+    } else {
+        run_logged_command("sh", &[&script_arg], &envs).await
+    };
+    let _ = std::fs::remove_file(&script_path);
+    run_result?;
 
     find_uv_executable()
         .await
