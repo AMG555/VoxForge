@@ -76,7 +76,7 @@ export async function request(
 }
 
 /** Parses a JSON body, turning a malformed/empty body into a clear Error. */
-export async function parseJson<T = any>(res: Response): Promise<T> {
+export async function parseJson<T = unknown>(res: Response): Promise<T> {
   try {
     return (await res.json()) as T;
   } catch {
@@ -245,11 +245,6 @@ export const api = {
     return parseJson(res);
   },
 
-  async getCatalogModels(type?: string, installedOnly?: boolean): Promise<CatalogItem[]> {
-    const data = await this.getCatalogDetails(type, installedOnly);
-    return data.models;
-  },
-
   async installModel(id: string): Promise<CatalogItem> {
     const res = await request(`${BASE_URL}/v1/catalog/models/${encodeURIComponent(id)}/install`, {
       method: 'POST',
@@ -351,7 +346,7 @@ export const api = {
       throw new Error(err.detail || 'Audio transcription failed');
     }
     const source = res.headers.get('X-VoxForge-ASR-Source') || undefined;
-    const data = await parseJson(res);
+    const data = await parseJson<{ text: string; duration_seconds?: number }>(res);
     return { ...data, source };
   },
 
@@ -373,7 +368,13 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Text refinement failed' }));
       throw new Error(err.detail || 'Text refinement failed');
     }
-    const data = await parseJson(res);
+    const data = await parseJson<{
+      refined_text?: string;
+      fillers_removed?: number;
+      removed_fillers?: number;
+      hallucination_loops_removed?: number;
+      cleaned_repetitions?: number;
+    }>(res);
     return {
       refined_text: data.refined_text ?? text,
       removed_fillers: Number(data.fillers_removed ?? data.removed_fillers ?? 0),
@@ -464,7 +465,7 @@ export const api = {
     return parseJson(res);
   },
 
-  async exportPersona(voiceId: string): Promise<any> {
+  async exportPersona(voiceId: string): Promise<Record<string, unknown>> {
     const res = await request(`${BASE_URL}/v1/voices/${encodeURIComponent(voiceId)}/export`, {
       headers: getHeaders(),
     });
@@ -475,7 +476,7 @@ export const api = {
     return parseJson(res);
   },
 
-  async importPersona(bundle: any): Promise<Voice> {
+  async importPersona(bundle: Record<string, unknown>): Promise<Voice> {
     const res = await request(`${BASE_URL}/v1/voices/import`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
@@ -509,7 +510,7 @@ export const api = {
     return parseJson(res);
   },
 
-  async upsertDictionary(entry: { term: string; replacement: string; note?: string }): Promise<any> {
+  async upsertDictionary(entry: { term: string; replacement: string; note?: string }): Promise<{ count: number; entries: Array<{ term: string; replacement: string; note?: string }> }> {
     const res = await request(`${BASE_URL}/v1/pronunciation/dictionary`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
@@ -537,16 +538,6 @@ export const api = {
     return parseJson(res);
   },
 
-  async embedWatermark(audioBase64: string, payload?: number, strength?: number): Promise<{ audio_base64: string; payload: number; repetitions: number; duration_seconds: number }> {
-    const res = await request(`${BASE_URL}/v1/audio/watermark`, {
-      method: 'POST',
-      headers: getHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ audio_base64: audioBase64, payload, strength }),
-    });
-    if (!res.ok) throw new Error('Failed to embed audio watermark');
-    return parseJson(res);
-  },
-
   async verifyWatermark(audioBase64: string): Promise<{ is_detected: boolean; confidence: number; payload?: number; signature_match: boolean; sample_rate: number; duration_seconds: number }> {
     const res = await request(`${BASE_URL}/v1/audio/verify-watermark`, {
       method: 'POST',
@@ -554,51 +545,6 @@ export const api = {
       body: JSON.stringify({ audio_base64: audioBase64 }),
     });
     if (!res.ok) throw new Error('Failed to verify audio watermark');
-    return parseJson(res);
-  },
-
-  async getJobCheckpoints(): Promise<{ jobs: any[] }> {
-    const res = await request(`${BASE_URL}/v1/jobs/checkpoints`, {
-      headers: getHeaders(),
-    });
-    if (!res.ok) throw new Error('Failed to fetch job checkpoints');
-    return parseJson(res);
-  },
-
-  async resumeJob(jobId: string): Promise<{ manifest: any; remaining_indices: number[]; is_finished: boolean }> {
-    const res = await request(`${BASE_URL}/v1/jobs/${encodeURIComponent(jobId)}/resume`, {
-      method: 'POST',
-      headers: getHeaders(),
-    });
-    if (!res.ok) throw new Error('Failed to resume job checkpoint');
-    return parseJson(res);
-  },
-
-  async dubScript(payload: {
-    script: Array<{
-      speaker: string;
-      text: string;
-      start_seconds?: number;
-      speed?: number;
-      pitch?: number;
-    }>;
-    gap_ms?: number;
-    response_format?: 'wav' | 'pcm';
-  }): Promise<{
-    audio_base64: string;
-    total_duration_seconds: number;
-    lines: Array<{ speaker: string; start_seconds: number; duration_seconds: number }>;
-    sample_rate: number;
-  }> {
-    const res = await request(`${BASE_URL}/v1/audio/dub`, {
-      method: 'POST',
-      headers: getHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Script dubbing failed' }));
-      throw new Error(err.detail || 'Script dubbing failed');
-    }
     return parseJson(res);
   },
 

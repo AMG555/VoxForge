@@ -4,7 +4,6 @@ import { PipelineNode, Voice } from '../../types';
 
 interface NodeInspectorProps {
   node: PipelineNode | null;
-  selectedNodes?: PipelineNode[];
   allNodes?: PipelineNode[];
   voices: Voice[];
   onClose: () => void;
@@ -13,14 +12,10 @@ interface NodeInspectorProps {
   onDeleteNode?: (nodeId: string) => void;
   onDuplicateNode?: (nodeId: string) => void;
   onCopyNodeJson?: (node: PipelineNode) => void;
-  onDeleteSelected?: () => void;
-  onDuplicateSelected?: () => void;
-  onCopySelectedJson?: () => void;
 }
 
 export const NodeInspector: React.FC<NodeInspectorProps> = ({
   node,
-  selectedNodes,
   allNodes,
   voices,
   onClose,
@@ -29,104 +24,11 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   onDeleteNode,
   onDuplicateNode,
   onCopyNodeJson,
-  onDeleteSelected,
-  onDuplicateSelected,
-  onCopySelectedJson,
 }) => {
   const [newSpeakerName, setNewSpeakerName] = useState('');
   const [showAddSpeaker, setShowAddSpeaker] = useState(false);
   const [inspectorHint, setInspectorHint] = useState<string | null>(null);
   const usableVoices = voices.filter((v) => v.engine_id !== 'mock-tts');
-
-  if (selectedNodes && selectedNodes.length > 1) {
-    return (
-      <div className="w-80 border-l border-line bg-surface backdrop-blur flex flex-col h-full text-content select-none z-30 shadow-2xl">
-        {/* Header */}
-        <div className="p-4 border-b border-line flex items-center justify-between shrink-0">
-          <div className="flex items-center space-x-2">
-            <Sliders className="w-4 h-4 text-brand" />
-            <span className="font-semibold text-sm">Selection ({selectedNodes.length} nodes)</span>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Content */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          <div className="p-3 rounded-lg bg-app border border-line text-xs font-mono space-y-2">
-            <div className="text-content-secondary font-sans">
-              {allNodes && selectedNodes.length === allNodes.length
-                ? 'Complete workflow selected.'
-                : `${selectedNodes.length} nodes selected across workflow.`}
-            </div>
-              <div className="text-2xs text-brand">
-              Shortcuts: Del (delete all), Ctrl+C (copy JSON), Ctrl+D (duplicate all).
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <span className="text-2xs font-mono text-content-muted tracking-wider">
-              Selected Nodes
-            </span>
-            <div className="space-y-1 max-h-60 overflow-y-auto pr-1">
-              {selectedNodes.map((n) => (
-                <div
-                  key={n.id}
-                  className="px-2.5 py-1.5 rounded bg-elevated border border-line flex items-center justify-between text-xs font-mono"
-                >
-                  <span className="truncate text-content">{n.name}</span>
-                    <span className="text-2xs text-content-secondary ml-2">{n.node_type}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Multi-Node Actions Footer */}
-        <div className="p-3 border-t border-line bg-app flex flex-col space-y-2 text-xs font-mono">
-          <div className="flex items-center space-x-2">
-            {onDuplicateSelected && (
-              <button
-                type="button"
-                onClick={onDuplicateSelected}
-                className="flex-1 flex items-center justify-center space-x-1.5 px-3 py-2 rounded bg-elevated hover:bg-line text-content transition-colors"
-                title="Duplicate all selected nodes (Ctrl+D)"
-              >
-                <Copy className="w-3.5 h-3.5 text-brand" />
-                <span>Duplicate ({selectedNodes.length})</span>
-              </button>
-            )}
-            {onCopySelectedJson && (
-              <button
-                type="button"
-                onClick={onCopySelectedJson}
-                className="flex-1 flex items-center justify-center space-x-1.5 px-3 py-2 rounded bg-elevated hover:bg-line text-content transition-colors"
-                title="Copy selection JSON (Ctrl+C)"
-              >
-                <Clipboard className="w-3.5 h-3.5 text-info" />
-                <span>Copy JSON</span>
-              </button>
-            )}
-          </div>
-          {onDeleteSelected && (
-            <button
-              type="button"
-              onClick={onDeleteSelected}
-              className="w-full flex items-center justify-center space-x-1.5 px-3 py-2 rounded bg-danger/10 hover:bg-danger/20 text-danger border border-danger/30 transition-colors"
-              title="Delete all selected nodes (Del / Backspace)"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Delete All Selected ({selectedNodes.length})</span>
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
 
   if (!node) return null;
 
