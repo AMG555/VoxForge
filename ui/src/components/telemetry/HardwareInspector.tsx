@@ -227,12 +227,14 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
               <span className="text-xs font-mono">Assigned Tier &amp; RAM</span>
             </div>
             <p className="text-lg font-bold font-mono text-content">
-              {hardware?.hardware_tier || 'TIER_3_PRO'}
+              {hardware?.hardware_tier || 'Unknown'}
             </p>
               <p className="text-2xs text-content-muted">
               {hardware?.hardware_profile
                 ? `${(hardware.hardware_profile.total_memory_mb / 1024).toFixed(1)} GB RAM · ${(hardware.hardware_profile.available_memory_mb / 1024).toFixed(1)} GB free`
-                : 'Optimal local and cloud engines unlocked'}
+                : hardware
+                ? 'Memory profile unavailable'
+                : 'Backend offline — capability unknown'}
             </p>
           </div>
 
@@ -242,7 +244,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
               <span className="text-xs font-mono">Platform, CPU &amp; GPU</span>
             </div>
             <p className="text-lg font-bold font-mono text-content">
-              {hardware ? `${hardware.os} (${hardware.arch})` : 'Windows (x86_64)'}
+              {hardware ? `${hardware.os} (${hardware.arch})` : 'Unknown'}
             </p>
               <p className="text-2xs text-content-muted truncate">
               {hardware?.hardware_profile
@@ -251,7 +253,9 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
                       ? `${hardware.hardware_profile.gpus[0].name} (${(hardware.hardware_profile.gpus[0].vram_mb / 1024).toFixed(1)} GB)`
                       : 'CPU SIMD Mode'
                   }`
-                : 'Native kernel SIMD vector extensions'}
+                : hardware
+                ? 'CPU profile unavailable'
+                : 'Backend offline — capability unknown'}
             </p>
           </div>
 
@@ -263,7 +267,9 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
             <p className="text-lg font-bold font-mono text-content">
               {registeredEngines.length} Online
             </p>
-              <p className="text-2xs text-content-muted">Multi-engine dispatch active</p>
+              <p className="text-2xs text-content-muted">
+                {hardware ? 'Multi-engine dispatch active' : 'Backend offline — engine list unavailable'}
+              </p>
           </div>
         </div>
 
