@@ -816,7 +816,10 @@ pub(crate) async fn fetch_remote_audio(
         let host = current_url.host_str().unwrap_or_default().to_string();
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(std::time::Duration::from_secs(20))
+            // Reference audio is user-supplied and can be a few MB; cap only
+            // connection setup and per-read inactivity, not the whole transfer.
+            .connect_timeout(std::time::Duration::from_secs(20))
+            .read_timeout(std::time::Duration::from_secs(60))
             .user_agent(concat!("VoxForge/", env!("CARGO_PKG_VERSION")))
             .resolve_to_addrs(&host, &addrs)
             .build()

@@ -613,7 +613,12 @@ pub async fn download_verify_and_install_update(
 
     let client = reqwest::Client::builder()
         .user_agent(concat!("VoxForge/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(180))
+        // Bulk downloads (release binaries, native runtimes) may take minutes on
+        // slow links. A total request timeout would abort a transfer that is
+        // still making progress, so bound only connection setup and per-read
+        // inactivity instead.
+        .connect_timeout(Duration::from_secs(30))
+        .read_timeout(Duration::from_secs(120))
         .build()
         .map_err(|e| {
             (
@@ -1435,8 +1440,10 @@ pub async fn install_runtime_package_handler(
     let mut args = vec!["-m", "pip", "install", "--quiet"];
     args.extend(packages.iter().copied());
 
+    // The PyTorch sidecar packages (torch, whisper, omnivoice) are multi-GB; a
+    // 3-minute budget aborted legitimate installs on ordinary connections.
     let output = tokio::time::timeout(
-        Duration::from_secs(180),
+        Duration::from_secs(1800),
         tokio::process::Command::new(&python_exe)
             .args(&args)
             .output(),
@@ -1450,7 +1457,7 @@ pub async fn install_runtime_package_handler(
                 title: "Runtime Installation Timed Out".to_string(),
                 status: StatusCode::GATEWAY_TIMEOUT.as_u16(),
                 detail: format!(
-                    "pip install for '{}' exceeded 180 seconds.",
+                    "pip install for '{}' exceeded 1800 seconds.",
                     payload.package
                 ),
                 instance: "/v1/system/runtimes/install".to_string(),
@@ -1575,7 +1582,12 @@ pub async fn install_native_runtime_handler(
 
     let client = reqwest::Client::builder()
         .user_agent(concat!("VoxForge/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(180))
+        // Bulk downloads (release binaries, native runtimes) may take minutes on
+        // slow links. A total request timeout would abort a transfer that is
+        // still making progress, so bound only connection setup and per-read
+        // inactivity instead.
+        .connect_timeout(Duration::from_secs(30))
+        .read_timeout(Duration::from_secs(120))
         .build()
         .map_err(|e| {
             (

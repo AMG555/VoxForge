@@ -837,8 +837,12 @@ impl ModelCatalogStore {
             })?;
         }
 
+        // Model weights can reach the GBs; bound connect setup and per-read
+        // inactivity rather than total transfer time so a slow-but-progressing
+        // download is not aborted mid-stream.
         let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(120))
+            .connect_timeout(std::time::Duration::from_secs(30))
+            .read_timeout(std::time::Duration::from_secs(120))
             .build()
             .map_err(|e| VoxForgeError::Engine(format!("Failed to build HTTP client: {e}")))?;
 
