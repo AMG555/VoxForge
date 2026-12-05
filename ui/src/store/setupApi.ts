@@ -1,6 +1,6 @@
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
 import type { BaseQueryFn, FetchArgs, FetchBaseQueryError } from '@reduxjs/toolkit/query';
-import { getApiBaseUrl, getHeaders } from '../services/api';
+import { getApiBaseUrl, getHeaders, LONG_TIMEOUT_MS } from '../services/api';
 import type {
   DesktopConfig,
   InstallJobSnapshot,
@@ -15,8 +15,10 @@ const dynamicBaseQuery: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryE
 ) => {
   const rawQuery = fetchBaseQuery({
     baseUrl: getApiBaseUrl(),
-    // Abort a stalled request instead of letting the UI hang forever.
-    timeout: 20000,
+    // Native runtime installs and other setup operations download large assets
+    // (Piper ~22 MB, model weights into the GBs). A 20s cap aborted requests the
+    // server went on to finish, so the wizard reported a spurious failure.
+    timeout: LONG_TIMEOUT_MS,
     prepareHeaders: (headers) => {
       const auth = getHeaders();
       Object.entries(auth).forEach(([k, v]) => headers.set(k, v));

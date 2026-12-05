@@ -43,6 +43,15 @@ export const isAbortError = (err: unknown): boolean =>
 const DEFAULT_TIMEOUT_MS = 20000;
 
 /**
+ * Downloads, model/runtime installs and heavy synthesis/transcription can
+ * legitimately take minutes. The default 20s cap would abort those requests
+ * while the server goes on to finish them successfully, surfacing a spurious
+ * failure in the UI (e.g. "install failed" followed by "already installed").
+ * Long-running callers use `longRequest` instead.
+ */
+export const LONG_TIMEOUT_MS = 1_800_000;
+
+/**
  * fetch with a hard timeout. A caller-supplied AbortSignal is chained so manual
  * cancellation still works, while a timeout surfaces as a plain Error (never an
  * AbortError) so callers never mistake a stalled request for a user cancel.
@@ -73,6 +82,15 @@ export async function request(
     clearTimeout(timer);
     external?.removeEventListener('abort', onExternalAbort);
   }
+}
+
+/**
+ * `request` variant for long-running endpoints (installs, downloads, heavy
+ * synthesis). Keeps the manual-cancel contract of `request` but lifts the hard
+ * timeout so a slow-but-successful operation is not reported as a failure.
+ */
+export async function longRequest(input: string, init: RequestInit = {}): Promise<Response> {
+  return request(input, init, LONG_TIMEOUT_MS);
 }
 
 /** Parses a JSON body, turning a malformed/empty body into a clear Error. */
@@ -137,7 +155,7 @@ export const api = {
     seed?: number;
     signal?: AbortSignal;
   }): Promise<Blob> {
-    const res = await request(`${BASE_URL}/v1/audio/speech`, {
+    const res = await longRequest(`${BASE_URL}/v1/audio/speech`, {
       method: 'POST',
       signal: options.signal,
       headers: getHeaders({ 'Content-Type': 'application/json' }),
@@ -179,7 +197,7 @@ export const api = {
     text?: string,
     signal?: AbortSignal
   ): Promise<Blob> {
-    const res = await request(`${BASE_URL}/v1/pipeline/execute`, {
+    const res = await longRequest(`${BASE_URL}/v1/pipeline/execute`, {
       method: 'POST',
       signal,
       headers: getHeaders({ 'Content-Type': 'application/json' }),
@@ -201,7 +219,7 @@ export const api = {
     scenario: AbTestScenario,
     signal?: AbortSignal
   ): Promise<AbTestComparison> {
-    const res = await request(`${BASE_URL}/v1/qa/ab-test`, {
+    const res = await longRequest(`${BASE_URL}/v1/qa/ab-test`, {
       method: 'POST',
       signal,
       headers: getHeaders({ 'Content-Type': 'application/json' }),
@@ -246,7 +264,7 @@ export const api = {
   },
 
   async installModel(id: string): Promise<CatalogItem> {
-    const res = await request(`${BASE_URL}/v1/catalog/models/${encodeURIComponent(id)}/install`, {
+    const res = await longRequest(`${BASE_URL}/v1/catalog/models/${encodeURIComponent(id)}/install`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
     });
@@ -258,7 +276,7 @@ export const api = {
   },
 
   async uninstallModel(id: string): Promise<CatalogItem> {
-    const res = await request(`${BASE_URL}/v1/catalog/models/${encodeURIComponent(id)}`, {
+    const res = await longRequest(`${BASE_URL}/v1/catalog/models/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: getHeaders(),
     });
@@ -270,7 +288,7 @@ export const api = {
   },
 
   async cloneVoice(payload: CloneVoicePayload): Promise<VoiceProfile> {
-    const res = await request(`${BASE_URL}/v1/voices/clone`, {
+    const res = await longRequest(`${BASE_URL}/v1/voices/clone`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
@@ -301,7 +319,7 @@ export const api = {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       throw new Error('Only http(s) audio URLs are supported.');
     }
-    const res = await request(`${BASE_URL}/v1/voices/fetch-url`, {
+    const res = await longRequest(`${BASE_URL}/v1/voices/fetch-url`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ url }),
@@ -314,7 +332,7 @@ export const api = {
   },
 
   async refineVoice(profileId: string, payload: RefineVoicePayload): Promise<VoiceProfile> {
-    const res = await request(`${BASE_URL}/v1/voices/profiles/${encodeURIComponent(profileId)}/refine`, {
+    const res = await longRequest(`${BASE_URL}/v1/voices/profiles/${encodeURIComponent(profileId)}/refine`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
@@ -331,7 +349,7 @@ export const api = {
     model = 'whisper-base',
     language?: string
   ): Promise<{ text: string; duration_seconds?: number; source?: string }> {
-    const res = await request(`${BASE_URL}/v1/audio/transcriptions`, {
+    const res = await longRequest(`${BASE_URL}/v1/audio/transcriptions`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
@@ -354,7 +372,7 @@ export const api = {
     text: string,
     options: { remove_fillers?: boolean; fix_repetitions?: boolean; punctuation_pass?: boolean } = {}
   ): Promise<{ refined_text: string; removed_fillers: number; cleaned_repetitions: number }> {
-    const res = await request(`${BASE_URL}/v1/audio/refine`, {
+    const res = await longRequest(`${BASE_URL}/v1/audio/refine`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
@@ -393,7 +411,7 @@ export const api = {
     precision?: number;
     signal?: AbortSignal;
   }): Promise<Blob> {
-    const res = await request(`${BASE_URL}/v1/audio/speech-to-speech`, {
+    const res = await longRequest(`${BASE_URL}/v1/audio/speech-to-speech`, {
       method: 'POST',
       signal: payload.signal,
       headers: getHeaders({ 'Content-Type': 'application/json' }),
@@ -428,7 +446,7 @@ export const api = {
     clarity_rating: 'excellent' | 'good' | 'fair' | 'noisy';
     recommendations: string[];
   }> {
-    const res = await request(`${BASE_URL}/v1/voices/assess`, {
+    const res = await longRequest(`${BASE_URL}/v1/voices/assess`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ audio_base64 }),
@@ -453,7 +471,7 @@ export const api = {
       formality: number;
     };
   }): Promise<Voice> {
-    const res = await request(`${BASE_URL}/v1/voices/design`, {
+    const res = await longRequest(`${BASE_URL}/v1/voices/design`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
@@ -490,7 +508,7 @@ export const api = {
   },
 
   async blendVoices(payload: BlendVoicesPayload): Promise<BlendVoicesResponse> {
-    const res = await request(`${BASE_URL}/v1/voices/profiles/blend`, {
+    const res = await longRequest(`${BASE_URL}/v1/voices/profiles/blend`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
@@ -539,7 +557,7 @@ export const api = {
   },
 
   async verifyWatermark(audioBase64: string): Promise<{ is_detected: boolean; confidence: number; payload?: number; signature_match: boolean; sample_rate: number; duration_seconds: number }> {
-    const res = await request(`${BASE_URL}/v1/audio/verify-watermark`, {
+    const res = await longRequest(`${BASE_URL}/v1/audio/verify-watermark`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ audio_base64: audioBase64 }),
@@ -565,7 +583,7 @@ export const api = {
     overall_biometric_score: number;
     recommendations: string[];
   }> {
-    const res = await request(`${BASE_URL}/v1/voices/verify`, {
+    const res = await longRequest(`${BASE_URL}/v1/voices/verify`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
@@ -603,7 +621,7 @@ export const api = {
     }>;
     scan_bounded: boolean;
   }> {
-    const res = await request(`${BASE_URL}/v1/audio/check`, {
+    const res = await longRequest(`${BASE_URL}/v1/audio/check`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ audio_base64: audioBase64 }),
@@ -635,7 +653,7 @@ export const api = {
       sha256_hash?: string;
     }>;
   }> {
-    const res = await request(`${BASE_URL}/v1/jobs/parse-manuscript`, {
+    const res = await longRequest(`${BASE_URL}/v1/jobs/parse-manuscript`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(options),
@@ -660,7 +678,7 @@ export const api = {
   },
 
   async applySystemUpdate(autoRestart = false): Promise<SystemUpdateApplyResult> {
-    const res = await request(`${BASE_URL}/v1/system/update/apply`, {
+    const res = await longRequest(`${BASE_URL}/v1/system/update/apply`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ auto_restart: autoRestart }),
@@ -673,7 +691,7 @@ export const api = {
   },
 
   async restartSystemServer(): Promise<{ status: string; message: string }> {
-    const res = await request(`${BASE_URL}/v1/system/restart`, {
+    const res = await longRequest(`${BASE_URL}/v1/system/restart`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({}),
@@ -700,7 +718,7 @@ export const api = {
     backend: 'auto' | 'omnivoice' | 'chatterbox' | 'cosyvoice' | 'f5tts' | 'kokoro' | 'kitten' | 'canto' = 'auto',
     port?: number
   ): Promise<{ status: string; backend: string; port: number; url: string; message: string }> {
-    const res = await request(`${BASE_URL}/v1/system/sidecar/start`, {
+    const res = await longRequest(`${BASE_URL}/v1/system/sidecar/start`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ backend, port }),
@@ -715,7 +733,7 @@ export const api = {
   async installNativeRuntime(
     target: 'piper'
   ): Promise<{ status: string; target: string; python_required: boolean; binary_path: string; message: string }> {
-    const res = await request(`${BASE_URL}/v1/system/runtimes/install-native`, {
+    const res = await longRequest(`${BASE_URL}/v1/system/runtimes/install-native`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ target }),
@@ -730,7 +748,7 @@ export const api = {
   async installRuntimePackage(
     pkg: 'kokoro' | 'piper' | 'whisper' | 'chatterbox' | 'kitten' | 'canto'
   ): Promise<{ status: string; package: string; installed_specs: string[]; message: string }> {
-    const res = await request(`${BASE_URL}/v1/system/runtimes/install`, {
+    const res = await longRequest(`${BASE_URL}/v1/system/runtimes/install`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ package: pkg }),
