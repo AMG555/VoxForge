@@ -114,6 +114,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   initialText,
 }) => {
   const [showEngineGuide, setShowEngineGuide] = useState<boolean>(false);
+  const [voiceRosterFilter, setVoiceRosterFilter] = useState<'all' | 'cloned' | 'neural'>('all');
   const [localVoices, setLocalVoices] = useState<Voice[]>(voices);
   useEffect(() => {
     setLocalVoices(voices);
@@ -887,6 +888,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   // Clean neural voices list: eliminate mock sine voices and sort working neural voices to top
   const filteredVoices = localVoices
     .filter((v) => v.engine_id !== 'mock-tts')
+    .filter((v) => {
+      if (voiceRosterFilter === 'cloned') return isCustomVoice(v);
+      if (voiceRosterFilter === 'neural') return !isCustomVoice(v);
+      return true;
+    })
     .filter(
       (v) =>
         v.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -1901,60 +1907,51 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   };
 
   return (
-    <div className="flex-1 flex overflow-hidden bg-app relative">
+    <div className="flex-1 flex min-h-0 overflow-hidden bg-app relative">
       {/* Voices List Sidebar */}
-      <div className="w-80 border-r border-line bg-surface flex flex-col h-full select-none">
-        <div className="p-3 border-b border-line space-y-2">
-          <div className="grid grid-cols-3 gap-1.5">
+      <aside className="w-[272px] shrink-0 border-r border-line bg-surface flex flex-col h-full select-none">
+        <div className="p-3 border-b border-line space-y-2.5">
+          <div className="flex items-center gap-1.5">
+            <div className="flex-1 grid grid-cols-3 gap-1 bg-ink-900 p-1 rounded-lg border border-line">
+              <button
+                type="button"
+                onClick={() => setShowCloneModal(true)}
+                className="flex items-center justify-center gap-1 py-1.5 px-1 rounded-md hover:bg-elevated text-brand text-2xs font-semibold transition-colors"
+                title="Clone voice profile from microphone or audio file"
+              >
+                <Sparkles className="w-3 h-3 shrink-0" />
+                <span>Clone</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowDesignModal(true)}
+                className="flex items-center justify-center gap-1 py-1.5 px-1 rounded-md hover:bg-elevated text-content-secondary hover:text-content text-2xs font-semibold transition-colors"
+                title="Design new voice with prompt & 5-axis Director AI"
+              >
+                <Wand2 className="w-3 h-3 shrink-0" />
+                <span>Design</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowBlendModal(true)}
+                className="flex items-center justify-center gap-1 py-1.5 px-1 rounded-md hover:bg-elevated text-success text-2xs font-semibold transition-colors"
+                title="Blend two voice profiles into a new hybrid persona"
+              >
+                <ArrowRightLeft className="w-3 h-3 shrink-0" />
+                <span>Blend</span>
+              </button>
+            </div>
             <button
-              onClick={() => setShowCloneModal(true)}
-              className="flex items-center justify-center space-x-1 py-2 px-1 rounded bg-brand/10 hover:bg-brand/20 text-brand border border-brand/30 text-2xs font-mono font-semibold transition-colors shadow-sm"
-              title="Clone voice profile from microphone or audio file"
+              type="button"
+              onClick={() => personaFileInputRef.current?.click()}
+              className="vf-icon-btn w-8 h-8 border border-line bg-ink-900 shrink-0"
+              title="Import .voxpersona bundle"
+              aria-label="Import .voxpersona bundle"
             >
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span>Clone</span>
-            </button>
-            <button
-              onClick={() => setShowDesignModal(true)}
-              className="flex items-center justify-center space-x-1 py-2 px-1 rounded bg-brand/10 hover:bg-brand/20 text-brand border border-brand/30 text-2xs font-mono font-semibold transition-colors shadow-sm"
-              title="Design new voice with prompt & 5-axis Director AI"
-            >
-              <Wand2 className="w-3.5 h-3.5 shrink-0" />
-              <span>Design</span>
-            </button>
-            <button
-              onClick={() => setShowBlendModal(true)}
-              className="flex items-center justify-center space-x-1 py-2 px-1 rounded bg-success/10 hover:bg-success/20 text-success border border-success/30 text-2xs font-mono font-semibold transition-colors shadow-sm"
-              title="Blend two voice profiles into a new hybrid persona"
-            >
-              <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" />
-              <span>Blend</span>
+              <FolderDown className="w-3.5 h-3.5 text-info" />
             </button>
           </div>
-          <button
-            onClick={() => personaFileInputRef.current?.click()}
-            className="w-full flex items-center justify-center space-x-1.5 py-1.5 px-2 rounded bg-surface-2 hover:bg-raised text-content-secondary hover:text-content border border-line text-2xs font-mono transition-colors"
-            title="Import .voxpersona bundle"
-          >
-            <FolderDown className="w-3 h-3 text-info" />
-            <span>Import .voxpersona Bundle</span>
-          </button>
-          <button
-            onClick={() => setShowPronunciationModal(true)}
-            className="w-full flex items-center justify-center space-x-1.5 py-1.5 px-2 rounded bg-surface-2 hover:bg-raised text-brand hover:text-content border border-line text-2xs font-mono transition-colors"
-            title="Manage pronunciation dictionary and phonetic rules"
-          >
-            <BookA className="w-3 h-3 text-brand" />
-            <span>Pronunciation Lexicon</span>
-          </button>
-          <button
-            onClick={() => setShowManuscriptModal(true)}
-            className="w-full flex items-center justify-center space-x-1.5 py-1.5 px-2 rounded bg-surface-2 hover:bg-raised text-success hover:text-content border border-line text-2xs font-mono transition-colors"
-            title="Import audiobook markdown manuscript and split chapters with time estimates"
-          >
-            <BookOpen className="w-3 h-3 text-success" />
-            <span>Audiobook Manuscript</span>
-          </button>
+
           <input
             ref={personaFileInputRef}
             type="file"
@@ -1964,15 +1961,38 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           />
 
           <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-content-muted" />
+            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-content-muted" />
             <input
               type="text"
               aria-label="Search voices and languages"
-              placeholder="Search voices, languages..."
+              placeholder="Search voices, languages…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-app border border-line rounded pl-8 pr-3 py-1.5 text-xs text-content placeholder-content-muted focus:border-brand focus:outline-none"
+              className="w-full h-8 bg-ink-900 border border-line rounded-lg pl-8 pr-3 text-xs text-content placeholder-content-muted focus:border-brand focus:outline-none"
             />
+          </div>
+
+          <div className="grid grid-cols-3 gap-1 bg-ink-900 p-0.5 rounded-lg border border-line text-2xs">
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'cloned', label: 'Cloned' },
+                { id: 'neural', label: 'Neural' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setVoiceRosterFilter(tab.id)}
+                className={`py-1 rounded-md font-medium transition-colors ${
+                  voiceRosterFilter === tab.id
+                    ? 'bg-elevated text-content shadow-elev1'
+                    : 'text-content-muted hover:text-content-secondary'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -2042,22 +2062,44 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             </div>
           ))}
         </div>
-      </div>
+      </aside>
 
       {/* Synthesis Playground */}
-      <div className="flex-1 p-6 lg:p-8 pb-48 overflow-y-auto space-y-6">
-        <div className="w-full max-w-6xl mx-auto space-y-6">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="min-w-0">
-              <div className="vf-label">Voice synthesis</div>
-                <h1 className="text-xl font-semibold text-content tracking-tight mt-0.5 truncate">
-                {selectedVoice?.name || 'Selected Voice'}
-              </h1>
-                <p className="text-xs text-content-secondary mt-1 vf-tnum">
-                  {selectedVoice?.engine_id} · {selectedVoice?.sample_rate_hz} Hz
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+        <div className="flex-1 p-5 lg:p-6 overflow-y-auto vf-scroll space-y-4">
+          <div className="w-full max-w-5xl mx-auto space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-line">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h1 className="text-lg font-semibold text-content tracking-tight truncate">
+                    {selectedVoice?.name || 'Selected Voice'}
+                  </h1>
+                  {selectedVoice && getEngineBadge(selectedVoice.engine_id)}
+                </div>
+                <p className="text-xs text-content-muted mt-0.5 vf-tnum font-mono">
+                  {selectedVoice?.engine_id} · {selectedVoice?.sample_rate_hz} Hz · {selectedVoice?.language}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowPronunciationModal(true)}
+                  className="vf-btn"
+                  title="Manage pronunciation dictionary and phonetic rules"
+                >
+                  <BookA className="w-3.5 h-3.5 text-brand" />
+                  <span>Lexicon</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowManuscriptModal(true)}
+                  className="vf-btn"
+                  title="Import audiobook markdown manuscript and split chapters"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-success" />
+                  <span>Manuscript</span>
+                </button>
+
               <button
                 type="button"
                 onClick={() => presetFileInputRef.current?.click()}
@@ -2218,8 +2260,6 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   </button>
                 ))}
               </div>
-
-              {selectedVoice && getEngineBadge(selectedVoice.engine_id)}
             </div>
           </div>
 
@@ -2985,14 +3025,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 {[
-                  { tag: '[laugh]', label: '😄 laugh' },
-                  { tag: '[chuckle]', label: '🤭 chuckle' },
-                  { tag: '[gasp]', label: '😮 gasp' },
-                  { tag: '[sigh]', label: '😮‍💨 sigh' },
-                  { tag: '[cough]', label: '😷 cough' },
-                  { tag: '[groan]', label: '😫 groan' },
-                  { tag: '[sniff]', label: '👃 sniff' },
-                  { tag: '[clear throat]', label: '🗣️ clear throat' },
+                  { tag: '[laugh]', label: '[laugh]' },
+                  { tag: '[chuckle]', label: '[chuckle]' },
+                  { tag: '[gasp]', label: '[gasp]' },
+                  { tag: '[sigh]', label: '[sigh]' },
+                  { tag: '[cough]', label: '[cough]' },
+                  { tag: '[groan]', label: '[groan]' },
+                  { tag: '[sniff]', label: '[sniff]' },
+                  { tag: '[clear throat]', label: '[clear throat]' },
                 ].map((item) => (
                   <button
                     key={item.tag}
@@ -3737,38 +3777,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               </div>
             )}
 
-            {studioPlaygroundMode === 'tts' && (
-              canGenerate ? (
-                <div className="flex items-center space-x-3">
-                  <button
-                    onClick={handleGenerate}
-                    disabled={isGenerating}
-                    className="flex items-center space-x-2 px-5 py-2.5 rounded-lg bg-brand hover:bg-brand text-ink-1000 font-semibold text-xs transition-colors shadow-lg disabled:opacity-50"
-                  >
-                    {isGenerating ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Synthesizing...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Play className="w-4 h-4 fill-black" />
-                        <span>Generate Audio</span>
-                      </>
-                    )}
-                  </button>
-                  {isGenerating && (
-                    <button
-                      type="button"
-                      onClick={handleCancelGenerate}
-                      className="flex items-center space-x-1.5 px-4 py-2.5 rounded-lg bg-danger/15 hover:bg-danger/25 text-danger border border-danger/40 font-semibold text-xs transition-colors"
-                    >
-                      <Square className="w-3.5 h-3.5 fill-current" />
-                      <span>Cancel</span>
-                    </button>
-                  )}
-                </div>
-              ) : (
+            {studioPlaygroundMode === 'tts' && !canGenerate && (
                 <div className="p-4 rounded-xl bg-brand/10 border border-brand/30 flex items-start space-x-3 text-xs text-brand font-mono">
                   <AlertTriangle className="w-5 h-5 text-brand shrink-0 mt-0.5" />
                   <div>
@@ -3778,71 +3787,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     </div>
                   </div>
                 </div>
-              )
             )}
 
           {audioUrl && (
             <div className="space-y-4">
-              <div className="p-3 bg-surface rounded-xl border border-line flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
-                <audio
-                  ref={audioRef}
-                  controls
-                  src={audioUrl}
-                  onPlay={() => setIsPlaying(true)}
-                  onPause={() => setIsPlaying(false)}
-                  onEnded={() => setIsPlaying(false)}
-                  onTimeUpdate={(e) => {
-                    const el = e.currentTarget;
-                    if (el.duration && el.duration > 0) {
-                      setTeleprompterProgress(el.currentTime / el.duration);
-                      setTeleprompterCurrentTime(el.currentTime);
-                      setTeleprompterDuration(el.duration);
-                    }
-                  }}
-                  onLoadedMetadata={(e) => {
-                    setTeleprompterDuration(e.currentTarget.duration);
-                  }}
-                  className="h-9 flex-1 rounded bg-app min-w-[200px]"
-                />
-                {Boolean(selectedVoice?.tags?.includes('cloned') || selectedVoice?.id?.startsWith('cloned-') || selectedVoice?.id?.startsWith('qwen3-cloned-') || (selectedVoice as any)?.is_cloned) && (
-                  <button
-                    type="button"
-                    onClick={handleVerifyVoice}
-                    disabled={isVerifyingVoice}
-                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-brand bg-brand/10 hover:bg-brand/20 border border-brand/30 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
-                    title="Audit biometric accuracy against reference voice recording"
-                  >
-                    {isVerifyingVoice ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                    )}
-                    <span>{isVerifyingVoice ? 'Auditing...' : 'Audit Biometric Match'}</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => lastSynthesizedBlob && handleCheckAudio(lastSynthesizedBlob, activeTakeId || 'active')}
-                  disabled={!lastSynthesizedBlob || isScanningSignal}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap disabled:opacity-50 border ${
-                    signalReport && activeSignalTakeId === (activeTakeId || 'active')
-                      ? signalReport.is_clean
-                        ? 'text-success bg-success/15 border-success/40'
-                        : 'text-brand bg-brand/15 border-brand/40'
-                      : 'text-info bg-info/10 hover:bg-info/20 border-info/30'
-                  }`}
-                  title="Run acoustic signal diagnostics (clipping, silence, volume jumps, DC offset)"
-                >
-                  {isScanningSignal && activeSignalTakeId === (activeTakeId || 'active') ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-brand" />
-                  ) : (
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                  )}
-                  <span>Check Audio</span>
-                </button>
-              </div>
-
               <AudioVisualizer
                 audioElement={audioRef.current}
                 isPlaying={isPlaying}
@@ -4298,8 +4246,125 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           </div>
         </>
       )}
+        </div>
+      </div>
+
+      {/* Sticky Docked Transport & Generation Bar */}
+      <div className="shrink-0 border-t border-line bg-surface/95 backdrop-blur-sm px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 z-10">
+        <div className="flex items-center gap-2.5">
+          {studioPlaygroundMode === 'tts' &&
+            (canGenerate ? (
+              <>
+                <button
+                  type="button"
+                  onClick={handleGenerate}
+                  disabled={isGenerating}
+                  className="vf-btn vf-btn-primary h-9 px-4 shadow-elev1"
+                >
+                  {isGenerating ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Synthesizing…</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-4 h-4 fill-current" />
+                      <span>Generate Audio</span>
+                    </>
+                  )}
+                </button>
+                {isGenerating && (
+                  <button
+                    type="button"
+                    onClick={handleCancelGenerate}
+                    className="vf-btn vf-tint-danger h-9"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                    <span>Cancel</span>
+                  </button>
+                )}
+              </>
+            ) : (
+              <span className="text-2xs font-mono text-brand">
+                Configure Router API Key & Model ID above to generate
+              </span>
+            ))}
+        </div>
+
+        {audioUrl ? (
+          <div className="flex-1 flex flex-wrap items-center justify-end gap-2 min-w-[260px]">
+            <audio
+              ref={audioRef}
+              controls
+              src={audioUrl}
+              onPlay={() => setIsPlaying(true)}
+              onPause={() => setIsPlaying(false)}
+              onEnded={() => setIsPlaying(false)}
+              onTimeUpdate={(e) => {
+                const el = e.currentTarget;
+                if (el.duration && el.duration > 0) {
+                  setTeleprompterProgress(el.currentTime / el.duration);
+                  setTeleprompterCurrentTime(el.currentTime);
+                  setTeleprompterDuration(el.duration);
+                }
+              }}
+              onLoadedMetadata={(e) => {
+                setTeleprompterDuration(e.currentTarget.duration);
+              }}
+              className="h-8 flex-1 max-w-md rounded bg-ink-900 min-w-[180px]"
+            />
+            {Boolean(
+              selectedVoice?.tags?.includes('cloned') ||
+                selectedVoice?.id?.startsWith('cloned-') ||
+                selectedVoice?.id?.startsWith('qwen3-cloned-') ||
+                (selectedVoice as any)?.is_cloned
+            ) && (
+              <button
+                type="button"
+                onClick={handleVerifyVoice}
+                disabled={isVerifyingVoice}
+                className="vf-btn vf-tint-brand h-8 text-2xs"
+                title="Audit biometric accuracy against reference voice recording"
+              >
+                {isVerifyingVoice ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                )}
+                <span>{isVerifyingVoice ? 'Auditing…' : 'Audit Match'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                lastSynthesizedBlob &&
+                handleCheckAudio(lastSynthesizedBlob, activeTakeId || 'active')
+              }
+              disabled={!lastSynthesizedBlob || isScanningSignal}
+              className={`vf-btn h-8 text-2xs ${
+                signalReport && activeSignalTakeId === (activeTakeId || 'active')
+                  ? signalReport.is_clean
+                    ? 'vf-chip-success'
+                    : 'vf-tint-brand'
+                  : ''
+              }`}
+              title="Run acoustic signal diagnostics (clipping, silence, volume jumps, DC offset)"
+            >
+              {isScanningSignal && activeSignalTakeId === (activeTakeId || 'active') ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-brand" />
+              ) : (
+                <ShieldCheck className="w-3.5 h-3.5" />
+              )}
+              <span>Check Audio</span>
+            </button>
+          </div>
+        ) : (
+          <div className="text-2xs font-mono text-content-muted hidden sm:block">
+            Ready · {selectedVoice?.sample_rate_hz || 24000} Hz · {audioPrecision}-bit
+          </div>
+        )}
+      </div>
     </div>
-  </div>
 
       {/* Voice Cloning Studio Modal */}
       {showCloneModal && (

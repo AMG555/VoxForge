@@ -1,17 +1,21 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Activity,
   ArrowUpCircle,
-  ChevronLeft,
   ChevronRight,
   Cpu,
   GitFork,
-  LayoutGrid,
   Layers,
+  LayoutGrid,
+  Menu,
   Mic,
   Music2,
+  PanelLeftClose,
+  PanelLeftOpen,
   Scale,
+  Search,
   SlidersHorizontal,
+  X,
 } from 'lucide-react';
 import { HardwareInfo, SystemUpdateInfo } from '../types';
 import { Logo } from './common/Logo';
@@ -20,7 +24,7 @@ import { getApiBaseUrl } from '../services/api';
 import { openExternalUrl } from '../services/desktopBridge';
 import { useAppSelector } from '../store';
 
-type TabId = 'workflows' | 'canvas' | 'timeline' | 'voices' | 'catalog' | 'hardware' | 'qa';
+export type TabId = 'workflows' | 'canvas' | 'timeline' | 'voices' | 'catalog' | 'hardware' | 'qa';
 
 interface NavigationProps {
   activeTab: TabId;
@@ -32,155 +36,219 @@ interface NavigationProps {
   onOpenUpdateCenter?: () => void;
   onOpenRuntimeSetup?: () => void;
   onOpenApiDocs?: () => void;
+  onOpenCommandPalette?: () => void;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
 }
 
-const PRIMARY_NAV: { id: TabId; label: string; icon: React.ElementType; title: string }[] = [
-  { id: 'workflows', label: 'Workflows', icon: LayoutGrid, title: 'Workflows & projects' },
-  { id: 'canvas', label: 'Canvas', icon: GitFork, title: 'Visual DSP pipeline canvas' },
+interface NavGroupItem {
+  id: TabId;
+  label: string;
+  icon: React.ElementType;
+  title: string;
+}
+
+const STUDIO_NAV: NavGroupItem[] = [
+  { id: 'voices', label: 'Voice Lab', icon: Mic, title: 'Speech synthesis & voice cloning lab' },
   { id: 'timeline', label: 'Timeline', icon: Music2, title: 'Multi-track story timeline' },
-  { id: 'voices', label: 'Voice Lab', icon: Mic, title: 'Speech & voice cloning lab' },
+  { id: 'canvas', label: 'Canvas', icon: GitFork, title: 'Visual DSP pipeline canvas' },
+  { id: 'workflows', label: 'Workflows', icon: LayoutGrid, title: 'Workflows & projects' },
+];
+
+const SYSTEM_NAV: NavGroupItem[] = [
   { id: 'catalog', label: 'Catalog', icon: Layers, title: 'Model catalog & engine packages' },
   { id: 'hardware', label: 'Hardware', icon: Cpu, title: 'Hardware profiler & engine status' },
   { id: 'qa', label: 'QA Lab', icon: Scale, title: 'Blind MOS quality benchmark' },
 ];
 
+export const TAB_META: Record<TabId, { group: string; label: string }> = {
+  voices: { group: 'Studio', label: 'Voice Lab' },
+  timeline: { group: 'Studio', label: 'Stories Timeline' },
+  canvas: { group: 'Studio', label: 'Pipeline Canvas' },
+  workflows: { group: 'Studio', label: 'Workflows' },
+  catalog: { group: 'Infrastructure', label: 'Model Catalog' },
+  hardware: { group: 'Infrastructure', label: 'Hardware & Engines' },
+  qa: { group: 'Infrastructure', label: 'QA Lab' },
+};
+
+const COLLAPSE_KEY = 'voxforge_sidebar_collapsed';
+
 export const Navigation: React.FC<NavigationProps> = ({
   activeTab,
   setActiveTab,
-  onToggleDictation,
-  isDictationOpen,
   updateInfo,
   onOpenUpdateCenter,
   onOpenRuntimeSetup,
   onOpenApiDocs,
+  mobileOpen = false,
+  onCloseMobile,
 }) => {
   const isDesktop = useAppSelector((s) => s.setup.isDesktop);
-  const navRef = useRef<HTMLElement | null>(null);
-  const [edges, setEdges] = useState({ left: false, right: false });
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(COLLAPSE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
 
-  // Reveal edge affordances only when the tab strip actually overflows.
-  const syncEdges = useCallback(() => {
-    const el = navRef.current;
-    if (!el) return;
-    const left = el.scrollLeft > 2;
-    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
-    setEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
-  }, []);
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(COLLAPSE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
-  useEffect(() => {
-    syncEdges();
-    const el = navRef.current;
-    if (!el) return;
-    el.addEventListener('scroll', syncEdges, { passive: true });
-    window.addEventListener('resize', syncEdges);
-    const observer = new ResizeObserver(syncEdges);
-    observer.observe(el);
-    return () => {
-      el.removeEventListener('scroll', syncEdges);
-      window.removeEventListener('resize', syncEdges);
-      observer.disconnect();
-    };
-  }, [syncEdges]);
+  const selectTab = (id: TabId) => {
+    setActiveTab(id);
+    onCloseMobile?.();
+  };
 
-  // Keep the active tab visible without yanking the whole strip on every render.
-  useEffect(() => {
-    const el = navRef.current?.querySelector<HTMLElement>(`[data-tab="${activeTab}"]`);
-    el?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
-  }, [activeTab]);
+  const renderNavItem = ({ id, label, icon: Icon, title }: NavGroupItem) => {
+    const isActive = activeTab === id;
+    return (
+      <button
+        key={id}
+        type="button"
+        data-tab={id}
+        onClick={() => selectTab(id)}
+        aria-current={isActive ? 'page' : undefined}
+        title={title}
+        className={`group relative w-full flex items-center ${
+          collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'
+        } h-8 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+          isActive
+            ? 'bg-elevated text-content border border-line shadow-elev1'
+            : 'text-content-muted border border-transparent hover:text-content hover:bg-elevated/60'
+        }`}
+      >
+        {isActive && (
+          <span
+            className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r bg-brand"
+            aria-hidden
+          />
+        )}
+        <Icon
+          className={`w-4 h-4 shrink-0 ${
+            isActive ? 'text-brand' : 'text-content-muted group-hover:text-content-secondary'
+          }`}
+          strokeWidth={2}
+        />
+        {!collapsed && <span className="truncate">{label}</span>}
+      </button>
+    );
+  };
 
-  const scrollBy = (delta: number) => navRef.current?.scrollBy({ left: delta, behavior: 'smooth' });
-
-  return (
-    <header className="h-[52px] shrink-0 border-b border-line bg-surface flex items-center gap-3 px-3 select-none relative z-30">
-      <div className="flex items-center gap-2 min-w-0 flex-1">
-        {!isDesktop && <Logo size={26} />}
-
-        <span className="hidden lg:block h-6 w-px bg-line mx-1 shrink-0" aria-hidden />
-
-        <div className="relative min-w-0 flex-1">
-          <nav
-            ref={navRef}
-            className="flex items-center gap-0.5 overflow-x-auto min-w-0 vf-scroll-none"
-          >
-            {PRIMARY_NAV.map(({ id, label, icon: Icon, title }) => {
-              const isActive = activeTab === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  data-tab={id}
-                  onClick={() => setActiveTab(id)}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`flex items-center gap-2 h-8 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors ${
-                    isActive
-                      ? 'bg-elevated text-content border-line shadow-elev1'
-                      : 'text-content-muted border-transparent hover:text-content hover:bg-elevated'
-                  }`}
-                  title={title}
-                >
-                  <Icon
-                    className={`w-4 h-4 shrink-0 ${isActive ? 'text-brand' : 'text-content-muted'}`}
-                    strokeWidth={2}
-                  />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </nav>
-
-          {edges.left && (
-            <button
-              type="button"
-              onClick={() => scrollBy(-220)}
-              aria-label="Scroll tabs left"
-              className="absolute left-0 top-1/2 -translate-y-1/2 z-20 flex items-center justify-center h-9 w-8 rounded-md text-content-muted hover:text-content bg-gradient-to-r from-surface via-surface to-transparent"
-            >
-              <ChevronLeft className="w-4 h-4" strokeWidth={2} />
-            </button>
+  const railContent = (
+    <aside
+      aria-label="Primary studio navigation"
+      className={`${
+        collapsed ? 'w-[60px]' : 'w-[220px]'
+      } h-full bg-surface border-r border-line flex flex-col justify-between select-none transition-[width] duration-150 shrink-0`}
+    >
+      {/* Top brand + collapse */}
+      <div className="flex flex-col min-h-0 flex-1">
+        <div
+          className={`min-h-[52px] px-3 py-2 border-b border-line flex items-center ${
+            collapsed ? 'justify-center' : 'justify-between'
+          } shrink-0`}
+        >
+          {!isDesktop && !collapsed && <Logo size={24} />}
+          {isDesktop && !collapsed && (
+            <span className="vf-label text-content-muted">Workspace</span>
           )}
-          {edges.right && (
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            className="vf-icon-btn w-7 h-7 hidden md:inline-flex"
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            {collapsed ? (
+              <PanelLeftOpen className="w-4 h-4" />
+            ) : (
+              <PanelLeftClose className="w-4 h-4" />
+            )}
+          </button>
+          {onCloseMobile && (
             <button
               type="button"
-              onClick={() => scrollBy(220)}
-              aria-label="Scroll tabs right"
-              className="absolute right-0 top-1/2 -translate-y-1/2 z-20 flex items-center justify-center h-9 w-8 rounded-md text-content-muted hover:text-content bg-gradient-to-l from-surface via-surface to-transparent"
+              onClick={onCloseMobile}
+              className="vf-icon-btn w-7 h-7 md:hidden"
+              aria-label="Close navigation"
             >
-              <ChevronRight className="w-4 h-4" strokeWidth={2} />
+              <X className="w-4 h-4" />
             </button>
           )}
         </div>
+
+        {/* Grouped nav */}
+        <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-5 vf-scroll">
+          <div className="space-y-1">
+            {!collapsed && <div className="px-2.5 pb-1 vf-label">Studio</div>}
+            {STUDIO_NAV.map(renderNavItem)}
+          </div>
+
+          <div className="space-y-1">
+            {!collapsed && <div className="px-2.5 pb-1 vf-label">Infrastructure</div>}
+            {SYSTEM_NAV.map(renderNavItem)}
+          </div>
+        </nav>
       </div>
 
-      <div className="flex items-center gap-1 shrink-0">
-        <AgentBeacon />
-
-        <span className="hidden sm:block h-6 w-px bg-line mx-1" aria-hidden />
-
-        {onToggleDictation && (
+      {/* Pinned bottom utilities */}
+      <div className="p-2 border-t border-line space-y-1 shrink-0 bg-ink-900/50">
+        {!isDesktop && onOpenRuntimeSetup && (
           <button
             type="button"
-            onClick={onToggleDictation}
-            aria-pressed={isDictationOpen}
-            className={`flex items-center gap-2 h-8 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors ${
-              isDictationOpen
-                ? 'vf-tint-danger'
-                : 'text-content-muted border-transparent hover:text-content hover:bg-elevated'
-            }`}
-            title="Push-to-talk dictation (Ctrl+Shift+D)"
+            onClick={() => {
+              onOpenRuntimeSetup();
+              onCloseMobile?.();
+            }}
+            className={`w-full flex items-center ${
+              collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'
+            } h-8 rounded-lg text-xs font-medium text-content-muted hover:text-content hover:bg-elevated transition-colors`}
+            title="Configure local neural runtime or remote connection"
           >
-            <Mic className={`w-4 h-4 ${isDictationOpen ? 'text-danger' : 'text-brand'}`} strokeWidth={2} />
-            <span className="hidden 2xl:inline">Dictate</span>
+            <SlidersHorizontal className="w-4 h-4 text-success shrink-0" strokeWidth={2} />
+            {!collapsed && <span className="truncate">Runtime Setup</span>}
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={() => {
+            if (onOpenApiDocs) onOpenApiDocs();
+            else openExternalUrl(`${getApiBaseUrl()}/docs`);
+            onCloseMobile?.();
+          }}
+          className={`w-full flex items-center ${
+            collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'
+          } h-8 rounded-lg text-xs font-medium text-content-muted hover:text-content hover:bg-elevated transition-colors`}
+          title="Interactive API reference"
+        >
+          <Activity className="w-4 h-4 text-brand shrink-0" strokeWidth={2} />
+          {!collapsed && <span className="truncate">API Docs</span>}
+        </button>
 
         {onOpenUpdateCenter && (
           <button
             type="button"
-            onClick={onOpenUpdateCenter}
-            className={`relative flex items-center gap-2 h-8 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors ${
+            onClick={() => {
+              onOpenUpdateCenter();
+              onCloseMobile?.();
+            }}
+            className={`relative w-full flex items-center ${
+              collapsed ? 'justify-center px-0' : 'justify-between px-2.5'
+            } h-8 rounded-lg text-xs font-medium border transition-colors ${
               updateInfo?.update_available
                 ? 'vf-tint-brand'
-                : 'text-content-muted border-transparent hover:text-content hover:bg-elevated'
+                : 'border-transparent text-content-muted hover:text-content hover:bg-elevated'
             }`}
             title={
               updateInfo?.update_available
@@ -188,42 +256,148 @@ export const Navigation: React.FC<NavigationProps> = ({
                 : `Releases & auto-update (v${updateInfo?.current_version || __APP_VERSION__})`
             }
           >
-            <ArrowUpCircle
-              className={`w-4 h-4 ${updateInfo?.update_available ? 'text-brand' : 'text-content-muted'}`}
-              strokeWidth={2}
-            />
-            <span className="hidden 2xl:inline">
-              {updateInfo?.update_available && updateInfo.latest_version
-                ? `v${updateInfo.latest_version}`
-                : 'Updates'}
+            <span className="flex items-center gap-2.5 min-w-0">
+              <ArrowUpCircle
+                className={`w-4 h-4 shrink-0 ${
+                  updateInfo?.update_available ? 'text-brand' : 'text-content-muted'
+                }`}
+                strokeWidth={2}
+              />
+              {!collapsed && (
+                <span className="truncate">
+                  {updateInfo?.update_available && updateInfo.latest_version
+                    ? `Update v${updateInfo.latest_version}`
+                    : 'Updates'}
+                </span>
+              )}
             </span>
-            {updateInfo?.update_available && (
-              <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-brand ring-2 ring-surface" />
+            {!collapsed && (
+              <span className="text-2xs font-mono text-content-muted">
+                v{updateInfo?.current_version || __APP_VERSION__}
+              </span>
+            )}
+            {updateInfo?.update_available && collapsed && (
+              <span className="absolute top-1 right-1.5 w-2 h-2 rounded-full bg-brand ring-2 ring-surface" />
             )}
           </button>
         )}
+      </div>
+    </aside>
+  );
 
-        {!isDesktop && onOpenRuntimeSetup && (
+  return (
+    <>
+      <div className="hidden md:flex h-full shrink-0">{railContent}</div>
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 flex md:hidden">
+          <div
+            className="fixed inset-0 bg-ink-1000/75 backdrop-blur-sm"
+            onClick={onCloseMobile}
+            aria-hidden
+          />
+          <div className="relative z-10 h-full">{railContent}</div>
+        </div>
+      )}
+    </>
+  );
+};
+
+interface TopContextBarProps {
+  activeTab: TabId;
+  hardware: HardwareInfo | null;
+  onNavigate: (tab: TabId) => void;
+  onToggleDictation?: () => void;
+  isDictationOpen?: boolean;
+  onOpenCommandPalette?: () => void;
+  onOpenMobileNav?: () => void;
+}
+
+export const TopContextBar: React.FC<TopContextBarProps> = ({
+  activeTab,
+  hardware,
+  onNavigate,
+  onToggleDictation,
+  isDictationOpen,
+  onOpenCommandPalette,
+  onOpenMobileNav,
+}) => {
+  const meta = TAB_META[activeTab];
+  const engineCount = hardware?.registered_engines?.length ?? 0;
+
+  return (
+    <header className="h-11 shrink-0 border-b border-line bg-surface/90 backdrop-blur-sm px-3 sm:px-4 flex items-center justify-between gap-3 select-none relative z-20">
+      {/* Left: mobile drawer + breadcrumb */}
+      <div className="flex items-center gap-2 min-w-0">
+        {onOpenMobileNav && (
           <button
             type="button"
-            onClick={onOpenRuntimeSetup}
-            className="flex items-center gap-2 h-8 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap border border-transparent text-content-muted hover:text-content hover:bg-elevated transition-colors"
-            title="Configure local neural runtime or remote connection"
+            onClick={onOpenMobileNav}
+            className="vf-icon-btn w-8 h-8 md:hidden"
+            aria-label="Open navigation menu"
           >
-            <SlidersHorizontal className="w-4 h-4 text-success" strokeWidth={2} />
-            <span className="hidden 2xl:inline">Runtime</span>
+            <Menu className="w-4 h-4" />
           </button>
         )}
 
+        <div className="flex items-center gap-1.5 text-xs min-w-0">
+          <span className="text-content-muted hidden sm:inline">{meta.group}</span>
+          <ChevronRight className="w-3.5 h-3.5 text-content-muted hidden sm:inline shrink-0" />
+          <span className="font-semibold text-content truncate">{meta.label}</span>
+        </div>
+
         <button
           type="button"
-          onClick={() => (onOpenApiDocs ? onOpenApiDocs() : openExternalUrl(`${getApiBaseUrl()}/docs`))}
-          className="flex items-center gap-2 h-8 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap border border-line bg-elevated text-content-secondary hover:text-content hover:border-line-strong transition-colors"
-          title="Interactive API reference"
+          onClick={() => onNavigate('hardware')}
+          className="hidden lg:inline-flex items-center gap-1.5 h-6 px-2 rounded-md bg-ink-900 border border-line text-2xs font-mono text-content-secondary hover:border-line-strong hover:text-content transition-colors"
+          title="Inspect host hardware & active engines"
         >
-          <Activity className="w-4 h-4 text-brand" strokeWidth={2} />
-          <span className="hidden 2xl:inline">API Docs</span>
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${hardware ? 'bg-success' : 'bg-content-muted'}`}
+          />
+          <span>
+            {hardware ? `${hardware.hardware_tier} · ${engineCount} engines` : 'Backend offline'}
+          </span>
         </button>
+      </div>
+
+      {/* Right: Command palette + Dictate + MCP */}
+      <div className="flex items-center gap-1.5 shrink-0">
+        {onOpenCommandPalette && (
+          <button
+            type="button"
+            onClick={onOpenCommandPalette}
+            className="flex items-center gap-2 h-8 px-2.5 rounded-lg bg-ink-900 border border-line text-xs text-content-muted hover:text-content hover:border-line-strong transition-colors"
+            title="Open Command Palette (Ctrl+K)"
+          >
+            <Search className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">Jump or search…</span>
+            <kbd className="hidden md:inline-block text-2xs font-mono px-1.5 py-0.5 rounded bg-surface border border-line text-content-muted">
+              Ctrl K
+            </kbd>
+          </button>
+        )}
+
+        {onToggleDictation && (
+          <button
+            type="button"
+            onClick={onToggleDictation}
+            aria-pressed={isDictationOpen}
+            className={`flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors ${
+              isDictationOpen
+                ? 'vf-tint-danger'
+                : 'bg-elevated border-line text-content-secondary hover:text-content hover:border-line-strong'
+            }`}
+            title="Push-to-talk dictation (Ctrl+Shift+D)"
+          >
+            <Mic
+              className={`w-3.5 h-3.5 ${isDictationOpen ? 'text-danger' : 'text-brand'}`}
+              strokeWidth={2}
+            />
+            <span className="hidden sm:inline">Dictate</span>
+          </button>
+        )}
+
+        <AgentBeacon />
       </div>
     </header>
   );

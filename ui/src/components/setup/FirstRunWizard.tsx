@@ -325,7 +325,7 @@ export const FirstRunWizard: React.FC = () => {
                   {
                     id: 'rust_core' as const,
                     title: 'Native Rust Core',
-                    badge: '0 GB · ZERO PYTHON',
+                    badge: '0 GB · Native',
                     desc: 'Edge-TTS (130+ langs), native Piper ONNX, DSP mastering & acoustic voice cloning with zero Python.',
                     icon: Zap,
                     accent: 'text-success',
@@ -333,7 +333,7 @@ export const FirstRunWizard: React.FC = () => {
                   {
                     id: 'core_neural' as const,
                     title: 'Optional Kokoro + Whisper',
-                    badge: '~1.4 GB · PYTHON SIDECAR',
+                    badge: '~1.4 GB · Python',
                     desc: 'Optional uv Python 3.11 + Kokoro-82M + Whisper ASR + KittenTTS / Canto-TTS support.',
                     icon: Sparkles,
                     accent: 'text-brand',
@@ -341,7 +341,7 @@ export const FirstRunWizard: React.FC = () => {
                   {
                     id: 'full_cloning' as const,
                     title: 'Full PyTorch Sidecar',
-                    badge: '~4.5 GB · PYTHON SIDECAR',
+                    badge: '~4.5 GB · PyTorch',
                     desc: 'Optional PyTorch stack for OmniVoice 646-Lang, Chatterbox-Turbo, and heavy GPU cloning.',
                     icon: Cpu,
                     accent: 'text-info',

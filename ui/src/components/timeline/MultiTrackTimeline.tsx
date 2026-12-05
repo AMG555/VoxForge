@@ -760,17 +760,17 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         {/* Track Headers (Left Column) */}
         <div className="w-72 border-r border-line bg-surface flex flex-col shrink-0 select-none">
           {/* Ruler spacer */}
-          <div className="h-7 border-b border-line bg-ink-900 px-3 flex items-center text-2xs font-mono text-content-muted">
-            TRACK ASSIGNMENTS
+          <div className="h-7 border-b border-line bg-ink-900 px-3 flex items-center vf-label">
+            Track assignments
           </div>
 
             <div className="flex-1 overflow-y-auto divide-y divide-line">
             {tracks.map((track) => (
               <div key={track.id} className="h-28 p-3 flex flex-col justify-between bg-surface">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
                     <span
-                      className="w-2.5 h-2.5 rounded-full"
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
                       style={{ backgroundColor: track.color }}
                     />
                     <input
@@ -782,7 +782,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                           prev.map((t) => (t.id === track.id ? { ...t, name: e.target.value } : t))
                         )
                       }
-                      className="bg-transparent text-xs font-bold text-content focus:outline-none focus:border-b border-brand max-w-[130px]"
+                      className="bg-transparent text-xs font-bold text-content focus:outline-none focus:border-b border-brand w-full min-w-0"
                     />
                   </div>
                   <button
@@ -868,8 +868,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                     </button>
                   </div>
 
-                    <div className="flex items-center space-x-1 text-content-muted">
-                    <span>Vol:</span>
+                    <div className="flex items-center space-x-1.5 text-content-muted">
+                    <span>Vol</span>
                     <input
                       type="range"
                       min="0"
@@ -884,7 +884,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                           )
                         )
                       }
-                      className="w-16 accent-brand cursor-pointer"
+                      className="w-24 accent-brand cursor-pointer"
                     />
                   </div>
                 </div>

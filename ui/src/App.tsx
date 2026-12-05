@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
-import { Navigation } from './components/Navigation';
+import { Navigation, TopContextBar, TabId } from './components/Navigation';
 import { WorkflowsDashboard } from './components/workflows/WorkflowsDashboard';
 import { DictationBar } from './components/dictation/DictationBar';
 import { UpdateCenter } from './components/common/UpdateCenter';
 import { ApiDocsModal } from './components/common/ApiDocsModal';
+import { CommandPalette } from './components/common/CommandPalette';
 import { TitleBar } from './components/desktop/TitleBar';
 import { FirstRunWizard } from './components/setup/FirstRunWizard';
 import { HardwareInfo, SystemUpdateInfo, Voice } from './types';
@@ -12,6 +13,18 @@ import { WorkflowStorage } from './services/workflowStorage';
 import { useAppDispatch } from './store';
 import { useGetSetupStatusQuery } from './store/setupApi';
 import { setWizardOpen } from './store/setupSlice';
+
+function dedupeVoices(list: Voice[]): Voice[] {
+  const seen = new Set<string>();
+  const out: Voice[] = [];
+  for (const v of list) {
+    if (!seen.has(v.id)) {
+      seen.add(v.id);
+      out.push(v);
+    }
+  }
+  return out;
+}
 
 // Non-default panels are code-split so the initial bundle only carries the
 // Workflows dashboard. Each loads on first navigation to its tab.
@@ -46,7 +59,7 @@ const PanelFallback: React.FC<{ label: string }> = ({ label }) => (
 
 export const App: React.FC = () => {
   const dispatch = useAppDispatch();
-  const [activeTab, setActiveTab] = useState<'workflows' | 'canvas' | 'timeline' | 'voices' | 'catalog' | 'hardware' | 'qa'>('workflows');
+  const [activeTab, setActiveTab] = useState<TabId>('workflows');
   const [activeWorkflowId, setActiveWorkflowId] = useState<string>(() => WorkflowStorage.getActiveWorkflowId());
   const [hardware, setHardware] = useState<HardwareInfo | null>(null);
   const [voices, setVoices] = useState<Voice[]>([]);
@@ -56,7 +69,20 @@ export const App: React.FC = () => {
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState<boolean>(false);
   const [isCheckingUpdates, setIsCheckingUpdates] = useState<boolean>(false);
   const [isApiDocsOpen, setIsApiDocsOpen] = useState<boolean>(false);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
+  const [isMobileNavOpen, setIsMobileNavOpen] = useState<boolean>(false);
   const autoOpenedWizardRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const { data: setupStatus } = useGetSetupStatusQuery();
 
@@ -109,9 +135,9 @@ export const App: React.FC = () => {
     api
       .getVoices()
       .then((fetched) => {
-        const custom = getCustomVoices();
+        const custom = dedupeVoices(getCustomVoices());
         const customIds = new Set(custom.map((c) => c.id));
-        setVoices([...custom, ...fetched.filter((f) => !customIds.has(f.id))]);
+        setVoices(dedupeVoices([...custom, ...fetched.filter((f) => !customIds.has(f.id))]));
       })
       .catch(() => {
         const custom = getCustomVoices();
@@ -244,7 +270,7 @@ export const App: React.FC = () => {
           },
         ];
         const customIds = new Set(custom.map((c) => c.id));
-        setVoices([...custom, ...fallback.filter((f) => !customIds.has(f.id))]);
+        setVoices(dedupeVoices([...custom, ...fallback.filter((f) => !customIds.has(f.id))]));
       });
   }, []);
 
@@ -295,23 +321,35 @@ export const App: React.FC = () => {
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-app text-content">
       <TitleBar />
-      <Navigation
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-        hardware={hardware}
-        onToggleDictation={() => setIsDictationOpen(!isDictationOpen)}
-        isDictationOpen={isDictationOpen}
-        updateInfo={updateInfo}
-        onOpenUpdateCenter={() => {
-          setIsUpdateModalOpen(true);
-          refreshSystemUpdate(false);
-        }}
-        onOpenRuntimeSetup={() => dispatch(setWizardOpen(true))}
-        onOpenApiDocs={() => setIsApiDocsOpen(true)}
-      />
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        <Navigation
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          hardware={hardware}
+          updateInfo={updateInfo}
+          onOpenUpdateCenter={() => {
+            setIsUpdateModalOpen(true);
+            refreshSystemUpdate(false);
+          }}
+          onOpenRuntimeSetup={() => dispatch(setWizardOpen(true))}
+          onOpenApiDocs={() => setIsApiDocsOpen(true)}
+          mobileOpen={isMobileNavOpen}
+          onCloseMobile={() => setIsMobileNavOpen(false)}
+        />
 
-      <main className="flex-1 flex overflow-hidden">
-        <Suspense fallback={<PanelFallback label={activeTab} />}>
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+          <TopContextBar
+            activeTab={activeTab}
+            hardware={hardware}
+            onNavigate={setActiveTab}
+            onToggleDictation={() => setIsDictationOpen(!isDictationOpen)}
+            isDictationOpen={isDictationOpen}
+            onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+            onOpenMobileNav={() => setIsMobileNavOpen(true)}
+          />
+
+          <main className="flex-1 flex min-h-0 overflow-hidden">
+            <Suspense fallback={<PanelFallback label={activeTab} />}>
         {activeTab === 'workflows' && (
           <WorkflowsDashboard
             onOpenWorkflow={handleOpenWorkflow}
@@ -350,8 +388,24 @@ export const App: React.FC = () => {
           />
         )}
         {activeTab === 'qa' && <AbTestLab voices={voices} />}
-        </Suspense>
-      </main>
+            </Suspense>
+          </main>
+        </div>
+      </div>
+
+      <CommandPalette
+        isOpen={isCommandPaletteOpen}
+        onClose={() => setIsCommandPaletteOpen(false)}
+        onNavigate={setActiveTab}
+        onToggleDictation={() => setIsDictationOpen((prev) => !prev)}
+        onOpenUpdates={() => {
+          setIsUpdateModalOpen(true);
+          refreshSystemUpdate(false);
+        }}
+        onOpenRuntimeSetup={() => dispatch(setWizardOpen(true))}
+        onOpenApiDocs={() => setIsApiDocsOpen(true)}
+        voices={voices}
+      />
 
       <UpdateCenter
         isOpen={isUpdateModalOpen}
