@@ -6,6 +6,13 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.8.3] — 2026-12-05
+
+### 🐛 Fixes
+- **Slow downloads no longer aborted by a total timeout.** Native runtime installs (Piper ~22 MB), release-binary updates and catalog model downloads (up to the GBs) were bounded by a *total* request timeout (180 s / 120 s). A transfer that was still progressing but slow — the Piper archive took 180 s on a slower link — was cut off mid-body and reported as "failed reading archive payload". These paths now bound only connection setup and per-read inactivity, so a download that keeps making progress is never cancelled. The Python (pip) runtime install budget is raised from 3 to 30 minutes for multi-GB sidecars.
+
+---
+
 ## [0.8.2] — 2026-12-05
 
 ### 🐛 Fixes
