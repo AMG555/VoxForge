@@ -6,6 +6,14 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.8.2] — 2026-12-05
+
+### 🐛 Fixes
+- **Long-running operations no longer abort at 20 s.** Every request used a 20 s hard timeout, so native Piper (~45 s), model weights (up to the GBs), runtime packages and update applies were cancelled client-side while the server finished them — surfacing a spurious "install failed" that turned into "already installed" on retry. Heavy endpoints now use a long-timeout path in the REST client and the setup RTK query.
+- **Honest offline hardware panel.** When the readiness probe failed, the tier, platform and engine cards still showed `TIER_3_PRO`, `Windows (x86_64)` and "Multi-engine dispatch active" while the engine list read "0 Online". They now report `Unknown` and an explicit offline note instead of inventing capability.
+
+---
+
 ## [0.8.1] — 2026-11-29
 
 ### 🛡️ Reliability & Security
