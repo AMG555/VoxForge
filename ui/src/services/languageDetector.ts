@@ -824,3 +824,63 @@ export function detectLanguage(text: string): DetectedLanguage {
     confidence: 0.9,
   };
 }
+
+export const DEFAULT_ENGLISH_SAMPLE_PROMPT =
+  '"Do you see how the morning sun transforms the room into a golden paradise?" he whispered with wonder in his voice as his eyes watched the play of light on the old wooden floorboards.';
+
+export const NATIVE_LANGUAGE_SAMPLES: Record<string, string> = {
+  en: DEFAULT_ENGLISH_SAMPLE_PROMPT,
+  'en-gb':
+    'Good morning from London. Notice how naturally clear consonants and balanced studio cadence bring long-form narration to life.',
+  'en-in':
+    'Welcome to VoxForge Studio. Our neural synthesis engine renders crisp, warm, and natural Indian English cadence with zero latency.',
+  'en-au':
+    'G’day! Welcome to the studio — notice how relaxed inflection and clear acoustics keep conversational narration effortless.',
+  ml: 'പ്രഭാതവെയിലിൽ തിളങ്ങുന്ന മുറിയിലേക്ക് നോക്കി അവൻ സന്തോഷത്തോടെ പറഞ്ഞു, ഈ ശബ്ദം വളരെ വ്യക്തവും സ്വാഭാവികവുമാണ്.',
+  hi: 'सुबह की सुनहरी धूप में कमरे की खूबसूरती देखकर उसने मुस्कुराते हुए कहा, यह आवाज़ बिल्कुल स्वाभाविक और स्पष्ट लग रही है।',
+  ta: 'காலை இளவெயில் அறையைப் பொன்னிறமாக்கும் அழகைப் பார்த்து, இந்தக் குரல் மிகவும் இயல்பாகவும் தெளிவாகவும் ஒலிக்கிறது என்று அவர் கூறினார்.',
+  te: 'ఉదయపు లేత ఎండలో గదిని చూసి ఆనందంతో చిరునవ్వు నవ్వుతూ, ఈ స్వరం ఎంతో స్పష్టంగా మరియు సహజంగా వినిపిస్తోందని అన్నారు.',
+  kn: 'ಮುಂಜಾನೆಯ ಹೊಂಬಿಸಿಲಿನಲ್ಲಿ ಕೋಣೆಯ ಸೌಂದರ್ಯವನ್ನು ನೋಡಿ ಸಂತೋಷದಿಂದ, ಈ ಧ್ವನಿ ತುಂಬಾ ಸ್ಪಷ್ಟ ಮತ್ತು ಸಹಜವಾಗಿ ಕೇಳುತ್ತಿದೆ ಎಂದು ಹೇಳಿದರು.',
+  bn: 'সকালের সোনালি রোদে ঘরের সৌন্দর্য দেখে সে মুগ্ধ হয়ে বলল, এই কণ্ঠস্বর একদম স্বাভাবিক এবং স্পষ্ট শোনাচ্ছে।',
+  mr: 'सकाळच्या कोवळ्या उन्हात खोलीचे सौंदर्य पाहून तो आनंदाने म्हणाला, हा आवाज खूप स्पष्ट आणि नैसर्गिक वाटतो आहे.',
+  gu: 'સવારના સોનેરી તડકામાં ઓરડાની સુંદરતા જોઈને તેણે ખુશીથી કહ્યું, આ અવાજ ખૂબ જ સ્પષ્ટ અને સ્વાભાવિક લાગે છે.',
+  pa: 'ਸਵੇਰ ਦੀ ਸੁਨਹਿਰੀ ਧੁੱਪ ਵਿੱਚ ਕਮਰੇ ਦੀ ਸੁੰਦਰਤਾ ਵੇਖ ਕੇ ਉਸ ਨੇ ਖੁਸ਼ੀ ਨਾਲ ਕਿਹਾ, ਇਹ ਆਵਾਜ਼ ਬਿਲਕੁਲ ਸਾਫ਼ ਅਤੇ ਕੁਦਰਤੀ ਲੱਗ ਰਹੀ ਹੈ।',
+  ur: 'صبح کی سنہری دھوپ میں کمرے کی خوبصورتی دیکھ کر اس نے مسکراتے ہوئے کہا، یہ آواز بالکل واضح اور فطری لگ رہی ہے۔',
+  ar: 'صباح الخير! استمع كيف يمزج هذا المحرك العصبي بين وضوح المخارج العربية والانسيابية الطبيعية في الأداء الصوتي.',
+  'zh-hk': '早晨！你而家聽到嘅係自然流暢嘅香港廣東話語音合成，無論係日常對話定係專業旁白都非常清晰動聽。',
+  yue: '早晨！你而家聽到嘅係自然流暢嘅香港廣東話語音合成，無論係日常對話定係專業旁白都非常清晰動聽。',
+  zh: '清晨的阳光洒满工作室，每一个字句的停顿、语气与呼吸都显得格外自然清晰，仿佛真人在轻声讲述故事。',
+  ja: '朝の柔らかな光が差し込むスタジオで、自然な抑揚とクリアな発音で日本語のナレーションをお届けします。',
+  ko: '맑은 아침 햇살이 비추는 스튜디오에서, 자연스러운 억양과 선명한 발음으로 한국어 음성을 들려드립니다.',
+  fr: 'Bonjour et bienvenue au studio. Écoutez la fluidité naturelle de l’intonation française et la clarté de chaque phrase.',
+  de: 'Guten Morgen im Studio. Hören Sie, wie natürlich Sprachrhythmus, Betonung und klare Artikulation im Deutschen zusammenwirken.',
+  es: 'Buenos días desde el estudio. Escucha la naturalidad en cada pausa, el ritmo expresivo y la claridad de la voz en español.',
+  it: 'Buongiorno dallo studio di registrazione. Ascolta come l’intonazione naturale e le pause curate rendano la voce viva e autentica.',
+  pt: 'Bom dia do estúdio. Ouça como o ritmo natural, a entonação suave e a clareza tornam a narração em português fluida e envolvente.',
+  ru: 'Доброе утро из студии. Обратите внимание, как естественно звучат интонации, паузы и чистота русской речи.',
+  tr: 'Stüdyodan günaydın. Doğal vurgu, akıcı nefes aralıkları ve net telaffuzla Türkçe seslendirmenin kalitesini dinleyin.',
+  vi: 'Chào buổi sáng từ phòng thu. Hãy lắng nghe giọng nói tiếng Việt tự nhiên, rõ ràng với nhịp điệu truyền cảm.',
+  th: 'สวัสดีตอนเช้าจากสตูดิโอ ลองฟังเสียงสังเคราะห์ภาษาไทยที่เป็นธรรมชาติและคมชัดในทุกจังหวะการพูด',
+  id: 'Selamat pagi dari studio. Dengarkan bagaimana intonasi yang hangat dan artikulasi yang jernih membuat narasi terdengar sangat alami.',
+  nl: 'Goedemorgen vanuit de studio. Hoor hoe natuurlijke intonatie en heldere uitspraak elke Nederlandse zin tot leven brengen.',
+  pl: 'Dzień dobry ze studia. Posłuchaj, jak naturalna intonacja i wyraźna artykulacja brzmią w języku polskim.',
+};
+
+const ALL_BUILTIN_SAMPLES_SET = new Set<string>(
+  Object.values(NATIVE_LANGUAGE_SAMPLES).map((s) => s.trim())
+);
+
+export function getSamplePromptForLanguage(langCode?: string): string {
+  const raw = (langCode || 'en-US').trim().toLowerCase();
+  if (!raw || raw === 'auto') return DEFAULT_ENGLISH_SAMPLE_PROMPT;
+  if (NATIVE_LANGUAGE_SAMPLES[raw]) return NATIVE_LANGUAGE_SAMPLES[raw];
+  if (raw.startsWith('zh-hk') || raw.startsWith('yue')) return NATIVE_LANGUAGE_SAMPLES['zh-hk'];
+  const base = raw.split('-')[0];
+  return NATIVE_LANGUAGE_SAMPLES[base] || DEFAULT_ENGLISH_SAMPLE_PROMPT;
+}
+
+export function isBuiltInSamplePrompt(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  return ALL_BUILTIN_SAMPLES_SET.has(trimmed);
+}

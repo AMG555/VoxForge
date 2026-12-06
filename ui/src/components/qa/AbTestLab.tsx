@@ -167,7 +167,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
           }
           />
 
-          <div className="max-w-[1200px] mx-auto w-full px-8 py-6 pb-36 space-y-6">
+          <div className="max-w-[1200px] mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 pb-36 space-y-6">
 
         {/* Input Text Box */}
         <div className="space-y-2">

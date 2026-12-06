@@ -82,7 +82,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   };
 
   return (
-    <aside className="w-80 border-l border-line bg-surface flex flex-col h-full z-10 select-none shadow-xl">
+    <aside className="fixed inset-y-0 right-0 z-40 w-[88vw] max-w-[320px] lg:static lg:w-80 border-l border-line bg-surface flex flex-col h-full lg:z-10 select-none shadow-xl lg:shadow-none">
       <div className="h-12 px-4 border-b border-line flex items-center justify-between bg-app shrink-0">
         <div className="flex items-center space-x-2">
           <Sliders className="w-4 h-4 text-brand" />

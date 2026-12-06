@@ -1747,8 +1747,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         </div>
 
         {/* Studio Primary Toolbar */}
-        <div className="h-11 border-b border-line bg-surface backdrop-blur px-4 flex items-center justify-between z-20">
-          <div className="flex items-center space-x-3">
+        <div className="min-h-[44px] py-1.5 border-b border-line bg-surface backdrop-blur px-3 sm:px-4 flex flex-wrap items-center justify-between gap-2 z-20">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0">
             {onBackToWorkflows && (
               <button
                 onClick={onBackToWorkflows}
@@ -1862,14 +1862,14 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             <div className="relative">
               <button
                 onClick={() => setShowAddMenu((prev) => !prev)}
-                className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-brand/10 hover:bg-brand/20 text-brand text-xs font-mono font-semibold border border-brand/40 transition-colors"
+                className="flex items-center space-x-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-brand/10 hover:bg-brand/20 text-brand text-xs font-mono font-semibold border border-brand/40 transition-colors whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Node</span>
               </button>
 
               {showAddMenu && (
-                <div className="absolute right-0 top-full mt-1.5 w-72 bg-surface border border-line rounded-xl shadow-2xl z-50 p-2 font-mono text-xs max-h-[28rem] flex flex-col animate-in fade-in zoom-in-95">
+                <div className="absolute right-0 top-full mt-1.5 w-[min(18rem,calc(100vw-2rem))] bg-surface border border-line rounded-xl shadow-2xl z-50 p-2 font-mono text-xs max-h-[28rem] flex flex-col animate-in fade-in zoom-in-95">
                   <div className="relative mb-2">
                     <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-content-muted" />
                     <input
@@ -1947,7 +1947,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             <button
               onClick={handleRunPipeline}
               disabled={isRunning}
-              className="flex items-center space-x-2 px-4 py-1.5 rounded-lg bg-brand hover:bg-brand text-ink-1000 font-semibold text-xs transition-colors shadow-lg disabled:opacity-50"
+              className="flex items-center space-x-2 px-3 sm:px-4 py-1.5 rounded-lg bg-brand hover:bg-brand text-ink-1000 font-semibold text-xs transition-colors shadow-lg disabled:opacity-50 whitespace-nowrap"
             >
               {isRunning ? (
                 <>
@@ -2378,7 +2378,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
           {/* Bottom Hint Banner */}
           {selectedNodeIds.size <= 1 && (
-            <div className="absolute bottom-5 left-5 z-10 hidden sm:flex items-center space-x-2 px-3 py-1.5 bg-surface backdrop-blur-sm border border-line rounded-full text-2xs font-mono text-content-muted pointer-events-none transition-opacity duration-150">
+            <div className="absolute bottom-5 left-5 z-10 hidden lg:flex items-center space-x-2 px-3 py-1.5 bg-surface backdrop-blur-sm border border-line rounded-full text-2xs font-mono text-content-muted pointer-events-none transition-opacity duration-150">
               <Move className="w-3 h-3 text-brand" />
               <span>
                 Marquee select • 2D swipe • Double-click zoom • Zoom-out on button

@@ -109,8 +109,12 @@ export const Navigation: React.FC<NavigationProps> = ({
     onCloseMobile?.();
   };
 
-  const renderNavItem = ({ id, label, icon: Icon, title }: NavGroupItem) => {
+  const renderNavItem = (
+    { id, label, icon: Icon, title }: NavGroupItem,
+    isDrawer: boolean
+  ) => {
     const isActive = activeTab === id;
+    const hideLabelsDesktop = collapsed;
     return (
       <button
         key={id}
@@ -120,7 +124,11 @@ export const Navigation: React.FC<NavigationProps> = ({
         aria-current={isActive ? 'page' : undefined}
         title={title}
         className={`group relative w-full flex items-center ${
-          collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'
+          hideLabelsDesktop
+            ? 'justify-center px-0'
+            : isDrawer
+            ? 'gap-2.5 px-2.5'
+            : 'justify-center lg:justify-start lg:gap-2.5 px-0 lg:px-2.5'
         } h-8 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
           isActive
             ? 'bg-elevated text-content border border-line shadow-elev1'
@@ -139,155 +147,208 @@ export const Navigation: React.FC<NavigationProps> = ({
           }`}
           strokeWidth={2}
         />
-        {!collapsed && <span className="truncate">{label}</span>}
+        {!hideLabelsDesktop && (
+          <span className={`truncate ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>{label}</span>
+        )}
       </button>
     );
   };
 
-  const railContent = (
-    <aside
-      aria-label="Primary studio navigation"
-      className={`${
-        collapsed ? 'w-[60px]' : 'w-[220px]'
-      } h-full bg-surface border-r border-line flex flex-col justify-between select-none transition-[width] duration-150 shrink-0`}
-    >
-      {/* Top brand + collapse */}
-      <div className="flex flex-col min-h-0 flex-1">
-        <div
-          className={`min-h-[52px] px-3 py-2 border-b border-line flex items-center ${
-            collapsed ? 'justify-center' : 'justify-between'
-          } shrink-0`}
-        >
-          {!isDesktop && !collapsed && <Logo size={24} />}
-          {isDesktop && !collapsed && (
-            <span className="vf-label text-content-muted">Workspace</span>
-          )}
-          <button
-            type="button"
-            onClick={toggleCollapsed}
-            className="vf-icon-btn w-7 h-7 hidden md:inline-flex"
-            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+  const renderRail = (isDrawer: boolean) => {
+    const showDesktopLabels = !collapsed;
+    const widthClass = isDrawer
+      ? 'w-[220px]'
+      : collapsed
+      ? 'w-[56px]'
+      : 'w-[56px] lg:w-[196px]';
+
+    return (
+      <aside
+        aria-label="Primary studio navigation"
+        className={`${widthClass} h-full bg-surface border-r border-line flex flex-col justify-between select-none transition-[width] duration-150 shrink-0`}
+      >
+        {/* Top brand + collapse */}
+        <div className="flex flex-col min-h-0 flex-1">
+          <div
+            className={`min-h-[52px] px-2.5 lg:px-3 py-2 border-b border-line flex items-center ${
+              collapsed && !isDrawer
+                ? 'justify-center'
+                : isDrawer
+                ? 'justify-between'
+                : 'justify-center lg:justify-between'
+            } shrink-0`}
           >
-            {collapsed ? (
-              <PanelLeftOpen className="w-4 h-4" />
-            ) : (
-              <PanelLeftClose className="w-4 h-4" />
+            {!isDesktop && showDesktopLabels && (
+              <div className={isDrawer ? 'block' : 'hidden lg:block'}>
+                <Logo size={24} />
+              </div>
             )}
-          </button>
-          {onCloseMobile && (
-            <button
-              type="button"
-              onClick={onCloseMobile}
-              className="vf-icon-btn w-7 h-7 md:hidden"
-              aria-label="Close navigation"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
+            {isDesktop && showDesktopLabels && (
+              <span className={`vf-label text-content-muted ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
+                Workspace
+              </span>
+            )}
+            {!isDrawer && (
+              <button
+                type="button"
+                onClick={toggleCollapsed}
+                className="vf-icon-btn w-7 h-7 hidden lg:inline-flex"
+                aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              >
+                {collapsed ? (
+                  <PanelLeftOpen className="w-4 h-4" />
+                ) : (
+                  <PanelLeftClose className="w-4 h-4" />
+                )}
+              </button>
+            )}
+            {isDrawer && onCloseMobile && (
+              <button
+                type="button"
+                onClick={onCloseMobile}
+                className="vf-icon-btn w-7 h-7"
+                aria-label="Close navigation"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          {/* Grouped nav */}
+          <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-5 vf-scroll">
+            <div className="space-y-1">
+              {showDesktopLabels && (
+                <div className={`px-2.5 pb-1 vf-label ${isDrawer ? 'block' : 'hidden lg:block'}`}>
+                  Studio
+                </div>
+              )}
+              {STUDIO_NAV.map((item) => renderNavItem(item, isDrawer))}
+            </div>
+
+            <div className="space-y-1">
+              {showDesktopLabels && (
+                <div className={`px-2.5 pb-1 vf-label ${isDrawer ? 'block' : 'hidden lg:block'}`}>
+                  Infrastructure
+                </div>
+              )}
+              {SYSTEM_NAV.map((item) => renderNavItem(item, isDrawer))}
+            </div>
+          </nav>
         </div>
 
-        {/* Grouped nav */}
-        <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-5 vf-scroll">
-          <div className="space-y-1">
-            {!collapsed && <div className="px-2.5 pb-1 vf-label">Studio</div>}
-            {STUDIO_NAV.map(renderNavItem)}
-          </div>
+        {/* Pinned bottom utilities */}
+        <div className="p-2 border-t border-line space-y-1 shrink-0 bg-ink-900/50">
+          {!isDesktop && onOpenRuntimeSetup && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenRuntimeSetup();
+                onCloseMobile?.();
+              }}
+              className={`w-full flex items-center ${
+                collapsed && !isDrawer
+                  ? 'justify-center px-0'
+                  : isDrawer
+                  ? 'gap-2.5 px-2.5'
+                  : 'justify-center lg:justify-start lg:gap-2.5 px-0 lg:px-2.5'
+              } h-8 rounded-lg text-xs font-medium text-content-muted hover:text-content hover:bg-elevated transition-colors`}
+              title="Configure local neural runtime or remote connection"
+            >
+              <SlidersHorizontal className="w-4 h-4 text-success shrink-0" strokeWidth={2} />
+              {showDesktopLabels && (
+                <span className={`truncate ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
+                  Runtime Setup
+                </span>
+              )}
+            </button>
+          )}
 
-          <div className="space-y-1">
-            {!collapsed && <div className="px-2.5 pb-1 vf-label">Infrastructure</div>}
-            {SYSTEM_NAV.map(renderNavItem)}
-          </div>
-        </nav>
-      </div>
-
-      {/* Pinned bottom utilities */}
-      <div className="p-2 border-t border-line space-y-1 shrink-0 bg-ink-900/50">
-        {!isDesktop && onOpenRuntimeSetup && (
           <button
             type="button"
             onClick={() => {
-              onOpenRuntimeSetup();
+              if (onOpenApiDocs) onOpenApiDocs();
+              else openExternalUrl(`${getApiBaseUrl()}/docs`);
               onCloseMobile?.();
             }}
             className={`w-full flex items-center ${
-              collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'
+              collapsed && !isDrawer
+                ? 'justify-center px-0'
+                : isDrawer
+                ? 'gap-2.5 px-2.5'
+                : 'justify-center lg:justify-start lg:gap-2.5 px-0 lg:px-2.5'
             } h-8 rounded-lg text-xs font-medium text-content-muted hover:text-content hover:bg-elevated transition-colors`}
-            title="Configure local neural runtime or remote connection"
+            title="Interactive API reference"
           >
-            <SlidersHorizontal className="w-4 h-4 text-success shrink-0" strokeWidth={2} />
-            {!collapsed && <span className="truncate">Runtime Setup</span>}
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => {
-            if (onOpenApiDocs) onOpenApiDocs();
-            else openExternalUrl(`${getApiBaseUrl()}/docs`);
-            onCloseMobile?.();
-          }}
-          className={`w-full flex items-center ${
-            collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'
-          } h-8 rounded-lg text-xs font-medium text-content-muted hover:text-content hover:bg-elevated transition-colors`}
-          title="Interactive API reference"
-        >
-          <Activity className="w-4 h-4 text-brand shrink-0" strokeWidth={2} />
-          {!collapsed && <span className="truncate">API Docs</span>}
-        </button>
-
-        {onOpenUpdateCenter && (
-          <button
-            type="button"
-            onClick={() => {
-              onOpenUpdateCenter();
-              onCloseMobile?.();
-            }}
-            className={`relative w-full flex items-center ${
-              collapsed ? 'justify-center px-0' : 'justify-between px-2.5'
-            } h-8 rounded-lg text-xs font-medium border transition-colors ${
-              updateInfo?.update_available
-                ? 'vf-tint-brand'
-                : 'border-transparent text-content-muted hover:text-content hover:bg-elevated'
-            }`}
-            title={
-              updateInfo?.update_available
-                ? `New release v${updateInfo.latest_version} available`
-                : `Releases & auto-update (v${updateInfo?.current_version || __APP_VERSION__})`
-            }
-          >
-            <span className="flex items-center gap-2.5 min-w-0">
-              <ArrowUpCircle
-                className={`w-4 h-4 shrink-0 ${
-                  updateInfo?.update_available ? 'text-brand' : 'text-content-muted'
-                }`}
-                strokeWidth={2}
-              />
-              {!collapsed && (
-                <span className="truncate">
-                  {updateInfo?.update_available && updateInfo.latest_version
-                    ? `Update v${updateInfo.latest_version}`
-                    : 'Updates'}
-                </span>
-              )}
-            </span>
-            {!collapsed && (
-              <span className="text-2xs font-mono text-content-muted">
-                v{updateInfo?.current_version || __APP_VERSION__}
+            <Activity className="w-4 h-4 text-brand shrink-0" strokeWidth={2} />
+            {showDesktopLabels && (
+              <span className={`truncate ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
+                API Docs
               </span>
             )}
-            {updateInfo?.update_available && collapsed && (
-              <span className="absolute top-1 right-1.5 w-2 h-2 rounded-full bg-brand ring-2 ring-surface" />
-            )}
           </button>
-        )}
-      </div>
-    </aside>
-  );
+
+          {onOpenUpdateCenter && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenUpdateCenter();
+                onCloseMobile?.();
+              }}
+              className={`relative w-full flex items-center ${
+                collapsed && !isDrawer
+                  ? 'justify-center px-0'
+                  : isDrawer
+                  ? 'justify-between px-2.5'
+                  : 'justify-center lg:justify-between px-0 lg:px-2.5'
+              } h-8 rounded-lg text-xs font-medium border transition-colors ${
+                updateInfo?.update_available
+                  ? 'vf-tint-brand'
+                  : 'border-transparent text-content-muted hover:text-content hover:bg-elevated'
+              }`}
+              title={
+                updateInfo?.update_available
+                  ? `New release v${updateInfo.latest_version} available`
+                  : `Releases & auto-update (v${updateInfo?.current_version || __APP_VERSION__})`
+              }
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <ArrowUpCircle
+                  className={`w-4 h-4 shrink-0 ${
+                    updateInfo?.update_available ? 'text-brand' : 'text-content-muted'
+                  }`}
+                  strokeWidth={2}
+                />
+                {showDesktopLabels && (
+                  <span className={`truncate ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
+                    {updateInfo?.update_available && updateInfo.latest_version
+                      ? `Update v${updateInfo.latest_version}`
+                      : 'Updates'}
+                  </span>
+                )}
+              </span>
+              {showDesktopLabels && (
+                <span className={`text-2xs font-mono text-content-muted ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
+                  v{updateInfo?.current_version || __APP_VERSION__}
+                </span>
+              )}
+              {updateInfo?.update_available && (
+                <span
+                  className={`absolute top-1 right-1.5 w-2 h-2 rounded-full bg-brand ring-2 ring-surface ${
+                    collapsed ? 'block' : isDrawer ? 'hidden' : 'block lg:hidden'
+                  }`}
+                />
+              )}
+            </button>
+          )}
+        </div>
+      </aside>
+    );
+  };
 
   return (
     <>
-      <div className="hidden md:flex h-full shrink-0">{railContent}</div>
+      <div className="hidden md:flex h-full shrink-0">{renderRail(false)}</div>
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex md:hidden">
           <div
@@ -295,7 +356,7 @@ export const Navigation: React.FC<NavigationProps> = ({
             onClick={onCloseMobile}
             aria-hidden
           />
-          <div className="relative z-10 h-full">{railContent}</div>
+          <div className="relative z-10 h-full">{renderRail(true)}</div>
         </div>
       )}
     </>

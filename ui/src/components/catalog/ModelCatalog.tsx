@@ -108,7 +108,12 @@ export const ModelCatalog: React.FC = () => {
     try {
       const res = await api.startSidecar(backend, port);
       setMessage({ text: res.message, type: 'success' });
-      setTimeout(fetchRuntimes, 1200);
+      // Poll readiness every 2.5s up to ~20s while Python loads model weights
+      for (let attempt = 1; attempt <= 8; attempt++) {
+        setTimeout(() => {
+          void fetchRuntimes();
+        }, attempt * 2500);
+      }
     } catch (err: any) {
       setMessage({ text: err?.message || `Failed to start ${backend} sidecar`, type: 'error' });
     } finally {
@@ -174,7 +179,7 @@ export const ModelCatalog: React.FC = () => {
             }
             />
 
-            <div className="max-w-[1200px] w-full mx-auto px-8 py-6 pb-36 space-y-6">
+            <div className="max-w-[1200px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-36 space-y-6">
 
         {/* Status Message */}
         {message && (
@@ -212,7 +217,7 @@ export const ModelCatalog: React.FC = () => {
                 <div>
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-content">OmniVoice + Whisper Sidecar</span>
-                    <span className={`text-2xs font-mono px-1.5 py-0.5 rounded border ${
+                    <span className={`text-2xs font-mono px-1.5 py-0.5 rounded border whitespace-nowrap shrink-0 ${
                       runtimes.neural_sidecar.running
                         ? 'bg-success/10 text-success border-success/30'
                         : runtimes.python_packages.omnivoice
@@ -256,7 +261,7 @@ export const ModelCatalog: React.FC = () => {
                 <div>
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-content">Kokoro-82M Sidecar</span>
-                    <span className={`text-2xs font-mono px-1.5 py-0.5 rounded border ${
+                    <span className={`text-2xs font-mono px-1.5 py-0.5 rounded border whitespace-nowrap shrink-0 ${
                       runtimes.kokoro_sidecar.running
                         ? 'bg-success/10 text-success border-success/30'
                         : runtimes.python_packages.kokoro
@@ -301,7 +306,7 @@ export const ModelCatalog: React.FC = () => {
                 <div>
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-content">Piper Local ONNX CLI</span>
-                    <span className={`text-2xs font-mono px-1.5 py-0.5 rounded border ${
+                    <span className={`text-2xs font-mono px-1.5 py-0.5 rounded border whitespace-nowrap shrink-0 ${
                       runtimes.piper_cli_available
                         ? 'bg-success/10 text-success border-success/30'
                         : 'bg-danger/10 text-danger border-danger/30'
@@ -313,7 +318,7 @@ export const ModelCatalog: React.FC = () => {
                     Required alongside downloaded `.onnx` voice weights for Piper voices.
                   </p>
                 </div>
-                {!runtimes.piper_cli_available && (
+                {!runtimes.piper_cli_available ? (
                   <button
                     type="button"
                     disabled={runtimeBusy !== null}
@@ -323,6 +328,10 @@ export const ModelCatalog: React.FC = () => {
                     {runtimeBusy === 'install-piper' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
                     <span>Install Native Piper (No Python)</span>
                   </button>
+                ) : (
+                  <div className="px-2.5 py-1.5 rounded bg-surface border border-line text-content-muted font-mono text-2xs text-center">
+                    Zero-Python native binary active
+                  </div>
                 )}
               </div>
             </div>
@@ -357,8 +366,8 @@ export const ModelCatalog: React.FC = () => {
         )}
 
         {/* Filter Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-4 bg-surface p-3 rounded-lg border border-line">
-          <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 bg-surface p-3 rounded-lg border border-line">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <Filter className="w-3.5 h-3.5 text-brand" />
             <span className="text-xs font-mono text-content-secondary">Domain:</span>
             {(['all', 'tts', 'asr', 'vad'] as const).map((type) => (
@@ -376,13 +385,13 @@ export const ModelCatalog: React.FC = () => {
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-4">
             <label className="flex items-center space-x-2 text-xs text-content-secondary cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={bestFitOnly}
                 onChange={(e) => setBestFitOnly(e.target.checked)}
-                className="rounded bg-elevated border-line text-success focus:ring-0 focus:ring-offset-0"
+                className="w-3.5 h-3.5 rounded bg-elevated border-line accent-emerald-500 cursor-pointer"
               />
               <span>Recommended for my system</span>
             </label>
@@ -392,7 +401,7 @@ export const ModelCatalog: React.FC = () => {
                 type="checkbox"
                 checked={installedOnly}
                 onChange={(e) => setInstalledOnly(e.target.checked)}
-                className="rounded bg-elevated border-line text-brand focus:ring-0 focus:ring-offset-0"
+                className="w-3.5 h-3.5 rounded bg-elevated border-line accent-amber-500 cursor-pointer"
               />
               <span>Show installed models only</span>
             </label>

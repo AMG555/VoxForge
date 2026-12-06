@@ -218,7 +218,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
           }
           />
 
-          <div className="max-w-[1200px] mx-auto w-full px-8 py-6 pb-36 space-y-6">
+          <div className="max-w-[1200px] mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 pb-36 space-y-6">
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="bg-surface border border-line p-4 rounded-lg space-y-2">
@@ -328,7 +328,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
 
               return (
                 <div key={engineId} className="px-4 py-3.5 space-y-2.5 hover:bg-elevated transition-colors">
-                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                     <div className="flex items-start space-x-3 min-w-0 flex-1">
                       {isReady ? (
                         <CheckCircle2 className="w-4 h-4 text-success flex-shrink-0 mt-0.5" />
@@ -338,7 +338,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
                       <div className="space-y-1 min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-xs font-mono font-bold text-content">{ref?.name || baseDesc.name}</span>
-                            <span className={`text-2xs font-mono font-semibold px-2 py-0.5 rounded border ${getFitBadgeClasses(fit.tier)}`}>
+                            <span className={`text-2xs font-mono font-semibold px-2 py-0.5 rounded border whitespace-nowrap shrink-0 ${getFitBadgeClasses(fit.tier)}`}>
                             {fit.label}
                           </span>
                           {ref && (

@@ -24,7 +24,7 @@ export const ScreenHeader: React.FC<ScreenHeaderProps> = ({
   actions,
   className = '',
 }) => (
-  <header className={`shrink-0 border-b border-line bg-surface px-8 py-5 ${className}`}>
+  <header className={`shrink-0 border-b border-line bg-surface px-4 sm:px-6 lg:px-8 py-4 sm:py-5 ${className}`}>
     <div className="max-w-[1200px] mx-auto flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
       <div className="min-w-0">
         {overline && <div className="vf-label mb-1.5">{overline}</div>}

@@ -72,6 +72,8 @@ import {
   DetectedLanguage,
   SUPPORTED_LANGUAGES,
   ALL_646_LANGUAGES,
+  getSamplePromptForLanguage,
+  isBuiltInSamplePrompt,
 } from '../../services/languageDetector';
 import {
   transliterateToNativeScript,
@@ -114,6 +116,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   initialText,
 }) => {
   const [showEngineGuide, setShowEngineGuide] = useState<boolean>(false);
+  const [showVoiceRoster, setShowVoiceRoster] = useState<boolean>(false);
+  const [showInspector, setShowInspector] = useState<boolean>(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 1280
+  );
+  const [inspectorTab, setInspectorTab] = useState<'controls' | 'takes'>('controls');
+  const [showToolsMenu, setShowToolsMenu] = useState<boolean>(false);
+  const [showEmotionTags, setShowEmotionTags] = useState<boolean>(false);
   const [voiceRosterFilter, setVoiceRosterFilter] = useState<'all' | 'cloned' | 'neural'>('all');
   const [localVoices, setLocalVoices] = useState<Voice[]>(voices);
   useEffect(() => {
@@ -483,6 +492,32 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         setTransliterateToast(`Switched voice to ${voice.name}!`);
         setTimeout(() => setTransliterateToast(null), 3000);
       }
+    }
+  };
+
+  const handleSelectVoice = (voice: Voice) => {
+    manualVoiceOverrideRef.current = true;
+    setSelectedVoiceId(voice.id);
+    setShowVoiceRoster(false);
+    if (isBuiltInSamplePrompt(text)) {
+      const voiceLang = voice.language || 'en-US';
+      setText(getSamplePromptForLanguage(voiceLang));
+      setSelectedLanguageCode('AUTO');
+    }
+  };
+
+  const handleLoadVoiceSample = () => {
+    const targetLang =
+      selectedLanguageCode !== 'AUTO'
+        ? selectedLanguageCode
+        : selectedVoice?.language || 'en-US';
+    setText(getSamplePromptForLanguage(targetLang));
+  };
+
+  const handleSelectLanguageCode = (code: string) => {
+    setSelectedLanguageCode(code);
+    if (isBuiltInSamplePrompt(text) && code !== 'AUTO') {
+      setText(getSamplePromptForLanguage(code));
     }
   };
 
@@ -1908,8 +1943,23 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
   return (
     <div className="flex-1 flex min-h-0 overflow-hidden bg-app relative">
+      {/* Mobile backdrop for Voice Roster */}
+      {showVoiceRoster && (
+        <div
+          className="fixed inset-0 z-30 bg-ink-1000/75 backdrop-blur-sm md:hidden"
+          onClick={() => setShowVoiceRoster(false)}
+          aria-hidden
+        />
+      )}
+
       {/* Voices List Sidebar */}
-      <aside className="w-[272px] shrink-0 border-r border-line bg-surface flex flex-col h-full select-none">
+      <aside
+        className={`${
+          showVoiceRoster
+            ? 'fixed inset-y-0 left-0 z-40 w-[min(280px,85vw)] flex shadow-elev2'
+            : 'hidden'
+        } md:static md:z-auto md:flex md:w-[224px] lg:w-[244px] md:shadow-none shrink-0 border-r border-line bg-surface flex-col h-full select-none`}
+      >
         <div className="p-3 border-b border-line space-y-2.5">
           <div className="flex items-center gap-1.5">
             <div className="flex-1 grid grid-cols-3 gap-1 bg-ink-900 p-1 rounded-lg border border-line">
@@ -1996,31 +2046,32 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           </div>
         </div>
 
-          <div tabIndex={0} aria-label="Voice library list" className="flex-1 overflow-y-auto divide-y divide-line pb-16">
-          {filteredVoices.map((voice) => (
+          <div tabIndex={0} aria-label="Voice library list" className="flex-1 overflow-y-auto divide-y divide-line/60 pb-6 vf-scroll">
+          {filteredVoices.map((voice) => {
+            const selected = selectedVoiceId === voice.id;
+            return (
             <div
               key={voice.id}
-              onClick={() => {
-                manualVoiceOverrideRef.current = true;
-                setSelectedVoiceId(voice.id);
-              }}
-              className={`p-3 cursor-pointer transition-colors relative group ${
-                selectedVoiceId === voice.id
+              onClick={() => handleSelectVoice(voice)}
+              className={`px-3 py-2.5 cursor-pointer transition-colors relative group ${
+                selected
                   ? 'bg-brand/10 border-l-2 border-brand'
-                  : 'hover:bg-elevated'
+                  : 'hover:bg-elevated/60'
               }`}
             >
               <div className="flex items-center justify-between gap-1.5">
-                <h4 className="text-xs font-semibold text-content truncate flex-1">{voice.name}</h4>
-                <div className="flex items-center space-x-1 shrink-0">
-                  <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-elevated text-content-secondary border border-line">
+                <h4 className={`text-xs font-medium truncate flex-1 ${selected ? 'text-content font-semibold' : 'text-content-secondary group-hover:text-content'}`}>
+                  {voice.name}
+                </h4>
+                <div className="flex items-center gap-1 shrink-0">
+                  <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-ink-900 text-content-muted border border-line/70">
                     {voice.language}
                   </span>
                   {isCustomVoice(voice) && (
                     <button
                       type="button"
                       onClick={(e) => handleDeleteCustomVoice(voice.id, voice.name, e)}
-                      className="p-1 rounded text-content-muted hover:text-danger hover:bg-danger/15 transition-colors opacity-60 group-hover:opacity-100"
+                      className="p-1 rounded text-content-muted hover:text-danger hover:bg-danger/15 transition-colors opacity-0 group-hover:opacity-100"
                       title="Delete custom voice profile"
                     >
                       <Trash2 className="w-3 h-3" />
@@ -2028,379 +2079,307 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   )}
                 </div>
               </div>
-                <div className="flex items-center justify-between mt-1.5 text-2xs font-mono text-content-muted">
-                <span>{voice.sample_rate_hz} Hz</span>
-                {getEngineBadge(voice.engine_id)}
+              <div className="flex items-center justify-between mt-1 text-2xs font-mono text-content-muted">
+                <span>{voice.engine_id}</span>
+                {isCustomVoice(voice) && voice.similarity_score !== undefined && (
+                  <span className={voice.similarity_score >= 0.85 ? 'text-success' : 'text-brand'}>
+                    {(voice.similarity_score * 100).toFixed(0)}% sim
+                  </span>
+                )}
               </div>
-              {/* Similarity score + version chips for cloned voices */}
-              {isCustomVoice(voice) && (voice.similarity_score !== undefined || voice.version !== undefined) && (
-                <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                  {voice.similarity_score !== undefined && (
-                    <span
-                    className={`text-2xs font-mono px-1.5 py-0.5 rounded border flex items-center space-x-1 ${
-                        voice.similarity_score >= 0.85
-                          ? 'bg-success/10 text-success border-success/20'
-                          : voice.similarity_score >= 0.70
-                          ? 'bg-brand/10 text-brand border-brand/20'
-                          : 'bg-danger/10 text-danger border-danger/20'
-                      }`}
-                      title={`Speaker identity similarity score: ${(voice.similarity_score * 100).toFixed(1)}%`}
-                    >
-                      <Activity className="w-2.5 h-2.5" />
-                      <span>{(voice.similarity_score * 100).toFixed(0)}% SIM</span>
-                    </span>
-                  )}
-                  {voice.version !== undefined && voice.version > 1 && (
-                    <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-info/10 text-info border border-info/20"
-                      title={`Profile version ${voice.version} (${voice.sample_count ?? 1} samples)`}
-                    >
-                      v{voice.version} · {voice.sample_count ?? 1}s
-                    </span>
-                  )}
-                </div>
-              )}
             </div>
-          ))}
+            );
+          })}
         </div>
       </aside>
 
       {/* Synthesis Playground */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
-        <div className="flex-1 p-5 lg:p-6 overflow-y-auto vf-scroll space-y-4">
-          <div className="w-full max-w-5xl mx-auto space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-line">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h1 className="text-lg font-semibold text-content tracking-tight truncate">
-                    {selectedVoice?.name || 'Selected Voice'}
-                  </h1>
-                  {selectedVoice && getEngineBadge(selectedVoice.engine_id)}
-                </div>
-                <p className="text-xs text-content-muted mt-0.5 vf-tnum font-mono">
-                  {selectedVoice?.engine_id} · {selectedVoice?.sample_rate_hz} Hz · {selectedVoice?.language}
-                </p>
+        {/* Clean Single-Row Studio Header */}
+        <div className="shrink-0 px-3 sm:px-5 py-2.5 border-b border-line bg-surface/50 flex flex-wrap items-center justify-between gap-2 relative z-20">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setShowVoiceRoster(true)}
+              className="vf-btn h-8 px-2.5 md:hidden shrink-0"
+              aria-label="Browse voices"
+            >
+              <Mic className="w-3.5 h-3.5 text-brand" />
+              <span>Voices</span>
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="text-base font-semibold text-content tracking-tight truncate">
+                  {selectedVoice?.name || 'Selected Voice'}
+                </h1>
+                {selectedVoice && getEngineBadge(selectedVoice.engine_id)}
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setShowPronunciationModal(true)}
-                  className="vf-btn"
-                  title="Manage pronunciation dictionary and phonetic rules"
-                >
-                  <BookA className="w-3.5 h-3.5 text-brand" />
-                  <span>Lexicon</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowManuscriptModal(true)}
-                  className="vf-btn"
-                  title="Import audiobook markdown manuscript and split chapters"
-                >
-                  <BookOpen className="w-3.5 h-3.5 text-success" />
-                  <span>Manuscript</span>
-                </button>
-
-              <button
-                type="button"
-                onClick={() => presetFileInputRef.current?.click()}
-                className="vf-btn"
-                title="Upload custom voice preset file (.json, .voxpreset)"
-              >
-              <Upload className="w-4 h-4" />
-              <span>Upload preset</span>
-              </button>
-              <input
-                ref={presetFileInputRef}
-                type="file"
-                accept=".json,.voxpreset"
-                onChange={handlePresetFileInputChange}
-                className="hidden"
-              />
-
-              {selectedVoice && (
-                <button
-                  type="button"
-                  onClick={() => handleExportPersona(selectedVoice.id)}
-                  className="vf-btn"
-                  title="Export this voice profile as a portable .voxpersona bundle"
-                >
-                <Download className="w-4 h-4" />
-                <span>Export persona</span>
-                </button>
-              )}
-
-              {/* Refine Voice button — only for cloned / custom voices */}
-              {selectedVoice && isCustomVoice(selectedVoice) && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => refineFileInputRef.current?.click()}
-                    disabled={isRefining}
-                    className={`vf-btn ${isRefining ? 'opacity-70 cursor-wait' : ''}`}
-                    title="Add a new reference audio sample to refine the speaker embedding and improve voice accuracy"
-                  >
-                    {isRefining ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <FileUp className="w-4 h-4" />
-                    )}
-                    <span>{isRefining ? 'Refining…' : 'Refine voice'}</span>
-                    {selectedVoice.version !== undefined && selectedVoice.version > 1 && (
-                      <span className="vf-chip vf-tnum">v{selectedVoice.version}</span>
-                    )}
-                  </button>
-                  <input
-                    ref={refineFileInputRef}
-                    type="file"
-                    accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac"
-                    className="hidden"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) handleRefineVoice(file);
-                    }}
-                  />
-                  {refineStatus && (
-                    <span className="text-2xs font-mono text-success bg-ink-900 px-2 py-1 rounded border border-line">
-                      {refineStatus}
-                    </span>
-                  )}
-                </>
-              )}
-
-              <button
-                type="button"
-                onClick={toggleStudioMode}
-                className={`vf-btn ${studioMode ? 'vf-tint-brand' : ''}`}
-                title="Toggle Pro Studio Mastering Rack and Multilingual Dialect Tuning"
-              >
-              <Sliders className="w-4 h-4" />
-                <span>
-                  Studio mode: <strong>{studioMode ? 'Pro' : 'Default'}</strong>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowTipsModal(true)}
-                className="vf-btn"
-                title="Voice Optimization & Realism Tips (Best Output Guide)"
-              >
-              <div className="w-4 h-4 rounded-full bg-elevated border border-line flex items-center justify-center font-semibold text-2xs text-content-secondary">
-                  i
-                </div>
-                  <span>Voice tips</span>
-              </button>
-
-              {takes.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => takesReelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-                  className="vf-btn"
-                  title="Jump directly to Takes & Provenance Audition Reel"
-                >
-                <History className="w-4 h-4" />
-                <span>Takes reel ({takes.length})</span>
-                </button>
-              )}
-
-              {activePresetId && (
-                <span className="hidden sm:inline-flex vf-chip">
-                  <span className="text-content-muted">Preset</span>
-                  <strong className="text-content truncate max-w-[120px]">
-                    {customPresets.find((p) => p.id === activePresetId)?.name || 'Custom'}
-                  </strong>
-                </span>
-              )}
-
-              {/* Seed Controller */}
-              <div className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-line bg-ink-900 text-xs shrink-0">
-                <span className="text-content-muted">Seed</span>
-                  <span className="font-semibold text-content vf-tnum">{pinnedSeed ?? activeSeed}</span>
-                <button
-                  type="button"
-                  onClick={() => setPinnedSeed(pinnedSeed ? null : activeSeed)}
-                  className={`p-1 rounded shrink-0 hover:bg-elevated transition-colors ${
-                    pinnedSeed ? 'text-brand' : 'text-content-muted'
-                  }`}
-                  title={pinnedSeed ? 'Seed pinned (locked across takes). Click to unpin.' : 'Pin this seed to make future takes deterministic'}
-                >
-                  {pinnedSeed ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
-                </button>
-                {!pinnedSeed && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveSeed(Math.floor(Math.random() * 899999) + 100000)}
-                    className="p-1 rounded shrink-0 text-content-muted hover:text-content hover:bg-elevated transition-colors"
-                    title="Roll new random seed"
-                  >
-                    <Dice5 className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-
-              {/* WAV Precision Selector */}
-              <div className="flex items-center bg-ink-900 p-0.5 rounded-lg border border-line">
-                {[
-                  { bits: 16, label: '16-bit' },
-                  { bits: 24, label: '24-bit' },
-                  { bits: 32, label: '32-bit Float' },
-                ].map((p) => (
-                  <button
-                    key={p.bits}
-                    type="button"
-                    onClick={() => setAudioPrecision(p.bits as 16 | 24 | 32)}
-                    className={`px-2 py-1 rounded-md text-2xs transition-colors ${
-                      audioPrecision === p.bits
-                      ? 'bg-brand text-ink-1000 font-semibold'
-                      : 'text-content-secondary hover:text-content'
-                    }`}
-                    title={p.bits === 32 ? '32-bit float lossless export' : `${p.bits}-bit PCM export`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
+              <div className="flex items-center gap-2 text-2xs text-content-muted font-mono vf-tnum mt-0.5">
+                <span>{selectedVoice?.language} · {selectedVoice?.sample_rate_hz} Hz</span>
+                {selectedVoice && ENGINE_REFERENCE_MAP[selectedVoice.engine_id] && (() => {
+                  const fit = assessEngineSystemFit(selectedVoice.engine_id, hardware);
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setShowEngineGuide((v) => !v)}
+                      className="inline-flex items-center gap-1 text-content-secondary hover:text-content transition-colors"
+                      title="View engine specifications, docs, and system compatibility"
+                    >
+                      <span>·</span>
+                      <span className="text-success font-medium">{fit.label}</span>
+                      {showEngineGuide ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                    </button>
+                  );
+                })()}
               </div>
             </div>
           </div>
 
-          {/* Selected Engine Reference Strip: System Fit, Size, Pros/Cons & Official Docs */}
-          {selectedVoice && (() => {
-            const engRef = ENGINE_REFERENCE_MAP[selectedVoice.engine_id];
-            const fit = assessEngineSystemFit(selectedVoice.engine_id, hardware);
-            if (!engRef) return null;
-            return (
-              <div className="bg-ink-900 border border-line rounded-xl px-4 py-3 text-xs space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className={`text-2xs font-mono font-bold px-2 py-0.5 rounded border ${getFitBadgeClasses(fit.tier)}`}>
-                      {fit.label}
-                    </span>
-                    <span className="font-semibold text-content">{engRef.name}</span>
-                      <span className="text-2xs font-mono text-content-secondary">{engRef.footprint}</span>
-                  </div>
-                  <div className="flex items-center space-x-2">
-                    <a
-                      href={engRef.docsUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={(e) => {
-                        if (isTauriRuntime()) {
-                          e.preventDefault();
-                          void openExternalUrl(engRef.docsUrl);
-                        }
-                      }}
-                      className="inline-flex items-center space-x-1 px-2 py-1 rounded bg-surface hover:bg-elevated text-info border border-line text-2xs font-mono"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      <span>{engRef.docsLabel}</span>
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => setShowEngineGuide((v) => !v)}
-                      className="inline-flex items-center space-x-1 px-2 py-1 rounded bg-surface hover:bg-elevated text-content-secondary border border-line text-2xs font-mono"
-                    >
-                      <span>{showEngineGuide ? 'Hide Guide' : 'Pros / Cons & Fit'}</span>
-                      {showEngineGuide ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                    </button>
-                  </div>
-                </div>
-                {showEngineGuide && (
-                  <div className="pt-2 border-t border-raised space-y-2 text-2xs">
-                    <p className="text-content-secondary leading-relaxed">{engRef.description}</p>
-                      <p className="text-2xs font-mono text-content-secondary">
-                      Your System Match: <strong className="text-content">{fit.reason}</strong>
-                    </p>
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 bg-app border border-raised rounded-lg p-2.5">
-                      <div className="space-y-1">
-                        <div className="text-2xs font-mono text-success">Pros</div>
-                        {engRef.pros.map((p) => (
-                          <div key={p} className="text-content-secondary">+ {p}</div>
-                        ))}
-                      </div>
-                      <div className="space-y-1">
-                        <div className="text-2xs font-mono text-brand">Cons</div>
-                        {engRef.cons.map((c) => (
-                          <div key={c} className="text-content-secondary">− {c}</div>
-                        ))}
-                      </div>
-                      <div className="space-y-1">
-                        <div className="text-2xs font-mono text-info">Best For</div>
-                        {engRef.bestFor.map((b) => (
-                          <div key={b} className="text-content-secondary">• {b}</div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-
-          {/* Studio Playground Mode Switcher: TTS vs Voice Changer (Speech-to-Speech) */}
-          <div className="flex flex-wrap items-center justify-between gap-2 p-1.5 bg-ink-900 border border-line rounded-xl">
-            <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
+            {/* TTS / Voice Changer Switch */}
+            <div className="flex items-center bg-ink-900 p-0.5 rounded-lg border border-line">
               <button
                 type="button"
                 onClick={() => setStudioPlaygroundMode('tts')}
-                className={`flex items-center gap-2 px-3.5 h-8 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+                className={`flex items-center gap-1.5 px-2 sm:px-2.5 h-7 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
                   studioPlaygroundMode === 'tts'
-                  ? 'bg-brand text-ink-1000'
-                  : 'text-content-secondary hover:text-content hover:bg-elevated'
+                    ? 'bg-elevated text-content shadow-elev1'
+                    : 'text-content-muted hover:text-content'
                 }`}
               >
-              <Sparkles className="w-4 h-4 shrink-0" />
-              <span>Text to speech</span>
+                <Sparkles className="w-3.5 h-3.5 text-brand" />
+                <span>Text to speech</span>
               </button>
-
               <button
                 type="button"
                 onClick={() => setStudioPlaygroundMode('sts')}
                 title="Convert an existing recording into this voice (speech-to-speech)"
-                className={`flex items-center gap-2 px-3.5 h-8 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+                className={`flex items-center gap-1.5 px-2 sm:px-2.5 h-7 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
                   studioPlaygroundMode === 'sts'
-                  ? 'bg-brand text-ink-1000'
-                  : 'text-content-secondary hover:text-content hover:bg-elevated'
+                    ? 'bg-elevated text-content shadow-elev1'
+                    : 'text-content-muted hover:text-content'
                 }`}
               >
-              <ArrowRightLeft className="w-4 h-4 shrink-0" />
-              <span>Voice changer</span>
+                <ArrowRightLeft className="w-3.5 h-3.5 text-info" />
+                <span>Voice changer</span>
               </button>
             </div>
 
-              <div className="hidden sm:flex items-center gap-2 pr-2 text-2xs text-content-muted shrink-0">
-              <span
-              className={`w-2 h-2 rounded-full animate-pulse shrink-0 ${
-                  runtimeStatus?.neural_sidecar.running || sidecarStatus?.running
-                    ? 'bg-success'
-                    : 'bg-caution'
-                }`}
-              />
-              <span
-              className="whitespace-nowrap"
-                title={
-                  runtimeStatus?.neural_sidecar.running || sidecarStatus?.running
-                    ? `Local neural sidecar connected at ${runtimeStatus?.neural_sidecar.url || sidecarStatus?.url}`
-                    : 'Running standalone Rust engine. Start local Neural Sidecar for OmniVoice 646-lang cloning & Whisper ASR.'
-                }
+            {/* Studio Tools Menu (Lexicon, Manuscript, Presets, Persona, Tips, Refine) */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowToolsMenu((v) => !v)}
+                aria-expanded={showToolsMenu}
+                className="vf-btn h-8"
               >
-                {runtimeStatus?.neural_sidecar.running || sidecarStatus?.running
-                ? 'Neural sidecar live (:9000)'
-                : 'Standalone Rust engine'}
-              </span>
-              {!runtimeStatus?.neural_sidecar.running &&
-                !sidecarStatus?.running &&
-                runtimeStatus?.python_packages.omnivoice && (
+                <span>Tools</span>
+                <ChevronDown className="w-3.5 h-3.5 text-content-muted" />
+              </button>
+              {showToolsMenu && (
+                <div
+                  className="absolute right-0 mt-1.5 w-56 rounded-xl bg-surface border border-line-strong shadow-elev2 p-1.5 space-y-0.5 z-50"
+                  onMouseLeave={() => setShowToolsMenu(false)}
+                >
                   <button
                     type="button"
-                    disabled={runtimeActionBusy !== null}
-                    onClick={() => handleStartSidecarQuick('omnivoice', 9000)}
-                    className="px-2 py-0.5 rounded-md vf-chip vf-chip-success hover:brightness-110 transition-[filter] whitespace-nowrap"
+                    onClick={() => {
+                      setShowPronunciationModal(true);
+                      setShowToolsMenu(false);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-content-secondary hover:text-content hover:bg-elevated text-left"
                   >
-                  {runtimeActionBusy === 'start-omnivoice' ? 'Starting…' : 'Start sidecar'}
+                    <BookA className="w-3.5 h-3.5 text-brand" />
+                    <span>Pronunciation Lexicon</span>
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowManuscriptModal(true);
+                      setShowToolsMenu(false);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-content-secondary hover:text-content hover:bg-elevated text-left"
+                  >
+                    <BookOpen className="w-3.5 h-3.5 text-success" />
+                    <span>Audiobook Manuscript</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      presetFileInputRef.current?.click();
+                      setShowToolsMenu(false);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-content-secondary hover:text-content hover:bg-elevated text-left"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-content-muted" />
+                    <span>Upload Preset</span>
+                  </button>
+                  {selectedVoice && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleExportPersona(selectedVoice.id);
+                        setShowToolsMenu(false);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-content-secondary hover:text-content hover:bg-elevated text-left"
+                    >
+                      <Download className="w-3.5 h-3.5 text-content-muted" />
+                      <span>Export .voxpersona</span>
+                    </button>
+                  )}
+                  {selectedVoice && isCustomVoice(selectedVoice) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        refineFileInputRef.current?.click();
+                        setShowToolsMenu(false);
+                      }}
+                      disabled={isRefining}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-brand hover:bg-elevated text-left"
+                    >
+                      <FileUp className="w-3.5 h-3.5" />
+                      <span>{isRefining ? 'Refining Voice…' : 'Refine Clone Sample'}</span>
+                    </button>
+                  )}
+                  <div className="my-1 border-t border-line" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowTipsModal(true);
+                      setShowToolsMenu(false);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-content-secondary hover:text-content hover:bg-elevated text-left"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-info" />
+                    <span>Voice Quality Tips</span>
+                  </button>
+                  {!runtimeStatus?.neural_sidecar.running &&
+                    !sidecarStatus?.running &&
+                    runtimeStatus?.python_packages.omnivoice && (
+                      <button
+                        type="button"
+                        disabled={runtimeActionBusy !== null}
+                        onClick={() => {
+                          handleStartSidecarQuick('omnivoice', 9000);
+                          setShowToolsMenu(false);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-success hover:bg-elevated text-left"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        <span>{runtimeActionBusy === 'start-omnivoice' ? 'Starting Sidecar…' : 'Start Neural Sidecar (:9000)'}</span>
+                      </button>
+                    )}
+                </div>
+              )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setShowInspector((v) => !v)}
+              className={`vf-btn h-8 ${showInspector ? 'bg-elevated text-content border-line-strong' : ''}`}
+              title="Toggle Voice Tuning & Takes Inspector"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-brand" />
+              <span className="hidden sm:inline">Inspector</span>
+              {takes.length > 0 && (
+                <span className="text-2xs font-mono text-brand vf-tnum">({takes.length})</span>
+              )}
+            </button>
           </div>
+
+          <input
+            ref={presetFileInputRef}
+            type="file"
+            accept=".json,.voxpreset"
+            onChange={handlePresetFileInputChange}
+            className="hidden"
+          />
+          <input
+            ref={refineFileInputRef}
+            type="file"
+            accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) handleRefineVoice(file);
+            }}
+          />
+        </div>
+
+        {/* Collapsible Engine Details & Docs Drawer (shown on demand) */}
+        {showEngineGuide && selectedVoice && ENGINE_REFERENCE_MAP[selectedVoice.engine_id] && (() => {
+          const engRef = ENGINE_REFERENCE_MAP[selectedVoice.engine_id];
+          const fit = assessEngineSystemFit(selectedVoice.engine_id, hardware);
+          return (
+            <div className="shrink-0 px-5 py-3 bg-ink-900 border-b border-line text-xs space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className={`text-2xs font-mono font-bold px-2 py-0.5 rounded border ${getFitBadgeClasses(fit.tier)}`}>
+                    {fit.label}
+                  </span>
+                  <span className="font-semibold text-content">{engRef.name}</span>
+                  <span className="text-2xs font-mono text-content-muted">{engRef.footprint}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <a
+                    href={engRef.docsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => {
+                      if (isTauriRuntime()) {
+                        e.preventDefault();
+                        void openExternalUrl(engRef.docsUrl);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-surface hover:bg-elevated text-info border border-line text-2xs font-mono"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    <span>{engRef.docsLabel}</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setShowEngineGuide(false)}
+                    className="vf-icon-btn w-6 h-6"
+                    aria-label="Close engine guide"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+              <p className="text-2xs text-content-secondary">{engRef.description} — Match: <strong className="text-content">{fit.reason}</strong></p>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 bg-surface border border-line rounded-lg p-2.5 text-2xs">
+                <div className="space-y-0.5">
+                  <div className="font-mono text-success">Pros</div>
+                  {engRef.pros.map((p) => (
+                    <div key={p} className="text-content-secondary">+ {p}</div>
+                  ))}
+                </div>
+                <div className="space-y-0.5">
+                  <div className="font-mono text-brand">Cons</div>
+                  {engRef.cons.map((c) => (
+                    <div key={c} className="text-content-secondary">− {c}</div>
+                  ))}
+                </div>
+                <div className="space-y-0.5">
+                  <div className="font-mono text-info">Best For</div>
+                  {engRef.bestFor.map((b) => (
+                    <div key={b} className="text-content-secondary">• {b}</div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Main 2-Pane Split: Center Script Stage + Right Tuning/Takes Inspector */}
+        <div className="flex-1 flex min-h-0 overflow-hidden">
+          <div className="flex-1 p-4 lg:p-5 overflow-y-auto vf-scroll">
+            <div className="w-full max-w-4xl mx-auto space-y-3.5">
+              {refineStatus && (
+                <div className="p-2 rounded-lg bg-success/10 border border-success/30 text-success text-2xs font-mono">
+                  {refineStatus}
+                </div>
+              )}
 
           {studioPlaygroundMode === 'sts' ? (
             <div className="p-6 rounded-2xl bg-ink-900 border border-brand/30 space-y-6 shadow-2xl animate-in fade-in duration-200">
@@ -2875,11 +2854,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             </div>
           )}
 
-          <div className="space-y-2.5">
-            {/* Modular Multilingual, 646-Language & Regional Dialect Bar */}
+          <div className="space-y-3">
+            {/* Compact 1-Line Multilingual & Sample Bar */}
             <LanguageDialectBar
               selectedLanguageCode={selectedLanguageCode}
-              onSelectLanguage={setSelectedLanguageCode}
+              onSelectLanguage={handleSelectLanguageCode}
               detectedLang={detectedLang}
               autoMatchVoice={autoMatchVoice}
               onToggleAutoMatchVoice={(checked) => {
@@ -2889,55 +2868,47 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 }
               }}
               isClonedVoiceSelected={Boolean(selectedVoice && isCustomVoice(selectedVoice))}
-              charCount={text.length}
-              wordCount={text.trim().split(/\s+/).filter(Boolean).length}
+              onLoadSample={handleLoadVoiceSample}
+              selectedVoiceLanguage={selectedVoice?.language}
             />
 
-            {/* Smart Dialect Assistant Banner (Manglish / Hinglish / Tanglish / Script alignment) */}
+            {/* Slim Dialect / Script Mismatch Strip (only shown when mismatched) */}
             {(detectedLang.isRomanizedDialect || (!isCustomVoice(selectedVoice) && detectedLang.suggestedVoiceId && !selectedVoice?.id.startsWith(detectedLang.code.split('-')[0]))) && (
-              <div className="p-3 rounded-lg bg-surface-2 border border-brand/30 text-xs flex flex-wrap items-center justify-between gap-3 animate-in fade-in duration-150">
-                <div className="flex items-center space-x-2.5">
-                  <span className="text-xl shrink-0">{detectedLang.flag}</span>
-                  <div>
-                    <div className="font-semibold text-content flex items-center space-x-2">
-                      <span>
-                        {detectedLang.isRomanizedDialect
-                          ? `${detectedLang.name} Detected`
-                          : `${detectedLang.name} Script`}
-                      </span>
-                        <span className="px-1.5 py-0.5 rounded text-2xs font-mono bg-brand/20 text-brand border border-brand/30">
-                        {detectedLang.isRomanizedDialect ? 'Romanized Dialect' : 'Native Script'}
-                      </span>
-                    </div>
-                      <p className="text-2xs text-content-secondary mt-0.5">
-                      {detectedLang.isRomanizedDialect
-                        ? 'Convert to native script for ultra-natural prosody, or let the engine auto-transliterate during synthesis.'
-                        : `Authentic ${detectedLang.name} speech synthesized with optimal native inflection.`}
-                    </p>
-                  </div>
+              <div className="px-3 py-2 rounded-lg bg-surface border border-brand/30 text-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-sm shrink-0">{detectedLang.flag}</span>
+                  <span className="font-medium text-content truncate">
+                    {detectedLang.isRomanizedDialect
+                      ? `${detectedLang.name} (Romanized)`
+                      : `${detectedLang.name} detected`}
+                  </span>
+                  <span className="text-2xs text-content-muted hidden sm:inline truncate">
+                    {detectedLang.isRomanizedDialect
+                      ? '— convert to native script for best prosody'
+                      : `— switch to ${detectedLang.name} voice?`}
+                  </span>
                 </div>
 
-                <div className="flex items-center space-x-2">
+                <div className="flex items-center gap-1.5 shrink-0">
                   {detectedLang.isRomanizedDialect && (
                     <>
                       <button
                         type="button"
                         onClick={handleTransliteratePrompt}
-                        className="flex items-center space-x-1 px-3 py-1 rounded bg-brand/20 hover:bg-brand text-brand hover:text-ink-1000 border border-brand/40 text-2xs font-semibold transition-colors"
+                        className="vf-btn vf-tint-brand h-7 text-2xs"
                         title="Transliterate Romanized dialect directly into native script"
                       >
                         <ArrowRightLeft className="w-3 h-3" />
-                        <span>Transliterate to Native Script</span>
+                        <span>Transliterate</span>
                       </button>
-
-                        <label className="flex items-center space-x-1 text-2xs font-mono text-content-secondary cursor-pointer px-2 py-1 rounded bg-app border border-line">
+                      <label className="inline-flex items-center gap-1 text-2xs font-mono text-content-secondary cursor-pointer px-2 h-7 rounded-md bg-ink-900 border border-line">
                         <input
                           type="checkbox"
                           checked={autoTransliterateOnSynth}
                           onChange={(e) => setAutoTransliterateOnSynth(e.target.checked)}
                           className="accent-brand w-3 h-3"
                         />
-                        <span>Auto on Synth</span>
+                        <span>Auto</span>
                       </label>
                     </>
                   )}
@@ -2946,10 +2917,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     <button
                       type="button"
                       onClick={handleSwitchToSuggestedVoice}
-                      className="flex items-center space-x-1 px-3 py-1 rounded bg-brand hover:bg-brand text-ink-1000 text-2xs font-semibold transition-colors shadow-sm"
+                      className="vf-btn vf-btn-primary h-7 text-2xs"
                       title={`Switch to recommended ${detectedLang.name} voice`}
                     >
-                      <Mic className="w-3 h-3 fill-current" />
                       <span>Switch Voice</span>
                     </button>
                   )}
@@ -2963,9 +2933,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 (selectedVoice?.language || '').toLowerCase().startsWith('ml')) &&
               /[A-Za-z]/.test(text) &&
               !/[\u0D00-\u0D7F]/.test(text) && (
-                <div className="p-2.5 rounded-lg bg-info/10 border border-info/30 text-info text-2xs flex flex-wrap items-center justify-between gap-2">
+                <div className="px-3 py-2 rounded-lg bg-info/10 border border-info/30 text-info text-2xs flex flex-wrap items-center justify-between gap-2">
                   <span>
-                    Malayalam neural voices glitch on plain English characters — English segments automatically route via Indian-English prosody, or switch to a native Indian-English voice.
+                    Malayalam voice with English text — click <strong>Sample</strong> for മലയാളം or route English cleanly:
                   </span>
                   <button
                     type="button"
@@ -2978,20 +2948,19 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         localVoices.find((v) => v.id === targetId) ||
                         localVoices.find((v) => v.id === 'en-US-AriaNeural');
                       if (match) {
-                        manualVoiceOverrideRef.current = true;
-                        setSelectedVoiceId(match.id);
+                        handleSelectVoice(match);
                       }
                     }}
-                    className="px-2.5 py-1 rounded bg-info/20 hover:bg-info/30 text-info border border-info/40 font-semibold transition-colors"
+                    className="vf-btn h-7 text-2xs border-info/40 text-info"
                   >
-                    Switch to Indian English
+                    Use Indian English
                   </button>
                 </div>
               )}
 
             {/* Transliteration Toast Alert */}
             {transliterateToast && (
-              <div className="p-2 rounded bg-success/20 border border-success/40 text-success text-xs font-mono flex items-center space-x-2 animate-in fade-in duration-100">
+              <div className="p-2 rounded-lg bg-success/15 border border-success/35 text-success text-xs font-mono flex items-center gap-2">
                 <Check className="w-3.5 h-3.5 shrink-0" />
                 <span>{transliterateToast}</span>
               </div>
@@ -3002,10 +2971,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               <div
                 role="status"
                 aria-live="polite"
-                className={`p-2 rounded border text-xs font-mono flex items-center space-x-2 animate-in fade-in duration-100 ${
+                className={`p-2 rounded-lg border text-xs font-mono flex items-center gap-2 ${
                   labToast.isError
-                    ? 'bg-danger/20 border-danger/40 text-danger'
-                    : 'bg-success/20 border-success/40 text-success'
+                    ? 'bg-danger/15 border-danger/35 text-danger'
+                    : 'bg-success/15 border-success/35 text-success'
                 }`}
               >
                 {labToast.isError ? (
@@ -3017,128 +2986,77 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               </div>
             )}
 
-            {/* Paralinguistic Emotion & Vocal Expression Tags */}
-            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-ink-900 border border-line">
-              <div className="flex items-center space-x-1.5 text-2xs font-mono text-content-secondary">
-                <Sparkles className="w-3.5 h-3.5 text-brand" />
-                <span>Paralinguistic Emotion Tags:</span>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {[
-                  { tag: '[laugh]', label: '[laugh]' },
-                  { tag: '[chuckle]', label: '[chuckle]' },
-                  { tag: '[gasp]', label: '[gasp]' },
-                  { tag: '[sigh]', label: '[sigh]' },
-                  { tag: '[cough]', label: '[cough]' },
-                  { tag: '[groan]', label: '[groan]' },
-                  { tag: '[sniff]', label: '[sniff]' },
-                  { tag: '[clear throat]', label: '[clear throat]' },
-                ].map((item) => (
-                  <button
-                    key={item.tag}
-                    type="button"
-                    onClick={() => handleInsertTag(item.tag)}
-                    className="px-2 py-1 rounded bg-surface-2 hover:bg-brand/20 text-content-secondary hover:text-brand border border-line hover:border-brand/40 text-2xs font-mono transition-colors shadow-sm"
-                    title={`Insert ${item.tag} into speech prompt`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Natural Language Instruct & Delivery Style Steering */}
-            <div className="p-3 rounded-lg bg-ink-900 border border-line space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-2xs font-mono text-content-secondary flex items-center space-x-1.5">
-                  <Sliders className="w-3.5 h-3.5 text-info" />
-                  <span>Delivery Instruct / Prosody Steering</span>
-                </span>
-                  <span className="text-2xs text-content-muted font-mono">Qwen CustomVoice / TADA / Expressive</span>
-              </div>
-              <div className="flex items-center space-x-2">
-                <input
-                  type="text"
-                  aria-label="Delivery instruct / prosody steering"
-                  value={instruct}
-                  onChange={(e) => setInstruct(e.target.value)}
-                  placeholder="e.g. whisper quietly in an intimate tone, urgent fast-paced delivery, cheerful and smiling..."
-                  className="flex-1 bg-surface border border-line rounded px-3 py-1.5 text-xs text-content placeholder-content-muted font-mono focus:border-info focus:outline-none"
-                />
-                {instruct && (
-                  <button
-                    type="button"
-                    onClick={() => setInstruct('')}
-                    className="text-content-muted hover:text-content text-xs px-2 font-mono"
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {[
-                  { label: 'Whisper', val: 'whisper quietly in an intimate tone' },
-                  { label: 'Urgent', val: 'urgent, fast-paced and high energy' },
-                  { label: 'Cheerful', val: 'cheerful, warm and enthusiastic' },
-                  { label: 'Storyteller', val: 'expressive, theatrical storytelling' },
-                  { label: 'Authoritative', val: 'authoritative, clear, professional broadcast' },
-                ].map((preset) => (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() => setInstruct(preset.val)}
-                    className="px-2 py-0.5 rounded text-2xs font-mono bg-surface-2 hover:bg-info/20 text-content-secondary hover:text-info border border-line hover:border-info/30 transition-colors"
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <textarea
-              aria-label="Text to synthesize"
-              dir="auto"
-              rows={4}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              className="w-full bg-surface border border-line rounded-lg p-3 text-content text-sm focus:border-brand focus:outline-none resize-none leading-relaxed shadow-inner"
-              placeholder='Type in any language or dialect (English, മലയാളം, Manglish "adipoli machane", हिन्दी, Hinglish "kya haal hai bhai", Tamil, etc.)...'
-            />
-          </div>
-
-            <div className="grid grid-cols-2 gap-6 bg-surface p-4 rounded-lg border border-line">
-            <div>
-              <div className="flex justify-between text-xs font-mono mb-1">
-                <span className="text-content-secondary">Speaking Rate</span>
-                <span className="text-content">{speed.toFixed(2)}x</span>
-              </div>
-              <input
-                type="range"
-                min="0.5"
-                max="2.0"
-                step="0.05"
-                aria-label="Speaking rate"
-                value={speed}
-                onChange={(e) => setSpeed(parseFloat(e.target.value))}
-                className="w-full accent-brand cursor-pointer"
+            {/* Calm, Elevated Script Editor Card */}
+            <div className="bg-surface border border-line rounded-xl overflow-hidden flex flex-col focus-within:border-line-strong transition-colors shadow-elev1">
+              <textarea
+                aria-label="Text to synthesize"
+                dir="auto"
+                rows={7}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                className="w-full bg-transparent p-4 text-content text-sm focus:outline-none resize-y leading-relaxed min-h-[175px]"
+                placeholder='Type in any language or dialect (English, മലയാളം, Manglish "adipoli machane", हिन्दी, Hinglish "kya haal hai bhai", Tamil, etc.)…'
               />
-            </div>
 
-            <div>
-              <div className="flex justify-between text-xs font-mono mb-1">
-                <span className="text-content-secondary">Pitch Shift</span>
-                <span className="text-content">{pitch > 0 ? `+${pitch}` : pitch} st</span>
+              {showEmotionTags && (
+                <div className="px-3.5 py-2 border-t border-line bg-ink-900/60 flex flex-wrap items-center gap-1.5">
+                  <span className="text-2xs font-mono text-content-muted mr-1">Insert tag:</span>
+                  {[
+                    '[laugh]',
+                    '[chuckle]',
+                    '[gasp]',
+                    '[sigh]',
+                    '[cough]',
+                    '[groan]',
+                    '[sniff]',
+                    '[clear throat]',
+                  ].map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => handleInsertTag(tag)}
+                      className="px-2 py-0.5 rounded bg-elevated hover:bg-brand/20 text-content-secondary hover:text-brand border border-line hover:border-brand/40 text-2xs font-mono transition-colors"
+                      title={`Insert ${tag} into speech prompt`}
+                    >
+                      {tag}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="px-3.5 py-2 border-t border-line/70 bg-ink-900/40 flex flex-wrap items-center justify-between gap-2 text-2xs">
+                <div className="flex items-center gap-3 font-mono text-content-muted vf-tnum">
+                  <span>{text.length} chars · {text.trim().split(/\s+/).filter(Boolean).length} words</span>
+                  {activePresetId && (
+                    <span className="text-brand truncate max-w-[140px]">
+                      Preset: {customPresets.find((p) => p.id === activePresetId)?.name || 'Custom'}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowEmotionTags((v) => !v)}
+                    className={`px-2 py-1 rounded-md text-2xs font-mono border transition-colors ${
+                      showEmotionTags
+                        ? 'vf-tint-brand'
+                        : 'bg-elevated border-line text-content-secondary hover:text-content'
+                    }`}
+                  >
+                    + Emotion tags
+                  </button>
+                  {text && (
+                    <button
+                      type="button"
+                      onClick={() => setText('')}
+                      className="px-2 py-1 rounded-md text-2xs font-mono text-content-muted hover:text-content hover:bg-elevated transition-colors"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
               </div>
-              <input
-                type="range"
-                min="-12"
-                max="12"
-                step="0.5"
-                aria-label="Pitch shift"
-                value={pitch}
-                onChange={(e) => setPitch(parseFloat(e.target.value))}
-                className="w-full accent-brand cursor-pointer"
-              />
             </div>
           </div>
 
@@ -3589,7 +3507,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       <Save className="w-4 h-4 text-brand shrink-0" />
                       <span className="text-xs font-semibold text-content">Save Current Setup:</span>
                     </div>
-                    <div className="flex-1 flex items-center space-x-2 min-w-[240px]">
+                    <div className="flex-1 flex items-center space-x-2 min-w-0 sm:min-w-[240px]">
                       <input
                         type="text"
                         value={newPresetName}
@@ -4054,132 +3972,274 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             </div>
           )}
 
-            {/* Takes & Provenance Audition Reel */}
-            {takes.length > 0 && (
-              <div ref={takesReelRef} className="rounded-xl bg-ink-900 border border-line overflow-hidden shadow-xl space-y-0 animate-in fade-in duration-150 scroll-mt-6">
-                <div className="bg-surface border-b border-line px-4 py-2.5 flex items-center justify-between">
-                  <div className="flex items-center space-x-2">
-                    <span className="w-2 h-2 rounded-full bg-success animate-pulse" />
-                    <span className="text-xs font-bold text-content font-mono tracking-wider">
-                      Takes & Provenance Reel ({takes.length})
-                    </span>
+          </div>
+        </>
+      )}
+          </div>
+        </div>
+
+      {/* Mobile/Tablet backdrop for Inspector */}
+      {showInspector && (
+        <div
+          className="fixed inset-0 z-30 bg-ink-1000/75 backdrop-blur-sm xl:hidden"
+          onClick={() => setShowInspector(false)}
+          aria-hidden
+        />
+      )}
+
+      {/* Right Studio Inspector: Controls & Takes */}
+      {showInspector && (
+        <aside className="fixed inset-y-0 right-0 z-40 w-[min(300px,88vw)] shadow-elev2 xl:static xl:z-auto xl:w-[288px] xl:shadow-none shrink-0 border-l border-line bg-surface flex flex-col min-h-0 select-none">
+          <div className="h-10 px-2.5 border-b border-line flex items-center justify-between gap-2 shrink-0 bg-ink-900/40">
+            <div className="flex-1 grid grid-cols-2 gap-1 bg-ink-900 p-0.5 rounded-lg border border-line text-2xs">
+              <button
+                type="button"
+                onClick={() => setInspectorTab('controls')}
+                className={`py-1 rounded-md font-medium transition-colors ${
+                  inspectorTab === 'controls'
+                    ? 'bg-elevated text-content shadow-elev1'
+                    : 'text-content-muted hover:text-content'
+                }`}
+              >
+                Tuning
+              </button>
+              <button
+                type="button"
+                onClick={() => setInspectorTab('takes')}
+                className={`py-1 rounded-md font-medium transition-colors vf-tnum ${
+                  inspectorTab === 'takes'
+                    ? 'bg-elevated text-content shadow-elev1'
+                    : 'text-content-muted hover:text-content'
+                }`}
+              >
+                Takes ({takes.length})
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowInspector(false)}
+              className="vf-icon-btn w-6 h-6 xl:hidden"
+              aria-label="Close inspector"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {inspectorTab === 'controls' ? (
+            <div className="flex-1 overflow-y-auto p-4 space-y-5 vf-scroll">
+              {/* Delivery / Style */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="vf-label">Delivery style</span>
+                  {instruct && (
+                    <button
+                      type="button"
+                      onClick={() => setInstruct('')}
+                      className="text-2xs text-content-muted hover:text-content font-mono"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  aria-label="Delivery instruct / prosody steering"
+                  value={instruct}
+                  onChange={(e) => setInstruct(e.target.value)}
+                  placeholder="e.g. warm storyteller, urgent…"
+                  className="vf-input text-xs h-8"
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { label: 'Whisper', val: 'whisper quietly in an intimate tone' },
+                    { label: 'Urgent', val: 'urgent, fast-paced and high energy' },
+                    { label: 'Cheerful', val: 'cheerful, warm and enthusiastic' },
+                    { label: 'Storyteller', val: 'expressive, theatrical storytelling' },
+                    { label: 'Broadcast', val: 'authoritative, clear, professional broadcast' },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => setInstruct(preset.val)}
+                      className="px-2 py-0.5 rounded-md text-2xs bg-ink-900 hover:bg-elevated text-content-secondary hover:text-content border border-line transition-colors"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Rate & Pitch */}
+              <div className="space-y-3.5 pt-4 border-t border-line">
+                <span className="vf-label block">Cadence &amp; Pitch</span>
+                <div>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span className="text-content-secondary">Speaking rate</span>
+                    <span className="font-mono text-content vf-tnum">{speed.toFixed(2)}x</span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      // If the player is auditioning a take, detach it before the
-                      // take's object URL is revoked, or the <audio> goes dead.
-                      if (audioUrl && takes.some((t) => t.audioUrl === audioUrl)) {
-                        setAudioUrl(null);
-                        setIsPlaying(false);
-                        if (audioRef.current) {
-                          audioRef.current.pause();
-                          audioRef.current.removeAttribute('src');
-                          audioRef.current.load();
-                        }
-                      }
-                      takes.forEach((t) => URL.revokeObjectURL(t.audioUrl));
-                      setTakes([]);
-                      setActiveTakeId(null);
-                    }}
-                    className="text-2xs font-mono text-content-muted hover:text-danger transition-colors flex items-center space-x-1"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                    <span>Clear All Takes</span>
-                  </button>
+                  <input
+                    type="range"
+                    min="0.5"
+                    max="2.0"
+                    step="0.05"
+                    aria-label="Speaking rate"
+                    value={speed}
+                    onChange={(e) => setSpeed(parseFloat(e.target.value))}
+                    className="w-full accent-brand cursor-pointer"
+                  />
                 </div>
 
-                  <div className="divide-y divide-line max-h-[520px] overflow-y-auto">
+                <div>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span className="text-content-secondary">Pitch shift</span>
+                    <span className="font-mono text-content vf-tnum">
+                      {pitch > 0 ? `+${pitch}` : pitch} st
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="-12"
+                    max="12"
+                    step="0.5"
+                    aria-label="Pitch shift"
+                    value={pitch}
+                    onChange={(e) => setPitch(parseFloat(e.target.value))}
+                    className="w-full accent-brand cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              {/* Quality & Seed */}
+              <div className="space-y-3 pt-4 border-t border-line">
+                <span className="vf-label block">Output &amp; Seed</span>
+                <div className="grid grid-cols-3 gap-1 bg-ink-900 p-0.5 rounded-lg border border-line">
+                  {[
+                    { bits: 16, label: '16-bit' },
+                    { bits: 24, label: '24-bit' },
+                    { bits: 32, label: '32-Float' },
+                  ].map((p) => (
+                    <button
+                      key={p.bits}
+                      type="button"
+                      onClick={() => setAudioPrecision(p.bits as 16 | 24 | 32)}
+                      className={`py-1 rounded-md text-2xs transition-colors ${
+                        audioPrecision === p.bits
+                          ? 'bg-brand text-ink-1000 font-semibold'
+                          : 'text-content-secondary hover:text-content'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between h-8 px-2.5 rounded-lg border border-line bg-ink-900 text-xs">
+                  <span className="text-content-muted">Seed</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono font-semibold text-content vf-tnum">
+                      {pinnedSeed ?? activeSeed}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPinnedSeed(pinnedSeed ? null : activeSeed)}
+                      className={`p-1 rounded hover:bg-elevated ${
+                        pinnedSeed ? 'text-brand' : 'text-content-muted'
+                      }`}
+                      title={pinnedSeed ? 'Unlock seed' : 'Lock deterministic seed'}
+                    >
+                      {pinnedSeed ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+                    </button>
+                    {!pinnedSeed && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveSeed(Math.floor(Math.random() * 899999) + 100000)}
+                        className="p-1 rounded text-content-muted hover:text-content hover:bg-elevated"
+                        title="Roll new random seed"
+                      >
+                        <Dice5 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Studio Mastering Toggle */}
+              <div className="space-y-2.5 pt-4 border-t border-line">
+                <div className="flex items-center justify-between">
+                  <span className="vf-label">Mastering DSP</span>
+                  <button
+                    type="button"
+                    onClick={toggleStudioMode}
+                    className={`px-2.5 py-1 rounded-md text-2xs font-medium border transition-colors ${
+                      studioMode
+                        ? 'vf-tint-brand'
+                        : 'bg-ink-900 border-line text-content-secondary hover:text-content'
+                    }`}
+                  >
+                    {studioMode ? 'Pro Rack On' : 'Enable Pro Rack'}
+                  </button>
+                </div>
+                <p className="text-2xs text-content-muted leading-relaxed">
+                  4-band parametric EQ, analog warmth, de-esser, and room convolution inside the center stage.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div ref={takesReelRef} className="flex-1 overflow-y-auto p-3 space-y-2 vf-scroll">
+              {takes.length === 0 ? (
+                <div className="py-12 px-3 text-center space-y-1.5">
+                  <History className="w-5 h-5 text-content-muted mx-auto" />
+                  <p className="text-xs text-content-secondary">No takes yet</p>
+                  <p className="text-2xs text-content-muted">
+                    Click Generate Audio below to synthesize your first take.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between pb-1">
+                    <span className="vf-label">History ({takes.length})</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (audioUrl && takes.some((t) => t.audioUrl === audioUrl)) {
+                          setAudioUrl(null);
+                          setIsPlaying(false);
+                          if (audioRef.current) {
+                            audioRef.current.pause();
+                            audioRef.current.removeAttribute('src');
+                            audioRef.current.load();
+                          }
+                        }
+                        takes.forEach((t) => URL.revokeObjectURL(t.audioUrl));
+                        setTakes([]);
+                        setActiveTakeId(null);
+                      }}
+                      className="text-2xs font-mono text-content-muted hover:text-danger"
+                    >
+                      Clear all
+                    </button>
+                  </div>
+
                   {takes.map((take) => {
                     const isActive = activeTakeId === take.id;
                     return (
                       <div
                         key={take.id}
-                        className={`p-3.5 flex flex-wrap items-center justify-between gap-3 transition-colors ${
-                          isActive ? 'bg-brand/10 border-l-2 border-brand' : 'hover:bg-surface'
+                        className={`p-2.5 rounded-lg border transition-colors space-y-2 ${
+                          isActive
+                            ? 'bg-brand/10 border-brand/40'
+                            : 'bg-ink-900/60 border-line hover:border-line-strong'
                         }`}
                       >
-                        <div className="space-y-1 max-w-md">
-                          <div className="flex items-center space-x-2">
-                            <span className="px-1.5 py-0.5 rounded text-2xs font-mono font-bold bg-elevated text-brand border border-line">
-                              Take #{take.takeNumber}
-                            </span>
-                              <span className="text-2xs text-content-secondary font-mono">{take.timestamp}</span>
-                            <span className="text-xs font-semibold text-content truncate max-w-[140px]">
-                              {take.voiceName}
-                            </span>
-                            {take.effectsApplied && (
-                              <span className="text-2xs font-mono px-1 py-0.2 rounded bg-brand/20 text-brand border border-brand/30">
-                                DSP MASTERED
-                              </span>
-                            )}
-                            {take.precision && (
-                              <span className="text-2xs font-mono px-1 py-0.2 rounded bg-brand/10 text-brand border border-brand/20">
-                                {take.precision === 32 ? '32-bit Float' : `${take.precision}-bit`}
-                              </span>
-                            )}
-                            {take.num_step && (
-                              <span className="text-2xs font-mono px-1 py-0.2 rounded bg-success/10 text-success border border-success/20">
-                                {take.num_step} steps
-                              </span>
-                            )}
-                            {take.seed && (
-                              <span className="text-2xs font-mono px-1 py-0.2 rounded bg-elevated text-content-secondary border border-line">
-                                Seed: {take.seed}
-                              </span>
-                            )}
-                            {take.renderTimeMs && (
-                              <span className="text-2xs font-mono text-content-muted">
-                                {(take.renderTimeMs / 1000).toFixed(1)}s
-                              </span>
-                            )}
-                          </div>
-                            <p className="text-2xs text-content-secondary line-clamp-1 italic">
-                            "{take.text}"
-                          </p>
-                          {take.instruct && (
-                            <span className="inline-block text-2xs font-mono text-info bg-info/10 px-1.5 py-0.5 rounded border border-info/20">
-                              Instruct: {take.instruct}
-                            </span>
-                          )}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-2xs font-mono font-semibold text-brand">
+                            Take #{take.takeNumber}
+                          </span>
+                          <span className="text-2xs font-mono text-content-muted">{take.timestamp}</span>
                         </div>
-
-                        <div className="flex items-center space-x-2">
-                          <button
-                            type="button"
-                            onClick={() => handleCheckAudio(take.blob, take.id)}
-                            disabled={isScanningSignal}
-                            className={`px-2.5 py-1.5 rounded-lg text-xs font-mono font-medium flex items-center space-x-1 border transition-colors ${
-                              activeSignalTakeId === take.id && signalReport
-                                ? signalReport.is_clean
-                                  ? 'bg-success/20 text-success border-success/40'
-                                  : 'bg-brand/20 text-brand border-brand/40'
-                                  : 'bg-elevated hover:bg-line text-content-secondary hover:text-content border-line'
-                            }`}
-                            title="Run acoustic signal diagnostics"
-                          >
-                            {isScanningSignal && activeSignalTakeId === take.id ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin text-brand" />
-                            ) : (
-                              <ShieldCheck className="w-3.5 h-3.5" />
-                            )}
-                            <span>Check</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              manualVoiceOverrideRef.current = true;
-                              setSelectedVoiceId(take.voiceId);
-                              setTransliterateToast(`Switched active voice to ${take.voiceName}!`);
-                              setTimeout(() => setTransliterateToast(null), 2500);
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg text-xs font-mono font-medium bg-elevated hover:bg-brand/20 text-content-secondary hover:text-brand border border-line hover:border-brand/40 transition-colors"
-                            title="Select this take's voice as active voice"
-                          >
-                            Use Voice
-                          </button>
-
+                        <div className="text-xs font-medium text-content truncate">{take.voiceName}</div>
+                        <p className="text-2xs text-content-secondary line-clamp-2 italic">"{take.text}"</p>
+                        <div className="flex items-center justify-between gap-1 pt-1">
                           <button
                             type="button"
                             onClick={() => {
@@ -4194,63 +4254,67 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                                 setIsPlaying(true);
                               }
                             }}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-semibold flex items-center space-x-1.5 transition-colors ${
-                              isActive
-                                ? 'bg-brand text-ink-1000 shadow'
-                                : 'bg-elevated hover:bg-line text-content border border-line'
-                            }`}
+                            className={`vf-btn h-7 text-2xs ${isActive ? 'vf-btn-primary' : ''}`}
                           >
-                            <Play className="w-3.5 h-3.5 fill-current" />
-                            <span>{isActive ? 'Active Take' : 'Audition'}</span>
+                            <Play className="w-3 h-3 fill-current" />
+                            <span>{isActive ? 'Active' : 'Play'}</span>
                           </button>
-
-                          <a
-                            href={take.audioUrl}
-                            download={`voxforge_take_${take.takeNumber}_${take.voiceId}.wav`}
-                            className="p-1.5 rounded-lg bg-elevated hover:bg-line text-content-secondary hover:text-content border border-line transition-colors"
-                            title="Download Take WAV"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                          </a>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (activeTakeId === take.id) {
-                                setActiveTakeId(null);
-                                if (audioUrl === take.audioUrl) {
-                                  setAudioUrl(null);
-                                  setIsPlaying(false);
-                                  if (audioRef.current) {
-                                    audioRef.current.pause();
-                                    audioRef.current.removeAttribute('src');
-                                    audioRef.current.load();
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleCheckAudio(take.blob, take.id)}
+                              disabled={isScanningSignal}
+                              className="vf-icon-btn w-7 h-7"
+                              title="Signal diagnostics"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                            </button>
+                            <a
+                              href={take.audioUrl}
+                              download={`voxforge_take_${take.takeNumber}_${take.voiceId}.wav`}
+                              className="vf-icon-btn w-7 h-7"
+                              title="Download WAV"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (activeTakeId === take.id) {
+                                  setActiveTakeId(null);
+                                  if (audioUrl === take.audioUrl) {
+                                    setAudioUrl(null);
+                                    setIsPlaying(false);
+                                    if (audioRef.current) {
+                                      audioRef.current.pause();
+                                      audioRef.current.removeAttribute('src');
+                                      audioRef.current.load();
+                                    }
                                   }
                                 }
-                              }
-                              URL.revokeObjectURL(take.audioUrl);
-                              setTakes((prev) => prev.filter((t) => t.id !== take.id));
-                            }}
-                            className="p-1.5 rounded-lg text-content-muted hover:text-danger hover:bg-danger/10 transition-colors"
-                            title="Delete Take"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                                URL.revokeObjectURL(take.audioUrl);
+                                setTakes((prev) => prev.filter((t) => t.id !== take.id));
+                              }}
+                              className="vf-icon-btn w-7 h-7 hover:text-danger"
+                              title="Delete take"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
                       </div>
                     );
                   })}
-                </div>
-              </div>
-            )}
-          </div>
-        </>
+                </>
+              )}
+            </div>
+          )}
+        </aside>
       )}
-        </div>
       </div>
 
       {/* Sticky Docked Transport & Generation Bar */}
-      <div className="shrink-0 border-t border-line bg-surface/95 backdrop-blur-sm px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 z-10">
+      <div className="shrink-0 border-t border-line bg-surface/95 backdrop-blur-sm px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 z-10">
         <div className="flex items-center gap-2.5">
           {studioPlaygroundMode === 'tts' &&
             (canGenerate ? (
@@ -4292,7 +4356,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         </div>
 
         {audioUrl ? (
-          <div className="flex-1 flex flex-wrap items-center justify-end gap-2 min-w-[260px]">
+          <div className="basis-full sm:basis-auto flex-1 flex flex-wrap items-center justify-between sm:justify-end gap-2 min-w-0 sm:min-w-[260px]">
             <audio
               ref={audioRef}
               controls
@@ -4311,7 +4375,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               onLoadedMetadata={(e) => {
                 setTeleprompterDuration(e.currentTarget.duration);
               }}
-              className="h-8 flex-1 max-w-md rounded bg-ink-900 min-w-[180px]"
+              className="h-8 basis-full sm:basis-auto sm:flex-1 w-full sm:w-auto max-w-md rounded bg-ink-900 min-w-0 sm:min-w-[220px]"
             />
             {Boolean(
               selectedVoice?.tags?.includes('cloned') ||

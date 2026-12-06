@@ -592,8 +592,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   return (
     <div className="flex-1 flex flex-col h-full bg-app text-content select-none overflow-hidden">
       {/* Master Transport Toolbar */}
-      <div className="h-14 border-b border-line bg-surface px-4 flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-4 min-w-0">
+      <div className="min-h-[56px] py-2 border-b border-line bg-surface px-3 sm:px-4 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-4 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
             <div className="p-1.5 rounded-lg border vf-tint-brand shrink-0">
               <Layers className="w-4 h-4" />
@@ -640,8 +640,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         </div>
 
         {/* Right Action Bar */}
-        <div className="flex items-center gap-3 shrink-0">
-          <div className="flex items-center gap-1 text-xs text-content-secondary vf-tnum">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="hidden sm:flex items-center gap-1 text-xs text-content-secondary vf-tnum">
             <span>Zoom</span>
             <button
               onClick={() => setZoomPxPerSec((z) => Math.max(25, z - 10))}
@@ -733,7 +733,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
             if (e.key === 'Enter') handleAddClip(activeTrackIdForAdd);
           }}
           placeholder="Type dialogue line to place at current cursor position..."
-          className="flex-1 min-w-[200px] bg-surface border border-line rounded px-3 py-1 text-xs text-content placeholder-content-muted focus:border-brand focus:outline-none font-mono"
+          className="flex-1 min-w-[140px] sm:min-w-[200px] bg-surface border border-line rounded px-3 py-1 text-xs text-content placeholder-content-muted focus:border-brand focus:outline-none font-mono"
         />
         <button
           onClick={() => handleAddClip(activeTrackIdForAdd)}
@@ -758,7 +758,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       {/* Main Multi-Track DAW Workspace */}
       <div className="flex-1 flex overflow-hidden">
         {/* Track Headers (Left Column) */}
-        <div className="w-72 border-r border-line bg-surface flex flex-col shrink-0 select-none">
+        <div className="w-40 sm:w-56 md:w-64 lg:w-72 border-r border-line bg-surface flex flex-col shrink-0 select-none">
           {/* Ruler spacer */}
           <div className="h-7 border-b border-line bg-ink-900 px-3 flex items-center vf-label">
             Track assignments
@@ -884,7 +884,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                           )
                         )
                       }
-                      className="w-24 accent-brand cursor-pointer"
+                      className="w-14 sm:w-20 lg:w-24 accent-brand cursor-pointer"
                     />
                   </div>
                 </div>

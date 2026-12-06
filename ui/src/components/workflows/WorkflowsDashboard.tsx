@@ -183,7 +183,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
   return (
     <div className="flex-1 flex flex-col h-full bg-app overflow-y-auto vf-scroll">
       {/* Region header */}
-      <div className="border-b border-line bg-surface px-8 py-5">
+      <div className="border-b border-line bg-surface px-4 sm:px-6 lg:px-8 py-4 sm:py-5">
         <div className="max-w-[1200px] mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
             <div className="flex items-center gap-3">
@@ -217,7 +217,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
         </div>
       </div>
 
-        <div className="max-w-[1200px] mx-auto w-full px-8 py-8 space-y-8 flex-1">
+        <div className="max-w-[1200px] mx-auto w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-8 flex-1">
         {notice && (
           <div
           role="status"
@@ -297,7 +297,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
               )}
             </div>
 
-              <div className="flex items-center gap-1 overflow-x-auto vf-scroll pb-1 sm:pb-0">
+              <div className="flex flex-wrap items-center gap-1.5">
               {categories.map((cat) => (
                 <button
                   key={cat}
@@ -316,12 +316,12 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
 
             {/* Workflow list */}
             <div className="vf-panel-flat overflow-hidden">
-              <div className="grid grid-cols-12 gap-4 px-5 h-10 items-center border-b border-line bg-ink-900 vf-label">
-                <div className="col-span-5 sm:col-span-4">Workflow</div>
+              <div className="grid grid-cols-12 gap-4 px-3 sm:px-5 h-10 items-center border-b border-line bg-ink-900 vf-label">
+                <div className="col-span-7 sm:col-span-4">Workflow</div>
               <div className="col-span-3 sm:col-span-2 hidden sm:block">Category</div>
-                <div className="col-span-3 sm:col-span-2">Structure</div>
-                  <div className="col-span-2 hidden md:block">Updated</div>
-              <div className="col-span-4 sm:col-span-2 text-right">Actions</div>
+                <div className="hidden sm:block sm:col-span-2">Structure</div>
+                  <div className="col-span-2 hidden lg:block">Updated</div>
+              <div className="col-span-5 sm:col-span-4 lg:col-span-2 text-right">Actions</div>
             </div>
 
               <div className="divide-y divide-line">
@@ -334,10 +334,10 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
                   <div
                     key={w.id}
                     onClick={() => onOpenWorkflow(w.id)}
-                    className="group grid grid-cols-12 gap-4 px-5 py-3 items-center hover:bg-elevated transition-colors cursor-pointer"
+                    className="group grid grid-cols-12 gap-4 px-3 sm:px-5 py-3 items-center hover:bg-elevated transition-colors cursor-pointer"
                   >
                     {/* Name & description */}
-                    <div className="col-span-5 sm:col-span-4 flex items-center gap-3 min-w-0">
+                    <div className="col-span-7 sm:col-span-4 flex items-center gap-3 min-w-0">
                       <div className="p-2 rounded-lg bg-elevated border border-line group-hover:border-brand transition-colors shrink-0">
                         <FolderOpen className="w-4 h-4 text-brand" />
                       </div>
@@ -393,21 +393,21 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
                     </div>
 
                     {/* Nodes & structure */}
-                    <div className="col-span-3 sm:col-span-2 flex items-center gap-2 text-xs text-content-secondary vf-tnum">
-                      <span className="px-2 py-0.5 rounded-md bg-elevated text-brand font-medium border border-line">
+                    <div className="hidden sm:flex sm:col-span-2 items-center gap-2 text-xs text-content-secondary vf-tnum">
+                      <span className="px-2 py-0.5 rounded-md bg-elevated text-brand font-medium border border-line whitespace-nowrap">
                         {w.nodes.length} nodes
                       </span>
-                        <span className="text-2xs text-content-muted">{w.edges.length} wires</span>
+                        <span className="text-2xs text-content-muted whitespace-nowrap">{w.edges.length} wires</span>
                     </div>
 
                     {/* Last updated */}
-                    <div className="col-span-2 hidden md:flex items-center gap-1.5 text-xs text-content-muted vf-tnum">
+                    <div className="col-span-2 hidden lg:flex items-center gap-1.5 text-xs text-content-muted vf-tnum">
                       <Clock className="w-3.5 h-3.5" />
                       <span>{new Date(w.updated_at || w.created_at).toLocaleDateString()}</span>
                     </div>
 
                     {/* Actions */}
-                    <div className="col-span-4 sm:col-span-2 flex items-center justify-end gap-0.5">
+                    <div className="col-span-5 sm:col-span-4 lg:col-span-2 flex items-center justify-end gap-0.5">
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
@@ -421,7 +421,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
 
                       <button
                         onClick={(e) => handleDuplicate(w.id, e)}
-                        className="p-1.5 rounded-md hover:bg-elevated text-content-muted hover:text-brand transition-colors"
+                        className="hidden sm:inline-flex p-1.5 rounded-md hover:bg-elevated text-content-muted hover:text-brand transition-colors"
                         title="Duplicate workflow"
                       >
                       <Copy className="w-4 h-4" />
@@ -429,7 +429,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
 
                       <button
                         onClick={(e) => handleExport(w, e)}
-                        className="p-1.5 rounded-md hover:bg-elevated text-content-muted hover:text-info transition-colors"
+                        className="hidden sm:inline-flex p-1.5 rounded-md hover:bg-elevated text-content-muted hover:text-info transition-colors"
                         title="Export JSON"
                       >
                       <Download className="w-4 h-4" />
