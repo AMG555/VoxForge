@@ -1073,10 +1073,29 @@ async fn probe_http_health(url: &str) -> RuntimeEndpointStatus {
         };
     };
     match client.get(&health).send().await {
-        Ok(resp) if resp.status().is_success() => RuntimeEndpointStatus {
-            running: true,
-            url: Some(url.to_string()),
-        },
+        Ok(resp) if resp.status().is_success() => {
+            let body_ok = resp
+                .json::<Value>()
+                .await
+                .ok()
+                .and_then(|v| {
+                    v.get("backend")
+                        .and_then(|b| b.as_str())
+                        .map(|s| !s.eq_ignore_ascii_case("none") && !s.trim().is_empty())
+                })
+                .unwrap_or(true);
+            if body_ok {
+                RuntimeEndpointStatus {
+                    running: true,
+                    url: Some(url.to_string()),
+                }
+            } else {
+                RuntimeEndpointStatus {
+                    running: false,
+                    url: None,
+                }
+            }
+        }
         _ => RuntimeEndpointStatus {
             running: false,
             url: None,

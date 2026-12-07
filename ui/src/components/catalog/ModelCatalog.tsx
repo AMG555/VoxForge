@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Download,
   CheckCircle2,
@@ -45,6 +45,14 @@ export const ModelCatalog: React.FC = () => {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [confirmUninstallId, setConfirmUninstallId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const unmountedRef = useRef(false);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+    };
+  }, []);
 
   const toggleExpanded = (id: string) => {
     setExpandedIds((prev) => {
@@ -108,16 +116,39 @@ export const ModelCatalog: React.FC = () => {
     try {
       const res = await api.startSidecar(backend, port);
       setMessage({ text: res.message, type: 'success' });
-      // Poll readiness every 2.5s up to ~20s while Python loads model weights
-      for (let attempt = 1; attempt <= 8; attempt++) {
-        setTimeout(() => {
-          void fetchRuntimes();
-        }, attempt * 2500);
+      // Poll readiness every 2.5s up to ~25s and stop early once backend responds healthy
+      for (let attempt = 1; attempt <= 10; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        if (unmountedRef.current) return;
+        try {
+          const status = await api.getRuntimeStatus();
+          if (unmountedRef.current) return;
+          setRuntimes(status);
+          const isReady = backend === 'kokoro'
+            ? status.kokoro_sidecar.running
+            : status.neural_sidecar.running;
+          if (isReady) {
+            setMessage({ text: `Neural sidecar (${backend}) is live on :${port}!`, type: 'success' });
+            return;
+          }
+        } catch {
+          // Ignore transient poll errors while loading
+        }
+      }
+      if (!unmountedRef.current) {
+        setMessage({
+          text: `Sidecar (${backend}) still loading weights (first-time download is ~2.4 GB) or exited early — click Refresh shortly or inspect neural_sidecar_${port}.log.`,
+          type: 'error',
+        });
       }
     } catch (err: any) {
-      setMessage({ text: err?.message || `Failed to start ${backend} sidecar`, type: 'error' });
+      if (!unmountedRef.current) {
+        setMessage({ text: err?.message || `Failed to start ${backend} sidecar`, type: 'error' });
+      }
     } finally {
-      setRuntimeBusy(null);
+      if (!unmountedRef.current) {
+        setRuntimeBusy(null);
+      }
     }
   };
 

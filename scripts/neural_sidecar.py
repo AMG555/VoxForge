@@ -33,9 +33,11 @@ Environment variables:
 
 import argparse
 import base64
+import contextlib
 import gc
 import hashlib
 import http.server
+import importlib.util
 import io
 import json
 import logging
@@ -72,16 +74,33 @@ REF_TARGET_RMS = 0.1
 MAX_PROMPT_CACHE_ENTRIES = 8
 
 ACTIVE_BACKEND: Optional[str] = None
+_LOAD_ERROR: Optional[str] = None
 _tts_model: Any = None
 _asr_model: Any = None
 _lock = threading.Lock()
 
 
-class VoiceClonePromptCache:
-    """Bounded LRU cache for encoded reference voice clone prompts."""
+def _default_prompt_cache_dir() -> Path:
+    override = os.environ.get("VOXFORGE_PROMPT_CACHE_DIR", "").strip()
+    if override:
+        return Path(override)
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            return Path(appdata) / "VoxForge" / "cache" / "prompts"
+    return Path.home() / ".cache" / "voxforge" / "prompts"
 
-    def __init__(self, max_entries: int = MAX_PROMPT_CACHE_ENTRIES):
+
+class VoiceClonePromptCache:
+    """Bounded LRU cache for encoded reference voice clone prompts (with optional disk store)."""
+
+    def __init__(
+        self,
+        max_entries: int = MAX_PROMPT_CACHE_ENTRIES,
+        cache_dir: Optional[Path] = None,
+    ):
         self.max_entries = max(1, int(max_entries))
+        self.cache_dir = cache_dir
         self._entries: "OrderedDict[str, Any]" = OrderedDict()
 
     @staticmethod
@@ -102,23 +121,55 @@ class VoiceClonePromptCache:
         return hasher.hexdigest()
 
     def get(self, key: str) -> Any:
-        if key not in self._entries:
-            return None
-        self._entries.move_to_end(key)
-        return self._entries[key]
+        if key in self._entries:
+            self._entries.move_to_end(key)
+            return self._entries[key]
+        if self.cache_dir is not None:
+            disk_path = self.cache_dir / f"{key}.pt"
+            if disk_path.is_file():
+                try:
+                    from omnivoice.models.omnivoice import VoiceClonePrompt
 
-    def put(self, key: str, value: Any) -> None:
+                    prompt = VoiceClonePrompt.load(str(disk_path), map_location="cpu")
+                    self.put(key, prompt, persist=False)
+                    return prompt
+                except Exception as exc:
+                    log.debug("Ignoring unreadable prompt cache %s: %s", disk_path, exc)
+        return None
+
+    def put(self, key: str, value: Any, persist: bool = True) -> None:
         if key in self._entries:
             self._entries.move_to_end(key)
         self._entries[key] = value
         while len(self._entries) > self.max_entries:
             self._entries.popitem(last=False)
 
+        if persist and self.cache_dir is not None and hasattr(value, "save"):
+            try:
+                self.cache_dir.mkdir(parents=True, exist_ok=True)
+                disk_path = self.cache_dir / f"{key}.pt"
+                tmp_path = self.cache_dir / f"{key}.tmp.pt"
+                value.save(str(tmp_path))
+                os.replace(tmp_path, disk_path)
+                cap = max(self.max_entries * 4, 32)
+                cached_files = sorted(
+                    self.cache_dir.glob("*.pt"),
+                    key=lambda p: p.stat().st_mtime,
+                    reverse=True,
+                )
+                for stale in cached_files[cap:]:
+                    stale.unlink(missing_ok=True)
+            except Exception as exc:
+                log.debug("Failed persisting voice prompt %s: %s", key, exc)
+
     def clear(self) -> None:
         self._entries.clear()
 
 
-_PROMPT_CACHE = VoiceClonePromptCache(max_entries=MAX_PROMPT_CACHE_ENTRIES)
+_PROMPT_CACHE = VoiceClonePromptCache(
+    max_entries=MAX_PROMPT_CACHE_ENTRIES,
+    cache_dir=_default_prompt_cache_dir(),
+)
 
 _MACROLANGUAGE_MAP: Dict[str, str] = {
     "arb": "ar",
@@ -389,8 +440,8 @@ def _get_offload_dir() -> str:
 
 
 def _load_omnivoice(device: str) -> bool:
-    """Load k2-fsa/OmniVoice (646 languages, diffusion flow matching)."""
-    global _tts_model, ACTIVE_BACKEND
+    """Load k2-fsa/OmniVoice with optimal half-precision dtype & 4 GB VRAM safety fallback."""
+    global _tts_model, ACTIVE_BACKEND, _LOAD_ERROR
     try:
         log.info("Attempting to load k2-fsa/OmniVoice on %s...", device)
         import torch
@@ -398,7 +449,33 @@ def _load_omnivoice(device: str) -> bool:
 
         checkpoint = os.environ.get("OMNIVOICE_CHECKPOINT", "k2-fsa/OmniVoice")
         env_dtype = os.environ.get("VOXFORGE_OMNIVOICE_DTYPE", "").strip().lower()
-        base_dtype = torch.float32 if env_dtype == "float32" else (torch.bfloat16 if device == "cpu" else None)
+        vram_mib = 0
+
+        if env_dtype == "float32":
+            base_dtype = torch.float32
+        elif env_dtype == "float16":
+            base_dtype = torch.float16
+        elif env_dtype == "bfloat16":
+            base_dtype = torch.bfloat16
+        elif device == "cuda" and torch.cuda.is_available():
+            major, _ = torch.cuda.get_device_capability(0)
+            vram_mib = int(torch.cuda.get_device_properties(0).total_memory // (1024 * 1024))
+            # Prefer bfloat16 on Ampere+ (sm_80+), float16 on Turing/older (e.g. GTX 1650)
+            # so 2.45 GB fp32 checkpoints shrink to ~1.25 GB and run on native FP16 cores.
+            if major >= 8 and torch.cuda.is_bf16_supported():
+                base_dtype = torch.bfloat16
+            else:
+                base_dtype = torch.float16
+            log.info(
+                "Detected CUDA GPU (%d MiB VRAM, sm_%d); loading OmniVoice in %s",
+                vram_mib,
+                major * 10,
+                base_dtype,
+            )
+        elif device == "cpu":
+            base_dtype = torch.bfloat16
+        else:
+            base_dtype = None
 
         attempts: List[Dict[str, Any]] = []
         primary: Dict[str, Any] = {
@@ -410,22 +487,36 @@ def _load_omnivoice(device: str) -> bool:
             primary["dtype"] = base_dtype
         attempts.append(primary)
 
-        if device == "cpu":
-            offload_kw: Dict[str, Any] = {
-                "device_map": "auto",
-                "max_memory": {"cpu": "2400MiB"},
-                "offload_folder": _get_offload_dir(),
-                "load_asr": False,
-                "low_cpu_mem_usage": True,
-                "dtype": base_dtype or torch.bfloat16,
-            }
-            attempts.append(offload_kw)
+        if device == "cuda":
+            gpu_budget_mib = max(1400, int((vram_mib or 4096) * 0.72))
+            attempts.append(
+                {
+                    "device_map": "auto",
+                    "max_memory": {0: f"{gpu_budget_mib}MiB", "cpu": "6144MiB"},
+                    "offload_folder": _get_offload_dir(),
+                    "load_asr": False,
+                    "low_cpu_mem_usage": True,
+                    **({"dtype": base_dtype} if base_dtype is not None else {}),
+                }
+            )
+        elif device == "cpu":
+            attempts.append(
+                {
+                    "device_map": "auto",
+                    "max_memory": {"cpu": "2400MiB"},
+                    "offload_folder": _get_offload_dir(),
+                    "load_asr": False,
+                    "low_cpu_mem_usage": True,
+                    "dtype": base_dtype or torch.bfloat16,
+                }
+            )
 
         last_exc: Optional[Exception] = None
         for idx, load_kw in enumerate(attempts):
             try:
                 _tts_model = OmniVoice.from_pretrained(checkpoint, **load_kw)
                 ACTIVE_BACKEND = "omnivoice"
+                _LOAD_ERROR = None
                 log.info(
                     "k2-fsa/OmniVoice loaded successfully (%s, device_map=%s, 646 languages supported)",
                     load_kw.get("dtype", "auto"),
@@ -435,6 +526,8 @@ def _load_omnivoice(device: str) -> bool:
             except Exception as attempt_exc:
                 last_exc = attempt_exc
                 gc.collect()
+                if device == "cuda" and torch.cuda.is_available():
+                    torch.cuda.empty_cache()
                 log.warning(
                     "OmniVoice load attempt %d (device_map=%s, dtype=%s) failed: %s",
                     idx + 1,
@@ -444,9 +537,11 @@ def _load_omnivoice(device: str) -> bool:
                 )
 
         if last_exc is not None:
+            _LOAD_ERROR = str(last_exc)
             raise last_exc
         return False
     except Exception as exc:
+        _LOAD_ERROR = str(exc)
         log.warning("OmniVoice unavailable on %s: %s", device, exc)
         return False
 
@@ -1167,7 +1262,9 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
     ref_audio_raw = body.get("reference_audio")
     raw_transcript = body.get("reference_transcript") or body.get("ref_text")
     speed = float(body.get("speed", 1.0))
-    refinement_steps = max(4, min(64, int(body.get("num_step", body.get("steps", 32)))))
+    raw_steps = body.get("num_step", body.get("steps"))
+    default_steps = 16 if detect_device() == "cpu" else 24
+    refinement_steps = max(4, min(64, int(raw_steps if raw_steps is not None else default_steps)))
     precision = int(body.get("precision", body.get("bit_depth", 16)))
     if precision not in (16, 24, 32):
         precision = 16
@@ -1209,29 +1306,37 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                 "num_step": refinement_steps,
                 "speed": speed,
             }
+            if importlib.util.find_spec("tn") is not None:
+                kw["normalize_text"] = True
             if instruct:
                 kw["instruct"] = str(instruct)
 
-            if tmp_path:
-                prompt_key = VoiceClonePromptCache.compute_key(
-                    "omnivoice", cleaned_wav_bytes, cleaned_transcript
-                )
-                cached_prompt = _PROMPT_CACHE.get(prompt_key)
-                if cached_prompt is None and hasattr(_tts_model, "create_voice_clone_prompt"):
-                    prompt_kw: Dict[str, Any] = {"ref_audio": tmp_path}
-                    if cleaned_transcript is not None:
-                        prompt_kw["ref_text"] = cleaned_transcript
-                    cached_prompt = _tts_model.create_voice_clone_prompt(**prompt_kw)
-                    _PROMPT_CACHE.put(prompt_key, cached_prompt)
+            if "torch" in sys.modules:
+                infer_ctx = sys.modules["torch"].inference_mode()
+            else:
+                infer_ctx = contextlib.nullcontext()
 
-                if cached_prompt is not None:
-                    kw["voice_clone_prompt"] = cached_prompt
-                else:
-                    kw["ref_audio"] = tmp_path
-                    if cleaned_transcript is not None:
-                        kw["ref_text"] = cleaned_transcript
+            with infer_ctx:
+                if tmp_path:
+                    prompt_key = VoiceClonePromptCache.compute_key(
+                        "omnivoice", cleaned_wav_bytes, cleaned_transcript
+                    )
+                    cached_prompt = _PROMPT_CACHE.get(prompt_key)
+                    if cached_prompt is None and hasattr(_tts_model, "create_voice_clone_prompt"):
+                        prompt_kw: Dict[str, Any] = {"ref_audio": tmp_path}
+                        if cleaned_transcript is not None:
+                            prompt_kw["ref_text"] = cleaned_transcript
+                        cached_prompt = _tts_model.create_voice_clone_prompt(**prompt_kw)
+                        _PROMPT_CACHE.put(prompt_key, cached_prompt)
 
-            res = _tts_model.generate(**kw)
+                    if cached_prompt is not None:
+                        kw["voice_clone_prompt"] = cached_prompt
+                    else:
+                        kw["ref_audio"] = tmp_path
+                        if cleaned_transcript is not None:
+                            kw["ref_text"] = cleaned_transcript
+
+                res = _tts_model.generate(**kw)
             audio_f32 = _extract_audio_array(res)
             sr_out = int(getattr(_tts_model, "sampling_rate", 24000))
 
@@ -1353,11 +1458,22 @@ class SidecarHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0].rstrip("/")
         if path in ("", "/health", "/healthz"):
+            if not ACTIVE_BACKEND:
+                self._send_json(
+                    503,
+                    {
+                        "status": "unavailable",
+                        "backend": "none",
+                        "device": detect_device(),
+                        "error": _LOAD_ERROR or "No neural TTS backend loaded",
+                    },
+                )
+                return
             self._send_json(
                 200,
                 {
                     "status": "ok",
-                    "backend": ACTIVE_BACKEND or "none",
+                    "backend": ACTIVE_BACKEND,
                     "device": detect_device(),
                     "languages_supported": 646 if ACTIVE_BACKEND == "omnivoice" else len(load_languages_catalog()),
                     "precision_supported": [16, 24, 32],
@@ -1432,7 +1548,9 @@ def main():
     )
     args = parser.parse_args()
 
-    load_backend(preferred=args.backend)
+    if not load_backend(preferred=args.backend):
+        log.error("Sidecar failed to initialize any neural TTS backend; exiting cleanly so port %d remains free.", args.port)
+        sys.exit(1)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), SidecarHandler)
     log.info("VoxForge Neural Sidecar listening on http://127.0.0.1:%d", args.port)
     try:

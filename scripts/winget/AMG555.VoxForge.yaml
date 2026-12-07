@@ -2,7 +2,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.6.0.schema.json
 
 PackageIdentifier: AMG555.VoxForge
-PackageVersion: 0.9.0
+PackageVersion: 0.9.1
 DefaultLocale: en-US
 ManifestType: version
 ManifestVersion: 1.6.0
@@ -10,7 +10,7 @@ ManifestVersion: 1.6.0
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
 
 PackageIdentifier: AMG555.VoxForge
-PackageVersion: 0.9.0
+PackageVersion: 0.9.1
 PackageLocale: en-US
 Publisher: AMG555
 PublisherUrl: https://github.com/AMG555
@@ -37,7 +37,7 @@ ManifestVersion: 1.6.0
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 
 PackageIdentifier: AMG555.VoxForge
-PackageVersion: 0.9.0
+PackageVersion: 0.9.1
 Platform:
   - Windows.Desktop
 InstallModes:
@@ -47,7 +47,7 @@ InstallModes:
 Installers:
   - Architecture: x64
     InstallerType: inno
-    InstallerUrl: https://github.com/AMG555/VoxForge/releases/download/v0.9.0/VoxForge_Setup_x64.exe
+    InstallerUrl: https://github.com/AMG555/VoxForge/releases/download/v0.9.1/VoxForge_Setup_x64.exe
     InstallerSha256: CA45A3C232970D1B214771FA924ACE0FA8D28589419B01AD62CCDB5988B7C5D7
     Scope: user
 ManifestType: installer

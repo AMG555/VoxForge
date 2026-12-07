@@ -6,6 +6,30 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.9.1] — 2026-12-07
+
+### ✨ Guided Voice Cloning & Language Alignment
+- **Guided multilingual calibration scripts**: Added `ui/src/services/calibrationScripts.ts` covering 30+ native scripts (Malayalam, Hindi, Tamil, Telugu, Kannada, Bengali, Marathi, Gujarati, Punjabi, Urdu, Arabic, Chinese, Cantonese, Japanese, Korean, French, German, Spanish, Italian, Portuguese, Russian, Turkish, Vietnamese, Thai, Indonesian, Dutch, Polish, English variants, and romanized dialects) directly inside `Voice Cloning Studio`.
+- **Exact `ref_text` alignment & pacing meter**: Pre-populates ground-truth transcript in native script without browser speech-recognition overwrite during guided microphone capture, paired with an interactive `0–20s` pacing bar highlighting the `8–18s` optimal zone and `< 7s` API quality recommendations.
+- **Step speed presets**: Added `Fast (16) | Balanced (24) | Studio (32)` presets with `24` balanced default.
+
+### ⚡ Neural Sidecar & Hardware Optimizations
+- **Auto-CUDA PyTorch setup**: `Full Cloning Studio` runtime installer detects NVIDIA GPUs via `nvidia-smi` and automatically fetches CUDA-enabled PyTorch wheels (`cu124`) before remaining dependencies.
+- **Half-precision & 4 GB VRAM protection**: Sidecar automatically loads `OmniVoice` in native `float16` (Turing/older GPUs) or `bfloat16` (Ampere+) with hybrid GPU/CPU `device_map="auto"` OOM offload fallback, persistent `VoiceClonePrompt` `.pt` caching on disk, `torch.inference_mode()`, and safe `tn`-gated text normalization.
+- **Honest sidecar `/health` & live polling**: Sidecar returns HTTP `503` (and exits non-zero when no backend loads) instead of binding an empty `200` zombie server; backend `probe_http_health` verifies `backend != "none"` and Model Catalog polls cleanly until `:9000` is active.
+
+### 📱 Responsive UI Polish
+- De-congested `Voice Lab`, `Workflows`, `Model Catalog`, and `Hardware` layouts across mobile (`375px`), tablet (`768px`), and desktop (`1280px`–`1440px`), synced `crates/voxforge-api/ui_dist/` embedded UI with `v0.9.1` metadata.
+
+---
+
+## [0.9.0] — 2026-12-05
+
+### ✨ UI & Studio Shell
+- **Enterprise Studio Shell**: Redesigned layout with collapsible studio rail, 3-zone Voice Lab composer/inspector, and `Ctrl+K` Command Palette (`bc47229` / `0341164`).
+
+---
+
 ## [0.8.3] — 2026-12-05
 
 ### 🐛 Fixes

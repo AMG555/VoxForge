@@ -39,6 +39,7 @@ import {
   ExternalLink,
   ChevronDown,
   ChevronUp,
+  RefreshCw,
 } from 'lucide-react';
 import { HardwareInfo, RuntimeStatusResponse, Voice } from '../../types';
 import { isTauriRuntime, openExternalUrl } from '../../services/desktopBridge';
@@ -75,6 +76,10 @@ import {
   getSamplePromptForLanguage,
   isBuiltInSamplePrompt,
 } from '../../services/languageDetector';
+import {
+  getCalibrationScript,
+  getCalibrationScripts,
+} from '../../services/calibrationScripts';
 import {
   transliterateToNativeScript,
 } from '../../services/transliterateService';
@@ -740,6 +745,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   // Voice cloning studio state
   const [showCloneModal, setShowCloneModal] = useState<boolean>(false);
   const [cloneMode, setCloneMode] = useState<'record' | 'upload' | 'url'>('record');
+  const [cloneCaptureStyle, setCloneCaptureStyle] = useState<'guided' | 'freeform'>('guided');
+  const [calibrationScriptIdx, setCalibrationScriptIdx] = useState<number>(0);
+  const [calibrationTranscriptSynced, setCalibrationTranscriptSynced] = useState<boolean>(false);
   const [cloneSourceUrl, setCloneSourceUrl] = useState<string>('');
   const [isFetchingUrl, setIsFetchingUrl] = useState<boolean>(false);
   const [cloneName, setCloneName] = useState<string>('');
@@ -754,7 +762,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [audioQuality, setAudioQuality] = useState<AudioQualityAssessment | null>(null);
   const [isAutoTranscribing, setIsAutoTranscribing] = useState<boolean>(false);
   // Studio parameters: Refinement Steps (Sampling Steps) and Export Precision
-  const [refinementSteps, setRefinementSteps] = useState<number>(32); // 8-64 steps, 32 = Best Quality
+  const [refinementSteps, setRefinementSteps] = useState<number>(24); // 8-64 steps; 24 = fast balanced default
   const [audioPrecision, setAudioPrecision] = useState<16 | 24 | 32>(16); // 16-bit, 24-bit, 32-bit float
   // Deterministic seed management
   const [pinnedSeed, setPinnedSeed] = useState<number | null>(null);
@@ -857,6 +865,32 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       refreshMicDevices();
     }
   }, [showCloneModal]);
+
+  const calibrationScriptsForLang = getCalibrationScripts(cloneLanguage);
+  const activeCalibrationScript = getCalibrationScript(cloneLanguage, calibrationScriptIdx);
+
+  // Keep Reference Transcript synchronized with the active guided reading script
+  // whenever the user hasn't typed custom prose and switches away from guided mic cleanly.
+  useEffect(() => {
+    if (!showCloneModal) return;
+    if (cloneMode === 'record' && cloneCaptureStyle === 'guided') {
+      if (!cloneTranscript.trim() || calibrationTranscriptSynced) {
+        setCloneTranscript(activeCalibrationScript.text);
+        setCalibrationTranscriptSynced(true);
+      }
+    } else if (calibrationTranscriptSynced) {
+      setCloneTranscript('');
+      setCalibrationTranscriptSynced(false);
+    }
+  }, [
+    showCloneModal,
+    cloneMode,
+    cloneCaptureStyle,
+    cloneLanguage,
+    calibrationScriptIdx,
+    activeCalibrationScript.text,
+    calibrationTranscriptSynced,
+  ]);
 
   useEffect(() => {
     if (previewAudioRef.current && recordedAudioUrl) {
@@ -1382,8 +1416,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       const mediaRecorder = new MediaRecorder(stream, recorderOptions);
       mediaRecorderRef.current = mediaRecorder;
 
-      // Start automatic speech recognition to transcribe reference speech
-      if (typeof window !== 'undefined') {
+      // Sync exact calibration transcript when Guided Script recording starts;
+      // use browser SpeechRecognition only in Freeform mode so native scripts aren't overwritten.
+      if (cloneMode === 'record' && cloneCaptureStyle === 'guided') {
+        if (!cloneTranscript.trim() || calibrationTranscriptSynced) {
+          setCloneTranscript(activeCalibrationScript.text);
+          setCalibrationTranscriptSynced(true);
+        }
+      } else if (typeof window !== 'undefined') {
         const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
         if (SpeechRec) {
           try {
@@ -1397,6 +1437,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 transcript += event.results[i][0].transcript + ' ';
               }
               if (transcript.trim()) {
+                setCalibrationTranscriptSynced(false);
                 setCloneTranscript(transcript.trim());
               }
             };
@@ -1628,6 +1669,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           'Neural Whisper sidecar is offline — automatic speech-to-text requires the Neural Sidecar (scripts/start-sidecar.bat). Start the sidecar or type your reference transcript manually.'
         );
       } else if (res?.text?.trim()) {
+        setCalibrationTranscriptSynced(false);
         setCloneTranscript(res.text.trim());
       } else {
         setCloneError('No speech detected in the uploaded reference clip.');
@@ -1657,6 +1699,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         }
       }
 
+      const isGuidedCalibration = cloneMode === 'record' && cloneCaptureStyle === 'guided';
       const res = await api.cloneVoice({
         name: cloneName,
         engine_id: 'qwen3-tts',
@@ -1670,6 +1713,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         metadata: {
           num_step: refinementSteps.toString(),
           precision: audioPrecision.toString(),
+          calibration_mode: isGuidedCalibration ? 'guided-script' : cloneCaptureStyle,
+          ...(isGuidedCalibration ? { calibration_script_id: activeCalibrationScript.id } : {}),
         },
       });
 
@@ -1697,6 +1742,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       setCloneSourceUrl('');
       setCloneFileName('');
       setCloneLanguage('AUTO');
+      setCalibrationScriptIdx(0);
+      setCalibrationTranscriptSynced(false);
+      setLanguageSearchTerm('');
       setAdditionalSamples([]);
       resetRecording();
     } catch (err: any) {
@@ -1890,6 +1938,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       assessReferenceClip(demo.wavBase64);
       setAudioQuality(demo.metrics);
       setCloneName(demo.name);
+      setCalibrationTranscriptSynced(false);
       setCloneTranscript(demo.transcript);
       setCloneFileName(`${demo.name} (Enhanced 24kHz Reference WAV)`);
       setCloneMode('upload');
@@ -1965,7 +2014,16 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             <div className="flex-1 grid grid-cols-3 gap-1 bg-ink-900 p-1 rounded-lg border border-line">
               <button
                 type="button"
-                onClick={() => setShowCloneModal(true)}
+                onClick={() => {
+                  const preferredLang =
+                    selectedLanguageCode && selectedLanguageCode !== 'AUTO'
+                      ? selectedLanguageCode
+                      : selectedVoice?.language || 'AUTO';
+                  setCloneLanguage(preferredLang);
+                  setCalibrationScriptIdx(0);
+                  setCalibrationTranscriptSynced(false);
+                  setShowCloneModal(true);
+                }}
                 className="flex items-center justify-center gap-1 py-1.5 px-1 rounded-md hover:bg-elevated text-brand text-2xs font-semibold transition-colors"
                 title="Clone voice profile from microphone or audio file"
               >
@@ -4474,19 +4532,105 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             {/* Form: flex-1 flex flex-col min-h-0 */}
             <form onSubmit={handleCloneSubmit} className="flex-1 flex flex-col min-h-0">
               {/* Scrollable Body */}
-              <div className="p-5 space-y-4 overflow-y-auto flex-1">
-                <div>
-                  <label className="block text-xs font-semibold tracking-wider text-content-secondary mb-1">
-                    Voice Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={cloneName}
-                    onChange={(e) => setCloneName(e.target.value)}
-                    placeholder="e.g. Rachel Nova (Podcaster)"
-                    className="w-full bg-app border border-line rounded-lg px-3 py-2 text-content text-xs focus:border-brand focus:outline-none"
-                  />
+              <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
+                {/* Step 1: Identity, Gender & Target Language (Drives Guided Calibration Script) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold tracking-wider text-content-secondary mb-1">
+                      Voice Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={cloneName}
+                      onChange={(e) => setCloneName(e.target.value)}
+                      placeholder="e.g. Rachel Nova (Podcaster)"
+                      className="w-full bg-app border border-line rounded-lg px-3 py-2 text-content text-xs focus:border-brand focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold tracking-wider text-content-secondary mb-1">
+                      Gender Target
+                    </label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(['neutral', 'female', 'male'] as const).map((g) => (
+                        <button
+                          key={g}
+                          type="button"
+                          onClick={() => setCloneGender(g)}
+                          className={`py-2 px-2 rounded-lg text-xs font-semibold capitalize border transition-all ${
+                            cloneGender === g
+                              ? 'bg-brand/15 border-brand text-brand shadow-sm shadow-brand/10'
+                              : 'bg-app border-line text-content-secondary hover:border-line-strong hover:text-content'
+                          }`}
+                        >
+                          {g}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Speaker Primary Language / Dialect Selector (Drives Calibration Script & Phoneme Alignment) */}
+                <div className="bg-app/60 border border-line rounded-xl p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label htmlFor="vox-clone-lang-select" className="block text-xs font-semibold tracking-wider text-content-secondary">
+                      Speaker Language / Dialect ({ALL_646_LANGUAGES.length})
+                    </label>
+                    <span className="text-2xs text-brand font-mono bg-brand/10 px-2 py-0.5 rounded border border-brand/20">
+                      646 Multilingual Catalog
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-content-muted" />
+                      <input
+                        type="text"
+                        value={languageSearchTerm}
+                        onChange={(e) => setLanguageSearchTerm(e.target.value)}
+                        placeholder="Filter languages (Malayalam, Hindi, Arabic...)"
+                        className="w-full bg-surface border border-line rounded-lg pl-8 pr-3 py-1.5 text-content text-xs focus:border-brand focus:outline-none"
+                      />
+                    </div>
+                    <select
+                      id="vox-clone-lang-select"
+                      value={cloneLanguage}
+                      onChange={(e) => {
+                        setCloneLanguage(e.target.value);
+                        setCalibrationScriptIdx(0);
+                      }}
+                      className="w-full bg-surface border border-line rounded-lg px-3 py-1.5 text-content text-xs focus:border-brand focus:outline-none font-mono"
+                      size={languageSearchTerm ? 4 : 1}
+                    >
+                      {ALL_646_LANGUAGES.filter((lang) =>
+                        !languageSearchTerm ||
+                        lang.name.toLowerCase().includes(languageSearchTerm.toLowerCase()) ||
+                        lang.code.toLowerCase().includes(languageSearchTerm.toLowerCase())
+                      ).map((lang) => (
+                        <option key={lang.code} value={lang.code}>
+                          {lang.flag} {lang.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {!runtimeStatus?.neural_sidecar.running && (
+                    <div className="p-2 rounded-lg bg-brand/10 border border-brand/30 text-2xs text-brand flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        Neural Sidecar (:9000) is offline — standalone mode covers 130+ languages; start sidecar for full 646-language OmniVoice cloning.
+                      </span>
+                      {runtimeStatus?.python_packages.omnivoice && (
+                        <button
+                          type="button"
+                          disabled={runtimeActionBusy !== null}
+                          onClick={() => handleStartSidecarQuick('omnivoice', 9000)}
+                          className="px-2.5 py-1 rounded bg-success/20 hover:bg-success/30 text-success border border-success/40 font-mono text-2xs shrink-0"
+                        >
+                          {runtimeActionBusy === 'start-omnivoice' ? 'Starting...' : 'Start Sidecar'}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Input Mode Selector: Instant Microphone vs File Upload vs From URL */}
@@ -4494,7 +4638,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   <label className="block text-xs font-semibold tracking-wider text-content-secondary mb-1.5">
                     Reference Audio Source *
                   </label>
-                  <div className="grid grid-cols-3 gap-2 mb-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-3">
                     <button
                       type="button"
                       onClick={() => {
@@ -4544,7 +4688,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     </button>
                   </div>
 
-                  <div className="flex items-center space-x-2 mb-3 px-1">
+                  <div className="flex flex-wrap items-center gap-2 mb-3 px-1">
                     <span className="text-2xs font-mono text-content-muted">Quick Demo:</span>
                     <button
                       type="button"
@@ -4565,7 +4709,98 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   </div>
 
                   {cloneMode === 'record' ? (
-                    <div className="border border-line bg-app rounded-xl p-4 flex flex-col items-center justify-center space-y-3">
+                    <div className="border border-line bg-app rounded-xl p-3.5 sm:p-4 flex flex-col items-center justify-center space-y-3">
+                      {/* Guided Calibration Reading Script Panel */}
+                      <div className="w-full bg-surface border border-brand/25 rounded-xl p-3 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1 bg-app p-0.5 rounded-lg border border-line text-2xs">
+                            <button
+                              type="button"
+                              disabled={isRecording}
+                              onClick={() => setCloneCaptureStyle('guided')}
+                              className={`px-2 py-1 rounded-md font-medium transition-colors ${
+                                cloneCaptureStyle === 'guided'
+                                  ? 'bg-brand/20 text-brand border border-brand/40'
+                                  : 'text-content-muted hover:text-content'
+                              }`}
+                            >
+                              Guided Script
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isRecording}
+                              onClick={() => {
+                                setCloneCaptureStyle('freeform');
+                                if (calibrationTranscriptSynced) {
+                                  setCloneTranscript('');
+                                  setCalibrationTranscriptSynced(false);
+                                }
+                              }}
+                              className={`px-2 py-1 rounded-md font-medium transition-colors ${
+                                cloneCaptureStyle === 'freeform'
+                                  ? 'bg-elevated text-content shadow-elev1'
+                                  : 'text-content-muted hover:text-content'
+                              }`}
+                            >
+                              Freeform
+                            </button>
+                          </div>
+
+                          {cloneCaptureStyle === 'guided' && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-2xs font-mono text-success bg-success/10 border border-success/25 px-2 py-0.5 rounded">
+                                {activeCalibrationScript.langLabel} · {activeCalibrationScript.targetSecondsRange[0]}–{activeCalibrationScript.targetSecondsRange[1]}s
+                              </span>
+                              {calibrationScriptsForLang.length > 1 && (
+                                <button
+                                  type="button"
+                                  disabled={isRecording}
+                                  onClick={() => setCalibrationScriptIdx((idx) => idx + 1)}
+                                  className="inline-flex items-center gap-1 text-2xs font-mono px-2 py-0.5 rounded bg-app hover:bg-elevated border border-line text-content-secondary hover:text-brand disabled:opacity-40 transition-colors"
+                                  title="Load an alternate calibration passage in this language"
+                                >
+                                  <RefreshCw className="w-3 h-3" />
+                                  <span>Next passage</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {cloneCaptureStyle === 'guided' ? (
+                          <>
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-content-muted">
+                              <span className="inline-flex items-center gap-1 font-mono text-brand">
+                                <BookOpen className="w-3 h-3" />
+                                <span>{activeCalibrationScript.styleLabel}</span>
+                              </span>
+                              <span className="font-mono">{activeCalibrationScript.wordCount} words · exact ref alignment</span>
+                            </div>
+                            <div
+                              dir="auto"
+                              className={`rounded-lg border p-3 text-sm leading-relaxed text-content select-text transition-colors ${
+                                isRecording
+                                  ? 'bg-ink-900 border-brand/50 shadow-inner'
+                                  : 'bg-app border-line'
+                              }`}
+                            >
+                              {activeCalibrationScript.text}
+                            </div>
+                            {(cloneLanguage === 'AUTO' || activeCalibrationScript.isFallbackEnglish) && (
+                              <p className="text-2xs text-content-muted font-mono">
+                                {cloneLanguage === 'AUTO'
+                                  ? 'Tip: select your spoken language above to read in its native script (currently showing English studio passage).'
+                                  : 'Native passage not bundled for this dialect — English studio script shown, or switch to Freeform to read custom prose.'}
+                              </p>
+                            )}
+                          </>
+                        ) : (
+                          <p className="text-2xs text-content-secondary">
+                            Speak naturally for 8–18 seconds at a steady distance from your microphone. Live browser ASR or Whisper will capture your transcript.
+                          </p>
+                        )}
+                      </div>
+
                       {!recordedAudioUrl && micDevices.length > 0 && (
                         <div className="w-full flex items-center space-x-2">
                           <label className="text-2xs font-mono text-content-secondary shrink-0">
@@ -4575,7 +4810,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                             value={selectedMicDeviceId}
                             onChange={(e) => setSelectedMicDeviceId(e.target.value)}
                             disabled={isRecording}
-                            className="flex-1 bg-surface border border-line rounded-lg px-2.5 py-1 text-2xs text-content font-mono focus:outline-none focus:border-brand disabled:opacity-50"
+                            className="flex-1 min-w-0 bg-surface border border-line rounded-lg px-2.5 py-1 text-2xs text-content font-mono focus:outline-none focus:border-brand disabled:opacity-50"
                           >
                             <option value="">System Default Microphone</option>
                             {micDevices.map((d, idx) => (
@@ -4589,9 +4824,39 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
                       {isRecording ? (
                         <div className="flex flex-col items-center space-y-3 py-2 w-full">
-                          <div className="flex items-center space-x-2 text-danger animate-pulse font-mono text-xs font-bold">
-                            <span className="w-2.5 h-2.5 rounded-full bg-danger" />
-                            <span>Recording 00:{recordingSeconds.toString().padStart(2, '0')} / 00:20</span>
+                          <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-xs font-bold">
+                            <span className="flex items-center space-x-2 text-danger animate-pulse">
+                              <span className="w-2.5 h-2.5 rounded-full bg-danger" />
+                              <span>Recording 00:{recordingSeconds.toString().padStart(2, '0')} / 00:20</span>
+                            </span>
+                            <span
+                              className={`text-2xs px-2 py-0.5 rounded border ${
+                                recordingSeconds >= 8
+                                  ? 'bg-success/15 text-success border-success/40'
+                                  : 'bg-brand/10 text-brand border-brand/30'
+                              }`}
+                            >
+                              {recordingSeconds >= 8
+                                ? 'Optimal range (8–18s) — finish sentence & stop'
+                                : cloneCaptureStyle === 'guided'
+                                ? 'Read script clearly at natural pace…'
+                                : 'Keep speaking (aim for 8–15s)…'}
+                            </span>
+                          </div>
+                          {/* Reading Pacing Progress (0..20s window with 8..18s ideal zone) */}
+                          <div className="w-full max-w-xs space-y-1">
+                            <div className="h-1.5 w-full bg-surface border border-line rounded-full overflow-hidden relative">
+                              <div
+                                className="absolute inset-y-0 bg-success/20 border-x border-success/40"
+                                style={{ left: '40%', width: '50%' }}
+                              />
+                              <div
+                                className={`h-full transition-all duration-300 rounded-full relative z-10 ${
+                                  recordingSeconds >= 8 ? 'bg-success' : 'bg-brand'
+                                }`}
+                                style={{ width: `${Math.min(100, (recordingSeconds / 20) * 100)}%` }}
+                              />
+                            </div>
                           </div>
                           {/* Live Web Audio VU Meter */}
                           <div className="w-full max-w-xs space-y-1">
@@ -4978,12 +5243,16 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                     <label htmlFor="vox-clone-transcript" className="block text-xs font-semibold tracking-wider text-content-secondary">
                       Reference Transcript{' '}
                       {isAutoTranscribing ? (
                         <span className="text-brand font-mono text-2xs animate-pulse">
                           (Listening &amp; Auto-Transcribing...)
+                        </span>
+                      ) : calibrationTranscriptSynced && cloneMode === 'record' && cloneCaptureStyle === 'guided' ? (
+                        <span className="text-success font-mono text-2xs">
+                          (Matched to Guided Script)
                         </span>
                       ) : cloneTranscript ? (
                         <span className="text-success font-mono text-2xs">
@@ -4993,7 +5262,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         <span className="text-content-muted lowercase font-normal">(recommended for highest fidelity)</span>
                       )}
                     </label>
-                    <div className="flex items-center space-x-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       {!runtimeStatus?.neural_sidecar.running && runtimeStatus?.python_packages.omnivoice && (
                         <button
                           type="button"
@@ -5024,112 +5293,52 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   <textarea
                     id="vox-clone-transcript"
                     dir="auto"
-                    rows={2}
+                    rows={3}
                     value={cloneTranscript}
-                    onChange={(e) => setCloneTranscript(e.target.value)}
+                    onChange={(e) => {
+                      setCalibrationTranscriptSynced(false);
+                      setCloneTranscript(e.target.value);
+                    }}
                     placeholder="What was spoken in the reference audio sample..."
                     className="w-full bg-app border border-line rounded-lg p-2.5 text-content text-xs focus:border-brand focus:outline-none resize-none leading-relaxed"
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold tracking-wider text-content-secondary mb-1.5">
-                    Gender Target
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(['neutral', 'female', 'male'] as const).map((g) => (
-                      <button
-                        key={g}
-                        type="button"
-                        onClick={() => setCloneGender(g)}
-                        className={`py-2 px-3 rounded-lg text-xs font-semibold tracking-wider border transition-all ${
-                          cloneGender === g
-                            ? 'bg-brand/15 border-brand text-brand shadow-sm shadow-brand/10'
-                            : 'bg-app border-line text-content-secondary hover:border-line-strong hover:text-content'
-                        }`}
-                      >
-                        {g}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Speaker Primary Language / Dialect Selector (646 Languages) */}
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="block text-xs font-semibold tracking-wider text-content-secondary">
-                      Speaker Language / Dialect ({ALL_646_LANGUAGES.length} Languages)
-                    </label>
-                      <span className="text-2xs text-brand font-mono bg-brand/10 px-2 py-0.5 rounded border border-brand/20">
-                      646 Multilingual Catalog
-                    </span>
-                  </div>
-                  <div className="relative mb-1.5">
-                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-content-muted" />
-                    <input
-                      type="text"
-                      value={languageSearchTerm}
-                      onChange={(e) => setLanguageSearchTerm(e.target.value)}
-                      placeholder="Search 646 languages (e.g. Malayalam, Hindi, Spanish, Arabic, Japanese, Quechua)..."
-                      className="w-full bg-app border border-line rounded-lg pl-8 pr-3 py-1.5 text-content text-xs focus:border-brand focus:outline-none"
-                    />
-                  </div>
-                  <select
-                    value={cloneLanguage}
-                    onChange={(e) => setCloneLanguage(e.target.value)}
-                    className="w-full bg-app border border-line rounded-lg px-3 py-2 text-content text-xs focus:border-brand focus:outline-none font-mono"
-                    size={languageSearchTerm ? 5 : 1}
-                  >
-                    {ALL_646_LANGUAGES.filter((lang) =>
-                      !languageSearchTerm ||
-                      lang.name.toLowerCase().includes(languageSearchTerm.toLowerCase()) ||
-                      lang.code.toLowerCase().includes(languageSearchTerm.toLowerCase())
-                    ).map((lang) => (
-                      <option key={lang.code} value={lang.code}>
-                        {lang.flag} {lang.name}
-                      </option>
-                    ))}
-                  </select>
-                    <p className="text-2xs text-content-muted font-mono mt-1.5 leading-relaxed">
-                    Powered by OmniVoice & CosyVoice: supports zero-shot cross-lingual cloning across <span className="text-brand font-semibold">646 languages</span> with 581,000+ hours of speech data.
-                  </p>
-                  {!runtimeStatus?.neural_sidecar.running && (
-                    <div className="mt-2 p-2.5 rounded-lg bg-brand/10 border border-brand/30 text-2xs text-brand flex flex-wrap items-center justify-between gap-2">
-                      <span>
-                        Neural Sidecar (:9000) is offline — full 646-language OmniVoice &amp; Refinement Steps require starting the sidecar; standalone mode covers 130+ languages.
-                      </span>
-                      {runtimeStatus?.python_packages.omnivoice && (
-                        <button
-                          type="button"
-                          disabled={runtimeActionBusy !== null}
-                          onClick={() => handleStartSidecarQuick('omnivoice', 9000)}
-                          className="px-2.5 py-1 rounded bg-success/20 hover:bg-success/30 text-success border border-success/40 font-mono text-2xs"
-                        >
-                          {runtimeActionBusy === 'start-omnivoice' ? 'Starting...' : 'Start Sidecar'}
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-
                 {/* Studio Controls: Refinement & Precision Settings */}
                 <div className="bg-app border border-line rounded-xl p-3.5 space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center space-x-1.5 text-xs font-semibold tracking-wider text-brand">
                       <SlidersHorizontal className="w-3.5 h-3.5" />
                       <span>Studio Refinement & Audio Precision</span>
                     </div>
-                    {refinementSteps === 32 && (
-                      <span className="text-2xs font-mono bg-success/10 text-success px-2 py-0.5 rounded border border-success/20 font-semibold">
-                        Best Quality (32 Steps)
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1 bg-surface p-0.5 rounded-lg border border-line text-2xs font-mono">
+                      {[
+                        { steps: 16, label: 'Fast (16)' },
+                        { steps: 24, label: 'Balanced (24)' },
+                        { steps: 32, label: 'Studio (32)' },
+                      ].map((preset) => (
+                        <button
+                          key={preset.steps}
+                          type="button"
+                          onClick={() => setRefinementSteps(preset.steps)}
+                          className={`px-2 py-0.5 rounded transition-colors ${
+                            refinementSteps === preset.steps
+                              ? 'bg-brand/20 text-brand font-semibold'
+                              : 'text-content-muted hover:text-content'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   <div>
                     <div className="flex justify-between text-xs text-content-secondary mb-1">
                       <span>Refinement Sampling Steps</span>
-                      <span className="font-mono text-content font-semibold">{refinementSteps} steps {refinementSteps === 32 ? '★ Default' : ''}</span>
+                      <span className="font-mono text-content font-semibold">
+                        {refinementSteps} steps {refinementSteps <= 16 ? '· Fast' : refinementSteps === 24 ? '· Balanced' : '· Studio'}
+                      </span>
                     </div>
                     <input
                       type="range"
@@ -5141,8 +5350,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       className="w-full accent-brand h-1.5 bg-line rounded-lg appearance-none cursor-pointer"
                     />
                     <div className="flex justify-between text-2xs font-mono text-content-muted mt-1">
-                      <span>8 (Fastest)</span>
-                      <span>32 (Best Quality Studio Standard)</span>
+                      <span>8 (Fastest / CPU)</span>
+                      <span>24 (Balanced)</span>
                       <span>64 (Max Fidelity)</span>
                     </div>
                   </div>
@@ -5151,7 +5360,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     <label className="block text-2xs text-content-secondary font-semibold mb-1">
                       WAV Export Precision
                     </label>
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       {[
                         { bits: 16, label: 'Standard (16-bit)', desc: 'Smallest, broad support' },
                         { bits: 24, label: 'Editing (24-bit)', desc: 'Professional DAW grade' },

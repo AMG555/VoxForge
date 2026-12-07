@@ -1047,6 +1047,11 @@ pub async fn assess_reference_audio(
             "Audio sample is short (<3s). Provide 5–15 seconds for optimal voice cloning."
                 .to_string(),
         );
+    } else if metrics.duration_seconds < 7.0 {
+        recommendations.push(
+            "Clip is brief (<7s). Reading a full 10–18s calibration passage captures broader vowels, consonants, and natural pitch contours."
+                .to_string(),
+        );
     } else if metrics.duration_seconds > 60.0 {
         recommendations.push(
             "Audio sample is long (>60s). Trim to a focused 10–20 second clean speech segment."

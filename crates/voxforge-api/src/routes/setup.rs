@@ -312,6 +312,34 @@ pub fn resolve_profile_packages(profile: &str) -> Result<Vec<&'static str>, Stri
     }
 }
 
+pub fn split_torch_and_standard_packages<'a>(packages: &[&'a str]) -> (Vec<&'a str>, Vec<&'a str>) {
+    let mut torch_pkgs = Vec::new();
+    let mut standard_pkgs = Vec::new();
+    for &pkg in packages {
+        if pkg == "torch" || pkg == "torchaudio" || pkg == "torchvision" {
+            torch_pkgs.push(pkg);
+        } else {
+            standard_pkgs.push(pkg);
+        }
+    }
+    (torch_pkgs, standard_pkgs)
+}
+
+async fn detect_nvidia_cuda_driver() -> bool {
+    if cfg!(target_os = "macos") {
+        return false;
+    }
+    let probe = tokio::process::Command::new("nvidia-smi")
+        .args(["--query-gpu=name", "--format=csv,noheader"])
+        .output();
+    match tokio::time::timeout(Duration::from_secs(2), probe).await {
+        Ok(Ok(out)) if out.status.success() => {
+            !String::from_utf8_lossy(&out.stdout).trim().is_empty()
+        }
+        _ => false,
+    }
+}
+
 pub fn runtime_profile_specs() -> Vec<RuntimeProfileSpec> {
     vec![
         RuntimeProfileSpec {
@@ -1012,16 +1040,63 @@ async fn execute_install_pipeline(
         )
         .await;
         let py_str = venv_py.to_string_lossy().to_string();
-        if let Some(ref uv) = uv_exe {
-            let mut args = vec!["pip", "install", "--python", py_str.as_str()];
-            args.extend(packages.iter().copied());
-            append_log(format!("Running: uv pip install {}", packages.join(" "))).await;
-            run_logged_command(uv, &args, &[("UV_HTTP_TIMEOUT", "600")]).await?;
-        } else {
-            let mut args = vec!["-m", "pip", "install"];
-            args.extend(packages.iter().copied());
-            append_log(format!("Running: pip install {}", packages.join(" "))).await;
-            run_logged_command(&py_str, &args, &[]).await?;
+        let (torch_pkgs, standard_pkgs) = split_torch_and_standard_packages(&packages);
+        let use_cuda_index = !torch_pkgs.is_empty() && detect_nvidia_cuda_driver().await;
+        let mut remaining_packages = packages.clone();
+
+        if use_cuda_index {
+            let cuda_idx = "https://download.pytorch.org/whl/cu124";
+            append_log(format!(
+                "NVIDIA GPU detected — installing CUDA-accelerated PyTorch runtime ({cuda_idx})..."
+            ))
+            .await;
+            let cuda_result = if let Some(ref uv) = uv_exe {
+                let mut args = vec![
+                    "pip",
+                    "install",
+                    "--python",
+                    py_str.as_str(),
+                    "--index-url",
+                    cuda_idx,
+                ];
+                args.extend(torch_pkgs.iter().copied());
+                run_logged_command(uv, &args, &[("UV_HTTP_TIMEOUT", "600")]).await
+            } else {
+                let mut args = vec!["-m", "pip", "install", "--index-url", cuda_idx];
+                args.extend(torch_pkgs.iter().copied());
+                run_logged_command(&py_str, &args, &[]).await
+            };
+            if cuda_result.is_ok() {
+                remaining_packages = standard_pkgs;
+            } else {
+                append_log(
+                    "CUDA PyTorch wheel install failed; falling back to default PyPI packages..."
+                        .to_string(),
+                )
+                .await;
+            }
+        }
+
+        if !remaining_packages.is_empty() {
+            if let Some(ref uv) = uv_exe {
+                let mut args = vec!["pip", "install", "--python", py_str.as_str()];
+                args.extend(remaining_packages.iter().copied());
+                append_log(format!(
+                    "Running: uv pip install {}",
+                    remaining_packages.join(" ")
+                ))
+                .await;
+                run_logged_command(uv, &args, &[("UV_HTTP_TIMEOUT", "600")]).await?;
+            } else {
+                let mut args = vec!["-m", "pip", "install"];
+                args.extend(remaining_packages.iter().copied());
+                append_log(format!(
+                    "Running: pip install {}",
+                    remaining_packages.join(" ")
+                ))
+                .await;
+                run_logged_command(&py_str, &args, &[]).await?;
+            }
         }
         update_step("installing_packages", "done", None, 90).await;
 
@@ -1204,6 +1279,10 @@ mod tests {
         let full = resolve_profile_packages("full_cloning").unwrap();
         assert!(full.contains(&"torch"));
         assert!(full.contains(&"omnivoice"));
+        let (torch_pkgs, std_pkgs) = split_torch_and_standard_packages(&full);
+        assert_eq!(torch_pkgs, vec!["torch", "torchaudio"]);
+        assert!(std_pkgs.contains(&"omnivoice"));
+        assert!(!std_pkgs.contains(&"torch"));
         assert!(resolve_profile_packages("rm -rf /").is_err());
     }
 

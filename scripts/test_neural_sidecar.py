@@ -205,3 +205,55 @@ def test_synthesize_omnivoice_mock_passes_seed_cleaned_ref_and_precision(monkeyp
     assert captured["gen_kw"].get("ref_text") is None
     assert captured["gen_kw"].get("language") == "ml-IN"
     assert "voice_clone_prompt" in captured["gen_kw"] or "ref_audio" in captured["gen_kw"]
+
+
+def test_adaptive_default_steps_and_prompt_disk_persistence(tmp_path, monkeypatch):
+    class PersistablePrompt:
+        def __init__(self, label: str):
+            self.label = label
+
+        def save(self, path: str):
+            Path(path).write_text(self.label, encoding="utf-8")
+
+    p_cache = sidecar.VoiceClonePromptCache(max_entries=2, cache_dir=tmp_path)
+    p_cache.put("sample-key", PersistablePrompt("saved-emb"))
+    assert (tmp_path / "sample-key.pt").is_file()
+
+    # Adaptive CPU default uses lightweight 16 steps when num_step is omitted
+    captured = {}
+
+    class DummyModel:
+        def generate(self, **kwargs):
+            captured["gen_kw"] = kwargs
+            return _make_tone(250.0, 0.3, 24000, amp=0.25)
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
+    monkeypatch.setattr(sidecar, "_tts_model", DummyModel())
+    monkeypatch.setattr(sidecar, "detect_device", lambda: "cpu")
+
+    sidecar.synthesize({"text": "Hello CPU speed mode", "language": "en-US"})
+    assert captured["gen_kw"]["num_step"] == 16
+
+    # Explicit num_step continues to be honored verbatim
+    sidecar.synthesize({"text": "Explicit steps", "language": "en-US", "num_step": 28})
+    assert captured["gen_kw"]["num_step"] == 28
+
+
+def test_health_returns_503_when_no_backend_loaded(monkeypatch):
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", None)
+    monkeypatch.setattr(sidecar, "_LOAD_ERROR", "weights missing")
+
+    recorded = {}
+
+    class FakeHandler(sidecar.SidecarHandler):
+        def __init__(self):
+            self.path = "/health"
+
+        def _send_json(self, code, data):
+            recorded["code"] = code
+            recorded["data"] = data
+
+    FakeHandler().do_GET()
+    assert recorded["code"] == 503
+    assert recorded["data"]["backend"] == "none"
+    assert recorded["data"]["error"] == "weights missing"
