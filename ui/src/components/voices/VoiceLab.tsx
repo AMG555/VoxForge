@@ -218,7 +218,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     return () => window.clearInterval(id);
   }, [isGenerating]);
 
-  const handleStartSidecarQuick = async (backend: 'auto' | 'omnivoice' | 'kokoro', port: number) => {
+  const handleStartSidecarQuick = async (backend: 'auto' | 'omnivoice' | 'indicf5' | 'kokoro', port: number) => {
     setRuntimeActionBusy(`start-${backend}`);
     setRuntimeActionInfo(null);
     setSynthError(null);
@@ -619,6 +619,21 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           reverbMix: 8,
           compressorRatio: 2,
           makeupGainDb: 1.0,
+        }));
+        break;
+      case 'intimate':
+        setStudioConfig((prev) => ({
+          ...prev,
+          enabled: true,
+          tubeDrive: 35,
+          lowWarmthGainDb: 3.5,
+          midPresenceGainDb: -1.5,
+          highAirGainDb: -3.0,
+          deEsserStrength: 55,
+          roomReverb: 'booth',
+          reverbMix: 8,
+          compressorRatio: 2.5,
+          makeupGainDb: 1.5,
         }));
         break;
       case 'flat':
@@ -3152,23 +3167,171 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               </div>
             )}
 
-            {selectedVoice?.engine_id === 'qwen3-tts' && cpuOnlyOnCudaGpu && (
-              <div className="px-3.5 py-2.5 rounded-lg bg-brand/10 border border-brand/30 text-xs flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-content-secondary min-w-0">
-                  <AlertTriangle className="w-4 h-4 text-brand shrink-0" />
-                  <span className="truncate">
-                    Running neural inference on <strong className="text-content">CPU</strong> ({cudaGpu?.name} detected, but installed PyTorch lacks CUDA support — slower speed).
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => dispatch(setWizardOpen(true))}
-                  className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
-                >
-                  <span>Enable GPU CUDA</span>
-                </button>
-              </div>
-            )}
+            {/* Unified Quality & Resource Advisor (1 focused actionable upgrade at a time) */}
+            {(() => {
+              const voiceLowRes =
+                selectedVoice &&
+                (selectedVoice.id.toLowerCase().includes('x_low') ||
+                  selectedVoice.id.toLowerCase().endsWith('-low'));
+              const mlHasDashOrBareNum =
+                /[\u0D00-\u0D7F]/.test(text) &&
+                (/[—–]/.test(text) ||
+                  /(^|[.!?।;\n]\s*)(?:[1-9]|ഒന്ന്|രണ്ട്|മൂന്ന്|നാല്|അഞ്ച്|ആറ്|ഏഴ്)\s*[.)—–-]+/.test(text));
+              const isIndicPrompt = /^(ml|hi|ta|te|kn|bn|mr|gu|pa|or|as)\b/i.test(detectedLang.code);
+
+              if (selectedVoice?.engine_id === 'qwen3-tts' && cpuOnlyOnCudaGpu) {
+                return (
+                  <div className="px-3.5 py-2.5 rounded-lg bg-brand/10 border border-brand/30 text-xs flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-content-secondary min-w-0">
+                      <AlertTriangle className="w-4 h-4 text-brand shrink-0" />
+                      <span>
+                        <strong className="text-content">CPU-only PyTorch detected</strong> while {cudaGpu?.name} is present — enable CUDA wheels for ~10× faster cloning.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => dispatch(setWizardOpen(true))}
+                      className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
+                    >
+                      <span>Enable GPU CUDA</span>
+                    </button>
+                  </div>
+                );
+              }
+
+              if (selectedVoice?.engine_id === 'qwen3-tts' && sidecarStatus && !sidecarStatus.running) {
+                const canStartIndic = Boolean(isIndicPrompt && runtimeStatus?.python_packages?.indicf5);
+                const canStartOmni = Boolean(runtimeStatus?.python_packages?.omnivoice);
+                return (
+                  <div className="px-3.5 py-2.5 rounded-lg bg-brand/10 border border-brand/30 text-xs flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-content-secondary min-w-0">
+                      <Sparkles className="w-4 h-4 text-brand shrink-0" />
+                      <span>
+                        <strong className="text-content">Sidecar offline:</strong>{' '}
+                        {canStartIndic
+                          ? 'start IndicF5 (:9000) for studio Indic cloning accuracy.'
+                          : canStartOmni
+                          ? 'start OmniVoice (:9000) instead of lightweight acoustic fallback for max cloning likeness.'
+                          : 'install OmniVoice / IndicF5 in Runtime Setup for full neural cloning fidelity.'}
+                      </span>
+                    </div>
+                    {canStartIndic ? (
+                      <button
+                        type="button"
+                        disabled={runtimeActionBusy !== null}
+                        onClick={() => handleStartSidecarQuick('indicf5', 9000)}
+                        className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
+                      >
+                        <span>Start IndicF5 (:9000)</span>
+                      </button>
+                    ) : canStartOmni ? (
+                      <button
+                        type="button"
+                        disabled={runtimeActionBusy !== null}
+                        onClick={() => handleStartSidecarQuick('omnivoice', 9000)}
+                        className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
+                      >
+                        <span>Start OmniVoice (:9000)</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => dispatch(setWizardOpen(true))}
+                        className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
+                      >
+                        <span>Setup Neural Runtime</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              }
+
+              if (voiceLowRes) {
+                const upgradeCandidate = localVoices.find(
+                  (v) =>
+                    v.engine_id !== 'mock-tts' &&
+                    !v.id.toLowerCase().includes('x_low') &&
+                    !v.id.toLowerCase().endsWith('-low') &&
+                    (v.language || '').split('-')[0] === (selectedVoice.language || '').split('-')[0]
+                ) || localVoices.find((v) => v.id === 'en-US-AriaNeural');
+                return (
+                  <div className="px-3.5 py-2.5 rounded-lg bg-surface border border-line text-xs flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-content-secondary min-w-0">
+                      <Gauge className="w-4 h-4 text-brand shrink-0" />
+                      <span>
+                        <strong className="text-content">Compact edge voice selected</strong> — switch to a Medium/Neural voice for richer natural articulation.
+                      </span>
+                    </div>
+                    {upgradeCandidate && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectVoice(upgradeCandidate)}
+                        className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
+                      >
+                        <span>Upgrade to {upgradeCandidate.name.split(' ')[0]}</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              }
+
+              if (isCustomVoice(selectedVoice) && refinementSteps < 16) {
+                return (
+                  <div className="px-3.5 py-2 rounded-lg bg-surface border border-line text-xs flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-content-secondary">
+                      <strong className="text-content">Fast preview steps ({refinementSteps}):</strong> raise to 24 steps for cleanest vocal clarity.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setRefinementSteps(24)}
+                      className="vf-btn h-7 text-2xs border-brand/40 text-brand shrink-0"
+                    >
+                      Set 24 Steps
+                    </button>
+                  </div>
+                );
+              }
+
+              if (mlHasDashOrBareNum) {
+                return (
+                  <div className="px-3.5 py-2 rounded-lg bg-surface border border-line text-xs flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-content-secondary">
+                      <strong className="text-content">Indic phrasing tip:</strong> convert em-dashes and bare list digits into ordinals for clearer Malayalam rhythm.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ordMap = ['ഒന്നാമത്തെ', 'രണ്ടാമത്തെ', 'മൂന്നാമത്തെ', 'നാലാമത്തെ', 'അഞ്ചാമത്തെ', 'ആറാമത്തെ', 'ഏഴാമത്തെ', 'എട്ടാമത്തെ', 'ഒൻപതാമത്തെ'];
+                        const wordIdx: Record<string, number> = {
+                          'ഒന്ന്': 0, 'ഒന്നു': 0, 'രണ്ട്': 1, 'രണ്ടു': 1, 'മൂന്ന്': 2, 'മൂന്നു': 2,
+                          'നാല്': 3, 'നാലു': 3, 'അഞ്ച്': 4, 'അഞ്ചു': 4, 'ആറ്': 5, 'ആറു': 5, 'ഏഴ്': 6, 'ഏഴു': 6,
+                        };
+                        let fixed = text
+                          .replace(
+                            /(^|[.!?।;\n]\s*)(?:([1-9])|(ഒന്ന്|ഒന്നു|രണ്ട്|രണ്ടു|മൂന്ന്|മൂന്നു|നാല്|നാലു|അഞ്ച്|അഞ്ചു|ആറ്|ആറു|ഏഴ്|ഏഴു))\s*[.)—–-]+\s*/gm,
+                            (_m, lead, d, w) => `${lead || ''}${ordMap[d ? Number(d) - 1 : (wordIdx[w] ?? 0)]}, `
+                          )
+                          .replace(/\s*[—–]+\s*/g, ', ');
+                        const chMap: Record<string, string> = {
+                          'ഒന്ന്': 'ഒന്നു', 'രണ്ട്': 'രണ്ടു', 'മൂന്ന്': 'മൂന്നു',
+                          'നാല്': 'നാലു', 'അഞ്ച്': 'അഞ്ചു', 'ആറ്': 'ആറു', 'ഏഴ്': 'ഏഴു',
+                        };
+                        fixed = fixed.replace(
+                          /(^|[^\u0D00-\u0D7F])(ഒന്ന്|രണ്ട്|മൂന്ന്|നാല്|അഞ്ച്|ആറ്|ഏഴ്)(?=$|[^\u0D00-\u0D7F])/g,
+                          (_m, pre, w) => `${pre}${chMap[w] || w}`
+                        );
+                        setText(fixed);
+                        flashToast('Optimized Malayalam phrasing, ordinals & dash pauses.');
+                      }}
+                      className="vf-btn h-7 text-2xs border-brand/40 text-brand shrink-0"
+                    >
+                      Optimize Indic Phrasing
+                    </button>
+                  </div>
+                );
+              }
+              return null;
+            })()}
 
             {/* Calm, Elevated Script Editor Card */}
             <div className="bg-surface border border-line rounded-xl overflow-hidden flex flex-col focus-within:border-line-strong transition-colors shadow-elev1">
@@ -3362,27 +3525,38 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       <Wand2 className="w-3 h-3 text-brand" />
                       <span>Master Presets:</span>
                     </span>
-                    <div className="flex items-center space-x-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          applyMasteringPreset('intimate');
+                          setInstruct('intimate close-mic narration with warm chest clarity');
+                        }}
+                        className="px-2.5 py-1 rounded bg-brand/15 hover:bg-brand/25 text-brand border border-brand/35 text-2xs font-mono transition-colors"
+                        title="Apply +3.5 dB low warmth, -1.5 dB harshness dip, and -4.5 dB close-mic air contour"
+                      >
+                        Close-Mic Intimate
+                      </button>
                       <button
                         type="button"
                         onClick={() => applyMasteringPreset('podcast')}
                         className="px-2.5 py-1 rounded bg-elevated hover:bg-brand/20 text-content-secondary hover:text-brand border border-line text-2xs font-mono transition-colors"
                       >
-                        🎙️ Warm Podcast
+                        Warm Podcast
                       </button>
                       <button
                         type="button"
                         onClick={() => applyMasteringPreset('radio')}
                         className="px-2.5 py-1 rounded bg-elevated hover:bg-brand/20 text-content-secondary hover:text-brand border border-line text-2xs font-mono transition-colors"
                       >
-                        📻 Broadcast DJ
+                        Broadcast DJ
                       </button>
                       <button
                         type="button"
                         onClick={() => applyMasteringPreset('audiophile')}
                         className="px-2.5 py-1 rounded bg-elevated hover:bg-brand/20 text-content-secondary hover:text-brand border border-line text-2xs font-mono transition-colors"
                       >
-                        ✨ Audiophile Crisp
+                        Audiophile Crisp
                       </button>
                       <button
                         type="button"
@@ -4268,6 +4442,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 />
                 <div className="flex flex-wrap gap-1.5">
                   {[
+                    { label: 'Close-Mic Intimate', val: 'intimate close-mic narration with warm chest clarity' },
                     { label: 'Whisper', val: 'whisper quietly in an intimate tone' },
                     { label: 'Urgent', val: 'urgent, fast-paced and high energy' },
                     { label: 'Cheerful', val: 'cheerful, warm and enthusiastic' },

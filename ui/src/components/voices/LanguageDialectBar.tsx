@@ -145,38 +145,24 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
             ))}
           </select>
 
-          <select
-            aria-label="Sort languages"
-            value={langSort}
-            onChange={(e) => setLangSort(e.target.value as LanguageSortMode)}
-            className="h-8 bg-app border border-line rounded-lg px-2 text-2xs font-mono text-content-secondary hover:border-line-strong focus:border-brand focus:outline-none cursor-pointer"
-            title="Sort languages list"
-          >
-            <option value="recommended" className="bg-surface text-content">Sort: Curated</option>
-            <option value="az" className="bg-surface text-content">Sort: A–Z</option>
-            <option value="za" className="bg-surface text-content">Sort: Z–A</option>
-            <option value="code" className="bg-surface text-content">Sort: Code</option>
-            <option value="native" className="bg-surface text-content">Sort: Native Script</option>
-          </select>
-
           <button
             type="button"
             onClick={() => setShowAllPicker((prev) => !prev)}
-            className={`inline-flex items-center gap-1 h-8 px-2 rounded-lg text-xs font-mono border transition-colors ${
-              showAllPicker || regionFilter !== 'all' || langFilter.trim() !== ''
+            className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-mono border transition-colors ${
+              showAllPicker || regionFilter !== 'all' || langFilter.trim() !== '' || langSort !== 'recommended'
                 ? 'vf-tint-brand'
                 : 'bg-app border-line text-content-muted hover:text-content hover:border-line-strong'
             }`}
             aria-expanded={showAllPicker}
-            title="Filter & search 646 languages by region or accent"
+            title="Sort and filter all 646 languages by region or accent"
           >
             <Globe2 className="w-3.5 h-3.5" />
-            <span>646</span>
+            <span>Sort · 646</span>
           </button>
 
           <span className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-app border border-line text-2xs font-mono text-content-secondary">
             <span className="w-1.5 h-1.5 rounded-full bg-success shrink-0" />
-            <span className="text-content font-medium truncate max-w-[120px]">{detectedLang.name}</span>
+            <span className="text-content font-medium truncate max-w-[125px]">{detectedLang.name}</span>
             {selectedLanguageCode === 'AUTO' && (
               <span className="text-content-muted">
                 {Math.round(detectedLang.confidence * 100)}%
@@ -237,9 +223,24 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
               />
             </div>
 
-            <div className="flex items-center gap-1.5 text-2xs font-mono text-content-muted">
-              <ArrowUpDown className="w-3 h-3" />
-              <span>{Math.max(0, filteredLanguages.length - 1)} langs</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Sort languages"
+                value={langSort}
+                onChange={(e) => setLangSort(e.target.value as LanguageSortMode)}
+                className="h-8 bg-surface border border-line rounded-lg px-2 text-2xs font-mono text-content-secondary hover:border-line-strong focus:border-brand focus:outline-none cursor-pointer"
+                title="Sort languages list"
+              >
+                <option value="recommended" className="bg-surface text-content">Sort: Curated</option>
+                <option value="az" className="bg-surface text-content">Sort: A–Z</option>
+                <option value="za" className="bg-surface text-content">Sort: Z–A</option>
+                <option value="code" className="bg-surface text-content">Sort: Code</option>
+                <option value="native" className="bg-surface text-content">Sort: Native Script</option>
+              </select>
+              <div className="flex items-center gap-1 text-2xs font-mono text-content-muted">
+                <ArrowUpDown className="w-3 h-3" />
+                <span>{Math.max(0, filteredLanguages.length - 1)} langs</span>
+              </div>
             </div>
           </div>
 
