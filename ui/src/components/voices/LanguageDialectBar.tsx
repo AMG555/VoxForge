@@ -55,14 +55,14 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-surface/60 border border-line rounded-xl px-2.5 py-2">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <select
             id="vox-target-lang-select"
             aria-label="Prompt and output language"
             value={selectedLanguageCode}
             onChange={(e) => onSelectLanguage(e.target.value)}
-            className="h-8 bg-surface border border-line rounded-lg px-2.5 text-xs text-content-secondary hover:border-line-strong focus:border-brand focus:outline-none cursor-pointer max-w-full sm:max-w-[205px]"
+            className="h-8 bg-app border border-line rounded-lg px-2.5 text-xs text-content-secondary hover:border-line-strong focus:border-brand focus:outline-none cursor-pointer max-w-full sm:max-w-[195px]"
             title="Choose output language manually or keep on Auto-Detect"
           >
             {filteredLanguages.map((lang) => (
@@ -75,10 +75,10 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
           <button
             type="button"
             onClick={() => setShowAllPicker((prev) => !prev)}
-            className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-mono border transition-colors ${
+            className={`inline-flex items-center gap-1 h-8 px-2 rounded-lg text-xs font-mono border transition-colors ${
               showAllPicker
                 ? 'vf-tint-brand'
-                : 'bg-surface border-line text-content-muted hover:text-content hover:border-line-strong'
+                : 'bg-app border-line text-content-muted hover:text-content hover:border-line-strong'
             }`}
             aria-expanded={showAllPicker}
             title="Browse all 646 languages or pick regional accent"
@@ -87,9 +87,9 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
             <span>646</span>
           </button>
 
-          <span className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-surface border border-line text-2xs font-mono text-content-secondary">
+          <span className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-app border border-line text-2xs font-mono text-content-secondary">
             <span className="w-1.5 h-1.5 rounded-full bg-success shrink-0" />
-            <span className="text-content font-medium truncate max-w-[140px]">{detectedLang.name}</span>
+            <span className="text-content font-medium truncate max-w-[120px]">{detectedLang.name}</span>
             {selectedLanguageCode === 'AUTO' && (
               <span className="text-content-muted">
                 {Math.round(detectedLang.confidence * 100)}%
@@ -98,7 +98,7 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           {isClonedVoiceSelected ? (
             <span
               className="vf-chip vf-chip-amber h-7 text-2xs font-mono"
@@ -108,7 +108,7 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
             </span>
           ) : (
             <label
-              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-surface border border-line text-2xs text-content-secondary hover:border-line-strong cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-app border border-line text-2xs text-content-secondary hover:border-line-strong cursor-pointer whitespace-nowrap"
               title="Automatically match preset voice when typing another language"
             >
               <input
@@ -125,7 +125,7 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
             <button
               type="button"
               onClick={onLoadSample}
-              className="vf-btn h-8 text-2xs"
+              className="vf-btn h-8 text-2xs whitespace-nowrap"
               title={`Load native sample script for ${selectedVoiceLanguage || 'selected voice'}`}
             >
               <Sparkles className="w-3.5 h-3.5 text-brand" />
