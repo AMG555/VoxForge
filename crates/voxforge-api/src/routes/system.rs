@@ -1918,10 +1918,12 @@ fn normalize_restart_exe_path(exe: &Path) -> String {
     raw.into_owned()
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn escape_ps_single_quoted(input: &str) -> String {
     input.replace('\'', "''")
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn encode_base64_std(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -1946,6 +1948,7 @@ fn encode_base64_std(bytes: &[u8]) -> String {
     out
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn encode_powershell_encoded_command(script: &str) -> String {
     let mut utf16le = Vec::with_capacity(script.len() * 2);
     for unit in script.encode_utf16() {
@@ -1954,6 +1957,7 @@ fn encode_powershell_encoded_command(script: &str) -> String {
     encode_base64_std(&utf16le)
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn build_windows_restart_ps_script(
     pid: u32,
     exe_path: &str,

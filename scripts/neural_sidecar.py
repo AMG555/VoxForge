@@ -1186,8 +1186,12 @@ def apply_close_mic_intimate_mastering(samples: np.ndarray, sample_rate: int = 2
         from scipy.signal import sosfilt
 
         x = sanitize_audio(sosfilt(sos, x.astype(np.float64)))
-    except Exception:
-        pass
+    except ImportError:
+        freqs = np.fft.rfftfreq(x.size, d=1.0 / sample_rate)
+        gain = np.ones_like(freqs, dtype=np.float64)
+        gain[freqs < 230.0] *= 10.0 ** (3.5 / 20.0)
+        gain[freqs > 5800.0] *= 10.0 ** (-4.5 / 20.0)
+        x = sanitize_audio(np.fft.irfft(np.fft.rfft(x.astype(np.float64)) * gain, n=x.size))
 
     x = sanitize_audio(np.tanh(x * 1.35) / math.tanh(1.35))
     delay_samples = int(round(sample_rate * 0.011))
