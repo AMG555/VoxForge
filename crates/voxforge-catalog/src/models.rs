@@ -150,7 +150,7 @@ pub fn assess_system_fit(item: &CatalogItem, hardware: &HardwareProfile) -> Syst
             return SystemFitAssessment {
                 tier: SystemFitTier::Optimal,
                 score: 94,
-                label: "Best for Your System".to_string(),
+                label: "GPU Accelerated".to_string(),
                 reason: format!(
                     "{gpu_name} ({:.1} GB VRAM) + {:.1} GB RAM meets full GPU acceleration target.",
                     cuda_or_mps_vram as f64 / 1024.0,
@@ -199,7 +199,7 @@ pub fn assess_system_fit(item: &CatalogItem, hardware: &HardwareProfile) -> Syst
         SystemFitAssessment {
             tier: SystemFitTier::Optimal,
             score: 96,
-            label: "Best for Your System".to_string(),
+            label: "Fast CPU Ready".to_string(),
             reason: format!(
                 "Fits easily in {:.1} GB RAM and runs fast locally on {} ({} threads).{}",
                 total_ram as f64 / 1024.0,

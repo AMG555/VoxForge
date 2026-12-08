@@ -12,6 +12,57 @@ use voxforge_core::models::{
 
 use crate::traits::{EngineCapabilities, SynthesisRequest, TtsEngine};
 
+fn encode_base64_bytes(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// Ensure legacy profiles holding raw PCM16 or hex reach the sidecar wrapped in a RIFF WAV container.
+fn normalize_reference_audio_for_sidecar(raw_or_b64: &str) -> String {
+    let bytes = decode_audio_payload(raw_or_b64);
+    if bytes.is_empty() {
+        return raw_or_b64.to_string();
+    }
+    let has_known_container = bytes.starts_with(b"RIFF")
+        || bytes.starts_with(b"OggS")
+        || bytes.starts_with(b"fLaC")
+        || bytes.starts_with(b"ID3")
+        || (bytes.len() >= 12 && &bytes[4..8] == b"ftyp")
+        || bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]);
+    if has_known_container {
+        return raw_or_b64.to_string();
+    }
+    if bytes.len() >= 4 && bytes.len().is_multiple_of(2) {
+        let pcm: Vec<i16> = bytes
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        if let Ok(wav_bytes) = voxforge_audio::WavEncoder::encode_pcm16_to_wav(&pcm, 24000, 1) {
+            return encode_base64_bytes(&wav_bytes);
+        }
+    }
+    raw_or_b64.to_string()
+}
+
 fn decode_audio_payload(payload: &str) -> Vec<u8> {
     let clean = if let Some(idx) = payload.find(',') {
         payload[idx + 1..].trim()
@@ -165,8 +216,15 @@ impl Qwen3TtsEngine {
             return Some(url.clone());
         }
         if let Ok(url) = std::env::var("VOXFORGE_SIDECAR_URL") {
-            if !url.trim().is_empty() {
-                return Some(url.trim().to_string());
+            let trimmed = url.trim();
+            if !trimmed.is_empty() {
+                if matches!(
+                    trimmed.to_ascii_lowercase().as_str(),
+                    "off" | "none" | "disabled"
+                ) {
+                    return None;
+                }
+                return Some(trimmed.to_string());
             }
         }
         if let Ok(url) = std::env::var("VOXFORGE_QWEN3_URL") {
@@ -1209,7 +1267,7 @@ impl Qwen3TtsEngine {
                         .get("num_step")
                         .and_then(|s| s.parse().ok())
                 })
-                .unwrap_or(32);
+                .unwrap_or(24);
             let instruct = request
                 .instruct
                 .clone()
@@ -1232,10 +1290,15 @@ impl Qwen3TtsEngine {
                 })
                 .unwrap_or(16);
 
+            let normalized_ref_audio = request
+                .profile
+                .reference_audio_base64
+                .as_deref()
+                .map(normalize_reference_audio_for_sidecar);
             let payload = serde_json::json!({
                 "text": request.text,
                 "voice_profile_id": request.profile.id,
-                "reference_audio": request.profile.reference_audio_base64,
+                "reference_audio": normalized_ref_audio,
                 "reference_transcript": request.profile.reference_transcript,
                 "language": target_lang,
                 "speed": request.speed,

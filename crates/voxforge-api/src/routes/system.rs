@@ -819,7 +819,12 @@ pub async fn apply_update_handler(
             )
         })?;
 
-    if auto_restart && res.status == "applied" && schedule_self_restart().is_ok() {
+    if auto_restart
+        && res.status == "applied"
+        && schedule_self_restart(Some(PathBuf::from(&res.executable_path)))
+            .await
+            .is_ok()
+    {
         res.restarting = true;
     }
 
@@ -856,7 +861,14 @@ pub async fn restart_server_handler() -> Result<Json<Value>, (StatusCode, Json<P
         ));
     }
 
-    schedule_self_restart().map_err(|e| {
+    let target_exe = applied_update_store()
+        .read()
+        .await
+        .as_ref()
+        .map(|u| PathBuf::from(&u.executable_path))
+        .filter(|p| p.exists());
+
+    schedule_self_restart(target_exe).await.map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ProblemDetails {
@@ -895,6 +907,8 @@ pub struct PythonPackagesStatus {
     pub kitten: bool,
     #[serde(default)]
     pub canto: bool,
+    #[serde(default)]
+    pub cuda_torch: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1010,6 +1024,33 @@ pub(crate) async fn probe_python_executable() -> Option<String> {
         }
     }
 
+    let cfg = crate::routes::setup::load_desktop_config();
+    if let Some(ref custom) = cfg.custom_python {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty()
+            && Path::new(trimmed).exists()
+            && check_command_exists(trimmed, &["--version"]).await
+        {
+            return Some(trimmed.to_string());
+        }
+    }
+
+    let cfg_venv = crate::routes::setup::venv_python_path(Path::new(&cfg.runtime_dir));
+    if cfg_venv.is_file() {
+        let s = cfg_venv.to_string_lossy().to_string();
+        if check_command_exists(&s, &["--version"]).await {
+            return Some(s);
+        }
+    }
+    let default_venv =
+        crate::routes::setup::venv_python_path(&crate::routes::setup::default_runtime_dir());
+    if default_venv != cfg_venv && default_venv.is_file() {
+        let s = default_venv.to_string_lossy().to_string();
+        if check_command_exists(&s, &["--version"]).await {
+            return Some(s);
+        }
+    }
+
     let candidates = if cfg!(windows) {
         ["python", "py"]
     } else {
@@ -1034,16 +1075,27 @@ pub(crate) async fn probe_python_packages(python_exe: Option<&str>) -> PythonPac
         chatterbox: false,
         kitten: false,
         canto: false,
+        cuda_torch: false,
     };
     let Some(exe) = python_exe else {
         return status;
     };
 
-    let snippet = "import importlib.util, json; print(json.dumps({p: importlib.util.find_spec(p) is not None for p in ('torch','whisper','omnivoice','kokoro','piper','edge_tts','chatterbox','kittenml','canto_tts')}))";
+    let snippet = concat!(
+        "import importlib.util, json; ",
+        "res = {p: importlib.util.find_spec(p) is not None for p in ('torch','whisper','omnivoice','kokoro','piper','edge_tts','chatterbox','kittenml','canto_tts')}; ",
+        "cuda = False\n",
+        "if res.get('torch'):\n",
+        "    try:\n",
+        "        import torch; cuda = bool(torch.cuda.is_available())\n",
+        "    except Exception:\n",
+        "        cuda = False\n",
+        "res['cuda_torch'] = cuda; print(json.dumps(res))"
+    );
     let mut command = tokio::process::Command::new(exe);
     suppress_console_window(&mut command);
     let future = command.args(["-c", snippet]).output();
-    if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(3), future).await {
+    if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(6), future).await {
         if output.status.success() {
             if let Ok(parsed) = serde_json::from_slice::<Value>(&output.stdout) {
                 status.torch = parsed["torch"].as_bool().unwrap_or(false);
@@ -1055,6 +1107,7 @@ pub(crate) async fn probe_python_packages(python_exe: Option<&str>) -> PythonPac
                 status.chatterbox = parsed["chatterbox"].as_bool().unwrap_or(false);
                 status.kitten = parsed["kittenml"].as_bool().unwrap_or(false);
                 status.canto = parsed["canto_tts"].as_bool().unwrap_or(false);
+                status.cuda_torch = parsed["cuda_torch"].as_bool().unwrap_or(false);
             }
         }
     }
@@ -1833,33 +1886,168 @@ pub async fn install_native_runtime_handler(
     })))
 }
 
-fn schedule_self_restart() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| format!("Cannot locate exe: {e}"))?;
+fn normalize_restart_exe_path(exe: &Path) -> String {
+    let raw = exe.to_string_lossy();
+    #[cfg(windows)]
+    {
+        if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{unc}");
+        }
+        if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+            return stripped.to_string();
+        }
+    }
+    raw.into_owned()
+}
+
+fn escape_ps_single_quoted(input: &str) -> String {
+    input.replace('\'', "''")
+}
+
+fn encode_base64_std(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn encode_powershell_encoded_command(script: &str) -> String {
+    let mut utf16le = Vec::with_capacity(script.len() * 2);
+    for unit in script.encode_utf16() {
+        utf16le.extend_from_slice(&unit.to_le_bytes());
+    }
+    encode_base64_std(&utf16le)
+}
+
+fn build_windows_restart_ps_script(
+    pid: u32,
+    exe_path: &str,
+    work_dir: Option<&str>,
+    args: &[String],
+) -> String {
+    let mut lines = vec![
+        format!("Wait-Process -Id {pid} -Timeout 15 -ErrorAction SilentlyContinue"),
+        "Start-Sleep -Milliseconds 300".to_string(),
+    ];
+
+    let mut start_cmd = format!(
+        "Start-Process -FilePath '{}'",
+        escape_ps_single_quoted(exe_path)
+    );
+    if let Some(wd) = work_dir.filter(|w| !w.trim().is_empty()) {
+        start_cmd.push_str(&format!(
+            " -WorkingDirectory '{}'",
+            escape_ps_single_quoted(wd)
+        ));
+    }
+    if !args.is_empty() {
+        let quoted_args: Vec<String> = args
+            .iter()
+            .map(|a| format!("'{}'", escape_ps_single_quoted(a)))
+            .collect();
+        start_cmd.push_str(&format!(" -ArgumentList @({})", quoted_args.join(", ")));
+    }
+    lines.push(start_cmd);
+    lines.join("; ")
+}
+
+#[cfg(windows)]
+fn build_windows_cmd_restart_raw_args(exe_path: &str, args: &[String]) -> String {
+    let escaped_exe = exe_path.replace('"', "");
+    let escaped_args = args
+        .iter()
+        .map(|a| format!("\"{}\"", a.replace('"', "")))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if escaped_args.is_empty() {
+        format!(r#"/D /S /C "ping -n 3 127.0.0.1 > nul & start "" "{escaped_exe}"""#)
+    } else {
+        format!(r#"/D /S /C "ping -n 3 127.0.0.1 > nul & start "" "{escaped_exe}" {escaped_args}""#)
+    }
+}
+
+async fn schedule_self_restart(preferred_exe: Option<PathBuf>) -> Result<(), String> {
+    let current_exe = std::env::current_exe().map_err(|e| format!("Cannot locate exe: {e}"))?;
+    let exe = match preferred_exe {
+        Some(p) if p.exists() => p,
+        _ => current_exe,
+    };
+    let normalized_exe = normalize_restart_exe_path(&exe);
+    let work_dir = Path::new(&normalized_exe)
+        .parent()
+        .map(normalize_restart_exe_path);
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let current_pid = std::process::id();
+
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(250)).await;
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            let escaped_exe = exe.to_string_lossy().replace('"', "\"\"");
-            let escaped_args = args
-                .iter()
-                .map(|a| format!("\"{}\"", a.replace('"', "\"\"")))
-                .collect::<Vec<_>>()
-                .join(" ");
-            let cmd_line = if escaped_args.is_empty() {
-                format!("ping -n 2 127.0.0.1 > nul & start \"\" \"{escaped_exe}\"")
-            } else {
-                format!("ping -n 2 127.0.0.1 > nul & start \"\" \"{escaped_exe}\" {escaped_args}")
-            };
-            let _ = std::process::Command::new("cmd")
-                .args(["/C", &cmd_line])
-                .creation_flags(0x0800_0000)
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+            let script = build_windows_restart_ps_script(
+                current_pid,
+                &normalized_exe,
+                work_dir.as_deref(),
+                &args,
+            );
+            let encoded = encode_powershell_encoded_command(&script);
+            let ps_spawn = std::process::Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-EncodedCommand",
+                    &encoded,
+                ])
+                .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
                 .spawn();
+
+            if let Err(ps_err) = ps_spawn {
+                tracing::warn!(
+                    error = %ps_err,
+                    "PowerShell restart helper unavailable; falling back to cmd raw_arg launcher"
+                );
+                let raw_cmd = build_windows_cmd_restart_raw_args(&normalized_exe, &args);
+                if let Err(cmd_err) = std::process::Command::new("cmd.exe")
+                    .raw_arg(&raw_cmd)
+                    .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+                    .spawn()
+                {
+                    tracing::error!(error = %cmd_err, exe = %normalized_exe, "Failed spawning restart helper");
+                }
+            }
         }
         #[cfg(not(windows))]
         {
-            let _ = std::process::Command::new(&exe).args(&args).spawn();
+            let _ = current_pid;
+            let _ = work_dir;
+            if let Err(err) = std::process::Command::new(&normalized_exe)
+                .args(&args)
+                .spawn()
+            {
+                tracing::error!(error = %err, exe = %normalized_exe, "Failed spawning restarted process");
+            }
         }
         std::process::exit(0);
     });
@@ -2057,5 +2245,37 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
         let path2 = materialize_embedded_sidecar_to(&dir).unwrap();
         assert_eq!(path, path2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_windows_restart_path_and_script_avoid_cmd_quote_corruption() {
+        assert_eq!(
+            normalize_restart_exe_path(Path::new(
+                r"\\?\C:\Program Files\VoxForge\voxforge-desktop.exe"
+            )),
+            r"C:\Program Files\VoxForge\voxforge-desktop.exe"
+        );
+        assert_eq!(
+            normalize_restart_exe_path(Path::new(r"\\?\UNC\server\share\voxforge.exe")),
+            r"\\server\share\voxforge.exe"
+        );
+
+        let script = build_windows_restart_ps_script(
+            4242,
+            r"C:\Users\O'Brien\AppData\Local\VoxForge\voxforge-desktop.exe",
+            Some(r"C:\Users\O'Brien\AppData\Local\VoxForge"),
+            &["--port".to_string(), "8080".to_string()],
+        );
+        assert!(script.contains("Wait-Process -Id 4242"));
+        assert!(script.contains("Start-Process -FilePath 'C:\\Users\\O''Brien\\AppData\\Local\\VoxForge\\voxforge-desktop.exe'"));
+        assert!(
+            script.contains("-WorkingDirectory 'C:\\Users\\O''Brien\\AppData\\Local\\VoxForge'")
+        );
+        assert!(script.contains("-ArgumentList @('--port', '8080')"));
+        assert!(!script.contains(r#"\""#));
+
+        let encoded = encode_powershell_encoded_command(&script);
+        assert!(!encoded.is_empty());
+        assert_eq!(encoded.len() % 4, 0);
     }
 }

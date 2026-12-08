@@ -89,12 +89,21 @@ fn open_external_url(url: String) -> Result<(), String> {
     if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
         return Err("Only http:// and https:// URLs are allowed".to_string());
     }
+    if trimmed.contains('"')
+        || trimmed.contains('\r')
+        || trimmed.contains('\n')
+        || trimmed.contains('\0')
+    {
+        return Err("URL contains invalid control characters".to_string());
+    }
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", trimmed])
-            .creation_flags(0x0800_0000)
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let raw_cmd = format!(r#"/D /S /C "start "" "{trimmed}"""#);
+        std::process::Command::new("cmd.exe")
+            .raw_arg(&raw_cmd)
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| format!("Failed opening URL: {e}"))?;
     }

@@ -473,7 +473,8 @@ def _load_omnivoice(device: str) -> bool:
                 base_dtype,
             )
         elif device == "cpu":
-            base_dtype = torch.bfloat16
+            # Zen 2 / non-AVX512 CPUs emulate bfloat16 in software (~3-5x slower); stay on float32
+            base_dtype = None
         else:
             base_dtype = None
 
@@ -507,7 +508,6 @@ def _load_omnivoice(device: str) -> bool:
                     "offload_folder": _get_offload_dir(),
                     "load_asr": False,
                     "low_cpu_mem_usage": True,
-                    "dtype": base_dtype or torch.bfloat16,
                 }
             )
 
@@ -1147,17 +1147,26 @@ def decode_ref_audio(b64_or_path: str) -> Tuple[np.ndarray, int, Optional[str]]:
                 samples = downmix_to_mono(wav_tensor.detach().cpu().numpy())
                 sr = int(sr_t)
             except Exception:
-                from scipy.io import wavfile
-
-                sr_s, data = wavfile.read(io.BytesIO(raw))
-                if data.dtype == np.int16:
-                    arr = data.astype(np.float32) / 32768.0
-                elif data.dtype == np.int32:
-                    arr = data.astype(np.float32) / 2147483648.0
+                is_known_compressed = (
+                    raw.startswith((b"OggS", b"fLaC", b"ID3", b"\x1a\x45\xdf\xa3", b"\xff\xfb"))
+                    or (len(raw) >= 12 and raw[4:8] == b"ftyp")
+                )
+                if not is_known_compressed and not raw.startswith((b"RIFF", b"RIFX", b"RF64")) and len(raw) >= 32 and len(raw) % 2 == 0:
+                    # Legacy profiles store raw 16-bit signed LE PCM at 24 kHz without RIFF header
+                    samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+                    sr = 24000
                 else:
-                    arr = data.astype(np.float32)
-                samples = downmix_to_mono(arr)
-                sr = int(sr_s)
+                    from scipy.io import wavfile
+
+                    sr_s, data = wavfile.read(io.BytesIO(raw))
+                    if data.dtype == np.int16:
+                        arr = data.astype(np.float32) / 32768.0
+                    elif data.dtype == np.int32:
+                        arr = data.astype(np.float32) / 2147483648.0
+                    else:
+                        arr = data.astype(np.float32)
+                    samples = downmix_to_mono(arr)
+                    sr = int(sr_s)
 
         if samples is None or samples.size == 0:
             raise ValueError("Decoded reference audio contained zero samples")
@@ -1253,6 +1262,96 @@ def _resolve_omnivoice_language(language: str, model: Any) -> Optional[str]:
     return language
 
 
+_TEXT_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?।。！？\n])\s+")
+
+
+def _compute_raw_prompt_key(
+    backend: str,
+    ref_audio_raw: Any,
+    ref_text: Optional[str],
+) -> Optional[str]:
+    """Hash raw reference input before WAV decoding/DSP so repeat requests hit prompt cache in O(bytes)."""
+    if not isinstance(ref_audio_raw, str) or not ref_audio_raw:
+        return None
+    if os.path.exists(ref_audio_raw):
+        raw_bytes = Path(ref_audio_raw).read_bytes()
+    else:
+        trimmed = ref_audio_raw.split(",", 1)[1] if "," in ref_audio_raw else ref_audio_raw
+        raw_bytes = trimmed.strip().encode("utf-8")
+    return VoiceClonePromptCache.compute_key(
+        backend,
+        raw_bytes,
+        ref_text,
+        preprocess_tag="raw_v1",
+    )
+
+
+def split_text_for_inference(text: str, max_chars: int = 260) -> List[str]:
+    """Split long paragraphs into bounded sentence chunks so 4 GB GPUs avoid attention VRAM spikes."""
+    cleaned = " ".join(text.strip().split())
+    if len(cleaned) <= max_chars:
+        return [cleaned] if cleaned else []
+
+    sentences = [s.strip() for s in _TEXT_SENTENCE_SPLIT_RE.split(cleaned) if s.strip()]
+    chunks: List[str] = []
+    current = ""
+    for sent in sentences:
+        if len(sent) > max_chars:
+            if current:
+                chunks.append(current)
+                current = ""
+            # Break overlong single sentence on whitespace
+            words = sent.split(" ")
+            part = ""
+            for word in words:
+                candidate = f"{part} {word}".strip() if part else word
+                if len(candidate) <= max_chars:
+                    part = candidate
+                else:
+                    if part:
+                        chunks.append(part)
+                    part = word
+            if part:
+                chunks.append(part)
+            continue
+
+        candidate = f"{current} {sent}".strip() if current else sent
+        if len(candidate) <= max_chars:
+            current = candidate
+        else:
+            if current:
+                chunks.append(current)
+            current = sent
+
+    if current:
+        chunks.append(current)
+    return chunks or [cleaned]
+
+
+def _stitch_audio_chunks(parts: List[np.ndarray], sample_rate: int, pause_ms: int = 55) -> np.ndarray:
+    """Join multi-chunk waveform outputs cleanly with tiny pause padding to prevent clicks."""
+    valid = [sanitize_audio(p) for p in parts if p is not None and p.size > 0]
+    if not valid:
+        return np.zeros(0, dtype=np.float32)
+    if len(valid) == 1:
+        return valid[0]
+    fade_len = min(int(sample_rate * 0.008), 192)
+    gap = np.zeros(max(1, int(sample_rate * pause_ms / 1000.0)), dtype=np.float32)
+    out: List[np.ndarray] = []
+    for idx, chunk in enumerate(valid):
+        arr = chunk.copy()
+        if idx > 0 and arr.size > fade_len * 2:
+            ramp = np.linspace(0.0, 1.0, fade_len, dtype=np.float32)
+            arr[:fade_len] *= ramp
+        if idx < len(valid) - 1 and arr.size > fade_len * 2:
+            ramp = np.linspace(1.0, 0.0, fade_len, dtype=np.float32)
+            arr[-fade_len:] *= ramp
+        out.append(arr)
+        if idx < len(valid) - 1:
+            out.append(gap)
+    return np.concatenate(out)
+
+
 def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
     text = str(body.get("text", "")).strip()
     if not text:
@@ -1274,10 +1373,22 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
 
     _set_deterministic_seed(seed)
 
-    ref_samples, ref_sr, tmp_path = (
-        decode_ref_audio(ref_audio_raw) if ref_audio_raw else (np.zeros(0, dtype=np.float32), 24000, None)
-    )
-    cleaned_transcript: Optional[str] = strip_script_markup(raw_transcript)
+    initial_transcript: Optional[str] = strip_script_markup(raw_transcript)
+    cleaned_transcript: Optional[str] = initial_transcript
+
+    # Fast pre-decode cache probe: on repeat OmniVoice synthesis, bypass base64 decode,
+    # 80Hz highpass, temp WAV disk I/O, and speaker encoder completely.
+    raw_prompt_key: Optional[str] = None
+    cached_prompt: Any = None
+    if ref_audio_raw and ACTIVE_BACKEND == "omnivoice":
+        raw_prompt_key = _compute_raw_prompt_key("omnivoice", ref_audio_raw, initial_transcript)
+        if raw_prompt_key is not None:
+            cached_prompt = _PROMPT_CACHE.get(raw_prompt_key)
+
+    if ref_audio_raw and cached_prompt is None:
+        ref_samples, ref_sr, tmp_path = decode_ref_audio(ref_audio_raw)
+    else:
+        ref_samples, ref_sr, tmp_path = (np.zeros(0, dtype=np.float32), 24000, None)
 
     try:
         if tmp_path and ref_samples.size > 0:
@@ -1300,16 +1411,15 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
 
         if ACTIVE_BACKEND == "omnivoice":
             ov_lang = _resolve_omnivoice_language(language, _tts_model)
-            kw: Dict[str, Any] = {
-                "text": text,
+            base_kw: Dict[str, Any] = {
                 "language": ov_lang,
                 "num_step": refinement_steps,
                 "speed": speed,
             }
             if importlib.util.find_spec("tn") is not None:
-                kw["normalize_text"] = True
+                base_kw["normalize_text"] = True
             if instruct:
-                kw["instruct"] = str(instruct)
+                base_kw["instruct"] = str(instruct)
 
             if "torch" in sys.modules:
                 infer_ctx = sys.modules["torch"].inference_mode()
@@ -1317,7 +1427,7 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                 infer_ctx = contextlib.nullcontext()
 
             with infer_ctx:
-                if tmp_path:
+                if cached_prompt is None and tmp_path:
                     prompt_key = VoiceClonePromptCache.compute_key(
                         "omnivoice", cleaned_wav_bytes, cleaned_transcript
                     )
@@ -1328,17 +1438,30 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                             prompt_kw["ref_text"] = cleaned_transcript
                         cached_prompt = _tts_model.create_voice_clone_prompt(**prompt_kw)
                         _PROMPT_CACHE.put(prompt_key, cached_prompt)
+                        if raw_prompt_key is not None:
+                            _PROMPT_CACHE.put(raw_prompt_key, cached_prompt)
+                elif cached_prompt is not None and raw_prompt_key is not None:
+                    # Keep RAM cache hot on hits loaded from disk
+                    _PROMPT_CACHE.put(raw_prompt_key, cached_prompt, persist=False)
 
-                    if cached_prompt is not None:
-                        kw["voice_clone_prompt"] = cached_prompt
-                    else:
-                        kw["ref_audio"] = tmp_path
-                        if cleaned_transcript is not None:
-                            kw["ref_text"] = cleaned_transcript
+                if cached_prompt is not None:
+                    base_kw["voice_clone_prompt"] = cached_prompt
+                elif tmp_path:
+                    base_kw["ref_audio"] = tmp_path
+                    if cleaned_transcript is not None:
+                        base_kw["ref_text"] = cleaned_transcript
 
-                res = _tts_model.generate(**kw)
-            audio_f32 = _extract_audio_array(res)
-            sr_out = int(getattr(_tts_model, "sampling_rate", 24000))
+                sr_out = int(getattr(_tts_model, "sampling_rate", 24000))
+                text_chunks = split_text_for_inference(text, max_chars=260)
+                if len(text_chunks) <= 1:
+                    res = _tts_model.generate(text=text_chunks[0] if text_chunks else text, **base_kw)
+                    audio_f32 = _extract_audio_array(res)
+                else:
+                    chunk_waves = [
+                        _extract_audio_array(_tts_model.generate(text=chunk_txt, **base_kw))
+                        for chunk_txt in text_chunks
+                    ]
+                    audio_f32 = _stitch_audio_chunks(chunk_waves, sample_rate=sr_out)
 
         elif ACTIVE_BACKEND in ("cosyvoice3", "cosyvoice"):
             lang_prefix = language.split("-")[0]
@@ -1469,12 +1592,27 @@ class SidecarHandler(BaseHTTPRequestHandler):
                     },
                 )
                 return
+            cuda_ready = False
+            torch_ver = None
+            device_name = None
+            if "torch" in sys.modules:
+                _t = sys.modules["torch"]
+                torch_ver = getattr(_t, "__version__", None)
+                try:
+                    cuda_ready = bool(_t.cuda.is_available())
+                    if cuda_ready:
+                        device_name = _t.cuda.get_device_name(0)
+                except Exception:
+                    cuda_ready = False
             self._send_json(
                 200,
                 {
                     "status": "ok",
                     "backend": ACTIVE_BACKEND,
                     "device": detect_device(),
+                    "cuda_available": cuda_ready,
+                    "torch_version": torch_ver,
+                    "device_name": device_name,
                     "languages_supported": 646 if ACTIVE_BACKEND == "omnivoice" else len(load_languages_catalog()),
                     "precision_supported": [16, 24, 32],
                     "mastering_available": True,

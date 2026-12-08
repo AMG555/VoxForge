@@ -257,3 +257,75 @@ def test_health_returns_503_when_no_backend_loaded(monkeypatch):
     assert recorded["code"] == 503
     assert recorded["data"]["backend"] == "none"
     assert recorded["data"]["error"] == "weights missing"
+
+
+def test_pre_decode_prompt_cache_skips_wav_decode_and_splits_long_text(monkeypatch):
+    decode_calls = []
+    generate_texts = []
+    real_decode = sidecar.decode_ref_audio
+
+    def counted_decode(b64):
+        decode_calls.append(1)
+        return real_decode(b64)
+
+    class DummyModel:
+        def create_voice_clone_prompt(self, **kwargs):
+            return {"emb": "cached-speaker"}
+
+        def generate(self, **kwargs):
+            generate_texts.append(kwargs["text"])
+            assert kwargs.get("voice_clone_prompt") == {"emb": "cached-speaker"}
+            return _make_tone(300.0, 0.25, 24000, amp=0.3)
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
+    monkeypatch.setattr(sidecar, "_tts_model", DummyModel())
+    monkeypatch.setattr(sidecar, "decode_ref_audio", counted_decode)
+    sidecar._PROMPT_CACHE.clear()
+
+    ref_wav = _wav_bytes_from_f32(_make_tone(240.0, 1.0, 24000, amp=0.2), sr=24000)
+    b64_ref = base64.b64encode(ref_wav).decode("ascii")
+
+    # First call decodes once and populates raw_v1 prompt cache
+    sidecar.synthesize(
+        {
+            "text": "First short line.",
+            "language": "en-US",
+            "reference_audio": b64_ref,
+            "reference_transcript": "First script.",
+        }
+    )
+    assert len(decode_calls) == 1
+
+    # Second call with same reference & long text hits cache BEFORE decoding WAV and splits sentences
+    long_text = (
+        "Sentence one is moderately long to verify that chunking stays clean across boundaries. "
+        "Sentence two continues speaking with clear rhythm and natural studio inflection across time. "
+        "Sentence three finishes the paragraph smoothly without overflowing four gigabyte GPU memory."
+    )
+    wav_bytes, sr = sidecar.synthesize(
+        {
+            "text": long_text,
+            "language": "en-US",
+            "reference_audio": b64_ref,
+            "reference_transcript": "First script.",
+        }
+    )
+    assert sr == 24000
+    assert wav_bytes[:4] == b"RIFF"
+    assert len(decode_calls) == 1  # No extra WAV decode on repeat call!
+    assert len(generate_texts) >= 2
+    assert all(len(t) <= 260 for t in generate_texts)
+
+
+def test_decode_ref_audio_accepts_raw_pcm16_without_riff_header():
+    tone = _make_tone(260.0, 0.4, 24000, amp=0.3)
+    pcm16_bytes = (np.clip(tone, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
+    b64 = base64.b64encode(pcm16_bytes).decode("ascii")
+    samples, sr, tmp_path = sidecar.decode_ref_audio(b64)
+    try:
+        assert sr == 24000
+        assert samples.size == tone.size
+        assert tmp_path and Path(tmp_path).exists()
+    finally:
+        if tmp_path and Path(tmp_path).exists():
+            Path(tmp_path).unlink(missing_ok=True)
