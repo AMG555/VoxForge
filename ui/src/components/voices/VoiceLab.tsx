@@ -131,7 +131,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [inspectorTab, setInspectorTab] = useState<'controls' | 'takes'>('controls');
   const [showToolsMenu, setShowToolsMenu] = useState<boolean>(false);
   const [showEmotionTags, setShowEmotionTags] = useState<boolean>(false);
-  const [voiceRosterFilter, setVoiceRosterFilter] = useState<'all' | 'cloned' | 'neural'>('all');
+  const [voiceRosterFilter, setVoiceRosterFilter] = useState<'all' | 'cloned' | 'neural' | 'offline'>('all');
+  const [voiceLangFilter, setVoiceLangFilter] = useState<string>('all');
+  const [voiceSortBy, setVoiceSortBy] = useState<'recommended' | 'fidelity' | 'az' | 'za' | 'language'>('recommended');
   const [localVoices, setLocalVoices] = useState<Voice[]>(voices);
   useEffect(() => {
     setLocalVoices(voices);
@@ -973,14 +975,41 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Clean neural voices list: eliminate mock sine voices and sort working neural voices to top
+  const availableVoiceLanguages = React.useMemo(() => {
+    const langs = new Set<string>();
+    for (const v of localVoices) {
+      if (v.engine_id !== 'mock-tts' && v.language) {
+        langs.add(v.language);
+      }
+    }
+    return Array.from(langs).sort((a, b) => a.localeCompare(b));
+  }, [localVoices]);
+
+  const estimateVoiceFidelity = (v: Voice): number => {
+    const idLow = v.id.toLowerCase();
+    const isLowRes = idLow.includes('x_low') || idLow.endsWith('-low');
+    if (v.engine_id === 'qwen3-tts' || v.tags?.includes('cloned')) {
+      const sim = typeof v.similarity_score === 'number' ? Math.round(v.similarity_score * 20) : 12;
+      return 85 + sim;
+    }
+    if (v.engine_id === 'kokoro') return 84;
+    if (v.engine_id === 'edge-tts') return 82;
+    if (v.engine_id === 'piper-tts') return isLowRes ? 42 : 74;
+    return 65;
+  };
+
+  // Clean neural voices list: eliminate mock sine voices, apply category/language filters & sort cleanly
   const filteredVoices = localVoices
     .filter((v) => v.engine_id !== 'mock-tts')
     .filter((v) => {
       if (voiceRosterFilter === 'cloned') return isCustomVoice(v);
       if (voiceRosterFilter === 'neural') return !isCustomVoice(v);
+      if (voiceRosterFilter === 'offline') {
+        return v.engine_id === 'piper-tts' || v.engine_id === 'kokoro' || v.engine_id === 'qwen3-tts';
+      }
       return true;
     })
+    .filter((v) => voiceLangFilter === 'all' || (v.language || '').toLowerCase() === voiceLangFilter.toLowerCase())
     .filter(
       (v) =>
         v.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -988,13 +1017,25 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         v.engine_id.toLowerCase().includes(searchQuery.toLowerCase())
     )
     .sort((a, b) => {
+      if (voiceSortBy === 'az') return a.name.localeCompare(b.name);
+      if (voiceSortBy === 'za') return b.name.localeCompare(a.name);
+      if (voiceSortBy === 'language') {
+        return (a.language || '').localeCompare(b.language || '') || a.name.localeCompare(b.name);
+      }
+      if (voiceSortBy === 'fidelity') {
+        return estimateVoiceFidelity(b) - estimateVoiceFidelity(a) || a.name.localeCompare(b.name);
+      }
       const getPriority = (v: Voice) => {
         if (v.tags?.includes('cloned')) return 0;
         if (v.engine_id === 'edge-tts') return 1;
-        if (v.engine_id === 'piper-tts') return 2;
-        return 3;
+        if (v.engine_id === 'kokoro') return 2;
+        if (v.engine_id === 'piper-tts') {
+          const lowRes = v.id.toLowerCase().includes('x_low') || v.id.toLowerCase().endsWith('-low');
+          return lowRes ? 5 : 3;
+        }
+        return 4;
       };
-      return getPriority(a) - getPriority(b);
+      return getPriority(a) - getPriority(b) || a.name.localeCompare(b.name);
     });
 
   const selectedVoice =
@@ -2082,12 +2123,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-3 gap-1 bg-ink-900 p-0.5 rounded-lg border border-line text-2xs">
+          <div className="grid grid-cols-4 gap-0.5 bg-ink-900 p-0.5 rounded-lg border border-line text-2xs">
             {(
               [
                 { id: 'all', label: 'All' },
                 { id: 'cloned', label: 'Cloned' },
                 { id: 'neural', label: 'Neural' },
+                { id: 'offline', label: 'Local' },
               ] as const
             ).map((tab) => (
               <button
@@ -2103,6 +2145,37 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 {tab.label}
               </button>
             ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5 text-2xs">
+            <select
+              aria-label="Filter voices by language"
+              value={voiceLangFilter}
+              onChange={(e) => setVoiceLangFilter(e.target.value)}
+              className="h-7 bg-ink-900 border border-line rounded-md px-1.5 font-mono text-content-secondary hover:border-line-strong focus:border-brand focus:outline-none cursor-pointer truncate"
+              title="Filter voices by language"
+            >
+              <option value="all" className="bg-surface text-content">All langs</option>
+              {availableVoiceLanguages.map((langCode) => (
+                <option key={langCode} value={langCode} className="bg-surface text-content">
+                  {langCode}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Sort voices"
+              value={voiceSortBy}
+              onChange={(e) => setVoiceSortBy(e.target.value as any)}
+              className="h-7 bg-ink-900 border border-line rounded-md px-1.5 font-mono text-content-secondary hover:border-line-strong focus:border-brand focus:outline-none cursor-pointer truncate"
+              title="Sort voices"
+            >
+              <option value="recommended" className="bg-surface text-content">Recommended</option>
+              <option value="fidelity" className="bg-surface text-content">Max Quality</option>
+              <option value="az" className="bg-surface text-content">Name (A–Z)</option>
+              <option value="za" className="bg-surface text-content">Name (Z–A)</option>
+              <option value="language" className="bg-surface text-content">Language</option>
+            </select>
           </div>
         </div>
 
@@ -2157,7 +2230,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 </div>
               </div>
               <div className="flex items-center justify-between mt-0.5 text-2xs text-content-muted">
-                <span className="truncate">{voice.engine_id}</span>
+                <span className="truncate flex items-center gap-1">
+                  <span>{voice.engine_id}</span>
+                  {(voice.id.toLowerCase().includes('x_low') || voice.id.toLowerCase().endsWith('-low')) && (
+                    <span className="px-1 rounded bg-app border border-line text-[10px] text-content-muted">compact</span>
+                  )}
+                </span>
                 {isCustomVoice(voice) && voice.similarity_score !== undefined && (
                   <span className={`font-mono vf-tnum ${voice.similarity_score >= 0.85 ? 'text-success' : 'text-brand'}`}>
                     {(voice.similarity_score * 100).toFixed(0)}% match

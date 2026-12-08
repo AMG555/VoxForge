@@ -18,6 +18,7 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronUp,
+  Search,
 } from 'lucide-react';
 import { CatalogItem, HardwareProfile, RuntimeStatusResponse } from '../../types';
 import { ScreenHeader } from '../common/ScreenHeader';
@@ -40,6 +41,10 @@ export const ModelCatalog: React.FC = () => {
   const [hostHardware, setHostHardware] = useState<HardwareProfile | null>(null);
   const [runtimes, setRuntimes] = useState<RuntimeStatusResponse | null>(null);
   const [filterType, setFilterType] = useState<string>('all');
+  const [filterLang, setFilterLang] = useState<string>('all');
+  const [filterQuality, setFilterQuality] = useState<'all' | 'studio' | 'compact'>('all');
+  const [sortBy, setSortBy] = useState<'max_quality' | 'best_fit' | 'quality_rank' | 'lightest' | 'name_az'>('max_quality');
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [installedOnly, setInstalledOnly] = useState<boolean>(false);
   const [bestFitOnly, setBestFitOnly] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
@@ -96,7 +101,7 @@ export const ModelCatalog: React.FC = () => {
     fetchModels();
   }, [filterType, installedOnly]);
 
-  const handleInstallRuntime = async (pkg: 'kokoro' | 'piper' | 'whisper' | 'chatterbox' | 'kitten' | 'canto') => {
+  const handleInstallRuntime = async (pkg: 'kokoro' | 'piper' | 'whisper' | 'chatterbox' | 'kitten' | 'canto' | 'indicf5' | 'demucs') => {
     setRuntimeBusy(`install-${pkg}`);
     setMessage(null);
     try {
@@ -113,7 +118,7 @@ export const ModelCatalog: React.FC = () => {
     }
   };
 
-  const handleStartSidecar = async (backend: 'auto' | 'omnivoice' | 'kokoro', port: number) => {
+  const handleStartSidecar = async (backend: 'auto' | 'omnivoice' | 'indicf5' | 'kokoro', port: number) => {
     setRuntimeBusy(`start-${backend}`);
     setMessage({
       text: `Starting neural sidecar (${backend}) on :${port} — initializing runtime…`,
@@ -315,16 +320,40 @@ export const ModelCatalog: React.FC = () => {
                     646-language cloning, refinement presets, &amp; Whisper auto-transcribe.
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {!runtimes.neural_sidecar.running && runtimes.python_packages.omnivoice && (
                     <button
                       type="button"
                       disabled={runtimeBusy !== null}
                       onClick={() => handleStartSidecar('omnivoice', 9000)}
-                      className="vf-btn vf-btn-primary flex-1 justify-center h-8 text-2xs"
+                      className="vf-btn vf-btn-primary h-8 text-2xs"
                     >
                       {runtimeBusy === 'start-omnivoice' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5 fill-current" />}
-                      <span>Start Sidecar (:9000)</span>
+                      <span>OmniVoice (:9000)</span>
+                    </button>
+                  )}
+                  {!runtimes.neural_sidecar.running && runtimes.python_packages.indicf5 && (
+                    <button
+                      type="button"
+                      disabled={runtimeBusy !== null}
+                      onClick={() => handleStartSidecar('indicf5', 9000)}
+                      className="vf-btn h-8 text-2xs"
+                      title="Start Aditya02/IndicF5 (11 Indic languages, CPU/GPU)"
+                    >
+                      {runtimeBusy === 'start-indicf5' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+                      <span>IndicF5 (:9000)</span>
+                    </button>
+                  )}
+                  {!runtimes.python_packages.indicf5 && runtimes.python_available && (
+                    <button
+                      type="button"
+                      disabled={runtimeBusy !== null}
+                      onClick={() => handleInstallRuntime('indicf5')}
+                      className="vf-btn h-8 text-2xs"
+                      title="Install transformers/accelerate for Aditya02/IndicF5 Indic cloning"
+                    >
+                      {runtimeBusy === 'install-indicf5' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                      <span>IndicF5</span>
                     </button>
                   )}
                   {!runtimes.python_packages.whisper && runtimes.python_available && (
@@ -335,7 +364,19 @@ export const ModelCatalog: React.FC = () => {
                       className="vf-btn h-8 text-2xs"
                     >
                       {runtimeBusy === 'install-whisper' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                      <span>Install Whisper</span>
+                      <span>Whisper</span>
+                    </button>
+                  )}
+                  {!runtimes.python_packages.demucs && runtimes.python_available && (
+                    <button
+                      type="button"
+                      disabled={runtimeBusy !== null}
+                      onClick={() => handleInstallRuntime('demucs')}
+                      className="vf-btn h-8 text-2xs"
+                      title="Optional two-stem Demucs vocal isolator for music-heavy reference clips"
+                    >
+                      {runtimeBusy === 'install-demucs' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                      <span>Demucs</span>
                     </button>
                   )}
                 </div>
@@ -431,73 +472,140 @@ export const ModelCatalog: React.FC = () => {
           );
         })()}
 
-        {/* Host Hardware Fit Telemetry Banner */}
+        {/* Host Hardware Fit Telemetry & Studio Quality Guidance */}
         {hostHardware && (
-          <div className="bg-surface border border-line rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-content-secondary">
-              <span className="inline-flex items-center gap-1.5">
-                <Cpu className="w-3.5 h-3.5 text-brand" />
-                <span>{hostHardware.cpu_brand} <span className="font-mono vf-tnum text-content-muted">({hostHardware.cpu_logical_threads}t)</span></span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <HardDrive className="w-3.5 h-3.5 text-success" />
-                <span className="font-mono vf-tnum">{(hostHardware.total_memory_mb / 1024).toFixed(1)} GB RAM</span>
-              </span>
-              <span>
-                GPU:{' '}
-                <strong className="text-content font-medium">
-                  {hostHardware.gpus.length > 0
-                    ? `${hostHardware.gpus[0].name} (${(hostHardware.gpus[0].vram_mb / 1024).toFixed(1)} GB)`
-                    : 'CPU-Only Host'}
-                </strong>
+          <div className="bg-surface border border-line rounded-lg px-4 py-2.5 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-content-secondary">
+                <span className="inline-flex items-center gap-1.5">
+                  <Cpu className="w-3.5 h-3.5 text-brand" />
+                  <span>{hostHardware.cpu_brand} <span className="font-mono vf-tnum text-content-muted">({hostHardware.cpu_logical_threads}t)</span></span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <HardDrive className="w-3.5 h-3.5 text-success" />
+                  <span className="font-mono vf-tnum">{(hostHardware.total_memory_mb / 1024).toFixed(1)} GB RAM</span>
+                </span>
+                <span>
+                  GPU:{' '}
+                  <strong className="text-content font-medium">
+                    {hostHardware.gpus.length > 0
+                      ? `${hostHardware.gpus[0].name} (${(hostHardware.gpus[0].vram_mb / 1024).toFixed(1)} GB)`
+                      : 'CPU-Only Host'}
+                  </strong>
+                </span>
+              </div>
+              <span className="text-2xs font-mono text-content-muted vf-tnum">
+                {hostHardware.assigned_tier.replace(/_/g, ' ')}
               </span>
             </div>
-            <span className="text-2xs font-mono text-content-muted vf-tnum">
-              Sorted by fit · {hostHardware.assigned_tier.replace(/_/g, ' ')}
-            </span>
+            <div className="pt-2 border-t border-line/70 flex flex-wrap items-center justify-between gap-2 text-2xs text-content-secondary">
+              <span>
+                <strong className="text-content">Max Quality Guide:</strong>{' '}
+                {hostHardware.gpus.some((g) => g.has_cuda || g.has_mps)
+                  ? 'Use OmniVoice 600+ (GPU FP16) for universal cloning, IndicF5 for Indian languages, and Kokoro-82M / Whisper Small for local studio output. Compact Edge weights reduce realism.'
+                  : 'CPU-only host: IndicF5 (11 Indic langs), Kokoro-82M (English/CJK), and Piper Medium deliver highest fidelity without CUDA. Avoid X-Low checkpoints for production narration.'}
+              </span>
+            </div>
           </div>
         )}
 
-        {/* Filter Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 bg-surface p-3 rounded-lg border border-line">
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            <Filter className="w-3.5 h-3.5 text-brand" />
-            <span className="text-xs font-mono text-content-secondary">Domain:</span>
-            {(['all', 'tts', 'asr', 'vad'] as const).map((type) => (
-              <button
-                key={type}
-                onClick={() => setFilterType(type)}
-                className={`px-2.5 py-1 rounded text-xs font-mono transition-colors ${
-                  filterType === type
-                    ? 'bg-brand/20 text-brand border border-brand/40'
-                    : 'text-content-secondary hover:text-content hover:bg-elevated'
-                }`}
-              >
-                {type}
-              </button>
-            ))}
+        {/* Filter & Sort Bar */}
+        <div className="bg-surface p-3 rounded-lg border border-line space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Filter className="w-3.5 h-3.5 text-brand" />
+              <span className="text-xs font-mono text-content-secondary">Domain:</span>
+              {(['all', 'tts', 'asr', 'vad'] as const).map((type) => (
+                <button
+                  key={type}
+                  onClick={() => setFilterType(type)}
+                  className={`px-2.5 py-1 rounded text-xs font-mono transition-colors ${
+                    filterType === type
+                      ? 'bg-brand/20 text-brand border border-brand/40'
+                      : 'text-content-secondary hover:text-content hover:bg-elevated'
+                  }`}
+                >
+                  {type}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative flex-1 min-w-[180px] max-w-xs">
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-content-muted" />
+              <input
+                type="text"
+                aria-label="Search models"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search model name, ID, language…"
+                className="w-full h-8 bg-app border border-line rounded-lg pl-8 pr-3 text-xs text-content placeholder-content-muted focus:border-brand focus:outline-none"
+              />
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 sm:gap-4">
-            <label className="flex items-center space-x-2 text-xs text-content-secondary cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={bestFitOnly}
-                onChange={(e) => setBestFitOnly(e.target.checked)}
-                className="w-3.5 h-3.5 rounded bg-elevated border-line accent-emerald-500 cursor-pointer"
-              />
-              <span>Recommended for my system</span>
-            </label>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-line/60">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Filter models by language"
+                value={filterLang}
+                onChange={(e) => setFilterLang(e.target.value)}
+                className="h-8 bg-app border border-line rounded-lg px-2.5 text-2xs font-mono text-content-secondary hover:border-line-strong focus:border-brand focus:outline-none cursor-pointer"
+              >
+                <option value="all" className="bg-surface text-content">Language: All</option>
+                <option value="multilingual" className="bg-surface text-content">Multilingual (*)</option>
+                <option value="indic" className="bg-surface text-content">Indic (ml/hi/ta/te/kn)</option>
+                <option value="en" className="bg-surface text-content">English (en)</option>
+                <option value="zh" className="bg-surface text-content">Chinese / Cantonese</option>
+                <option value="european" className="bg-surface text-content">European (es/fr/de)</option>
+                <option value="ja" className="bg-surface text-content">Japanese (ja)</option>
+              </select>
+
+              <select
+                aria-label="Filter models by quality tier"
+                value={filterQuality}
+                onChange={(e) => setFilterQuality(e.target.value as 'all' | 'studio' | 'compact')}
+                className="h-8 bg-app border border-line rounded-lg px-2.5 text-2xs font-mono text-content-secondary hover:border-line-strong focus:border-brand focus:outline-none cursor-pointer"
+              >
+                <option value="all" className="bg-surface text-content">Tier: All Qualities</option>
+                <option value="studio" className="bg-surface text-content">Studio & High Quality Only</option>
+                <option value="compact" className="bg-surface text-content">Compact / Edge Only</option>
+              </select>
+
+              <select
+                aria-label="Sort models"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as any)}
+                className="h-8 bg-app border border-line rounded-lg px-2.5 text-2xs font-mono text-content-secondary hover:border-line-strong focus:border-brand focus:outline-none cursor-pointer"
+              >
+                <option value="max_quality" className="bg-surface text-content">Sort: Max Quality + Fit</option>
+                <option value="best_fit" className="bg-surface text-content">Sort: Best Hardware Fit</option>
+                <option value="quality_rank" className="bg-surface text-content">Sort: Acoustic Fidelity</option>
+                <option value="lightest" className="bg-surface text-content">Sort: Smallest Footprint</option>
+                <option value="name_az" className="bg-surface text-content">Sort: Name (A–Z)</option>
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+              <label className="flex items-center space-x-2 text-xs text-content-secondary cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={bestFitOnly}
+                  onChange={(e) => setBestFitOnly(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded bg-elevated border-line accent-emerald-500 cursor-pointer"
+                />
+                <span>Hardware compatible</span>
+              </label>
 
               <label className="flex items-center space-x-2 text-xs text-content-secondary cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={installedOnly}
-                onChange={(e) => setInstalledOnly(e.target.checked)}
-                className="w-3.5 h-3.5 rounded bg-elevated border-line accent-amber-500 cursor-pointer"
-              />
-              <span>Show installed models only</span>
-            </label>
+                <input
+                  type="checkbox"
+                  checked={installedOnly}
+                  onChange={(e) => setInstalledOnly(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded bg-elevated border-line accent-amber-500 cursor-pointer"
+                />
+                <span>Installed only</span>
+              </label>
+            </div>
           </div>
         </div>
 
@@ -524,11 +632,64 @@ export const ModelCatalog: React.FC = () => {
         {/* Models Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-start">
           {models
-            .filter((model) =>
-              !bestFitOnly ||
-              model.system_fit?.tier === 'optimal' ||
-              model.system_fit?.tier === 'good'
-            )
+            .filter((model) => {
+              if (
+                bestFitOnly &&
+                model.system_fit?.tier !== 'optimal' &&
+                model.system_fit?.tier !== 'good'
+              ) {
+                return false;
+              }
+              const q = searchQuery.trim().toLowerCase();
+              if (
+                q &&
+                !model.name.toLowerCase().includes(q) &&
+                !model.id.toLowerCase().includes(q) &&
+                !model.description.toLowerCase().includes(q) &&
+                !model.supported_languages.some((l) => l.toLowerCase().includes(q))
+              ) {
+                return false;
+              }
+              if (filterLang !== 'all') {
+                const langs = model.supported_languages.map((l) => l.toLowerCase());
+                const isWildcard = langs.includes('*');
+                if (filterLang === 'multilingual' && !isWildcard) return false;
+                if (filterLang === 'indic') {
+                  const hasIndic = isWildcard || langs.some((l) => /^(ml|hi|ta|te|kn|bn|mr|gu|pa|or|as)\b/.test(l));
+                  if (!hasIndic) return false;
+                } else if (filterLang === 'european') {
+                  const hasEu = isWildcard || langs.some((l) => /^(es|fr|de|en|it|pt)\b/.test(l));
+                  if (!hasEu) return false;
+                } else if (filterLang !== 'multilingual') {
+                  const hasExact = isWildcard || langs.some((l) => l.startsWith(filterLang));
+                  if (!hasExact) return false;
+                }
+              }
+              if (filterQuality === 'studio') {
+                if (model.quality_tier !== 'studio_flagship' && model.quality_tier !== 'high_quality') {
+                  return false;
+                }
+              } else if (filterQuality === 'compact') {
+                if (model.quality_tier !== 'compact_edge' && model.quality_tier !== 'standard') {
+                  return false;
+                }
+              }
+              return true;
+            })
+            .sort((a, b) => {
+              const fitA = a.system_fit?.score ?? 0;
+              const fitB = b.system_fit?.score ?? 0;
+              const rankA = a.quality_rank ?? 70;
+              const rankB = b.quality_rank ?? 70;
+              if (sortBy === 'best_fit') return fitB - fitA || rankB - rankA;
+              if (sortBy === 'quality_rank') return rankB - rankA || fitB - fitA;
+              if (sortBy === 'lightest') return a.size_bytes - b.size_bytes;
+              if (sortBy === 'name_az') return a.name.localeCompare(b.name);
+              // 'max_quality': reward studio flagships compatible with hardware cleanly
+              const compositeA = fitA + rankA * 1.15;
+              const compositeB = fitB + rankB * 1.15;
+              return compositeB - compositeA || rankB - rankA;
+            })
             .map((model) => {
             const isInstalled = model.status?.toLowerCase() === 'installed';
             const isInstalling = installingId === model.id;
@@ -537,6 +698,14 @@ export const ModelCatalog: React.FC = () => {
             const vramRecommended = (model.min_vram_mb ?? 0) > 0
               ? `${((model.min_vram_mb ?? 0) / 1024).toFixed(1)} GB VRAM`
               : 'CPU Ready';
+            const qualityMeta =
+              model.quality_tier === 'studio_flagship'
+                ? { label: 'Studio Flagship', cls: 'bg-brand/15 text-brand border-brand/35' }
+                : model.quality_tier === 'high_quality'
+                ? { label: 'High Quality', cls: 'bg-info/10 text-info border-info/30' }
+                : model.quality_tier === 'compact_edge'
+                ? { label: 'Compact Edge · Lower Nuance', cls: 'bg-app text-content-muted border-line' }
+                : null;
 
             return (
               <div
@@ -567,18 +736,25 @@ export const ModelCatalog: React.FC = () => {
                     )}
                   </div>
 
-                  {/* Compact System Fit Pill + Primary Summary */}
+                  {/* Compact System Fit Pill + Quality Tier + Summary */}
                   <div className="flex flex-wrap items-center justify-between gap-2 text-2xs">
-                    {fit && (
-                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-medium ${getFitBadgeClasses(fit.tier)}`}>
-                        {fit.tier === 'optimal' || fit.tier === 'good' ? (
-                          <Sparkles className="w-3 h-3" />
-                        ) : (
-                          <AlertTriangle className="w-3 h-3" />
-                        )}
-                        <span>{fit.label}</span>
-                      </span>
-                    )}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {fit && (
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-medium ${getFitBadgeClasses(fit.tier)}`}>
+                          {fit.tier === 'optimal' || fit.tier === 'good' ? (
+                            <Sparkles className="w-3 h-3" />
+                          ) : (
+                            <AlertTriangle className="w-3 h-3" />
+                          )}
+                          <span>{fit.label}</span>
+                        </span>
+                      )}
+                      {qualityMeta && (
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-md border font-mono text-2xs ${qualityMeta.cls}`}>
+                          {qualityMeta.label}
+                        </span>
+                      )}
+                    </div>
                     <span className="font-mono vf-tnum text-content-muted">
                       {sizeMb} MB · {(model.min_ram_mb / 1024).toFixed(0)}GB RAM · {vramRecommended}
                     </span>
