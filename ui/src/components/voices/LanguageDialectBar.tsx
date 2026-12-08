@@ -55,14 +55,14 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-surface/60 border border-line rounded-xl px-2.5 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <select
             id="vox-target-lang-select"
             aria-label="Prompt and output language"
             value={selectedLanguageCode}
             onChange={(e) => onSelectLanguage(e.target.value)}
-            className="h-8 bg-app border border-line rounded-lg px-2.5 text-xs text-content-secondary hover:border-line-strong focus:border-brand focus:outline-none cursor-pointer max-w-full sm:max-w-[195px]"
+            className="h-8 bg-surface border border-line rounded-lg px-2.5 text-xs text-content-secondary hover:border-line-strong focus:border-brand focus:outline-none cursor-pointer max-w-full sm:max-w-[230px]"
             title="Choose output language manually or keep on Auto-Detect"
           >
             {filteredLanguages.map((lang) => (

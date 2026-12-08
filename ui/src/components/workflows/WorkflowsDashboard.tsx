@@ -8,7 +8,6 @@ import {
   Check,
   Download,
   Upload,
-  Sparkles,
   ArrowRight,
   FolderOpen,
   Mic,
@@ -238,40 +237,44 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
 
         {/* Templates */}
         <section>
-          <div className="flex items-center gap-2 mb-4">
-            <Sparkles className="w-4 h-4 text-brand" />
-            <h2 className="text-sm font-semibold text-content">Start with a template</h2>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-semibold text-content">Quick Start Templates</h2>
+            <span className="text-2xs text-content-muted">Open a pre-wired pipeline graph</span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="vf-panel-flat grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-line overflow-hidden">
             {TEMPLATES.map((tmpl) => (
               <button
                 key={tmpl.id}
                 type="button"
                 onClick={tmpl.action}
-                className="group vf-panel p-4 text-left transition-colors hover:border-line-strong flex flex-col justify-between"
+                className="group p-4 text-left hover:bg-elevated/55 transition-colors flex flex-col justify-between"
               >
-              <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="p-2 rounded-lg bg-elevated border border-line">{tmpl.icon}</div>
-                      <span className="vf-chip vf-tnum">{tmpl.nodeCount} nodes</span>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-brand shrink-0">{tmpl.icon}</span>
+                      <h3 className="text-sm font-semibold text-content group-hover:text-brand transition-colors truncate">
+                        {tmpl.title}
+                      </h3>
+                    </div>
+                    <span className="text-2xs font-mono vf-tnum text-content-muted shrink-0">
+                      {tmpl.nodeCount} nodes
+                    </span>
                   </div>
-                  <h3 className="text-sm font-semibold text-content group-hover:text-brand transition-colors">
-                    {tmpl.title}
-                  </h3>
-                    <p className="text-xs text-content-secondary line-clamp-2 leading-relaxed">
+                  <p className="text-xs text-content-secondary line-clamp-2 leading-relaxed">
                     {tmpl.description}
                   </p>
                 </div>
 
-                  <div className="pt-4 mt-2 flex items-center justify-between text-xs font-medium text-brand">
-                    <span>Open pipeline</span>
-                      <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
-              </div>
+                <div className="pt-3 mt-2 flex items-center gap-1.5 text-xs font-medium text-brand">
+                  <span>Open pipeline</span>
+                  <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+                </div>
               </button>
             ))}
           </div>
-          </section>
+        </section>
 
             {/* Search & category filter */}
             <section className="space-y-4">
@@ -389,15 +392,15 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
 
                       {/* Category */}
                       <div className="col-span-3 sm:col-span-2 hidden sm:flex items-center gap-1.5">
-                        <span className="vf-chip">{w.category || 'General'}</span>
+                        <span className="text-xs text-content-secondary">{w.category || 'General'}</span>
                     </div>
 
                     {/* Nodes & structure */}
-                    <div className="hidden sm:flex sm:col-span-2 items-center gap-2 text-xs text-content-secondary vf-tnum">
-                      <span className="px-2 py-0.5 rounded-md bg-elevated text-brand font-medium border border-line whitespace-nowrap">
-                        {w.nodes.length} nodes
+                    <div className="hidden sm:flex sm:col-span-2 items-center gap-1.5 text-xs text-content-secondary font-mono vf-tnum">
+                      <span className="text-content font-medium whitespace-nowrap">
+                        {w.nodes.length}n
                       </span>
-                        <span className="text-2xs text-content-muted whitespace-nowrap">{w.edges.length} wires</span>
+                      <span className="text-content-muted whitespace-nowrap">· {w.edges.length} wires</span>
                     </div>
 
                     {/* Last updated */}
