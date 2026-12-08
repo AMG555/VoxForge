@@ -24,6 +24,8 @@ import { ScreenHeader } from '../common/ScreenHeader';
 import { getFitBadgeClasses } from '../../services/engineMetadata';
 import { isTauriRuntime, openExternalUrl } from '../../services/desktopBridge';
 import { api } from '../../services/api';
+import { useAppDispatch } from '../../store';
+import { setWizardOpen } from '../../store/setupSlice';
 
 const RUNTIME_LABELS: Record<string, string> = {
   native_piper_cli: 'Zero-Python Native C++',
@@ -33,6 +35,7 @@ const RUNTIME_LABELS: Record<string, string> = {
 };
 
 export const ModelCatalog: React.FC = () => {
+  const dispatch = useAppDispatch();
   const [models, setModels] = useState<CatalogItem[]>([]);
   const [hostHardware, setHostHardware] = useState<HardwareProfile | null>(null);
   const [runtimes, setRuntimes] = useState<RuntimeStatusResponse | null>(null);
@@ -44,7 +47,7 @@ export const ModelCatalog: React.FC = () => {
   const [runtimeBusy, setRuntimeBusy] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [confirmUninstallId, setConfirmUninstallId] = useState<string | null>(null);
-  const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const [message, setMessage] = useState<{ text: string; type: 'success' | 'info' | 'error' } | null>(null);
   const unmountedRef = useRef(false);
 
   useEffect(() => {
@@ -112,12 +115,23 @@ export const ModelCatalog: React.FC = () => {
 
   const handleStartSidecar = async (backend: 'auto' | 'omnivoice' | 'kokoro', port: number) => {
     setRuntimeBusy(`start-${backend}`);
-    setMessage(null);
+    setMessage({
+      text: `Starting neural sidecar (${backend}) on :${port} — initializing runtime…`,
+      type: 'info',
+    });
     try {
       const res = await api.startSidecar(backend, port);
-      setMessage({ text: res.message, type: 'success' });
-      // Poll readiness every 2.5s up to ~25s and stop early once backend responds healthy
-      for (let attempt = 1; attempt <= 10; attempt++) {
+      await fetchRuntimes();
+      if (unmountedRef.current) return;
+
+      if (res.status === 'already_running') {
+        setMessage({ text: `Neural sidecar (${backend}) is live on :${port}!`, type: 'success' });
+        return;
+      }
+
+      setMessage({ text: res.message, type: 'info' });
+      // Poll readiness every 2.5s up to ~60s (cold PyTorch/CUDA & first weight warm-up can exceed 25s)
+      for (let attempt = 1; attempt <= 24; attempt++) {
         await new Promise((resolve) => setTimeout(resolve, 2500));
         if (unmountedRef.current) return;
         try {
@@ -137,8 +151,8 @@ export const ModelCatalog: React.FC = () => {
       }
       if (!unmountedRef.current) {
         setMessage({
-          text: `Sidecar (${backend}) still loading weights (first-time download is ~2.4 GB) or exited early — click Refresh shortly or inspect neural_sidecar_${port}.log.`,
-          type: 'error',
+          text: `Sidecar (${backend}) is still warming up weights in the background — click Refresh in a moment or inspect neural_sidecar_${port}.log.`,
+          type: 'info',
         });
       }
     } catch (err: any) {
@@ -218,11 +232,15 @@ export const ModelCatalog: React.FC = () => {
             className={`p-3 rounded text-xs flex items-center space-x-2 ${
               message.type === 'success'
                 ? 'bg-success/10 text-success border border-success/20'
+                : message.type === 'info'
+                ? 'bg-info/10 text-info border border-info/25'
                 : 'bg-danger/10 text-danger border border-danger/20'
             }`}
           >
             {message.type === 'success' ? (
               <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+            ) : message.type === 'info' ? (
+              <Loader2 className={`w-4 h-4 flex-shrink-0 ${runtimeBusy ? 'animate-spin' : ''}`} />
             ) : (
               <AlertCircle className="w-4 h-4 flex-shrink-0" />
             )}
@@ -231,46 +249,81 @@ export const ModelCatalog: React.FC = () => {
         )}
 
         {/* Host Runtimes & Inference Sidecars */}
-        {runtimes && (
-          <div className="bg-surface border border-line rounded-lg p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center space-x-2 text-xs font-mono font-bold text-content">
+        {runtimes && (() => {
+          const cudaGpu = hostHardware?.gpus?.find((g) => g.has_cuda);
+          const cpuOnlyTorch = Boolean(
+            cudaGpu && runtimes.python_packages.torch && !runtimes.python_packages.cuda_torch
+          );
+          return (
+          <div className="vf-panel-flat overflow-hidden">
+            <div className="px-4 py-3 border-b border-line bg-ink-900 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-content">
                 <Terminal className="w-4 h-4 text-brand" />
-                <span>Local Neural Runtimes & Sidecars ({runtimes.python_executable || 'Python not detected'})</span>
+                <span>Local Neural Runtimes &amp; Sidecars</span>
+                <span className="text-2xs font-mono font-normal text-content-muted">
+                  ({runtimes.python_executable || 'Python not detected'})
+                </span>
               </div>
-                <span className="text-2xs font-mono text-content-secondary">
-                {runtimes.installed_model_files.length} local weight file(s) in models/
+              <span className="text-2xs font-mono vf-tnum text-content-muted">
+                {runtimes.installed_model_files.length} local weight file(s)
               </span>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-              <div className="p-3 rounded-lg bg-app border border-line flex flex-col justify-between space-y-2.5">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-content">OmniVoice + Whisper Sidecar</span>
-                    <span className={`text-2xs font-mono px-1.5 py-0.5 rounded border whitespace-nowrap shrink-0 ${
+            {cpuOnlyTorch && (
+              <div className="px-4 py-2.5 bg-brand/10 border-b border-line flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 text-content-secondary min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-brand shrink-0" />
+                  <span>
+                    <strong className="text-content">CPU-only PyTorch detected</strong> while {cudaGpu?.name} is present — sidecar inference runs ~10× slower until CUDA wheels are installed.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => dispatch(setWizardOpen(true))}
+                  className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
+                >
+                  Enable GPU CUDA
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-line text-xs">
+              <div className="p-4 flex flex-col justify-between space-y-3 min-w-0">
+                <div className="min-w-0">
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <span className="font-semibold text-content truncate" title="OmniVoice + Whisper Sidecar">OmniVoice Sidecar</span>
+                    <span className={`inline-flex items-center gap-1.5 text-2xs font-medium shrink-0 ${
                       runtimes.neural_sidecar.running
-                        ? 'bg-success/10 text-success border-success/30'
+                        ? 'text-success'
                         : runtimes.python_packages.omnivoice
-                        ? 'bg-brand/10 text-brand border-brand/30'
-                        : 'bg-slate-800 text-slate-400 border-slate-700'
+                        ? 'text-brand'
+                        : 'text-content-muted'
                     }`}>
-                      {runtimes.neural_sidecar.running ? 'Running :9000' : runtimes.python_packages.omnivoice ? 'Installed' : 'Missing'}
+                      <span className={`w-1.5 h-1.5 rounded-full ${
+                        runtimes.neural_sidecar.running
+                          ? 'bg-success'
+                          : runtimes.python_packages.omnivoice
+                          ? 'bg-brand'
+                          : 'bg-content-muted'
+                      }`} />
+                      <span className="font-mono vf-tnum">
+                        {runtimes.neural_sidecar.running ? 'Running :9000' : runtimes.python_packages.omnivoice ? 'Stopped' : 'Not installed'}
+                      </span>
                     </span>
                   </div>
-                    <p className="text-2xs text-content-secondary mt-1">
-                    Enables 646-language cloning, refinement steps, &amp; Auto-Transcribe Whisper ASR.
+                  <p className="text-2xs text-content-secondary mt-1.5 leading-relaxed">
+                    646-language cloning, refinement presets, &amp; Whisper auto-transcribe.
                   </p>
                 </div>
-                <div className="flex items-center space-x-2">
+                <div className="flex items-center gap-2">
                   {!runtimes.neural_sidecar.running && runtimes.python_packages.omnivoice && (
                     <button
                       type="button"
                       disabled={runtimeBusy !== null}
                       onClick={() => handleStartSidecar('omnivoice', 9000)}
-                      className="flex-1 inline-flex items-center justify-center space-x-1.5 px-2.5 py-1.5 rounded bg-success/15 hover:bg-success/25 text-success border border-success/40 font-mono text-2xs"
+                      className="vf-btn vf-btn-primary flex-1 justify-center h-8 text-2xs"
                     >
-                      {runtimeBusy === 'start-omnivoice' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
+                      {runtimeBusy === 'start-omnivoice' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5 fill-current" />}
                       <span>Start Sidecar (:9000)</span>
                     </button>
                   )}
@@ -279,43 +332,52 @@ export const ModelCatalog: React.FC = () => {
                       type="button"
                       disabled={runtimeBusy !== null}
                       onClick={() => handleInstallRuntime('whisper')}
-                      className="inline-flex items-center space-x-1 px-2.5 py-1.5 rounded bg-brand/15 hover:bg-brand/25 text-brand border border-brand/40 font-mono text-2xs"
+                      className="vf-btn h-8 text-2xs"
                     >
-                      {runtimeBusy === 'install-whisper' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+                      {runtimeBusy === 'install-whisper' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
                       <span>Install Whisper</span>
                     </button>
                   )}
                 </div>
               </div>
 
-                <div className="p-3 rounded-lg bg-app border border-line flex flex-col justify-between space-y-2.5">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-content">Kokoro-82M Sidecar</span>
-                    <span className={`text-2xs font-mono px-1.5 py-0.5 rounded border whitespace-nowrap shrink-0 ${
+              <div className="p-4 flex flex-col justify-between space-y-3 min-w-0">
+                <div className="min-w-0">
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <span className="font-semibold text-content truncate">Kokoro-82M Sidecar</span>
+                    <span className={`inline-flex items-center gap-1.5 text-2xs font-medium shrink-0 ${
                       runtimes.kokoro_sidecar.running
-                        ? 'bg-success/10 text-success border-success/30'
+                        ? 'text-success'
                         : runtimes.python_packages.kokoro
-                        ? 'bg-brand/10 text-brand border-brand/30'
-                        : 'bg-danger/10 text-danger border-danger/30'
+                        ? 'text-brand'
+                        : 'text-content-muted'
                     }`}>
-                      {runtimes.kokoro_sidecar.running ? 'Running :8880' : runtimes.python_packages.kokoro ? 'Installed' : 'Not installed'}
+                      <span className={`w-1.5 h-1.5 rounded-full ${
+                        runtimes.kokoro_sidecar.running
+                          ? 'bg-success'
+                          : runtimes.python_packages.kokoro
+                          ? 'bg-brand'
+                          : 'bg-content-muted'
+                      }`} />
+                      <span className="font-mono vf-tnum">
+                        {runtimes.kokoro_sidecar.running ? 'Running :8880' : runtimes.python_packages.kokoro ? 'Stopped' : 'Not installed'}
+                      </span>
                     </span>
                   </div>
-                  <p className="text-2xs text-content-secondary mt-1">
-                    Required for Kokoro voices (Heart, Bella, Sarah, Adam).
+                  <p className="text-2xs text-content-secondary mt-1.5 leading-relaxed">
+                    Fast 82M English voices (Heart, Bella, Sarah, Adam).
                   </p>
                 </div>
-                <div className="flex items-center space-x-2">
+                <div className="flex items-center gap-2">
                   {!runtimes.kokoro_sidecar.running && (
                     runtimes.python_packages.kokoro ? (
                       <button
                         type="button"
                         disabled={runtimeBusy !== null}
                         onClick={() => handleStartSidecar('kokoro', 8880)}
-                        className="flex-1 inline-flex items-center justify-center space-x-1.5 px-2.5 py-1.5 rounded bg-success/15 hover:bg-success/25 text-success border border-success/40 font-mono text-2xs"
+                        className="vf-btn flex-1 justify-center h-8 text-2xs text-success border-success/40"
                       >
-                        {runtimeBusy === 'start-kokoro' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
+                        {runtimeBusy === 'start-kokoro' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
                         <span>Start Kokoro (:8880)</span>
                       </button>
                     ) : runtimes.python_available && (
@@ -323,30 +385,29 @@ export const ModelCatalog: React.FC = () => {
                         type="button"
                         disabled={runtimeBusy !== null}
                         onClick={() => handleInstallRuntime('kokoro')}
-                        className="flex-1 inline-flex items-center justify-center space-x-1.5 px-2.5 py-1.5 rounded bg-brand/15 hover:bg-brand/25 text-brand border border-brand/40 font-mono text-2xs"
+                        className="vf-btn flex-1 justify-center h-8 text-2xs"
                       >
-                        {runtimeBusy === 'install-kokoro' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
-                        <span>Install Kokoro Package</span>
+                        {runtimeBusy === 'install-kokoro' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                        <span>Install Kokoro</span>
                       </button>
                     )
                   )}
                 </div>
               </div>
 
-                <div className="p-3 rounded-lg bg-app border border-line flex flex-col justify-between space-y-2.5">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-content">Piper Local ONNX CLI</span>
-                    <span className={`text-2xs font-mono px-1.5 py-0.5 rounded border whitespace-nowrap shrink-0 ${
-                      runtimes.piper_cli_available
-                        ? 'bg-success/10 text-success border-success/30'
-                        : 'bg-danger/10 text-danger border-danger/30'
+              <div className="p-4 flex flex-col justify-between space-y-3 min-w-0">
+                <div className="min-w-0">
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <span className="font-semibold text-content truncate">Piper Local ONNX CLI</span>
+                    <span className={`inline-flex items-center gap-1.5 text-2xs font-medium shrink-0 ${
+                      runtimes.piper_cli_available ? 'text-success' : 'text-content-muted'
                     }`}>
-                      {runtimes.piper_cli_available ? 'CLI ready' : 'CLI missing'}
+                      <span className={`w-1.5 h-1.5 rounded-full ${runtimes.piper_cli_available ? 'bg-success' : 'bg-danger'}`} />
+                      <span>{runtimes.piper_cli_available ? 'Ready' : 'CLI missing'}</span>
                     </span>
                   </div>
-                  <p className="text-2xs text-content-secondary mt-1">
-                    Required alongside downloaded `.onnx` voice weights for Piper voices.
+                  <p className="text-2xs text-content-secondary mt-1.5 leading-relaxed">
+                    Zero-Python native ONNX runtime for local .onnx voices.
                   </p>
                 </div>
                 {!runtimes.piper_cli_available ? (
@@ -354,44 +415,45 @@ export const ModelCatalog: React.FC = () => {
                     type="button"
                     disabled={runtimeBusy !== null}
                     onClick={() => handleInstallRuntime('piper')}
-                    className="inline-flex items-center justify-center space-x-1.5 px-2.5 py-1.5 rounded bg-success/15 hover:bg-success/25 text-success border border-success/40 font-mono text-2xs"
+                    className="vf-btn justify-center h-8 text-2xs"
                   >
-                    {runtimeBusy === 'install-piper' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
-                    <span>Install Native Piper (No Python)</span>
+                    {runtimeBusy === 'install-piper' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                    <span>Install Native Piper</span>
                   </button>
                 ) : (
-                  <div className="px-2.5 py-1.5 rounded bg-surface border border-line text-content-muted font-mono text-2xs text-center">
+                  <div className="h-8 flex items-center text-2xs text-content-muted">
                     Zero-Python native binary active
                   </div>
                 )}
               </div>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* Host Hardware Fit Telemetry Banner */}
         {hostHardware && (
-          <div className="bg-surface border border-line rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
+          <div className="bg-surface border border-line rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-content-secondary">
-              <span className="inline-flex items-center space-x-1.5">
+              <span className="inline-flex items-center gap-1.5">
                 <Cpu className="w-3.5 h-3.5 text-brand" />
-                <span>{hostHardware.cpu_brand} ({hostHardware.cpu_logical_threads} threads)</span>
+                <span>{hostHardware.cpu_brand} <span className="font-mono vf-tnum text-content-muted">({hostHardware.cpu_logical_threads}t)</span></span>
               </span>
-              <span className="inline-flex items-center space-x-1.5">
+              <span className="inline-flex items-center gap-1.5">
                 <HardDrive className="w-3.5 h-3.5 text-success" />
-                <span>{(hostHardware.total_memory_mb / 1024).toFixed(1)} GB RAM</span>
+                <span className="font-mono vf-tnum">{(hostHardware.total_memory_mb / 1024).toFixed(1)} GB RAM</span>
               </span>
               <span>
                 GPU:{' '}
-                <strong className="text-info">
+                <strong className="text-content font-medium">
                   {hostHardware.gpus.length > 0
-                    ? `${hostHardware.gpus[0].name} (${(hostHardware.gpus[0].vram_mb / 1024).toFixed(1)} GB VRAM)`
+                    ? `${hostHardware.gpus[0].name} (${(hostHardware.gpus[0].vram_mb / 1024).toFixed(1)} GB)`
                     : 'CPU-Only Host'}
                 </strong>
               </span>
             </div>
-              <span className="text-2xs px-2 py-0.5 rounded bg-success/10 text-success border border-success/30">
-              Models sorted best fit first ({hostHardware.assigned_tier})
+            <span className="text-2xs font-mono text-content-muted vf-tnum">
+              Sorted by fit · {hostHardware.assigned_tier.replace(/_/g, ' ')}
             </span>
           </div>
         )}
@@ -460,7 +522,7 @@ export const ModelCatalog: React.FC = () => {
                         )}
 
         {/* Models Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-start">
           {models
             .filter((model) =>
               !bestFitOnly ||
@@ -484,123 +546,96 @@ export const ModelCatalog: React.FC = () => {
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-2xs font-mono px-2 py-0.5 rounded font-bold bg-elevated text-brand border border-line">
-                          {model.model_type}
-                        </span>
-                          <span className="text-2xs font-mono text-content-muted">
-                          {model.format}
-                        </span>
-                        {model.license && (
-                          <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-app text-content-secondary border border-line">
-                            {model.license}
-                          </span>
-                        )}
+                      <div className="text-2xs font-mono text-content-muted uppercase tracking-wider truncate">
+                        {model.model_type} · {model.format}{model.license ? ` · ${model.license}` : ''}
                       </div>
-                      <h2 className="font-bold text-sm text-content mt-2 group-hover:text-brand transition-colors">
+                      <h2 className="font-semibold text-sm text-content mt-1 group-hover:text-brand transition-colors">
                         {model.name}
                       </h2>
-                        <div className="text-2xs font-mono text-content-muted mt-0.5">{model.id}</div>
+                      <div className="text-2xs font-mono text-content-muted mt-0.5 truncate">{model.id}</div>
                     </div>
 
                     {isInstalled ? (
-                      <span className="flex items-center space-x-1 text-2xs font-mono px-2 py-0.5 rounded bg-success/10 text-success border border-success/20 shrink-0">
-                        <CheckCircle2 className="w-3 h-3" />
+                      <span className="inline-flex items-center gap-1 text-2xs font-medium text-success shrink-0">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
                         <span>Ready</span>
                       </span>
                     ) : (
-                      <span className="text-2xs font-mono px-2 py-0.5 rounded bg-elevated text-content-secondary border border-line shrink-0">
-                        AVAILABLE
+                      <span className="text-2xs text-content-muted shrink-0">
+                        Available
                       </span>
                     )}
                   </div>
 
                   {/* Compact System Fit Pill + Primary Summary */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-2xs font-mono">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-2xs">
                     {fit && (
-                      <span className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded border font-semibold ${getFitBadgeClasses(fit.tier)}`}>
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-medium ${getFitBadgeClasses(fit.tier)}`}>
                         {fit.tier === 'optimal' || fit.tier === 'good' ? (
                           <Sparkles className="w-3 h-3" />
                         ) : (
                           <AlertTriangle className="w-3 h-3" />
                         )}
-                        <span>{fit.label} · {fit.score}/100</span>
+                        <span>{fit.label}</span>
                       </span>
                     )}
-                    <span className="text-content-secondary">
-                      {sizeMb} MB · {(model.min_ram_mb / 1024).toFixed(1)}GB RAM · {vramRecommended}
+                    <span className="font-mono vf-tnum text-content-muted">
+                      {sizeMb} MB · {(model.min_ram_mb / 1024).toFixed(0)}GB RAM · {vramRecommended}
                     </span>
                   </div>
 
-                    <p className="text-xs text-content-secondary leading-relaxed line-clamp-2">
+                  <p className="text-xs text-content-secondary leading-relaxed line-clamp-2">
                     {model.description}
                   </p>
 
                   {expandedIds.has(model.id) && (
-                    <div className="space-y-3 pt-2 border-t border-raised">
+                    <div className="space-y-2.5 pt-3 border-t border-line text-2xs">
                       {fit?.reason && (
-                        <p className="text-2xs text-content-secondary leading-snug">{fit.reason}</p>
+                        <p className="text-content-secondary leading-relaxed">{fit.reason}</p>
                       )}
                       {model.runtime_requirement && (
-                        <div className="text-2xs font-mono text-content-secondary">
+                        <div className="text-content-muted">
                           Runtime: <span className="text-content">{RUNTIME_LABELS[model.runtime_requirement] || model.runtime_requirement}</span>
                         </div>
                       )}
-                      {model.best_for && model.best_for.length > 0 && (
-                        <div className="flex flex-wrap gap-1">
-                          {model.best_for.map((use) => (
-                            <span
-                              key={use}
-                              className="text-2xs px-2 py-0.5 rounded bg-app text-content-secondary border border-line"
-                            >
-                              {use}
-                            </span>
-                          ))}
-                        </div>
-                      )}
                       {((model.pros && model.pros.length > 0) || (model.cons && model.cons.length > 0)) && (
-                        <div className="grid grid-cols-1 gap-1 bg-app border border-raised rounded p-2.5 text-2xs">
+                        <div className="space-y-1 pt-1">
                           {model.pros?.map((p) => (
-                            <div key={p} className="flex items-start space-x-1.5 text-success/90">
+                            <div key={p} className="flex items-start gap-1.5 text-success/90">
                               <Check className="w-3 h-3 mt-0.5 shrink-0" />
                               <span>{p}</span>
                             </div>
                           ))}
                           {model.cons?.map((c) => (
-                            <div key={c} className="flex items-start space-x-1.5 text-brand/80">
+                            <div key={c} className="flex items-start gap-1.5 text-brand/85">
                               <span className="font-mono font-bold shrink-0">−</span>
                               <span>{c}</span>
                             </div>
                           ))}
                         </div>
                       )}
-                      <div className="flex flex-wrap gap-1">
-                        {model.supported_languages.map((lang) => (
-                          <span
-                            key={lang}
-                            className="text-2xs font-mono px-1.5 py-0.5 rounded bg-elevated text-content-secondary"
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <span className="font-mono text-content-muted truncate">
+                          Langs: {model.supported_languages.slice(0, 6).join(', ')}{model.supported_languages.length > 6 ? '…' : ''}
+                        </span>
+                        {model.docs_url && (
+                          <a
+                            href={model.docs_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => {
+                              if (isTauriRuntime()) {
+                                e.preventDefault();
+                                void openExternalUrl(model.docs_url!);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 text-info hover:underline shrink-0"
                           >
-                            {lang}
-                          </span>
-                        ))}
+                            <ExternalLink className="w-3 h-3" />
+                            <span>Docs</span>
+                          </a>
+                        )}
                       </div>
-                      {model.docs_url && (
-                        <a
-                          href={model.docs_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => {
-                            if (isTauriRuntime()) {
-                              e.preventDefault();
-                              void openExternalUrl(model.docs_url!);
-                            }
-                          }}
-                          className="w-full inline-flex items-center justify-center space-x-1.5 py-1.5 px-3 rounded bg-app hover:bg-elevated text-info hover:text-info border border-line font-mono text-2xs transition-colors"
-                        >
-                          <ExternalLink className="w-3 h-3" />
-                          <span>Official Docs &amp; Model Card</span>
-                        </a>
-                      )}
                     </div>
                   )}
                 </div>

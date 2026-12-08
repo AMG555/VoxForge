@@ -217,7 +217,7 @@ export function assessEngineSystemFit(
       return {
         tier: 'optimal',
         score: 94,
-        label: 'Best for Your System',
+        label: 'GPU Accelerated',
         reason: `${gpuName} (${(maxAccelVram / 1024).toFixed(1)} GB VRAM) accelerates neural sidecars smoothly.`,
       };
     }
@@ -226,23 +226,31 @@ export function assessEngineSystemFit(
       return {
         tier: 'good',
         score: 82,
-        label: 'Runs Well (Tight VRAM)',
-        reason: `${gpuName} (${(maxAccelVram / 1024).toFixed(1)} GB VRAM) handles Chatterbox-Turbo / Kokoro; heavier models need CPU offload.`,
+        label: '4 GB VRAM Mode',
+        reason: `${gpuName} (${(maxAccelVram / 1024).toFixed(1)} GB VRAM) runs fp16 + auto CPU offload smoothly.`,
       };
     }
     return {
       tier: engineId === 'qwen3-tts' ? 'good' : 'cpu_slow',
       score: engineId === 'qwen3-tts' ? 78 : 55,
-      label: engineId === 'qwen3-tts' ? 'Rust Native Ready · GPU Ideal' : 'CPU Slow',
+      label: engineId === 'qwen3-tts' ? 'Rust Ready · GPU Ideal' : 'CPU Slow',
       reason: `Rust cross-lingual cloning runs cleanly now; optional PyTorch diffusion models recommend ${(ref.minVramMb / 1024).toFixed(1)} GB CUDA/MPS VRAM.`,
     };
   }
 
   const ramGb = (totalRam / 1024).toFixed(1);
+  if (engineId === 'edge-tts' || engineId === 'openai-router') {
+    return {
+      tier: 'good',
+      score: 86,
+      label: 'Cloud Relay',
+      reason: `Minimal local footprint on ${ramGb} GB RAM; streams audio over HTTPS/WebSocket.`,
+    };
+  }
   return {
     tier: 'optimal',
-    score: 96,
-    label: 'Best for Your System',
+    score: 92,
+    label: 'Fast CPU Ready',
     reason: `Ideal fit for your ${ramGb} GB RAM & ${profile.cpu_logical_threads}-thread CPU (${profile.simd?.avx2 ? 'AVX2 SIMD' : profile.simd?.neon ? 'ARM NEON' : 'CPU'}).`,
   };
 }
