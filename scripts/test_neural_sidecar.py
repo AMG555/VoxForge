@@ -329,3 +329,50 @@ def test_decode_ref_audio_accepts_raw_pcm16_without_riff_header():
     finally:
         if tmp_path and Path(tmp_path).exists():
             Path(tmp_path).unlink(missing_ok=True)
+
+
+def test_indicf5_mock_per_sentence_pause_chillu_carrier_and_close_mic_intimate(monkeypatch):
+    calls = []
+
+    def fake_indicf5(chunk_txt, **kwargs):
+        calls.append((chunk_txt, kwargs))
+        return _make_tone(180.0, 0.35, 24000, amp=0.3)
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "indicf5")
+    monkeypatch.setattr(sidecar, "_tts_model", fake_indicf5)
+    sidecar._PROMPT_CACHE.clear()
+
+    # Malayalam dash pause + chillu carrier numerals + short trailing sentence must merge short tail cleanly
+    req = {
+        "text": "ഒന്ന് — നല്ല ശബ്ദം. രണ്ടു ചെറിയ കാര്യം. ശരി.",
+        "language": "ml-IN",
+        "mastering_profile": "intimate",
+        "pause": 0.18,
+    }
+    wav_bytes, sr = sidecar.synthesize(req)
+    assert sr == 24000
+    assert wav_bytes[:4] == b"RIFF"
+    # Two calls (third short 4-char sentence merges cleanly so numbers/tails never vanish)
+    assert len(calls) == 2
+    assert "ഒന്നു," in calls[0][0]
+    assert "—" not in calls[0][0]
+    # Real 180ms pause separates the two synthesized utterances (> ~0.68s total)
+    samples, out_sr = sidecar._decode_wav_bytes(wav_bytes)
+    assert out_sr == 24000
+    assert samples.size >= int(24000 * 0.72)
+
+    # Close-mic intimate FX attenuates extreme HF air (>5.8 kHz) while keeping speech ceiling safe
+    sr_fx = 24000
+    low = _make_tone(180.0, 0.5, sr_fx, amp=0.2)
+    high = _make_tone(8000.0, 0.5, sr_fx, amp=0.2)
+    mastered = sidecar.apply_close_mic_intimate_mastering(low + high, sample_rate=sr_fx)
+    assert float(np.max(np.abs(mastered))) <= 0.96
+    fft_in = np.abs(np.fft.rfft(low + high))
+    fft_out = np.abs(np.fft.rfft(mastered))
+    freqs = np.fft.rfftfreq(low.size, 1.0 / sr_fx)
+    hf_in = float(np.mean(fft_in[freqs > 6500]))
+    hf_out = float(np.mean(fft_out[freqs > 6500]))
+    lf_in = float(np.mean(fft_in[(freqs > 140) & (freqs < 220)]))
+    lf_out = float(np.mean(fft_out[(freqs > 140) & (freqs < 220)]))
+    assert (hf_out / max(lf_out, 1e-6)) < (hf_in / max(lf_in, 1e-6))
+

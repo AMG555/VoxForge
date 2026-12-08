@@ -1835,8 +1835,19 @@ impl Qwen3TtsEngine {
         }
         voxforge_audio::BrickwallLimiter::process_sr(&mut chunk.pcm_data, -0.5, chunk.sample_rate);
 
-        // 11c. Mastering pass calibrated for instruct profile (gentler Podcast mastering when whispering)
-        if instruct_mod.target_lufs < -17.5 {
+        // 11c. Mastering pass calibrated for instruct profile (close-mic intimate vs Podcast vs Broadcast)
+        let wants_intimate = instruct_opt
+            .map(|raw| {
+                let lower = raw.to_ascii_lowercase();
+                lower.contains("intimate")
+                    || lower.contains("close-mic")
+                    || lower.contains("close mic")
+            })
+            .unwrap_or(false);
+        if wants_intimate {
+            voxforge_audio::MasteringProfile::CloseMicIntimate
+                .apply(&mut chunk.pcm_data, chunk.sample_rate);
+        } else if instruct_mod.target_lufs < -17.5 {
             voxforge_audio::MasteringProfile::Podcast.apply(&mut chunk.pcm_data, chunk.sample_rate);
         } else {
             voxforge_audio::MasteringProfile::Broadcast

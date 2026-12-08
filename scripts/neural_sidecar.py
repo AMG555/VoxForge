@@ -8,16 +8,20 @@ reference audio windowing, prompt caching, deterministic seeding, and broadcast 
 Supported Neural Backends (tried in priority order):
   1. OmniVoice (k2-fsa/OmniVoice) — Default engine.
      - Massively multilingual: 646 languages.
-     - Diffusion flow-matching with configurable refinement steps (8-64, default 32).
+     - Diffusion flow-matching with configurable refinement steps (8-64, default 24).
      - Automatic reference transcription via faster-whisper / openai-whisper.
      - Prompt caching + automatic best-window slicing for long references.
-  2. CosyVoice 3 / 2 (FunAudioLLM/Fun-CosyVoice3-0.5B)
-  3. F5-TTS (SWivid/F5-TTS)
-  4. Kokoro-82M (hexgrad/Kokoro-82M)
+  2. IndicF5 (Aditya02/IndicF5 ungated mirror of ai4bharat/IndicF5)
+     - 11 Indic languages (Malayalam, Hindi, Tamil, Telugu, Kannada, Bengali, Marathi, Gujarati, Punjabi, Odia, Assamese)
+  3. Chatterbox / Chatterbox-Turbo (ResembleAI)
+  4. CosyVoice 3 / 2 (FunAudioLLM/Fun-CosyVoice3-0.5B)
+  5. F5-TTS (SWivid/F5-TTS)
+  6. Kokoro-82M (hexgrad/Kokoro-82M)
 
 Usage:
   python scripts/neural_sidecar.py                     # Auto-detect, port 9000
   python scripts/neural_sidecar.py --backend omnivoice # Force OmniVoice (646 langs)
+  python scripts/neural_sidecar.py --backend indicf5   # Force IndicF5 (11 Indic langs)
   python scripts/neural_sidecar.py --backend cosyvoice # Force CosyVoice 3
   python scripts/neural_sidecar.py --backend f5tts     # Force F5-TTS
   python scripts/neural_sidecar.py --backend kokoro    # Force Kokoro-82M
@@ -26,7 +30,10 @@ Usage:
 Environment variables:
   VOXFORGE_SIDECAR_PORT    Default port (9000)
   VOXFORGE_SIDECAR_DEVICE  Force device: cuda, mps, cpu (default: auto)
+  VOXFORGE_CPU_THREADS     Explicit CPU intra-op thread cap for PyTorch/OMP
+  VOXFORGE_WHISPER_MODEL   Whisper ASR model size override (tiny, base, small)
   OMNIVOICE_CHECKPOINT     HuggingFace ID or local path (default: k2-fsa/OmniVoice)
+  INDICF5_MODEL            HuggingFace ID or local path (default: Aditya02/IndicF5)
   COSYVOICE_MODEL_DIR      Local CosyVoice 3 model dir
   F5TTS_MODEL              F5-TTS model checkpoint
 """
@@ -77,7 +84,9 @@ ACTIVE_BACKEND: Optional[str] = None
 _LOAD_ERROR: Optional[str] = None
 _tts_model: Any = None
 _asr_model: Any = None
+_asr_model_size: Optional[str] = None
 _lock = threading.Lock()
+_INDIC_LANG_PREFIXES = ("ml", "hi", "ta", "te", "kn", "bn", "mr", "gu", "pa", "or", "as")
 
 
 def _default_prompt_cache_dir() -> Path:
@@ -295,6 +304,73 @@ def strip_script_markup(text: Optional[str]) -> Optional[str]:
     return cleaned or None
 
 
+_ML_CHILLU_CARRIER_MAP: Dict[str, str] = {
+    "ഒന്ന്": "ഒന്നു",
+    "രണ്ട്": "രണ്ടു",
+    "മൂന്ന്": "മൂന്നു",
+    "നാല്": "നാലു",
+    "അഞ്ച്": "അഞ്ചു",
+    "ആറ്": "ആറു",
+    "ഏഴ്": "ഏഴു",
+}
+_ML_CHILLU_CARRIER_RE = re.compile(
+    r"(?<![\u0D00-\u0D7F])("
+    + "|".join(re.escape(k) for k in _ML_CHILLU_CARRIER_MAP)
+    + r")(?![\u0D00-\u0D7F])"
+)
+_SPACED_DASH_RE = re.compile(r"\s*[—–]+\s*")
+
+
+def prepare_indic_narration_text(text: str, language: Optional[str] = None) -> str:
+    """Clean em/en dashes for clause phrasing and add Malayalam chillu vowel carriers for neural TTS."""
+    if not text:
+        return text
+    cleaned = _SPACED_DASH_RE.sub(", ", text)
+    base_lang = normalize_language_code(language).split("-")[0].lower() if language else ""
+    has_ml_script = any("\u0d00" <= ch <= "\u0d7f" for ch in cleaned)
+    if base_lang == "ml" or has_ml_script:
+        cleaned = _ML_CHILLU_CARRIER_RE.sub(lambda m: _ML_CHILLU_CARRIER_MAP[m.group(1)], cleaned)
+    cleaned = re.sub(r"\s+,", ",", cleaned)
+    cleaned = re.sub(r",\s*,+", ", ", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _configure_runtime_resources() -> int:
+    """Cap CPU threads near physical cores so PyTorch OpenMP does not thrash desktop hosts."""
+    raw = os.environ.get("VOXFORGE_CPU_THREADS", "").strip()
+    logical = os.cpu_count() or 4
+    if raw.isdigit() and int(raw) > 0:
+        threads = int(raw)
+    elif logical >= 6:
+        threads = min(8, max(2, logical // 2))
+    else:
+        threads = max(1, logical)
+
+    os.environ.setdefault("OMP_NUM_THREADS", str(threads))
+    os.environ.setdefault("MKL_NUM_THREADS", str(threads))
+    if "torch" in sys.modules:
+        try:
+            sys.modules["torch"].set_num_threads(threads)
+        except Exception:
+            pass
+    return threads
+
+
+def _cleanup_vram_if_tight(force: bool = False) -> None:
+    """Release temporary CUDA cache blocks on <=4.5 GB VRAM GPUs to avoid long-text OOM."""
+    if "torch" not in sys.modules:
+        return
+    t = sys.modules["torch"]
+    try:
+        if not t.cuda.is_available():
+            return
+        vram_mib = int(t.cuda.get_device_properties(0).total_memory // (1024 * 1024))
+        if force or vram_mib <= 4608:
+            t.cuda.empty_cache()
+    except Exception:
+        pass
+
+
 def detect_device() -> str:
     override = os.environ.get("VOXFORGE_SIDECAR_DEVICE", "").strip().lower()
     if override:
@@ -330,11 +406,18 @@ def _set_deterministic_seed(seed: Optional[int]) -> None:
         pass
 
 
-def _load_whisper_asr():
+def _load_whisper_asr(model_size: Optional[str] = None, local_files_only: bool = False):
     """Lazy load faster-whisper or standard whisper for automatic reference audio transcription."""
-    global _asr_model
-    if _asr_model is not None:
+    global _asr_model, _asr_model_size
+    desired = (
+        os.environ.get("VOXFORGE_WHISPER_MODEL", "").strip()
+        or model_size
+        or "base"
+    )
+    if _asr_model is not None and _asr_model_size == desired:
         return _asr_model
+    if _asr_model is not None and _asr_model_size != desired:
+        _release_implicit_asr()
 
     device = detect_device()
     try:
@@ -342,25 +425,36 @@ def _load_whisper_asr():
 
         compute_type = "float16" if device == "cuda" else "int8"
         log.info(
-            "Loading faster-whisper (base) on %s (%s) for reference audio ASR...",
+            "Loading faster-whisper (%s) on %s (%s) for reference audio ASR...",
+            desired,
             device,
             compute_type,
         )
         _asr_model = (
             "faster_whisper",
-            WhisperModel("base", device=device, compute_type=compute_type),
+            WhisperModel(
+                desired,
+                device=device,
+                compute_type=compute_type,
+                local_files_only=local_files_only,
+            ),
         )
-        log.info("faster-whisper ASR loaded successfully")
+        _asr_model_size = desired
+        log.info("faster-whisper ASR (%s) loaded successfully", desired)
         return _asr_model
     except Exception as exc:
         log.debug("faster-whisper unavailable (%s), trying openai-whisper...", exc)
 
+    if local_files_only:
+        return None
+
     try:
         import whisper
 
-        log.info("Loading openai-whisper (base) on %s for reference audio ASR...", device)
-        _asr_model = ("whisper", whisper.load_model("base", device=device))
-        log.info("openai-whisper ASR loaded successfully")
+        log.info("Loading openai-whisper (%s) on %s for reference audio ASR...", desired, device)
+        _asr_model = ("whisper", whisper.load_model(desired, device=device))
+        _asr_model_size = desired
+        log.info("openai-whisper ASR (%s) loaded successfully", desired)
         return _asr_model
     except Exception as exc:
         log.warning("No local Whisper ASR available (%s)", exc)
@@ -369,18 +463,13 @@ def _load_whisper_asr():
 
 def _release_implicit_asr() -> None:
     """Release lazily loaded ASR model to free GPU/CPU RAM before heavy TTS decoding."""
-    global _asr_model
+    global _asr_model, _asr_model_size
     if _asr_model is None:
         return
     _asr_model = None
+    _asr_model_size = None
     gc.collect()
-    try:
-        import torch
-
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-    except ImportError:
-        pass
+    _cleanup_vram_if_tight(force=True)
 
 
 def transcribe_reference_audio(
@@ -389,13 +478,17 @@ def transcribe_reference_audio(
     release_after: bool = False,
 ) -> Optional[str]:
     """Transcribe a reference WAV file so zero-shot diffusion has aligned conditioning text."""
-    asr = _load_whisper_asr()
-    if asr is None:
-        return None
-    kind, model = asr
     lang_hint = None
     if language and language.upper() != "AUTO":
         lang_hint = normalize_language_code(language).split("-")[0]
+    asr = None
+    if lang_hint in _INDIC_LANG_PREFIXES and not os.environ.get("VOXFORGE_WHISPER_MODEL", "").strip():
+        asr = _load_whisper_asr("small", local_files_only=True)
+    if asr is None:
+        asr = _load_whisper_asr("base")
+    if asr is None:
+        return None
+    kind, model = asr
     try:
         if kind == "faster_whisper":
             kw: Dict[str, Any] = {"beam_size": 3, "vad_filter": True}
@@ -650,6 +743,32 @@ def _load_kitten(device: str) -> bool:
         return False
 
 
+def _load_indicf5(device: str) -> bool:
+    """Load Aditya02/IndicF5 (MIT ungated mirror of ai4bharat/IndicF5) for 11 Indic languages."""
+    global _tts_model, ACTIVE_BACKEND, _LOAD_ERROR
+    try:
+        from transformers import AutoModel
+        import torch
+
+        repo = os.environ.get("INDICF5_MODEL", "Aditya02/IndicF5")
+        log.info("Loading IndicF5 (%s) on %s...", repo, device)
+        model = AutoModel.from_pretrained(repo, trust_remote_code=True)
+        model.eval()
+        if device == "cuda" and torch.cuda.is_available():
+            try:
+                model = model.to("cuda")
+            except Exception as move_exc:
+                log.warning("IndicF5 CUDA placement failed (%s); keeping on CPU float32", move_exc)
+        _tts_model = model
+        ACTIVE_BACKEND = "indicf5"
+        _LOAD_ERROR = None
+        log.info("IndicF5 loaded (%s)", device)
+        return True
+    except Exception as exc:
+        log.debug("IndicF5 unavailable: %s", exc)
+        return False
+
+
 def _load_canto(_device: str) -> bool:
     """Load Canto-TTS CPU-first Hong Kong Cantonese + English ONNX engine."""
     global _tts_model, ACTIVE_BACKEND
@@ -667,14 +786,16 @@ def _load_canto(_device: str) -> bool:
 
 
 def load_backend(preferred: Optional[str] = None) -> bool:
+    _configure_runtime_resources()
     device = detect_device()
     order = (
         [preferred]
         if preferred
-        else ["omnivoice", "chatterbox", "cosyvoice3", "cosyvoice", "f5tts", "kokoro", "kitten", "canto"]
+        else ["omnivoice", "indicf5", "chatterbox", "cosyvoice3", "cosyvoice", "f5tts", "kokoro", "kitten", "canto"]
     )
     loaders = {
         "omnivoice": _load_omnivoice,
+        "indicf5": _load_indicf5,
         "chatterbox": _load_chatterbox,
         "cosyvoice3": _load_cosyvoice3,
         "cosyvoice": _load_cosyvoice3,
@@ -857,9 +978,12 @@ def prepare_reference_window(
     if duration_s <= CLONE_REF_TEXT_MAX_SECONDS:
         return x, cleaned_text
 
-    # Clip exceeds max aligned transcript length: select best ~15s passage and drop whole-clip transcript
+    # Clip exceeds max aligned transcript length: select best ~15s passage via adaptive voiced gate
     target_len = min(x.shape[0], int(round(TARGET_BEST_WINDOW_SECONDS * sample_rate)))
     hop = max(1, int(round(2.0 * sample_rate)))
+    frame_step = max(1, int(round(0.04 * sample_rate)))
+    peak_amp = float(np.max(np.abs(x))) if x.size > 0 else 0.0
+    voiced_gate = max(SILENCE_FLOOR_AMP, peak_amp * 0.06)
     best_score = -1.0
     best_start = 0
 
@@ -868,11 +992,10 @@ def prepare_reference_window(
         rms = float(np.sqrt(np.mean(seg * seg)))
         if rms < SILENCE_FLOOR_AMP:
             continue
-        frame_step = max(1, int(round(0.04 * sample_rate)))
         nf = seg.shape[0] // frame_step
         if nf > 0:
             frames = np.sqrt(np.mean(seg[: nf * frame_step].reshape(nf, frame_step) ** 2, axis=1))
-            voiced_ratio = float(np.mean(frames >= SILENCE_FLOOR_AMP))
+            voiced_ratio = float(np.mean(frames >= voiced_gate))
             p95 = float(np.percentile(frames, 95))
         else:
             voiced_ratio = 1.0
@@ -1005,6 +1128,80 @@ def peak_limit_numpy(
     return sanitize_audio(limited)
 
 
+def _biquad_coeffs_shelf_or_peak(
+    kind: str, sample_rate: int, freq_hz: float, gain_db: float, q: float = 0.7071
+) -> np.ndarray:
+    """Compute biquad [b0, b1, b2, 1.0, a1, a2] SOS row for shelving/peaking filters."""
+    sr = float(max(8000, sample_rate))
+    f = min(sr * 0.48, max(20.0, float(freq_hz)))
+    w0 = 2.0 * math.pi * (f / sr)
+    cos_w0 = math.cos(w0)
+    sin_w0 = math.sin(w0)
+    a = 10.0 ** (float(gain_db) / 40.0)
+
+    if kind == "lowshelf":
+        alpha = sin_w0 / 2.0 * math.sqrt(2.0)
+        sq = 2.0 * math.sqrt(a) * alpha
+        a0 = (a + 1.0) + (a - 1.0) * cos_w0 + sq
+        b0 = (a * ((a + 1.0) - (a - 1.0) * cos_w0 + sq)) / a0
+        b1 = (2.0 * a * ((a - 1.0) - (a + 1.0) * cos_w0)) / a0
+        b2 = (a * ((a + 1.0) - (a - 1.0) * cos_w0 - sq)) / a0
+        a1 = (-2.0 * ((a - 1.0) + (a + 1.0) * cos_w0)) / a0
+        a2 = ((a + 1.0) + (a - 1.0) * cos_w0 - sq) / a0
+    elif kind == "highshelf":
+        alpha = sin_w0 / 2.0 * math.sqrt(2.0)
+        sq = 2.0 * math.sqrt(a) * alpha
+        a0 = (a + 1.0) - (a - 1.0) * cos_w0 + sq
+        b0 = (a * ((a + 1.0) + (a - 1.0) * cos_w0 + sq)) / a0
+        b1 = (-2.0 * a * ((a - 1.0) + (a + 1.0) * cos_w0)) / a0
+        b2 = (a * ((a + 1.0) + (a - 1.0) * cos_w0 - sq)) / a0
+        a1 = (2.0 * ((a - 1.0) - (a + 1.0) * cos_w0)) / a0
+        a2 = ((a + 1.0) - (a - 1.0) * cos_w0 - sq) / a0
+    else:
+        alpha = sin_w0 / (2.0 * max(0.1, q))
+        a0 = 1.0 + alpha / a
+        b0 = (1.0 + alpha * a) / a0
+        b1 = (-2.0 * cos_w0) / a0
+        b2 = (1.0 - alpha * a) / a0
+        a1 = (-2.0 * cos_w0) / a0
+        a2 = (1.0 - alpha / a) / a0
+    return np.array([b0, b1, b2, 1.0, a1, a2], dtype=np.float64)
+
+
+def apply_close_mic_intimate_mastering(samples: np.ndarray, sample_rate: int = 24000) -> np.ndarray:
+    """Close-mic intimate polish: +3.5 dB <230 Hz warmth, -1.5 dB 2.9 kHz dip, -4.5 dB >5.8 kHz cut, 11 ms early reflection."""
+    x = sanitize_audio(samples)
+    if x.size == 0 or sample_rate <= 0:
+        return x
+
+    x = apply_highpass_80hz(x, sample_rate=sample_rate, cutoff_hz=70.0)
+    sos = np.vstack(
+        [
+            _biquad_coeffs_shelf_or_peak("lowshelf", sample_rate, 230.0, 3.5),
+            _biquad_coeffs_shelf_or_peak("peaking", sample_rate, 2900.0, -1.5, q=1.4),
+            _biquad_coeffs_shelf_or_peak("highshelf", sample_rate, 5800.0, -4.5),
+        ]
+    )
+    try:
+        from scipy.signal import sosfilt
+
+        x = sanitize_audio(sosfilt(sos, x.astype(np.float64)))
+    except Exception:
+        pass
+
+    x = sanitize_audio(np.tanh(x * 1.35) / math.tanh(1.35))
+    delay_samples = int(round(sample_rate * 0.011))
+    if 0 < delay_samples < x.shape[0]:
+        dry = x
+        wet = np.zeros_like(dry)
+        wet[delay_samples:] = dry[:-delay_samples] * 0.10
+        x = sanitize_audio(dry + wet)
+
+    x = level_speech_numpy(x, sample_rate=sample_rate, target_dbfs=-19.0)
+    x = peak_limit_numpy(x, sample_rate=sample_rate, ceiling_db=-0.5)
+    return _fade_out_tail(x, sample_rate=sample_rate, fade_ms=20.0)
+
+
 def apply_broadcast_mastering(samples: np.ndarray, sample_rate: int = 24000) -> np.ndarray:
     """Apply zero-reverb broadcast polish: 80Hz HPF, mild warmth, speech leveler, look-ahead limiter."""
     x = sanitize_audio(samples)
@@ -1017,6 +1214,48 @@ def apply_broadcast_mastering(samples: np.ndarray, sample_rate: int = 24000) -> 
     x = level_speech_numpy(x, sample_rate=sample_rate, target_dbfs=-20.0)
     x = peak_limit_numpy(x, sample_rate=sample_rate, ceiling_db=-1.0)
     return _fade_out_tail(x, sample_rate=sample_rate, fade_ms=15.0)
+
+
+def isolate_vocals_demucs(samples: np.ndarray, sample_rate: int) -> np.ndarray:
+    """Optional two-stem Demucs (htdemucs) vocal isolation removing background music/noise when installed."""
+    if samples.size == 0 or sample_rate <= 0 or importlib.util.find_spec("demucs") is None:
+        return samples
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="voxforge_demucs_"))
+    try:
+        in_wav = tmp_dir / "ref.wav"
+        in_wav.write_bytes(encode_wav(samples, sample_rate=sample_rate, bit_depth=16))
+        import subprocess
+
+        out_dir = tmp_dir / "sep"
+        proc = subprocess.run(
+            [sys.executable, "-m", "demucs", "--two-stems=vocals", str(in_wav), "-o", str(out_dir)],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        vocals_path = out_dir / "htdemucs" / "ref" / "vocals.wav"
+        if proc.returncode == 0 and vocals_path.is_file():
+            decoded = _decode_wav_bytes(vocals_path.read_bytes())
+            if decoded is not None and decoded[0].size > 0:
+                vocals, voc_sr = decoded
+                if voc_sr != sample_rate and importlib.util.find_spec("scipy") is not None:
+                    from scipy.signal import resample_poly
+
+                    g = math.gcd(int(voc_sr), int(sample_rate))
+                    vocals = sanitize_audio(
+                        resample_poly(vocals, int(sample_rate) // g, int(voc_sr) // g)
+                    )
+                log.info("Demucs isolated vocal stem cleanly (%d samples)", vocals.size)
+                return vocals
+    except Exception as exc:
+        log.warning("Demucs vocal isolation skipped (%s)", exc)
+    finally:
+        import shutil
+
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+    return samples
 
 
 def encode_wav(samples_f32: np.ndarray, sample_rate: int = 24000, bit_depth: int = 16) -> bytes:
@@ -1286,13 +1525,23 @@ def _compute_raw_prompt_key(
     )
 
 
-def split_text_for_inference(text: str, max_chars: int = 260) -> List[str]:
-    """Split long paragraphs into bounded sentence chunks so 4 GB GPUs avoid attention VRAM spikes."""
+def split_text_for_inference(
+    text: str,
+    max_chars: int = 240,
+    per_sentence: bool = False,
+    min_chars: int = 12,
+) -> List[str]:
+    """Split paragraphs into sentence chunks with short-token merge guard so small tokens never drop."""
     cleaned = " ".join(text.strip().split())
-    if len(cleaned) <= max_chars:
-        return [cleaned] if cleaned else []
+    if not cleaned:
+        return []
+    if not per_sentence and len(cleaned) <= max_chars:
+        return [cleaned]
 
     sentences = [s.strip() for s in _TEXT_SENTENCE_SPLIT_RE.split(cleaned) if s.strip()]
+    if len(sentences) <= 1 and len(cleaned) <= max_chars:
+        return [cleaned]
+
     chunks: List[str] = []
     current = ""
     for sent in sentences:
@@ -1300,7 +1549,6 @@ def split_text_for_inference(text: str, max_chars: int = 260) -> List[str]:
             if current:
                 chunks.append(current)
                 current = ""
-            # Break overlong single sentence on whitespace
             words = sent.split(" ")
             part = ""
             for word in words:
@@ -1315,6 +1563,21 @@ def split_text_for_inference(text: str, max_chars: int = 260) -> List[str]:
                 chunks.append(part)
             continue
 
+        if per_sentence:
+            if current:
+                candidate = f"{current} {sent}".strip()
+                if len(candidate) <= max_chars:
+                    current = candidate
+                else:
+                    chunks.append(current)
+                    current = sent
+            elif len(sent) < min_chars:
+                # Hold ultra-short fragment (e.g. bare enumerator or exclamation) so it merges cleanly
+                current = sent
+            else:
+                chunks.append(sent)
+            continue
+
         candidate = f"{current} {sent}".strip() if current else sent
         if len(candidate) <= max_chars:
             current = candidate
@@ -1324,40 +1587,59 @@ def split_text_for_inference(text: str, max_chars: int = 260) -> List[str]:
             current = sent
 
     if current:
-        chunks.append(current)
+        if per_sentence and len(current) < min_chars and chunks and len(chunks[-1]) + 1 + len(current) <= max_chars + 24:
+            chunks[-1] = f"{chunks[-1]} {current}".strip()
+        else:
+            chunks.append(current)
     return chunks or [cleaned]
 
 
-def _stitch_audio_chunks(parts: List[np.ndarray], sample_rate: int, pause_ms: int = 55) -> np.ndarray:
-    """Join multi-chunk waveform outputs cleanly with tiny pause padding to prevent clicks."""
-    valid = [sanitize_audio(p) for p in parts if p is not None and p.size > 0]
-    if not valid:
+def _stitch_audio_chunks(
+    parts: List[np.ndarray],
+    sample_rate: int,
+    pause_ms: int = 180,
+    trim_chunks: bool = True,
+) -> np.ndarray:
+    """Trim leading/trailing silence on sentence chunks and join with genuine silence pauses."""
+    cleaned_parts: List[np.ndarray] = []
+    for p in parts:
+        arr = sanitize_audio(p)
+        if arr.size == 0:
+            continue
+        if trim_chunks and arr.size > int(sample_rate * 0.18):
+            arr = remove_silence_safe(arr, sample_rate=sample_rate, thresholds_dbfs=(-48.0, -58.0, -68.0))
+        if arr.size > 0:
+            cleaned_parts.append(arr)
+    if not cleaned_parts:
         return np.zeros(0, dtype=np.float32)
-    if len(valid) == 1:
-        return valid[0]
+    if len(cleaned_parts) == 1:
+        return cleaned_parts[0]
+
     fade_len = min(int(sample_rate * 0.008), 192)
-    gap = np.zeros(max(1, int(sample_rate * pause_ms / 1000.0)), dtype=np.float32)
+    safe_pause_ms = max(40, min(800, int(pause_ms)))
+    gap = np.zeros(max(1, int(sample_rate * safe_pause_ms / 1000.0)), dtype=np.float32)
     out: List[np.ndarray] = []
-    for idx, chunk in enumerate(valid):
-        arr = chunk.copy()
-        if idx > 0 and arr.size > fade_len * 2:
+    for idx, arr in enumerate(cleaned_parts):
+        chunk = arr.copy()
+        if idx > 0 and chunk.size > fade_len * 2:
             ramp = np.linspace(0.0, 1.0, fade_len, dtype=np.float32)
-            arr[:fade_len] *= ramp
-        if idx < len(valid) - 1 and arr.size > fade_len * 2:
+            chunk[:fade_len] *= ramp
+        if idx < len(cleaned_parts) - 1 and chunk.size > fade_len * 2:
             ramp = np.linspace(1.0, 0.0, fade_len, dtype=np.float32)
-            arr[-fade_len:] *= ramp
-        out.append(arr)
-        if idx < len(valid) - 1:
+            chunk[-fade_len:] *= ramp
+        out.append(chunk)
+        if idx < len(cleaned_parts) - 1:
             out.append(gap)
     return np.concatenate(out)
 
 
 def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
-    text = str(body.get("text", "")).strip()
-    if not text:
+    raw_text = str(body.get("text", "")).strip()
+    if not raw_text:
         raise ValueError("Missing 'text' field")
 
     language = normalize_language_code(body.get("language", "en-US"))
+    text = prepare_indic_narration_text(raw_text, language)
     ref_audio_raw = body.get("reference_audio")
     raw_transcript = body.get("reference_transcript") or body.get("ref_text")
     speed = float(body.get("speed", 1.0))
@@ -1368,8 +1650,22 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
     if precision not in (16, 24, 32):
         precision = 16
     apply_mastering = bool(body.get("mastering", True))
+    mastering_profile = str(body.get("mastering_profile", "")).strip().lower()
+    isolate_vocals = bool(body.get("isolate_vocals", False))
+    split_sentences = bool(body.get("split_sentences", True))
+    raw_pause_sec = body.get("pause")
+    sentence_pause_ms = int(
+        body.get(
+            "sentence_pause_ms",
+            round(float(raw_pause_sec) * 1000.0) if raw_pause_sec is not None else 180,
+        )
+    )
     seed = body.get("seed")
     instruct = body.get("instruct")
+    if not mastering_profile and instruct:
+        ins_low = str(instruct).lower()
+        if "intimate" in ins_low or "close-mic" in ins_low or "close mic" in ins_low:
+            mastering_profile = "intimate"
 
     _set_deterministic_seed(seed)
 
@@ -1380,7 +1676,7 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
     # 80Hz highpass, temp WAV disk I/O, and speaker encoder completely.
     raw_prompt_key: Optional[str] = None
     cached_prompt: Any = None
-    if ref_audio_raw and ACTIVE_BACKEND == "omnivoice":
+    if ref_audio_raw and ACTIVE_BACKEND == "omnivoice" and not isolate_vocals:
         raw_prompt_key = _compute_raw_prompt_key("omnivoice", ref_audio_raw, initial_transcript)
         if raw_prompt_key is not None:
             cached_prompt = _PROMPT_CACHE.get(raw_prompt_key)
@@ -1392,6 +1688,8 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
 
     try:
         if tmp_path and ref_samples.size > 0:
+            if isolate_vocals:
+                ref_samples = isolate_vocals_demucs(ref_samples, ref_sr)
             win_samples, adjusted_transcript = prepare_reference_window(
                 ref_samples, ref_sr, cleaned_transcript
             )
@@ -1401,7 +1699,7 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
             cleaned_transcript = adjusted_transcript
 
             # Auto-transcribe if transcript missing or invalidated after slicing (>20s clips)
-            if not cleaned_transcript and ACTIVE_BACKEND in ("omnivoice", "cosyvoice3", "cosyvoice", "f5tts"):
+            if not cleaned_transcript and ACTIVE_BACKEND in ("omnivoice", "indicf5", "cosyvoice3", "cosyvoice", "f5tts"):
                 transcribed = transcribe_reference_audio(
                     tmp_path, language=language, release_after=True
                 )
@@ -1452,7 +1750,9 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                         base_kw["ref_text"] = cleaned_transcript
 
                 sr_out = int(getattr(_tts_model, "sampling_rate", 24000))
-                text_chunks = split_text_for_inference(text, max_chars=260)
+                text_chunks = split_text_for_inference(
+                    text, max_chars=240, per_sentence=split_sentences, min_chars=12
+                )
                 if len(text_chunks) <= 1:
                     res = _tts_model.generate(text=text_chunks[0] if text_chunks else text, **base_kw)
                     audio_f32 = _extract_audio_array(res)
@@ -1461,7 +1761,36 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                         _extract_audio_array(_tts_model.generate(text=chunk_txt, **base_kw))
                         for chunk_txt in text_chunks
                     ]
-                    audio_f32 = _stitch_audio_chunks(chunk_waves, sample_rate=sr_out)
+                    audio_f32 = _stitch_audio_chunks(
+                        chunk_waves, sample_rate=sr_out, pause_ms=sentence_pause_ms
+                    )
+                    _cleanup_vram_if_tight()
+
+        elif ACTIVE_BACKEND == "indicf5":
+            infer_ctx = (
+                sys.modules["torch"].inference_mode()
+                if "torch" in sys.modules
+                else contextlib.nullcontext()
+            )
+            sr_out = int(getattr(_tts_model, "sampling_rate", 24000))
+            with infer_ctx:
+                text_chunks = split_text_for_inference(
+                    text, max_chars=240, per_sentence=split_sentences, min_chars=12
+                )
+                chunk_waves: List[np.ndarray] = []
+                for chunk_txt in text_chunks or [text]:
+                    kw: Dict[str, Any] = {}
+                    if tmp_path:
+                        kw["ref_audio_path"] = tmp_path
+                        if cleaned_transcript is not None:
+                            kw["ref_text"] = cleaned_transcript
+                    out_wave = _tts_model(chunk_txt, **kw)
+                    chunk_waves.append(_extract_audio_array(out_wave))
+                audio_f32 = _stitch_audio_chunks(
+                    chunk_waves, sample_rate=sr_out, pause_ms=sentence_pause_ms
+                )
+                if len(chunk_waves) > 1:
+                    _cleanup_vram_if_tight()
 
         elif ACTIVE_BACKEND in ("cosyvoice3", "cosyvoice"):
             lang_prefix = language.split("-")[0]
@@ -1546,7 +1875,10 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
 
     audio_f32 = sanitize_audio(audio_f32)
     if apply_mastering:
-        audio_f32 = apply_broadcast_mastering(audio_f32, sample_rate=sr_out)
+        if mastering_profile in ("intimate", "close_mic", "close-mic"):
+            audio_f32 = apply_close_mic_intimate_mastering(audio_f32, sample_rate=sr_out)
+        else:
+            audio_f32 = apply_broadcast_mastering(audio_f32, sample_rate=sr_out)
     else:
         audio_f32 = peak_limit_numpy(audio_f32, sample_rate=sr_out, ceiling_db=-0.5)
 
@@ -1595,6 +1927,8 @@ class SidecarHandler(BaseHTTPRequestHandler):
             cuda_ready = False
             torch_ver = None
             device_name = None
+            vram_total_mb = None
+            vram_free_mb = None
             if "torch" in sys.modules:
                 _t = sys.modules["torch"]
                 torch_ver = getattr(_t, "__version__", None)
@@ -1602,8 +1936,27 @@ class SidecarHandler(BaseHTTPRequestHandler):
                     cuda_ready = bool(_t.cuda.is_available())
                     if cuda_ready:
                         device_name = _t.cuda.get_device_name(0)
+                        props = _t.cuda.get_device_properties(0)
+                        vram_total_mb = int(props.total_memory // (1024 * 1024))
+                        free_bytes, _ = _t.cuda.mem_get_info(0)
+                        vram_free_mb = int(free_bytes // (1024 * 1024))
                 except Exception:
                     cuda_ready = False
+            available_backends = {
+                name: importlib.util.find_spec(mod) is not None
+                for name, mod in (
+                    ("omnivoice", "omnivoice"),
+                    ("indicf5", "transformers"),
+                    ("chatterbox", "chatterbox"),
+                    ("f5tts", "f5_tts"),
+                    ("kokoro", "kokoro"),
+                    ("kitten", "kittenml"),
+                    ("canto", "canto_tts"),
+                    ("whisper", "whisper"),
+                    ("faster_whisper", "faster_whisper"),
+                    ("demucs", "demucs"),
+                )
+            }
             self._send_json(
                 200,
                 {
@@ -1613,7 +1966,11 @@ class SidecarHandler(BaseHTTPRequestHandler):
                     "cuda_available": cuda_ready,
                     "torch_version": torch_ver,
                     "device_name": device_name,
-                    "languages_supported": 646 if ACTIVE_BACKEND == "omnivoice" else len(load_languages_catalog()),
+                    "vram_total_mb": vram_total_mb,
+                    "vram_free_mb": vram_free_mb,
+                    "cpu_threads": _configure_runtime_resources(),
+                    "available_backends": available_backends,
+                    "languages_supported": 646 if ACTIVE_BACKEND == "omnivoice" else 11 if ACTIVE_BACKEND == "indicf5" else len(load_languages_catalog()),
                     "precision_supported": [16, 24, 32],
                     "mastering_available": True,
                 },
@@ -1676,7 +2033,7 @@ def main():
     parser = argparse.ArgumentParser(description="VoxForge Neural Sidecar")
     parser.add_argument(
         "--backend",
-        choices=["omnivoice", "chatterbox", "cosyvoice", "cosyvoice3", "f5tts", "kokoro", "kitten", "canto"],
+        choices=["omnivoice", "indicf5", "chatterbox", "cosyvoice", "cosyvoice3", "f5tts", "kokoro", "kitten", "canto"],
         default=None,
     )
     parser.add_argument(

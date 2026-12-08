@@ -909,6 +909,10 @@ pub struct PythonPackagesStatus {
     pub canto: bool,
     #[serde(default)]
     pub cuda_torch: bool,
+    #[serde(default)]
+    pub indicf5: bool,
+    #[serde(default)]
+    pub demucs: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1076,6 +1080,8 @@ pub(crate) async fn probe_python_packages(python_exe: Option<&str>) -> PythonPac
         kitten: false,
         canto: false,
         cuda_torch: false,
+        indicf5: false,
+        demucs: false,
     };
     let Some(exe) = python_exe else {
         return status;
@@ -1083,7 +1089,7 @@ pub(crate) async fn probe_python_packages(python_exe: Option<&str>) -> PythonPac
 
     let snippet = concat!(
         "import importlib.util, json; ",
-        "res = {p: importlib.util.find_spec(p) is not None for p in ('torch','whisper','omnivoice','kokoro','piper','edge_tts','chatterbox','kittenml','canto_tts')}; ",
+        "res = {p: importlib.util.find_spec(p) is not None for p in ('torch','whisper','omnivoice','kokoro','piper','edge_tts','chatterbox','kittenml','canto_tts','transformers','demucs')}; ",
         "cuda = False\n",
         "if res.get('torch'):\n",
         "    try:\n",
@@ -1108,6 +1114,8 @@ pub(crate) async fn probe_python_packages(python_exe: Option<&str>) -> PythonPac
                 status.kitten = parsed["kittenml"].as_bool().unwrap_or(false);
                 status.canto = parsed["canto_tts"].as_bool().unwrap_or(false);
                 status.cuda_torch = parsed["cuda_torch"].as_bool().unwrap_or(false);
+                status.demucs = parsed["demucs"].as_bool().unwrap_or(false);
+                status.indicf5 = status.torch && parsed["transformers"].as_bool().unwrap_or(false);
             }
         }
     }
@@ -1166,10 +1174,18 @@ pub fn resolve_sidecar_launch_args(
         .unwrap_or_else(|| "auto".to_string());
     if !matches!(
         chosen_backend.as_str(),
-        "auto" | "omnivoice" | "cosyvoice" | "f5tts" | "kokoro" | "chatterbox" | "kitten" | "canto"
+        "auto"
+            | "omnivoice"
+            | "indicf5"
+            | "cosyvoice"
+            | "f5tts"
+            | "kokoro"
+            | "chatterbox"
+            | "kitten"
+            | "canto"
     ) {
         return Err(format!(
-            "Unsupported sidecar backend '{chosen_backend}'. Allowed: auto, omnivoice, cosyvoice, f5tts, kokoro, chatterbox, kitten, canto."
+            "Unsupported sidecar backend '{chosen_backend}'. Allowed: auto, omnivoice, indicf5, cosyvoice, f5tts, kokoro, chatterbox, kitten, canto."
         ));
     }
 
@@ -1195,8 +1211,10 @@ pub fn resolve_runtime_install_packages(target: &str) -> Result<Vec<&'static str
         "chatterbox" => Ok(vec!["chatterbox-tts"]),
         "kitten" => Ok(vec!["kittenml"]),
         "canto" => Ok(vec!["canto-tts"]),
+        "indicf5" => Ok(vec!["transformers", "accelerate", "soundfile", "scipy"]),
+        "demucs" => Ok(vec!["demucs"]),
         other => Err(format!(
-            "Unknown runtime package '{other}'. Allowed: kokoro, piper, whisper, chatterbox, kitten, canto."
+            "Unknown runtime package '{other}'. Allowed: kokoro, piper, whisper, chatterbox, kitten, canto, indicf5, demucs."
         )),
     }
 }
@@ -2195,6 +2213,14 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
             resolve_runtime_install_packages("canto").unwrap(),
             vec!["canto-tts"]
         );
+        assert_eq!(
+            resolve_runtime_install_packages("indicf5").unwrap(),
+            vec!["transformers", "accelerate", "soundfile", "scipy"]
+        );
+        assert_eq!(
+            resolve_runtime_install_packages("demucs").unwrap(),
+            vec!["demucs"]
+        );
         assert!(resolve_runtime_install_packages("arbitrary; rm -rf /").is_err());
 
         assert_eq!(
@@ -2204,6 +2230,10 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
         assert_eq!(
             resolve_sidecar_launch_args(Some("omnivoice"), Some(9000)).unwrap(),
             ("omnivoice".to_string(), 9000)
+        );
+        assert_eq!(
+            resolve_sidecar_launch_args(Some("indicf5"), Some(9000)).unwrap(),
+            ("indicf5".to_string(), 9000)
         );
         assert_eq!(
             resolve_sidecar_launch_args(Some("chatterbox"), Some(9000)).unwrap(),

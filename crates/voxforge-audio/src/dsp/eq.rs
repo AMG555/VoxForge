@@ -201,6 +201,26 @@ impl ParametricEq {
         }
     }
 
+    /// Close-mic intimate broadcast contour: +3.5 dB warm low shelf (<230 Hz),
+    /// -1.5 dB de-harshness dip (2.9 kHz), and -4.5 dB high-frequency air roll-off (>5.8 kHz).
+    pub fn process_close_mic_contour(samples: &mut [i16], sample_rate: u32) {
+        if samples.is_empty() {
+            return;
+        }
+        let sr = (sample_rate.max(8000)) as f32;
+        let mut low_shelf = Biquad::low_shelf(sr, 230.0, 3.5);
+        let mut mid_dip = Biquad::peaking(sr, 2900.0, -1.5, 1.4);
+        let mut high_cut = Biquad::high_shelf(sr, 5800.0, -4.5);
+
+        for sample in samples.iter_mut() {
+            let x = *sample as f32;
+            let y = high_cut.process(mid_dip.process(low_shelf.process(x)));
+            if y.is_finite() {
+                *sample = y.round().clamp(-32768.0, 32767.0) as i16;
+            }
+        }
+    }
+
     /// Attenuate sub-bass frequencies below `cutoff_hz` (e.g. 70Hz or 80Hz rumble/mic thumps)
     pub fn high_pass(samples: &mut [i16], sample_rate: u32, cutoff_hz: f32) {
         if samples.is_empty() || !cutoff_hz.is_finite() || cutoff_hz <= 0.0 {

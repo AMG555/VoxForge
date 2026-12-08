@@ -14,6 +14,10 @@ pub enum MasteringProfile {
     Warmth,
     /// Pure linear transparent studio pass: bit-perfect preservation with -0.2 dBFS brickwall peak safety.
     StudioClean,
+    /// Close-mic intimate vocal polish: 230 Hz chest warmth, 2.9 kHz harshness dip,
+    /// 5.8 kHz air roll-off, gentle harmonic body saturation, and 11 ms early reflection room cue.
+    #[serde(alias = "intimate", alias = "close_mic")]
+    CloseMicIntimate,
 }
 
 impl MasteringProfile {
@@ -69,6 +73,27 @@ impl MasteringProfile {
                 // Transparent pass: only apply safety limiter
                 BrickwallLimiter::process(samples, -0.2);
             }
+            Self::CloseMicIntimate => {
+                // 1. Sub-rumble cut + close-mic tonal contour (+3.5 dB <230Hz, -1.5 dB 2.9kHz, -4.5 dB >5.8kHz)
+                ParametricEq::high_pass(samples, sr, 70.0);
+                ParametricEq::process_close_mic_contour(samples, sr);
+
+                // 2. Gentle harmonic saturation body (proximity effect)
+                HarmonicWarmth::process(samples, 0.35, 0.35);
+
+                // 3. 11 ms early reflection cue (10% blend) for natural booth closeness
+                let delay_samples = ((sr as f32) * 0.011).round() as usize;
+                if delay_samples > 0 && samples.len() > delay_samples {
+                    let dry = samples.to_vec();
+                    for i in delay_samples..samples.len() {
+                        let mixed = dry[i] as f32 + 0.10 * (dry[i - delay_samples] as f32);
+                        samples[i] = mixed.round().clamp(-32768.0, 32767.0) as i16;
+                    }
+                }
+
+                // 4. Peak limiter
+                BrickwallLimiter::process(samples, -0.5);
+            }
         }
     }
 }
@@ -87,6 +112,7 @@ mod tests {
             MasteringProfile::Podcast,
             MasteringProfile::Warmth,
             MasteringProfile::StudioClean,
+            MasteringProfile::CloseMicIntimate,
         ] {
             let mut buf = samples.clone();
             profile.apply(&mut buf, sample_rate);
@@ -100,6 +126,7 @@ mod tests {
     fn test_mastering_profile_empty_samples() {
         let mut empty = vec![];
         MasteringProfile::Broadcast.apply(&mut empty, 24000);
+        MasteringProfile::CloseMicIntimate.apply(&mut empty, 24000);
         assert!(empty.is_empty());
     }
 
@@ -121,5 +148,11 @@ mod tests {
             serde_json::to_string(&MasteringProfile::StudioClean).unwrap(),
             "\"studio_clean\""
         );
+        assert_eq!(
+            serde_json::to_string(&MasteringProfile::CloseMicIntimate).unwrap(),
+            "\"close_mic_intimate\""
+        );
+        let alias_parsed: MasteringProfile = serde_json::from_str("\"intimate\"").unwrap();
+        assert_eq!(alias_parsed, MasteringProfile::CloseMicIntimate);
     }
 }

@@ -341,6 +341,8 @@ export interface PythonPackagesStatus {
   kitten?: boolean;
   canto?: boolean;
   cuda_torch?: boolean;
+  indicf5?: boolean;
+  demucs?: boolean;
 }
 
 export interface RuntimeStatusResponse {
