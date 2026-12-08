@@ -81,6 +81,17 @@ impl PronunciationProcessor {
         };
         self.dictionary.apply(&normalized)
     }
+
+    /// Run neural-cloning phrasing prep (dash pauses + Malayalam ordinal/chillu rules)
+    /// alongside dictionary substitution for cloned speech paths.
+    pub fn process_neural_narration(&self, text: &str, language: Option<&str>) -> String {
+        let normalized = if self.normalize_symbols {
+            TextNormalizer::prepare_neural_narration(text, language)
+        } else {
+            text.to_string()
+        };
+        self.dictionary.apply(&normalized)
+    }
 }
 
 #[cfg(test)]

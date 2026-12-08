@@ -256,6 +256,84 @@ pub fn replace_numbers_malayalam(text: &str) -> String {
         .to_string()
 }
 
+/// Convert cardinal list-item openers (`"1. text"`, `"ഒന്ന്. text"`) at sentence starts into
+/// ordinal lead-ins (`"ഒന്നാമത്തെ, text"`) and append vowel carriers (`ു`) onto standalone
+/// chillu-final base numerals so neural TTS models never drop trailing consonants.
+pub fn prepare_malayalam_neural_narration(text: &str) -> String {
+    static ORDINAL_WORDS: [&str; 9] = [
+        "ഒന്നാമത്തെ",
+        "രണ്ടാമത്തെ",
+        "മൂന്നാമത്തെ",
+        "നാലാമത്തെ",
+        "അഞ്ചാമത്തെ",
+        "ആറാമത്തെ",
+        "ഏഴാമത്തെ",
+        "എട്ടാമത്തെ",
+        "ഒൻപതാമത്തെ",
+    ];
+    static RE_ML_ENUM: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?m)(^|[.!?।;\n]\s*)(?:([1-9])|(ഒന്ന്|ഒന്നു|രണ്ട്|രണ്ടു|മൂന്ന്|മൂന്നു|നാല്|നാലു|അഞ്ച്|അഞ്ചു|ആറ്|ആറു|ഏഴ്|ഏഴു|എട്ട്|ഒൻപത്))\s*[.)—–-]+\s*",
+        )
+        .expect("valid ml ordinal enum regex")
+    });
+    static RE_CHILLU_CARRIER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?P<pre>^|[^\u0D00-\u0D7F])(?P<word>ഒന്ന്|രണ്ട്|മൂന്ന്|നാല്|അഞ്ച്|ആറ്|ഏഴ്)(?P<post>$|[^\u0D00-\u0D7F])",
+        )
+        .expect("valid ml chillu carrier regex")
+    });
+
+    let with_ordinals = RE_ML_ENUM
+        .replace_all(text, |caps: &regex::Captures<'_>| {
+            let lead = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+            let ord = if let Some(d) = caps.get(2) {
+                let idx = d.as_str().parse::<usize>().unwrap_or(1).saturating_sub(1);
+                ORDINAL_WORDS.get(idx).copied().unwrap_or("ഒന്നാമത്തെ")
+            } else if let Some(w) = caps.get(3) {
+                match w.as_str() {
+                    "ഒന്ന്" | "ഒന്നു" => ORDINAL_WORDS[0],
+                    "രണ്ട്" | "രണ്ടു" => ORDINAL_WORDS[1],
+                    "മൂന്ന്" | "മൂന്നു" => ORDINAL_WORDS[2],
+                    "നാല്" | "നാലു" => ORDINAL_WORDS[3],
+                    "അഞ്ച്" | "അഞ്ചു" => ORDINAL_WORDS[4],
+                    "ആറ്" | "ആറു" => ORDINAL_WORDS[5],
+                    "ഏഴ്" | "ഏഴു" => ORDINAL_WORDS[6],
+                    "എട്ട്" => ORDINAL_WORDS[7],
+                    _ => ORDINAL_WORDS[8],
+                }
+            } else {
+                ORDINAL_WORDS[0]
+            };
+            format!("{lead}{ord}, ")
+        })
+        .to_string();
+
+    let mut out = with_ordinals;
+    loop {
+        let next = RE_CHILLU_CARRIER
+            .replace_all(&out, |caps: &regex::Captures<'_>| {
+                let carried = match &caps["word"] {
+                    "ഒന്ന്" => "ഒന്നു",
+                    "രണ്ട്" => "രണ്ടു",
+                    "മൂന്ന്" => "മൂന്നു",
+                    "നാല്" => "നാലു",
+                    "അഞ്ച്" => "അഞ്ചു",
+                    "ആറ്" => "ആറു",
+                    "ഏഴ്" => "ഏഴു",
+                    other => other,
+                };
+                format!("{}{carried}{}", &caps["pre"], &caps["post"])
+            })
+            .to_string();
+        if next == out {
+            break;
+        }
+        out = next;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,5 +357,12 @@ mod tests {
         assert!(out.contains("മൂന്ന് ദശാംശം ഒന്ന് നാല്"), "got: {out}");
         assert!(out.contains("അൻപത് ശതമാനം"), "got: {out}");
         assert!(out.contains("രണ്ടായിരത്തിയിരുപത്തിയാറ്"), "got: {out}");
+    }
+
+    #[test]
+    fn malayalam_neural_narration_ordinals_and_chillus() {
+        let out = prepare_malayalam_neural_narration("ഒന്ന്. എല്ലാം വിശദീകരിക്കുക. ഇവിടെ രണ്ട് കാര്യം ഉണ്ട്.");
+        assert!(out.starts_with("ഒന്നാമത്തെ, എല്ലാം"), "got: {out}");
+        assert!(out.contains("രണ്ടു കാര്യം"), "got: {out}");
     }
 }

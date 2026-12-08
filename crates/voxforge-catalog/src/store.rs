@@ -5,7 +5,9 @@ use tokio::sync::RwLock;
 use voxforge_core::error::{Result, VoxForgeError};
 use voxforge_hardware::HardwareProfile;
 
-use crate::models::{assess_system_fit, CatalogItem, ModelFormat, ModelStatus, ModelType};
+use crate::models::{
+    assess_system_fit, CatalogItem, ModelFormat, ModelStatus, ModelType, QualityTier,
+};
 
 /// In-memory and disk-backed manager for model weights packages.
 pub struct ModelCatalogStore {
@@ -57,45 +59,65 @@ impl ModelCatalogStore {
     pub fn with_curated_models() -> Self {
         let models_dir = Self::models_dir();
 
-        let piper_voice_entry =
-            |id: &str, name: &str, desc: &str, lang: &str, repo_path: &str, size_mb: u64| {
-                CatalogItem {
-                    id: id.to_string(),
-                    name: name.to_string(),
-                    description: desc.to_string(),
-                    model_type: ModelType::Tts,
-                    format: ModelFormat::Onnx,
-                    size_bytes: size_mb * 1024 * 1024,
-                    sha256: String::new(),
-                    download_url: format!(
-                        "https://huggingface.co/rhasspy/piper-voices/resolve/main/{repo_path}"
-                    ),
-                    docs_url: "https://huggingface.co/rhasspy/piper-voices".to_string(),
-                    license: "MIT / Speaker Voice License".to_string(),
-                    pros: vec![
-                        "Zero Python required via native Piper C++ CLI".to_string(),
-                        "100% offline ONNX inference faster than real-time on CPU".to_string(),
-                        "Tiny disk & RAM footprint (~60 MB)".to_string(),
-                    ],
-                    cons: vec![
-                        "Single-speaker preset (no zero-shot voice cloning)".to_string(),
-                        "Fixed intonation with limited emotional steering".to_string(),
-                    ],
-                    best_for: vec![
-                        "Low-latency offline CPU voice agents".to_string(),
-                        "Privacy-strict air-gapped narration".to_string(),
-                    ],
-                    min_ram_mb: 512,
-                    min_vram_mb: 0,
-                    requires_gpu: false,
-                    runtime_requirement: "native_piper_cli".to_string(),
-                    supported_languages: vec![lang.to_string()],
-                    status: ModelStatus::Available,
-                    installed_at: None,
-                    local_path: None,
-                    system_fit: None,
-                }
+        let piper_voice_entry = |id: &str,
+                                 name: &str,
+                                 desc: &str,
+                                 lang: &str,
+                                 repo_path: &str,
+                                 size_mb: u64| {
+            let (quality_tier, quality_rank) = if id.contains("x_low") {
+                (QualityTier::CompactEdge, 35)
+            } else if id.ends_with("-low") {
+                (QualityTier::CompactEdge, 45)
+            } else {
+                (QualityTier::Standard, 74)
             };
+            let mut cons = vec![
+                "Single-speaker preset (no zero-shot voice cloning)".to_string(),
+                "Fixed intonation with limited emotional steering".to_string(),
+            ];
+            if quality_tier == QualityTier::CompactEdge {
+                cons.insert(
+                        0,
+                        "Compact edge checkpoint (lower acoustic naturalness than Medium+ or OmniVoice/Kokoro)".to_string(),
+                    );
+            }
+            CatalogItem {
+                id: id.to_string(),
+                name: name.to_string(),
+                description: desc.to_string(),
+                model_type: ModelType::Tts,
+                format: ModelFormat::Onnx,
+                size_bytes: size_mb * 1024 * 1024,
+                sha256: String::new(),
+                download_url: format!(
+                    "https://huggingface.co/rhasspy/piper-voices/resolve/main/{repo_path}"
+                ),
+                docs_url: "https://huggingface.co/rhasspy/piper-voices".to_string(),
+                license: "MIT / Speaker Voice License".to_string(),
+                pros: vec![
+                    "Zero Python required via native Piper C++ CLI".to_string(),
+                    "100% offline ONNX inference faster than real-time on CPU".to_string(),
+                    "Tiny disk & RAM footprint (~60 MB)".to_string(),
+                ],
+                cons,
+                best_for: vec![
+                    "Low-latency offline CPU voice agents".to_string(),
+                    "Privacy-strict air-gapped narration".to_string(),
+                ],
+                min_ram_mb: 512,
+                min_vram_mb: 0,
+                requires_gpu: false,
+                runtime_requirement: "native_piper_cli".to_string(),
+                supported_languages: vec![lang.to_string()],
+                quality_tier,
+                quality_rank,
+                status: ModelStatus::Available,
+                installed_at: None,
+                local_path: None,
+                system_fit: None,
+            }
+        };
 
         let mut models = vec![
             piper_voice_entry(
@@ -183,6 +205,8 @@ impl ModelCatalogStore {
                 requires_gpu: false,
                 runtime_requirement: "python_kokoro".to_string(),
                 supported_languages: vec!["en".to_string(), "es".to_string(), "fr".to_string(), "ja".to_string(), "zh".to_string()],
+                quality_tier: QualityTier::HighQuality,
+                quality_rank: 86,
                 status: ModelStatus::Available,
                 installed_at: None,
                 local_path: None,
@@ -216,6 +240,8 @@ impl ModelCatalogStore {
                 requires_gpu: false,
                 runtime_requirement: "python_sidecar".to_string(),
                 supported_languages: vec!["en".to_string(), "zh".to_string()],
+                quality_tier: QualityTier::HighQuality,
+                quality_rank: 87,
                 status: ModelStatus::Available,
                 installed_at: None,
                 local_path: None,
@@ -248,6 +274,8 @@ impl ModelCatalogStore {
                 requires_gpu: false,
                 runtime_requirement: "python_sidecar".to_string(),
                 supported_languages: vec!["en".to_string(), "es".to_string(), "fr".to_string(), "de".to_string(), "zh".to_string()],
+                quality_tier: QualityTier::Standard,
+                quality_rank: 72,
                 status: ModelStatus::Available,
                 installed_at: None,
                 local_path: None,
@@ -280,6 +308,8 @@ impl ModelCatalogStore {
                 requires_gpu: false,
                 runtime_requirement: "python_sidecar".to_string(),
                 supported_languages: vec!["en".to_string(), "es".to_string(), "fr".to_string(), "de".to_string()],
+                quality_tier: QualityTier::HighQuality,
+                quality_rank: 88,
                 status: ModelStatus::Available,
                 installed_at: None,
                 local_path: None,
@@ -312,6 +342,8 @@ impl ModelCatalogStore {
                 requires_gpu: false,
                 runtime_requirement: "onnx_runtime".to_string(),
                 supported_languages: vec!["*".to_string()],
+                quality_tier: QualityTier::HighQuality,
+                quality_rank: 90,
                 status: ModelStatus::Available,
                 installed_at: None,
                 local_path: None,
@@ -345,6 +377,56 @@ impl ModelCatalogStore {
                 requires_gpu: false,
                 runtime_requirement: "python_sidecar".to_string(),
                 supported_languages: vec!["*".to_string()],
+                quality_tier: QualityTier::StudioFlagship,
+                quality_rank: 98,
+                status: ModelStatus::Available,
+                installed_at: None,
+                local_path: None,
+                system_fit: None,
+            },
+            CatalogItem {
+                id: "indicf5-indic".to_string(),
+                name: "IndicF5 11-Language Indic Voice Clone (MIT Mirror)".to_string(),
+                description: "Ungated MIT mirror of AI4Bharat IndicF5 engineered for high-naturalness cross-lingual Indian voice cloning (Malayalam, Hindi, Tamil, Telugu, Kannada, Bengali, Marathi, Gujarati, Punjabi, Odia, Assamese) on CPU or GPU (Aditya02/IndicF5).".to_string(),
+                model_type: ModelType::Tts,
+                format: ModelFormat::Safetensors,
+                size_bytes: 1180 * 1024 * 1024,
+                sha256: String::new(),
+                download_url: "https://huggingface.co/Aditya02/IndicF5/resolve/main/model.safetensors".to_string(),
+                docs_url: "https://huggingface.co/Aditya02/IndicF5".to_string(),
+                license: "MIT".to_string(),
+                pros: vec![
+                    "Top Indic articulation & cross-lingual cloning (Hindi ref -> Malayalam script) on CPU or GPU".to_string(),
+                    "Zero HuggingFace token/gating required (Aditya02/IndicF5 MIT mirror)".to_string(),
+                    "Pairs cleanly with per-sentence silence splitting and close-mic mastering".to_string(),
+                ],
+                cons: vec![
+                    "Specialized for 11 Indian languages (use OmniVoice or Chatterbox for European/CJK)".to_string(),
+                    "Requires optional Python transformers runtime (`transformers`, `accelerate`, `soundfile`)".to_string(),
+                ],
+                best_for: vec![
+                    "Malayalam, Hindi, Tamil, Telugu & Kannada zero-shot narration".to_string(),
+                    "CPU-only laptops wanting authentic Indian speech without gated tokens".to_string(),
+                ],
+                min_ram_mb: 2048,
+                min_vram_mb: 0,
+                requires_gpu: false,
+                runtime_requirement: "python_sidecar".to_string(),
+                supported_languages: vec![
+                    "ml".to_string(),
+                    "hi".to_string(),
+                    "ta".to_string(),
+                    "te".to_string(),
+                    "kn".to_string(),
+                    "bn".to_string(),
+                    "mr".to_string(),
+                    "gu".to_string(),
+                    "pa".to_string(),
+                    "or".to_string(),
+                    "as".to_string(),
+                ],
+                quality_tier: QualityTier::StudioFlagship,
+                quality_rank: 95,
                 status: ModelStatus::Available,
                 installed_at: None,
                 local_path: None,
@@ -378,6 +460,8 @@ impl ModelCatalogStore {
                 requires_gpu: false,
                 runtime_requirement: "python_sidecar".to_string(),
                 supported_languages: vec!["en".to_string(), "fr".to_string(), "de".to_string(), "es".to_string(), "it".to_string(), "pt".to_string()],
+                quality_tier: QualityTier::Standard,
+                quality_rank: 70,
                 status: ModelStatus::Available,
                 installed_at: None,
                 local_path: None,
@@ -411,6 +495,8 @@ impl ModelCatalogStore {
                 requires_gpu: false,
                 runtime_requirement: "onnx_runtime".to_string(),
                 supported_languages: vec!["en".to_string(), "es".to_string(), "fr".to_string(), "de".to_string(), "ja".to_string(), "ko".to_string(), "zh".to_string()],
+                quality_tier: QualityTier::CompactEdge,
+                quality_rank: 60,
                 status: ModelStatus::Available,
                 installed_at: None,
                 local_path: None,
@@ -444,6 +530,8 @@ impl ModelCatalogStore {
                 requires_gpu: false,
                 runtime_requirement: "python_sidecar".to_string(),
                 supported_languages: vec!["en".to_string(), "zh".to_string(), "ja".to_string(), "es".to_string(), "ar".to_string()],
+                quality_tier: QualityTier::StudioFlagship,
+                quality_rank: 94,
                 status: ModelStatus::Available,
                 installed_at: None,
                 local_path: None,
@@ -476,6 +564,8 @@ impl ModelCatalogStore {
                 requires_gpu: false,
                 runtime_requirement: "onnx_runtime".to_string(),
                 supported_languages: vec!["en".to_string()],
+                quality_tier: QualityTier::CompactEdge,
+                quality_rank: 52,
                 status: ModelStatus::Available,
                 installed_at: None,
                 local_path: None,
@@ -510,6 +600,8 @@ impl ModelCatalogStore {
                 requires_gpu: false,
                 runtime_requirement: "python_sidecar".to_string(),
                 supported_languages: vec!["en".to_string()],
+                quality_tier: QualityTier::HighQuality,
+                quality_rank: 91,
                 status: ModelStatus::Available,
                 installed_at: None,
                 local_path: None,
@@ -543,6 +635,8 @@ impl ModelCatalogStore {
                 requires_gpu: false,
                 runtime_requirement: "python_sidecar".to_string(),
                 supported_languages: vec!["en".to_string(), "es".to_string(), "fr".to_string(), "de".to_string(), "hi".to_string(), "ja".to_string(), "zh".to_string(), "ar".to_string()],
+                quality_tier: QualityTier::StudioFlagship,
+                quality_rank: 93,
                 status: ModelStatus::Available,
                 installed_at: None,
                 local_path: None,
@@ -576,6 +670,8 @@ impl ModelCatalogStore {
                 requires_gpu: false,
                 runtime_requirement: "python_sidecar".to_string(),
                 supported_languages: vec!["en".to_string()],
+                quality_tier: QualityTier::CompactEdge,
+                quality_rank: 56,
                 status: ModelStatus::Available,
                 installed_at: None,
                 local_path: None,
@@ -609,6 +705,8 @@ impl ModelCatalogStore {
                 requires_gpu: false,
                 runtime_requirement: "python_sidecar".to_string(),
                 supported_languages: vec!["zh-HK".to_string(), "en".to_string()],
+                quality_tier: QualityTier::Standard,
+                quality_rank: 68,
                 status: ModelStatus::Available,
                 installed_at: None,
                 local_path: None,
@@ -642,6 +740,8 @@ impl ModelCatalogStore {
                 requires_gpu: false,
                 runtime_requirement: "python_sidecar".to_string(),
                 supported_languages: vec!["en".to_string(), "zh".to_string()],
+                quality_tier: QualityTier::HighQuality,
+                quality_rank: 90,
                 status: ModelStatus::Available,
                 installed_at: None,
                 local_path: None,
@@ -703,9 +803,16 @@ impl ModelCatalogStore {
             })
             .collect();
         items.sort_by(|a, b| {
-            let score_a = a.system_fit.as_ref().map_or(0, |s| s.score);
-            let score_b = b.system_fit.as_ref().map_or(0, |s| s.score);
-            score_b.cmp(&score_a).then_with(|| a.name.cmp(&b.name))
+            let score_a = a.system_fit.as_ref().map_or(0, |s| s.score) as u16;
+            let score_b = b.system_fit.as_ref().map_or(0, |s| s.score) as u16;
+            let q_a = a.quality_rank as u16;
+            let q_b = b.quality_rank as u16;
+            let composite_a = score_a + q_a;
+            let composite_b = score_b + q_b;
+            composite_b
+                .cmp(&composite_a)
+                .then_with(|| q_b.cmp(&q_a))
+                .then_with(|| a.name.cmp(&b.name))
         });
         items
     }
@@ -1132,6 +1239,17 @@ mod tests {
         assert_eq!(
             chatterbox.system_fit.unwrap().tier,
             crate::models::SystemFitTier::Optimal
+        );
+
+        let indicf5 = store
+            .get_for_hardware("indicf5-indic", &cpu_only)
+            .await
+            .unwrap();
+        assert_eq!(indicf5.quality_tier, QualityTier::StudioFlagship);
+        assert!(indicf5.supported_languages.contains(&"ml".to_string()));
+        assert_eq!(
+            store.get("es_ES-carlfm-x_low").await.unwrap().quality_tier,
+            QualityTier::CompactEdge
         );
     }
 

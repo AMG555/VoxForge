@@ -519,7 +519,7 @@ pub async fn synthesize_speech(
                     let cloned_req = voxforge_core::models::ClonedSynthesisRequest {
                         text: state
                             .pronunciation
-                            .process_with_language(&chunk_text, norm_lang),
+                            .process_neural_narration(&chunk_text, norm_lang),
                         profile: profile.clone(),
                         speed: payload.speed,
                         pitch: payload.pitch.unwrap_or(0.0),

@@ -224,6 +224,27 @@ impl TextNormalizer {
         Self::humanize_cadence(&out)
     }
 
+    /// Extra neural-TTS phrasing prep: repairs dashes + applies Malayalam ordinal/chillu rules
+    /// so flow-matching & zero-shot diffusion voices articulate enumerators cleanly.
+    pub fn prepare_neural_narration(text: &str, language: Option<&str>) -> String {
+        let normalized = Self::normalize_for_language(text, language);
+        let base_lang = language
+            .unwrap_or("")
+            .trim()
+            .split(['-', '_'])
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let has_ml_script = normalized
+            .chars()
+            .any(|c| ('\u{0D00}'..='\u{0D7F}').contains(&c));
+        if base_lang == "ml" || base_lang == "mal" || has_ml_script {
+            crate::number_words_ml::prepare_malayalam_neural_narration(&normalized)
+        } else {
+            normalized
+        }
+    }
+
     /// Run a transformation only outside `[...]` and `[[...]]` cue/phonetic brackets.
     pub fn normalize_outside_brackets<F>(text: &str, mut f: F) -> String
     where
@@ -289,6 +310,8 @@ impl TextNormalizer {
         static RE_EXCL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!{4,}").unwrap());
         static RE_QUEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\?{4,}").unwrap());
         static RE_DOTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.{4,}").unwrap());
+        static RE_DASH_PAUSE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"\s*[—–]+\s*").expect("valid dash pause regex"));
 
         let s = RE_MD_BOLD
             .replace_all(&decoded, |c: &regex::Captures<'_>| {
@@ -313,6 +336,7 @@ impl TextNormalizer {
                 }
             })
             .to_string();
+        let s = RE_DASH_PAUSE.replace_all(&s, ", ").to_string();
         let s = RE_EXCL.replace_all(&s, "!!!");
         let s = RE_QUEST.replace_all(&s, "???");
         RE_DOTS.replace_all(&s, "...").to_string()

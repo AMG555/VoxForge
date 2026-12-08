@@ -179,6 +179,8 @@ export interface CatalogItem {
   requires_gpu: boolean;
   runtime_requirement?: string;
   supported_languages: string[];
+  quality_tier?: 'compact_edge' | 'standard' | 'high_quality' | 'studio_flagship';
+  quality_rank?: number;
   status: 'available' | 'downloading' | 'installed' | 'error';
   installed_at?: string;
   local_path?: string;

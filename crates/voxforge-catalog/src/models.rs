@@ -42,6 +42,21 @@ pub enum SystemFitTier {
     Insufficient,
 }
 
+/// Acoustic quality tier guiding users toward highest fidelity for their hardware.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum QualityTier {
+    CompactEdge,
+    #[default]
+    Standard,
+    HighQuality,
+    StudioFlagship,
+}
+
+fn default_quality_rank() -> u8 {
+    70
+}
+
 /// Host hardware compatibility assessment and recommendation summary.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SystemFitAssessment {
@@ -79,6 +94,10 @@ pub struct CatalogItem {
     #[serde(default)]
     pub runtime_requirement: String,
     pub supported_languages: Vec<String>,
+    #[serde(default)]
+    pub quality_tier: QualityTier,
+    #[serde(default = "default_quality_rank")]
+    pub quality_rank: u8,
     pub status: ModelStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installed_at: Option<DateTime<Utc>>,
