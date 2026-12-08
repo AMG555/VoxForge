@@ -6,6 +6,22 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.9.2] — 2026-12-08
+
+### Added
+- **IndicF5 cloning backend & catalog entry**: Added local `IndicF5` zero-shot cloning support in the Python sidecar, catalog metadata with `quality_tier` ratings, and adaptive CPU/VRAM resource tuning.
+- **Close-Mic Intimate DSP & per-sentence pauses**: Added the `CloseMicIntimate` mastering preset and per-sentence pause synthesis to prevent rushed multi-sentence runs.
+- **Malayalam & Indic narration guardrails**: Added pronunciation and Indic phrasing rules (`fix_indic_tts_phrasing`) to stabilize numerals, chillus, and utterance-initial short tokens.
+- **Quality Advisor & catalog/voice filters**: Added sort and filter controls across Languages, Models, and Voices along with an interactive Quality Advisor to steer users away from low-fidelity configurations.
+
+### Changed
+- **Forge Instrument UI redesign**: Refined the workspace visual system, elevated Clone Studio controls, integrated the generation dock, and improved Catalog, Hardware, and Workflows layouts.
+
+### Fixed
+- **Windows updater restart & sidecar stability**: Fixed Windows updater restart command escaping, CPU `float32` inference fallback, raw PCM WAV wrapping, and CUDA device probing.
+
+---
+
 ## [0.9.1] — 2026-12-07
 
 ### ✨ Guided Voice Cloning & Language Alignment
