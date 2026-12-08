@@ -340,6 +340,7 @@ export interface PythonPackagesStatus {
   chatterbox?: boolean;
   kitten?: boolean;
   canto?: boolean;
+  cuda_torch?: boolean;
 }
 
 export interface RuntimeStatusResponse {

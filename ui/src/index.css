@@ -8,54 +8,51 @@
    ========================================================================== */
 
 :root {
-  /* Ink ramp (custom cool-ink neutrals) */
-  --vf-ink-1000: #07090d;
-  --vf-app: #0a0d13;
-  --vf-ink-900: #0d1119;
-  --vf-surface: #0f131b;
-  --vf-surface-2: #161d26;
-  --vf-well: #0a0e14;
-  --vf-elevated: #141a24;
-  --vf-raised: #1a222e;
-  --vf-line: #232c3a;
-  --vf-line-strong: #38455c;
+  /* Carbon-obsidian studio ink ramp (matte neutral dark, zero navy/indigo AI cast) */
+  --vf-ink-1000: #060709;
+  --vf-app: #090a0c;
+  --vf-ink-900: #0d0f13;
+  --vf-surface: #111318;
+  --vf-surface-2: #171a21;
+  --vf-well: #090b0e;
+  --vf-elevated: #181b22;
+  --vf-raised: #20242d;
+  --vf-line: #232730;
+  --vf-line-strong: #343b48;
 
   /* Text */
-  --vf-text: #edf2f8;
-  --vf-text-secondary: #a7b6c8;
-  /* #6e7d93 measured 4.44:1 on the header ink — under the 4.5:1 AA floor for
-     the 11–12.5px labels that use it. #7d8ba0 clears AA on every surface. */
-  --vf-text-muted: #7d8ba0;
+  --vf-text: #f3f4f6;
+  --vf-text-secondary: #a1a8b5;
+  --vf-text-muted: #767e8d;
 
-  /* Brand + functional accents */
-  --vf-amber: #f5a524;
-  --vf-amber-strong: #ffb84d;
-  --vf-cyan: #4cc2ff;
-  --vf-emerald: #2dd4a7;
-  --vf-warn: #f5c451;
-  --vf-rose: #f26d6d;
+  /* Brand + functional accents (one forge amber hero accent) */
+  --vf-amber: #f59e0b;
+  --vf-amber-strong: #fbbf24;
+  --vf-cyan: #38bdf8;
+  --vf-emerald: #10b981;
+  --vf-warn: #eab308;
+  --vf-rose: #f43f5e;
 
-  /* Channel triplets — let Tailwind apply /alpha to token colors.
-     Keep in sync with the hex values above. */
-  --vf-ink-1000-rgb: 7 9 13;
-  --vf-app-rgb: 10 13 19;
-  --vf-ink-900-rgb: 13 17 25;
-  --vf-surface-rgb: 15 19 27;
-  --vf-surface-2-rgb: 22 29 38;
-  --vf-well-rgb: 10 14 20;
-  --vf-elevated-rgb: 20 26 36;
-  --vf-raised-rgb: 26 34 46;
-  --vf-line-rgb: 35 44 58;
-  --vf-line-strong-rgb: 56 69 92;
-  --vf-text-rgb: 237 242 248;
-  --vf-text-secondary-rgb: 167 182 200;
-  --vf-text-muted-rgb: 125 139 160;
-  --vf-amber-rgb: 245 165 36;
-  --vf-amber-strong-rgb: 255 184 77;
-  --vf-cyan-rgb: 76 194 255;
-  --vf-emerald-rgb: 45 212 167;
-  --vf-warn-rgb: 245 196 81;
-  --vf-rose-rgb: 242 109 109;
+  /* Channel triplets — keep aligned with hex values above for Tailwind /alpha modifiers */
+  --vf-ink-1000-rgb: 6 7 9;
+  --vf-app-rgb: 9 10 12;
+  --vf-ink-900-rgb: 13 15 19;
+  --vf-surface-rgb: 17 19 24;
+  --vf-surface-2-rgb: 23 26 33;
+  --vf-well-rgb: 9 11 14;
+  --vf-elevated-rgb: 24 27 34;
+  --vf-raised-rgb: 32 36 45;
+  --vf-line-rgb: 35 39 48;
+  --vf-line-strong-rgb: 52 59 72;
+  --vf-text-rgb: 243 244 246;
+  --vf-text-secondary-rgb: 161 168 181;
+  --vf-text-muted-rgb: 118 126 141;
+  --vf-amber-rgb: 245 158 11;
+  --vf-amber-strong-rgb: 251 191 36;
+  --vf-cyan-rgb: 56 189 248;
+  --vf-emerald-rgb: 16 185 129;
+  --vf-warn-rgb: 234 179 8;
+  --vf-rose-rgb: 244 63 94;
 
   /* Legacy aliases (kept so existing references keep resolving) */
   --bg-app: var(--vf-app);

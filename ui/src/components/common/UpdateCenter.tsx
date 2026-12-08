@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   X,
   RefreshCw,
@@ -11,9 +11,10 @@ import {
   Copy,
   Check,
   RotateCcw,
+  Loader2,
 } from 'lucide-react';
 import { SystemUpdateApplyResult, SystemUpdateInfo } from '../../types';
-import { api } from '../../services/api';
+import { api, getApiBaseUrl } from '../../services/api';
 
 interface UpdateCenterProps {
   isOpen: boolean;
@@ -31,9 +32,21 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
   isChecking,
 }) => {
   const [isApplying, setIsApplying] = useState(false);
+  const [isRestarting, setIsRestarting] = useState(false);
+  const [restartPhase, setRestartPhase] = useState<string | null>(null);
   const [applyResult, setApplyResult] = useState<SystemUpdateApplyResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedCmd, setCopiedCmd] = useState(false);
+  const [showCliFallback, setShowCliFallback] = useState(false);
+  const pollTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pollTimerRef.current !== null) {
+        window.clearTimeout(pollTimerRef.current);
+      }
+    };
+  }, []);
 
   if (!isOpen) return null;
 
@@ -63,13 +76,37 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
   };
 
   const handleRestartServer = async () => {
+    if (isRestarting) return;
     setErrorMsg(null);
+    setIsRestarting(true);
+    setRestartPhase('Shutting down current instance and launching updated build…');
     try {
       await api.restartSystemServer();
-      setTimeout(() => {
-        window.location.reload();
-      }, 2200);
+      const base = getApiBaseUrl();
+      const healthUrl = base ? `${base}/health` : '/health';
+      const startedAt = Date.now();
+      const pollReconnect = async () => {
+        if (Date.now() - startedAt > 20000) {
+          setIsRestarting(false);
+          setRestartPhase('New VoxForge process launched. If browser stays open, refresh once ready.');
+          return;
+        }
+        try {
+          const r = await fetch(healthUrl, { cache: 'no-store' });
+          if (r.ok) {
+            setRestartPhase('Updated build online — reloading…');
+            window.location.reload();
+            return;
+          }
+        } catch {
+          // Expected briefly while process swaps
+        }
+        pollTimerRef.current = window.setTimeout(pollReconnect, 750);
+      };
+      pollTimerRef.current = window.setTimeout(pollReconnect, 1100);
     } catch (err: any) {
+      setIsRestarting(false);
+      setRestartPhase(null);
       setErrorMsg(err?.message || 'Automatic restart failed; please restart the server manually.');
     }
   };
@@ -93,11 +130,11 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-sm font-bold tracking-wider font-mono text-content">
-                Release & Auto-Update Manager
+              <h2 className="text-sm font-semibold text-content">
+                Software Updates
               </h2>
-                <p className="text-2xs font-mono text-content-secondary">
-                GitHub Releases telemetry with SHA-256 checksum verification
+              <p className="text-2xs text-content-secondary">
+                Signed GitHub Releases with SHA-256 verification
               </p>
             </div>
           </div>
@@ -113,39 +150,38 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
 
         {/* Body */}
         <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
-          {/* Version Summary Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="bg-app border border-line rounded-lg p-3">
-              <div className="text-2xs font-mono text-content-muted">Installed Build</div>
-              <div className="text-base font-bold font-mono text-content mt-1">
+          <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-line bg-app border border-line rounded-lg">
+            <div className="p-3">
+              <div className="text-2xs text-content-muted">Installed</div>
+              <div className="text-base font-semibold font-mono vf-tnum text-content mt-1">
                 v{installedVersion}
               </div>
-                <div className="text-2xs font-mono text-content-secondary mt-0.5">
+              <div className="text-2xs font-mono text-content-secondary mt-0.5">
                 {updateInfo ? `${updateInfo.platform}/${updateInfo.arch}` : 'detecting...'}
               </div>
             </div>
 
-              <div className="bg-app border border-line rounded-lg p-3">
-                <div className="text-2xs font-mono text-content-muted">GitHub Latest</div>
+            <div className="p-3">
+              <div className="text-2xs text-content-muted">Latest Release</div>
               <div
-                className={`text-base font-bold font-mono mt-1 ${
+                className={`text-base font-semibold font-mono vf-tnum mt-1 ${
                   hasUpdate ? 'text-brand' : 'text-success'
                 }`}
               >
                 {updateInfo?.latest_version ? `v${latestVersion}` : 'Unavailable'}
               </div>
-                <div className="text-2xs font-mono text-content-secondary mt-0.5">
-                Status: {updateInfo?.check_status || 'pending'}
+              <div className="text-2xs text-content-secondary mt-0.5">
+                {updateInfo?.check_status || 'pending'}
               </div>
             </div>
 
-              <div className="bg-app border border-line rounded-lg p-3">
-                <div className="text-2xs font-mono text-content-muted">Install Topology</div>
-              <div className="text-xs font-bold font-mono text-info mt-1.5">
+            <div className="p-3 min-w-0">
+              <div className="text-2xs text-content-muted">Install Type</div>
+              <div className="text-xs font-medium text-content mt-1.5 truncate">
                 {updateInfo?.install_mode || 'standalone_binary'}
               </div>
-                <div className="text-2xs font-mono text-content-muted truncate mt-0.5" title={updateInfo?.executable_path}>
-                {updateInfo?.can_self_update ? 'In-app update enabled' : 'Managed / Dev runtime'}
+              <div className="text-2xs text-content-muted truncate mt-0.5" title={updateInfo?.executable_path}>
+                {updateInfo?.can_self_update ? 'In-app update ready' : 'Managed / Dev build'}
               </div>
             </div>
           </div>
@@ -167,22 +203,31 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
           {applyResult && (
             <div className="bg-success/10 border border-success/30 rounded-lg p-3.5 space-y-2">
               <div className="flex items-center space-x-2 text-xs font-mono font-bold text-success">
-                <CheckCircle2 className="w-4 h-4" />
-                <span>{applyResult.message}</span>
+                {isRestarting ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                )}
+                <span>{restartPhase || applyResult.message}</span>
               </div>
               {applyResult.sha256 && (
-                <div className="text-2xs font-mono text-content-secondary break-all">
-                  SHA-256 Verified: <span className="text-content">{applyResult.sha256}</span>
+                <div className="text-2xs font-mono text-content-secondary truncate" title={applyResult.sha256}>
+                  SHA-256 Verified: <span className="text-content">{applyResult.sha256.slice(0, 16)}…</span>
                 </div>
               )}
               {applyResult.restart_required && (
                 <button
                   type="button"
+                  disabled={isRestarting}
                   onClick={handleRestartServer}
-                  className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded bg-success hover:bg-success text-ink-1000 text-xs font-mono font-bold transition-colors"
+                  className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded bg-success hover:bg-success text-ink-1000 text-xs font-mono font-bold disabled:opacity-60 transition-colors"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Restart Server Now</span>
+                  {isRestarting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isRestarting ? 'Restarting…' : 'Restart & Launch Updated App'}</span>
                 </button>
               )}
             </div>
@@ -226,13 +271,17 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
             </div>
           )}
 
-          {/* Enterprise CLI Update Command Fallback */}
-          <div className="bg-app border border-line rounded-lg p-3.5 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-2xs font-mono text-content-secondary flex items-center space-x-1.5">
+          {/* Collapsible CLI Upgrade Fallback */}
+          <div className="bg-app border border-line rounded-lg p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setShowCliFallback((v) => !v)}
+                className="text-2xs font-mono text-content-secondary hover:text-content flex items-center space-x-1.5"
+              >
                 <Terminal className="w-3.5 h-3.5 text-brand" />
-                <span>One-Line Terminal Upgrade ({isWindows ? 'PowerShell' : 'POSIX Shell'})</span>
-              </span>
+                <span>Terminal Upgrade Command ({isWindows ? 'PowerShell' : 'Shell'})</span>
+              </button>
               <button
                 type="button"
                 onClick={handleCopyCommand}
@@ -242,10 +291,16 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
                 <span>{copiedCmd ? 'Copied' : 'Copy'}</span>
               </button>
             </div>
-              <code className="block text-2xs font-mono text-info bg-surface px-2.5 py-2 rounded border border-line break-all select-all">
-              {cliCommand}
-            </code>
-              <p className="text-2xs font-mono text-content-muted">{updateInfo?.update_hint}</p>
+            {(showCliFallback || !updateInfo?.can_self_update) && (
+              <>
+                <code className="block text-2xs font-mono text-info bg-surface px-2.5 py-2 rounded border border-line break-all select-all">
+                  {cliCommand}
+                </code>
+                {updateInfo?.update_hint && (
+                  <p className="text-2xs font-mono text-content-muted">{updateInfo.update_hint}</p>
+                )}
+              </>
+            )}
           </div>
         </div>
 
@@ -254,22 +309,27 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
           <button
             type="button"
             onClick={() => onRefresh(true)}
-            disabled={isChecking || isApplying}
-            className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded bg-elevated hover:bg-line border border-line-strong text-xs font-mono text-content disabled:opacity-50 transition-colors"
+            disabled={isChecking || isApplying || isRestarting}
+            className="vf-btn"
           >
             <RefreshCw className={`w-3.5 h-3.5 text-brand ${isChecking ? 'animate-spin' : ''}`} />
-            <span>{isChecking ? 'Checking...' : 'Check Now'}</span>
+            <span>{isChecking ? 'Checking…' : 'Check Now'}</span>
           </button>
 
           <div className="flex items-center space-x-2">
             {applyResult?.status === 'applied' && applyResult.restart_required ? (
               <button
                 type="button"
+                disabled={isRestarting}
                 onClick={handleRestartServer}
-                className="inline-flex items-center space-x-1.5 px-4 py-1.5 rounded bg-success hover:bg-success text-ink-1000 text-xs font-mono font-bold transition-colors"
+                className="inline-flex items-center space-x-1.5 px-4 py-1.5 rounded-lg bg-success hover:bg-success text-ink-1000 text-xs font-semibold disabled:opacity-60 transition-colors"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Restart Server Now</span>
+                {isRestarting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RotateCcw className="w-3.5 h-3.5" />
+                )}
+                <span>{isRestarting ? 'Restarting…' : 'Restart & Launch'}</span>
               </button>
             ) : (
               hasUpdate &&
@@ -278,11 +338,11 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
                   type="button"
                   onClick={handleApplyUpdate}
                   disabled={isApplying}
-                  className="inline-flex items-center space-x-1.5 px-4 py-1.5 rounded bg-brand hover:bg-brand text-ink-1000 text-xs font-mono font-bold disabled:opacity-50 transition-colors"
+                  className="vf-btn vf-btn-primary"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>
-                    {isApplying ? 'Verifying & Installing...' : `Install Update v${latestVersion}`}
+                    {isApplying ? 'Verifying & Installing…' : `Install v${latestVersion}`}
                   </span>
                 </button>
               )
@@ -290,7 +350,7 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-1.5 rounded bg-elevated hover:bg-line text-xs font-mono text-content-secondary hover:text-content transition-colors"
+              className="vf-btn vf-btn-quiet"
             >
               Close
             </button>

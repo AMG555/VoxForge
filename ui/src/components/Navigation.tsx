@@ -129,15 +129,15 @@ export const Navigation: React.FC<NavigationProps> = ({
             : isDrawer
             ? 'gap-2.5 px-2.5'
             : 'justify-center lg:justify-start lg:gap-2.5 px-0 lg:px-2.5'
-        } h-8 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+        } h-8 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
           isActive
-            ? 'bg-elevated text-content border border-line shadow-elev1'
-            : 'text-content-muted border border-transparent hover:text-content hover:bg-elevated/60'
+            ? 'bg-elevated text-content'
+            : 'text-content-muted hover:text-content hover:bg-elevated/50'
         }`}
       >
         {isActive && (
           <span
-            className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r bg-brand"
+            className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r bg-brand"
             aria-hidden
           />
         )}
@@ -409,14 +409,14 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('hardware')}
-          className="hidden lg:inline-flex items-center gap-1.5 h-6 px-2 rounded-md bg-ink-900 border border-line text-2xs font-mono text-content-secondary hover:border-line-strong hover:text-content transition-colors"
+          className="hidden lg:inline-flex items-center gap-1.5 h-6 px-2 rounded-md hover:bg-elevated text-2xs text-content-muted hover:text-content transition-colors vf-tnum"
           title="Inspect host hardware & active engines"
         >
           <span
             className={`w-1.5 h-1.5 rounded-full ${hardware ? 'bg-success' : 'bg-content-muted'}`}
           />
           <span>
-            {hardware ? `${hardware.hardware_tier} · ${engineCount} engines` : 'Backend offline'}
+            {hardware ? `${hardware.hardware_tier.replace(/_/g, ' ')} · ${engineCount} engines` : 'Offline'}
           </span>
         </button>
       </div>

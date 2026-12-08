@@ -1,5 +1,5 @@
 import React from 'react';
-import { Minus, Square, X, Cpu } from 'lucide-react';
+import { Minus, Square, X } from 'lucide-react';
 import {
   closeDesktopWindow,
   minimizeDesktopWindow,
@@ -21,33 +21,34 @@ export const TitleBar: React.FC = () => {
   const activeProfile = setupStatus?.config?.runtime_profile || 'rust_core';
   const profileLabel =
     activeProfile === 'full_cloning'
-      ? 'Rust + Full Sidecar'
+      ? 'Full Sidecar'
       : activeProfile === 'core_neural' && setupStatus?.managed_venv_ready
-        ? 'Rust + Neural Sidecar'
+        ? 'Neural Sidecar'
         : activeProfile === 'remote'
-          ? 'Remote Server'
-          : 'Native Rust Core';
+          ? 'Remote Host'
+          : 'Rust Core';
 
   return (
     <div
       data-tauri-drag-region
-      className="h-9 bg-ink-1000 border-b border-raised flex items-center justify-between pl-3 pr-0 select-none shrink-0 z-50"
+      className="h-9 bg-ink-1000 border-b border-line flex items-center justify-between pl-3 pr-0 select-none shrink-0 z-50"
     >
-      <div data-tauri-drag-region className="flex items-center space-x-2.5 min-w-0">
-        <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-brand text-app font-bold text-2xs">
+      <div data-tauri-drag-region className="flex items-center gap-2 min-w-0">
+        <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-brand text-ink-1000 font-bold text-2xs tracking-tight">
           VF
         </span>
         <span data-tauri-drag-region className="text-xs font-semibold text-content tracking-tight">
           VoxForge
         </span>
-          <span className="text-2xs font-mono text-content-muted">v{desktopVersion}</span>
+        <span className="text-2xs font-mono text-content-muted vf-tnum">v{desktopVersion}</span>
+        <span className="text-line-strong">·</span>
         <button
           type="button"
           onClick={() => dispatch(setWizardOpen(true))}
-          className="inline-flex items-center space-x-1.5 px-2 py-0.5 rounded bg-surface hover:bg-elevated border border-line text-2xs font-mono text-success transition-colors"
-          title="Runtime & Optional AI Extensions Setup"
+          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md hover:bg-elevated text-2xs text-content-secondary hover:text-content transition-colors"
+          title="Configure local runtime or AI acceleration"
         >
-          <Cpu className="w-3 h-3" />
+          <span className="w-1.5 h-1.5 rounded-full bg-success shrink-0" />
           <span>{profileLabel}</span>
         </button>
       </div>
