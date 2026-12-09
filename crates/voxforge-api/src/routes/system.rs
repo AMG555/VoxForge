@@ -1906,7 +1906,7 @@ pub async fn install_native_runtime_handler(
 
 fn normalize_restart_exe_path(exe: &Path) -> String {
     let raw = exe.to_string_lossy();
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     {
         if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
             return format!(r"\\{unc}");
