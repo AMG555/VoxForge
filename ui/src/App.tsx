@@ -67,6 +67,7 @@ export const App: React.FC = () => {
   const [voiceLabInitialText, setVoiceLabInitialText] = useState<string>('');
   const [updateInfo, setUpdateInfo] = useState<SystemUpdateInfo | null>(null);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState<boolean>(false);
+  const [autoStartUpdate, setAutoStartUpdate] = useState<boolean>(false);
   const [isCheckingUpdates, setIsCheckingUpdates] = useState<boolean>(false);
   const [isApiDocsOpen, setIsApiDocsOpen] = useState<boolean>(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
@@ -328,8 +329,12 @@ export const App: React.FC = () => {
           hardware={hardware}
           updateInfo={updateInfo}
           onOpenUpdateCenter={() => {
+            const shouldAutoApply = Boolean(updateInfo?.update_available && updateInfo?.can_self_update);
+            setAutoStartUpdate(shouldAutoApply);
             setIsUpdateModalOpen(true);
-            refreshSystemUpdate(false);
+            if (!shouldAutoApply) {
+              refreshSystemUpdate(false);
+            }
           }}
           onOpenRuntimeSetup={() => dispatch(setWizardOpen(true))}
           onOpenApiDocs={() => setIsApiDocsOpen(true)}
@@ -381,8 +386,12 @@ export const App: React.FC = () => {
             onNavigateTab={setActiveTab}
             updateInfo={updateInfo}
             onOpenUpdates={() => {
+              const shouldAutoApply = Boolean(updateInfo?.update_available && updateInfo?.can_self_update);
+              setAutoStartUpdate(shouldAutoApply);
               setIsUpdateModalOpen(true);
-              refreshSystemUpdate(true);
+              if (!shouldAutoApply) {
+                refreshSystemUpdate(true);
+              }
             }}
             onOpenRuntimeSetup={() => dispatch(setWizardOpen(true))}
           />
@@ -399,8 +408,12 @@ export const App: React.FC = () => {
         onNavigate={setActiveTab}
         onToggleDictation={() => setIsDictationOpen((prev) => !prev)}
         onOpenUpdates={() => {
+          const shouldAutoApply = Boolean(updateInfo?.update_available && updateInfo?.can_self_update);
+          setAutoStartUpdate(shouldAutoApply);
           setIsUpdateModalOpen(true);
-          refreshSystemUpdate(false);
+          if (!shouldAutoApply) {
+            refreshSystemUpdate(false);
+          }
         }}
         onOpenRuntimeSetup={() => dispatch(setWizardOpen(true))}
         onOpenApiDocs={() => setIsApiDocsOpen(true)}
@@ -409,10 +422,14 @@ export const App: React.FC = () => {
 
       <UpdateCenter
         isOpen={isUpdateModalOpen}
-        onClose={() => setIsUpdateModalOpen(false)}
+        onClose={() => {
+          setIsUpdateModalOpen(false);
+          setAutoStartUpdate(false);
+        }}
         updateInfo={updateInfo}
         onRefresh={refreshSystemUpdate}
         isChecking={isCheckingUpdates}
+        autoStartUpdate={autoStartUpdate}
       />
 
       {/* VoxForge Global Push-to-Talk Dictation Studio */}

@@ -534,7 +534,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-content">
-                  Release Channel &amp; Binary Integrity
+                  Software Updates &amp; Integrity
                 </span>
                 <span className="text-2xs font-mono vf-tnum px-1.5 py-0.5 rounded bg-app text-content-secondary border border-line">
                   v{updateInfo?.current_version || __APP_VERSION__}
@@ -547,7 +547,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
               </div>
               <p className="text-2xs text-content-secondary mt-1">
                 {updateInfo?.update_hint ||
-                  'Checks GitHub Releases with SHA-256 digest verification and atomic executable swap.'}
+                  'Automatic signed updates with SHA-256 verification and atomic executable swap.'}
               </p>
             </div>
           </div>
@@ -559,7 +559,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
               className="vf-btn shrink-0 self-start sm:self-auto"
             >
               <ArrowUpCircle className="w-4 h-4 text-brand" />
-              <span>{updateInfo?.update_available ? 'Inspect & Install Update' : 'Check Releases'}</span>
+              <span>{updateInfo?.update_available ? `Update to v${updateInfo.latest_version}` : 'Check Updates'}</span>
             </button>
           )}
         </div>

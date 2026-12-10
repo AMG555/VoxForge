@@ -159,8 +159,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'act-updates',
         group: 'Actions',
-        label: 'Check Releases & Auto-Update',
-        subtitle: 'Verify GitHub Releases & SHA-256 checksums',
+        label: 'Check & Install Updates',
+        subtitle: 'Verify SHA-256 checksums and auto-restart into latest version',
         icon: ArrowUpCircle,
         onSelect: onOpenUpdates,
       },

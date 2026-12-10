@@ -365,7 +365,7 @@ fn build_base_response(check_status: &str, error: Option<String>) -> UpdateCheck
             "Running from Cargo build directory. Run `git pull && npm run ui:build && cargo build --release --bin voxforge` or install a release binary.".to_string()
         }
         mode if writable => format!("In-place SHA-256 verified update supported ({mode})."),
-        _ => "Install directory requires elevated permissions; run the one-line installer or download the setup package.".to_string(),
+        _ => "Install directory requires elevated permissions; update using the installer package.".to_string(),
     };
 
     UpdateCheckResponse {
@@ -456,9 +456,8 @@ pub async fn check_for_updates_from_url(api_url: &str) -> UpdateCheckResponse {
         || http_res.status() == StatusCode::TOO_MANY_REQUESTS
     {
         resp.check_status = "rate_limited".to_string();
-        resp.error = Some(
-            "GitHub API rate limit reached. Try again later or open Releases directly.".to_string(),
-        );
+        resp.error =
+            Some("Update service rate limit reached. Please try again shortly.".to_string());
         return resp;
     }
 
@@ -826,6 +825,10 @@ pub async fn apply_update_handler(
             .is_ok()
     {
         res.restarting = true;
+        res.message = format!(
+            "Updated to VoxForge v{}. Restarting automatically…",
+            res.new_version
+        );
     }
 
     Ok(Json(res))
@@ -1990,7 +1993,7 @@ fn build_windows_restart_ps_script(
     lines.join("; ")
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn build_windows_cmd_restart_raw_args(exe_path: &str, args: &[String]) -> String {
     let escaped_exe = exe_path.replace('"', "");
     let escaped_args = args
@@ -1999,9 +2002,9 @@ fn build_windows_cmd_restart_raw_args(exe_path: &str, args: &[String]) -> String
         .collect::<Vec<_>>()
         .join(" ");
     if escaped_args.is_empty() {
-        format!(r#"/D /S /C "ping -n 3 127.0.0.1 > nul & start "" "{escaped_exe}"""#)
+        format!(r#"/D /S /C "ping -n 3 127.0.0.1 > nul & "{escaped_exe}"""#)
     } else {
-        format!(r#"/D /S /C "ping -n 3 127.0.0.1 > nul & start "" "{escaped_exe}" {escaped_args}""#)
+        format!(r#"/D /S /C "ping -n 3 127.0.0.1 > nul & "{escaped_exe}" {escaped_args}""#)
     }
 }
 
@@ -2019,12 +2022,12 @@ async fn schedule_self_restart(preferred_exe: Option<PathBuf>) -> Result<(), Str
     let current_pid = std::process::id();
 
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        tokio::time::sleep(Duration::from_millis(450)).await;
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            const DETACHED_PROCESS: u32 = 0x0000_0008;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
             let script = build_windows_restart_ps_script(
                 current_pid,
@@ -2033,17 +2036,38 @@ async fn schedule_self_restart(preferred_exe: Option<PathBuf>) -> Result<(), Str
                 &args,
             );
             let encoded = encode_powershell_encoded_command(&script);
+            let ps_args = [
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-EncodedCommand",
+                encoded.as_str(),
+            ];
+            let ps_sysroot = std::env::var("SystemRoot")
+                .map(|r| {
+                    PathBuf::from(r)
+                        .join("System32")
+                        .join("WindowsPowerShell")
+                        .join("v1.0")
+                        .join("powershell.exe")
+                })
+                .ok();
             let ps_spawn = std::process::Command::new("powershell.exe")
-                .args([
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-WindowStyle",
-                    "Hidden",
-                    "-EncodedCommand",
-                    &encoded,
-                ])
-                .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
-                .spawn();
+                .args(ps_args)
+                .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+                .spawn()
+                .or_else(|e| {
+                    if let Some(ref abs_ps) = ps_sysroot {
+                        if abs_ps.exists() {
+                            return std::process::Command::new(abs_ps)
+                                .args(ps_args)
+                                .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+                                .spawn();
+                        }
+                    }
+                    Err(e)
+                });
 
             if let Err(ps_err) = ps_spawn {
                 tracing::warn!(
@@ -2053,7 +2077,7 @@ async fn schedule_self_restart(preferred_exe: Option<PathBuf>) -> Result<(), Str
                 let raw_cmd = build_windows_cmd_restart_raw_args(&normalized_exe, &args);
                 if let Err(cmd_err) = std::process::Command::new("cmd.exe")
                     .raw_arg(&raw_cmd)
-                    .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+                    .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
                     .spawn()
                 {
                     tracing::error!(error = %cmd_err, exe = %normalized_exe, "Failed spawning restart helper");
@@ -2311,5 +2335,12 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
         let encoded = encode_powershell_encoded_command(&script);
         assert!(!encoded.is_empty());
         assert_eq!(encoded.len() % 4, 0);
+
+        let cmd_raw = build_windows_cmd_restart_raw_args(
+            r"C:\Program Files\VoxForge\voxforge-desktop.exe",
+            &["--port".to_string(), "8080".to_string()],
+        );
+        assert!(!cmd_raw.contains("start "));
+        assert!(cmd_raw.contains(r#""C:\Program Files\VoxForge\voxforge-desktop.exe""#));
     }
 }

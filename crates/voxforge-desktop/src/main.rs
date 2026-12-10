@@ -98,12 +98,8 @@ fn open_external_url(url: String) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let raw_cmd = format!(r#"/D /S /C "start "" "{trimmed}"""#);
-        std::process::Command::new("cmd.exe")
-            .raw_arg(&raw_cmd)
-            .creation_flags(CREATE_NO_WINDOW)
+        std::process::Command::new("explorer.exe")
+            .arg(trimmed)
             .spawn()
             .map_err(|e| format!("Failed opening URL: {e}"))?;
     }

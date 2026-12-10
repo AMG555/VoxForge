@@ -308,8 +308,8 @@ export const Navigation: React.FC<NavigationProps> = ({
               }`}
               title={
                 updateInfo?.update_available
-                  ? `New release v${updateInfo.latest_version} available`
-                  : `Releases & auto-update (v${updateInfo?.current_version || __APP_VERSION__})`
+                  ? `Click to install v${updateInfo.latest_version} & restart automatically`
+                  : `Software updates (v${updateInfo?.current_version || __APP_VERSION__})`
               }
             >
               <span className="flex items-center gap-2.5 min-w-0">
