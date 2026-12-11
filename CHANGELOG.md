@@ -6,6 +6,17 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.9.3] — 2026-12-11
+
+### Changed
+- **1-click automatic update & restart**: Clicking the update action now downloads, verifies SHA-256 integrity, installs atomically, and restarts VoxForge automatically in a single step without extra restart prompts or external GitHub release links.
+- **Core dependency & framework upgrades**: Upgraded workspace runtime stack to `axum 0.8.9`, `tower-http 0.6.11`, `sysinfo 0.40.5`, `sha2 0.11.3`, `tauri-plugin-dialog 2.9.0`, `lucide-react 1.88.0`, and `vite 8.4.2`.
+
+### Fixed
+- **Windows updater & external URL launcher hardening**: Removed `cmd.exe start ""` indirection in fallback restart and desktop URL opening so extended paths and quotes can never trigger Windows Explorer path errors, and raised pre-exit flush window to ensure reliable UI reconnect.
+
+---
+
 ## [0.9.2] — 2026-12-08
 
 ### Added
