@@ -43,8 +43,11 @@ pub fn build_api_router() -> Router<AppState> {
         .route("/v1/voices", get(voices::list_voices))
         .route("/v1/voices/design", post(voices::design_voice))
         .route("/v1/voices/import", post(voices::import_persona))
-        .route("/v1/voices/:id/export", get(voices::export_persona))
-        .route("/v1/voices/:id/compose", post(voices::compose_in_character))
+        .route("/v1/voices/{id}/export", get(voices::export_persona))
+        .route(
+            "/v1/voices/{id}/compose",
+            post(voices::compose_in_character),
+        )
         .route("/v1/audio/speech", post(speech::synthesize_speech))
         .route(
             "/v1/audio/speech/stream",
@@ -62,7 +65,7 @@ pub fn build_api_router() -> Router<AppState> {
             get(pronunciation::list_dictionary).post(pronunciation::upsert_entry),
         )
         .route(
-            "/v1/pronunciation/dictionary/:term",
+            "/v1/pronunciation/dictionary/{term}",
             delete(pronunciation::delete_entry),
         )
         .route(
@@ -85,7 +88,7 @@ pub fn build_api_router() -> Router<AppState> {
             "/v1/jobs/parse-manuscript",
             post(jobs::parse_manuscript_handler),
         )
-        .route("/v1/jobs/:id/resume", post(jobs::resume_job_handler))
+        .route("/v1/jobs/{id}/resume", post(jobs::resume_job_handler))
         // Telephony Twilio Media Streams Gateway
         .route(
             "/v1/telephony/twilio/stream",
@@ -97,7 +100,7 @@ pub fn build_api_router() -> Router<AppState> {
             get(voice_identity::list_identities).post(voice_identity::register_identity),
         )
         .route(
-            "/v1/voice-identities/:id",
+            "/v1/voice-identities/{id}",
             get(voice_identity::get_identity).delete(voice_identity::delete_identity),
         )
         // Voice cloning and persistent profiles
@@ -108,15 +111,15 @@ pub fn build_api_router() -> Router<AppState> {
         .route("/v1/audio/check", post(cloning::check_audio_signal))
         .route("/v1/voices/verify", post(cloning::verify_voice))
         .route(
-            "/v1/voices/profiles/:id",
+            "/v1/voices/profiles/{id}",
             get(cloning::get_profile).delete(cloning::delete_profile),
         )
         .route(
-            "/v1/voices/profiles/:id/refine",
+            "/v1/voices/profiles/{id}/refine",
             post(cloning::refine_voice_profile),
         )
         .route(
-            "/v1/voices/profiles/:id/export",
+            "/v1/voices/profiles/{id}/export",
             get(cloning::export_profile_as_bundle),
         )
         .route(
@@ -137,18 +140,21 @@ pub fn build_api_router() -> Router<AppState> {
         .route("/v1/workers", get(workers::list_workers))
         .route("/v1/workers/register", post(workers::register_worker))
         .route(
-            "/v1/workers/:id",
+            "/v1/workers/{id}",
             get(workers::get_worker).delete(workers::delete_worker),
         )
-        .route("/v1/workers/:id/heartbeat", post(workers::worker_heartbeat))
+        .route(
+            "/v1/workers/{id}/heartbeat",
+            post(workers::worker_heartbeat),
+        )
         // Model Catalog & local weights management
         .route("/v1/catalog/models", get(catalog::list_catalog_models))
         .route(
-            "/v1/catalog/models/:id",
+            "/v1/catalog/models/{id}",
             get(catalog::get_catalog_model).delete(catalog::uninstall_catalog_model),
         )
         .route(
-            "/v1/catalog/models/:id/install",
+            "/v1/catalog/models/{id}/install",
             post(catalog::install_catalog_model),
         )
         // Model Context Protocol (MCP) Streamable HTTP + SSE Server

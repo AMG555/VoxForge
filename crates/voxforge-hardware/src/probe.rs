@@ -6,25 +6,43 @@ pub struct HardwareProbe;
 impl HardwareProbe {
     pub fn probe() -> HardwareProfile {
         let sys = System::new_with_specifics(
-            RefreshKind::new()
+            RefreshKind::nothing()
                 .with_cpu(CpuRefreshKind::everything())
                 .with_memory(MemoryRefreshKind::everything()),
         );
 
-        let os = System::name().unwrap_or_else(|| std::env::consts::OS.to_string());
+        let os = System::name().unwrap_or_else(|_| std::env::consts::OS.to_string());
         let arch = std::env::consts::ARCH.to_string();
 
-        let cpus = sys.cpus();
-        let cpu_brand = cpus
-            .first()
-            .map(|c| c.brand().to_string())
-            .unwrap_or_else(|| "Unknown CPU".to_string());
-
-        let cpu_physical_cores = sys.physical_core_count().unwrap_or(1);
-        let cpu_logical_threads = cpus.len();
-
-        let total_memory_mb = sys.total_memory() / (1024 * 1024);
-        let available_memory_mb = sys.available_memory() / (1024 * 1024);
+        let (
+            cpu_brand,
+            cpu_physical_cores,
+            cpu_logical_threads,
+            total_memory_mb,
+            available_memory_mb,
+        ) = match sys {
+            Ok(sys) => {
+                let cpus = sys.cpus();
+                let brand = cpus
+                    .first()
+                    .map(|c| c.brand().to_string())
+                    .unwrap_or_else(|| "Unknown CPU".to_string());
+                let phys = System::physical_core_count()
+                    .ok()
+                    .unwrap_or_else(|| cpus.len().max(1));
+                let threads = cpus.len().max(1);
+                let total_mb = sys.total_memory() / (1024 * 1024);
+                let avail_mb = sys.available_memory() / (1024 * 1024);
+                (brand, phys, threads, total_mb, avail_mb)
+            }
+            Err(e) => {
+                let threads = std::thread::available_parallelism()
+                    .map(|n| n.get())
+                    .unwrap_or(1);
+                eprintln!("sysinfo hardware probe failed ({e}); using fallback host defaults");
+                ("Unknown CPU".to_string(), threads, threads, 4096, 2048)
+            }
+        };
 
         let simd = Self::detect_simd();
         let gpus = Self::detect_gpus(&os);

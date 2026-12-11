@@ -381,7 +381,13 @@ pub fn runtime_profile_specs() -> Vec<RuntimeProfileSpec> {
 }
 
 fn query_disk_space_for_path(target: &Path) -> (u64, u64) {
-    let disks = Disks::new_with_refreshed_list();
+    let disks = match Disks::new_with_refreshed_list() {
+        Ok(d) => d,
+        Err(e) => {
+            tracing::warn!(error = %e, "Failed probing disk volumes via sysinfo");
+            return (0, 0);
+        }
+    };
     let normalized = std::fs::canonicalize(target)
         .unwrap_or_else(|_| target.to_path_buf())
         .to_string_lossy()
@@ -391,7 +397,7 @@ fn query_disk_space_for_path(target: &Path) -> (u64, u64) {
     let mut best_avail = 0u64;
     let mut best_total = 0u64;
 
-    for disk in disks.list() {
+    for disk in &disks {
         let mount = disk.mount_point().to_string_lossy();
         let norm_lower = normalized.to_ascii_lowercase();
         let mount_lower = mount.to_ascii_lowercase();

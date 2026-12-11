@@ -854,7 +854,9 @@ async fn handle_speech_socket(mut socket: WebSocket, state: AppState) {
                     Err(e) => {
                         let _ = socket
                             .send(Message::Text(
-                                json!({ "error": format!("Invalid JSON: {e}") }).to_string(),
+                                json!({ "error": format!("Invalid JSON: {e}") })
+                                    .to_string()
+                                    .into(),
                             ))
                             .await;
                         continue;
@@ -864,7 +866,7 @@ async fn handle_speech_socket(mut socket: WebSocket, state: AppState) {
                 if let Err((_status, err_json)) = validate_speech_request(&req) {
                     let _ = socket
                         .send(Message::Text(
-                            json!({ "error": err_json.detail }).to_string(),
+                            json!({ "error": err_json.detail }).to_string().into(),
                         ))
                         .await;
                     continue;
@@ -875,7 +877,7 @@ async fn handle_speech_socket(mut socket: WebSocket, state: AppState) {
                     Err((_status, err_json)) => {
                         let _ = socket
                             .send(Message::Text(
-                                json!({ "error": err_json.detail }).to_string(),
+                                json!({ "error": err_json.detail }).to_string().into(),
                             ))
                             .await;
                         continue;
@@ -902,7 +904,9 @@ async fn handle_speech_socket(mut socket: WebSocket, state: AppState) {
                     Ok(r) => r,
                     Err(e) => {
                         let _ = socket
-                            .send(Message::Text(json!({ "error": e.to_string() }).to_string()))
+                            .send(Message::Text(
+                                json!({ "error": e.to_string() }).to_string().into(),
+                            ))
                             .await;
                         continue;
                     }
@@ -918,13 +922,15 @@ async fn handle_speech_socket(mut socket: WebSocket, state: AppState) {
                                 .iter()
                                 .flat_map(|s| s.to_le_bytes())
                                 .collect();
-                            if socket.send(Message::Binary(bytes)).await.is_err() {
+                            if socket.send(Message::Binary(bytes.into())).await.is_err() {
                                 return;
                             }
                         }
                         Err(e) => {
                             let _ = socket
-                                .send(Message::Text(json!({ "error": e.to_string() }).to_string()))
+                                .send(Message::Text(
+                                    json!({ "error": e.to_string() }).to_string().into(),
+                                ))
                                 .await;
                             break;
                         }
@@ -933,7 +939,9 @@ async fn handle_speech_socket(mut socket: WebSocket, state: AppState) {
 
                 let _ = socket
                     .send(Message::Text(
-                        json!({ "event": "done", "total_samples": total_samples }).to_string(),
+                        json!({ "event": "done", "total_samples": total_samples })
+                            .to_string()
+                            .into(),
                     ))
                     .await;
             }
