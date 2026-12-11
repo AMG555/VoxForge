@@ -201,7 +201,7 @@ export const FirstRunWizard: React.FC = () => {
       setRemoteTestResult({
         reachable: res.reachable,
         message: res.reachable
-          ? `Connected to VoxForge v${res.version || '0.8.3'} at ${res.url}`
+          ? `Connected to VoxForge v${res.version || __APP_VERSION__} at ${res.url}`
           : res.error || 'Remote host unreachable',
       });
     } catch (err: any) {
