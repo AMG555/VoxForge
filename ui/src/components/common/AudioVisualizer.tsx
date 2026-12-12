@@ -131,8 +131,9 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({ audioElement, 
 
           // One gradient per frame instead of one per bar.
           const gradient = ctx2d.createLinearGradient(0, height, 0, 0);
-          gradient.addColorStop(0, '#F5A524');
-          gradient.addColorStop(1, '#06B6D4');
+          gradient.addColorStop(0, '#D97706');
+          gradient.addColorStop(0.65, '#F5A623');
+          gradient.addColorStop(1, '#FDE68A');
           ctx2d.fillStyle = gradient;
 
           for (let i = 0; i < bufferLength; i++) {
@@ -142,8 +143,8 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({ audioElement, 
           }
         } else {
           analyserNode.getByteTimeDomainData(dataArray);
-          ctx2d.lineWidth = 2;
-          ctx2d.strokeStyle = '#06B6D4';
+          ctx2d.lineWidth = 1.75;
+          ctx2d.strokeStyle = '#F5A623';
           ctx2d.beginPath();
 
           const sliceWidth = (width * 1.0) / bufferLength;
@@ -164,12 +165,17 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({ audioElement, 
           ctx2d.stroke();
         }
       } else {
-        // Idle animation / flatline
-        ctx2d.strokeStyle = '#334155';
-        ctx2d.lineWidth = 1.5;
+        // Calibrated zero-signal baseline ticks
+        ctx2d.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+        ctx2d.lineWidth = 1;
         ctx2d.beginPath();
-        ctx2d.moveTo(0, height / 2);
-        ctx2d.lineTo(width, height / 2);
+        ctx2d.moveTo(0, height - 10);
+        ctx2d.lineTo(width, height - 10);
+        const step = Math.max(16, Math.floor(width / 24));
+        for (let tx = step; tx < width; tx += step) {
+          ctx2d.moveTo(tx, height - 14);
+          ctx2d.lineTo(tx, height - 6);
+        }
         ctx2d.stroke();
       }
     };
@@ -184,13 +190,13 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({ audioElement, 
   }, [audioElement, isPlaying, mode]);
 
   return (
-    <div className="relative bg-surface border border-line rounded-lg p-3 overflow-hidden shadow-inner">
-      <div className="flex items-center justify-between mb-2">
+    <div className="relative bg-surface border border-line rounded-lg px-3 py-2.5 overflow-hidden">
+      <div className="flex items-center justify-between mb-1.5">
         <span className="text-2xs font-mono tracking-wider text-content-secondary flex items-center gap-1.5">
-          <span className={`w-1.5 h-1.5 rounded-full ${isPlaying ? 'bg-success animate-pulse' : 'bg-slate-600'}`} />
-          Real-Time Audio Telemetry
+          <span className={`w-1.5 h-1.5 rounded-full ${isPlaying ? 'bg-success animate-pulse' : 'bg-content-muted'}`} />
+          Audio Monitor
         </span>
-          <div className="flex items-center space-x-1 bg-elevated p-0.5 rounded border border-line">
+        <div className="flex items-center space-x-1 bg-elevated p-0.5 rounded border border-line">
           <button
             onClick={() => setMode('bars')}
             className={`px-1.5 py-0.5 rounded text-2xs flex items-center gap-1 transition-colors ${
@@ -204,7 +210,7 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({ audioElement, 
           <button
             onClick={() => setMode('wave')}
             className={`px-1.5 py-0.5 rounded text-2xs flex items-center gap-1 transition-colors ${
-              mode === 'wave' ? 'bg-info text-ink-1000 font-semibold' : 'text-content-secondary hover:text-content'
+              mode === 'wave' ? 'bg-brand text-ink-1000 font-semibold' : 'text-content-secondary hover:text-content'
             }`}
             title="Oscilloscope Waveform"
           >
@@ -216,8 +222,8 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({ audioElement, 
       <canvas
         ref={canvasRef}
         width={480}
-        height={80}
-        className="w-full h-20 rounded bg-app border border-line"
+        height={56}
+        className="w-full h-14 rounded bg-app border border-line"
       />
     </div>
   );

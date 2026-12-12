@@ -2378,10 +2378,10 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
           {/* Bottom Hint Banner */}
           {selectedNodeIds.size <= 1 && (
-            <div className="absolute bottom-5 left-5 z-10 hidden lg:flex items-center space-x-2 px-3 py-1.5 bg-surface backdrop-blur-sm border border-line rounded-full text-2xs font-mono text-content-muted pointer-events-none transition-opacity duration-150">
+            <div className="absolute bottom-5 left-5 z-10 hidden xl:flex items-center space-x-2 px-3 py-1.5 bg-surface border border-line rounded-full text-2xs font-mono text-content-muted pointer-events-none">
               <Move className="w-3 h-3 text-brand" />
               <span>
-                Marquee select • 2D swipe • Double-click zoom • Zoom-out on button
+                Drag select · Pan · Dbl-click zoom
               </span>
             </div>
           )}
