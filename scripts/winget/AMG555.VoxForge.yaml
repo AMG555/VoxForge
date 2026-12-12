@@ -48,7 +48,7 @@ Installers:
   - Architecture: x64
     InstallerType: inno
     InstallerUrl: https://github.com/AMG555/VoxForge/releases/download/v0.9.3/VoxForge_Setup_x64.exe
-    InstallerSha256: CA45A3C232970D1B214771FA924ACE0FA8D28589419B01AD62CCDB5988B7C5D7
+    InstallerSha256: c8275f9895928935fda52e60c3707ceb2823fc0cb3be94a2c79750bb36bb881d
     Scope: user
 ManifestType: installer
 ManifestVersion: 1.6.0

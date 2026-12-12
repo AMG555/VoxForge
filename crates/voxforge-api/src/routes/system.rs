@@ -48,6 +48,12 @@ pub struct UpdateCheckResponse {
     pub asset_size_bytes: Option<u64>,
     pub checksum_sha256: Option<String>,
     pub checksums_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sibling_asset_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sibling_asset_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sibling_checksum_sha256: Option<String>,
     pub install_mode: String,
     pub executable_path: String,
     pub can_self_update: bool,
@@ -386,6 +392,9 @@ fn build_base_response(check_status: &str, error: Option<String>) -> UpdateCheck
         asset_size_bytes: None,
         checksum_sha256: None,
         checksums_url: None,
+        sibling_asset_name: None,
+        sibling_asset_url: None,
+        sibling_checksum_sha256: None,
         install_mode: install_mode.to_string(),
         executable_path: exe_path.display().to_string(),
         can_self_update: writable && install_mode != "cargo_dev",
@@ -494,11 +503,9 @@ pub async fn check_for_updates_from_url(api_url: &str) -> UpdateCheckResponse {
     resp.published_at = release.published_at;
 
     let exe_path = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("voxforge"));
-    let (_, candidates) = resolve_platform_asset_candidates_for_binary(
-        &resp.platform,
-        &resp.arch,
-        is_desktop_executable(&exe_path),
-    );
+    let is_desktop = is_desktop_executable(&exe_path);
+    let (_, candidates) =
+        resolve_platform_asset_candidates_for_binary(&resp.platform, &resp.arch, is_desktop);
     let selected_asset = candidates
         .iter()
         .find_map(|name| release.assets.iter().find(|a| a.name == *name));
@@ -509,13 +516,27 @@ pub async fn check_for_updates_from_url(api_url: &str) -> UpdateCheckResponse {
         resp.asset_size_bytes = Some(asset.size);
     }
 
+    let (_, sibling_candidates) =
+        resolve_platform_asset_candidates_for_binary(&resp.platform, &resp.arch, !is_desktop);
+    if let Some(sib_asset) = sibling_candidates
+        .iter()
+        .find_map(|name| release.assets.iter().find(|a| a.name == *name))
+    {
+        resp.sibling_asset_name = Some(sib_asset.name.clone());
+        resp.sibling_asset_url = Some(sib_asset.browser_download_url.clone());
+    }
+
     if let Some(sums_asset) = release.assets.iter().find(|a| a.name == "checksums.txt") {
         resp.checksums_url = Some(sums_asset.browser_download_url.clone());
         if is_trusted_release_download_url(&sums_asset.browser_download_url, api_url) {
-            if let Ok(sums_res) = client.get(&sums_asset.browser_download_url).send().await {
-                if sums_res.status().is_success() {
-                    if let Ok(sums_txt) = sums_res.text().await {
-                        resp.checksum_sha256 = parse_checksums_txt(&sums_txt, &resp.asset_name);
+            if let Ok(sums_txt) = client.get(&sums_asset.browser_download_url).send().await {
+                if sums_txt.status().is_success() {
+                    if let Ok(sums_body) = sums_txt.text().await {
+                        resp.checksum_sha256 = parse_checksums_txt(&sums_body, &resp.asset_name);
+                        if let Some(ref sib_name) = resp.sibling_asset_name {
+                            resp.sibling_checksum_sha256 =
+                                parse_checksums_txt(&sums_body, sib_name);
+                        }
                     }
                 }
             }
@@ -523,6 +544,84 @@ pub async fn check_for_updates_from_url(api_url: &str) -> UpdateCheckResponse {
     }
 
     resp
+}
+
+async fn download_and_verify_release_bytes(
+    client: &reqwest::Client,
+    asset_url: &str,
+    api_url: &str,
+    asset_name: &str,
+    expected_sha: &str,
+) -> Result<(Vec<u8>, String), (StatusCode, String)> {
+    if !is_trusted_release_download_url(asset_url, api_url) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            format!("Blocked untrusted download host: {asset_url}"),
+        ));
+    }
+
+    let mut resp = client.get(asset_url).send().await.map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("Failed downloading release binary: {e}"),
+        )
+    })?;
+
+    if !resp.status().is_success() {
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            format!("Binary download returned HTTP {}", resp.status()),
+        ));
+    }
+
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("Stream download failed: {e}"),
+        )
+    })? {
+        if bytes.len() + chunk.len() > MAX_UPDATE_BINARY_BYTES {
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "Release binary exceeded 128 MB safety cap".to_string(),
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+
+    let actual_sha = hex::encode(Sha256::digest(&bytes));
+    if actual_sha != expected_sha {
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            format!(
+                "SHA-256 integrity mismatch for '{asset_name}': expected {expected_sha}, got {actual_sha}"
+            ),
+        ));
+    }
+
+    Ok((bytes, actual_sha))
+}
+
+fn resolve_sibling_executable_path(exe_path: &Path) -> Option<PathBuf> {
+    let parent = exe_path.parent()?;
+    let sib_name = if is_desktop_executable(exe_path) {
+        if cfg!(windows) {
+            "voxforge.exe"
+        } else {
+            "voxforge"
+        }
+    } else if cfg!(windows) {
+        "voxforge-desktop.exe"
+    } else {
+        "voxforge-desktop"
+    };
+    let candidate = parent.join(sib_name);
+    if candidate.exists() && candidate != exe_path {
+        Some(candidate)
+    } else {
+        None
+    }
 }
 
 /// Download the latest verified release binary, verify SHA-256 and execute health check, then swap atomically.
@@ -593,13 +692,6 @@ pub async fn download_verify_and_install_update(
         )
     })?;
 
-    if !is_trusted_release_download_url(&asset_url, &api_url) {
-        return Err((
-            StatusCode::FORBIDDEN,
-            format!("Blocked untrusted download host: {asset_url}"),
-        ));
-    }
-
     let expected_sha = check.checksum_sha256.clone().ok_or_else(|| {
         (
             StatusCode::BAD_GATEWAY,
@@ -626,46 +718,14 @@ pub async fn download_verify_and_install_update(
             )
         })?;
 
-    let mut resp = client.get(&asset_url).send().await.map_err(|e| {
-        (
-            StatusCode::BAD_GATEWAY,
-            format!("Failed downloading release binary: {e}"),
-        )
-    })?;
-
-    if !resp.status().is_success() {
-        return Err((
-            StatusCode::BAD_GATEWAY,
-            format!("Binary download returned HTTP {}", resp.status()),
-        ));
-    }
-
-    let mut bytes = Vec::new();
-    while let Some(chunk) = resp.chunk().await.map_err(|e| {
-        (
-            StatusCode::BAD_GATEWAY,
-            format!("Stream download failed: {e}"),
-        )
-    })? {
-        if bytes.len() + chunk.len() > MAX_UPDATE_BINARY_BYTES {
-            return Err((
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "Release binary exceeded 128 MB safety cap".to_string(),
-            ));
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-
-    let actual_sha = hex::encode(Sha256::digest(&bytes));
-    if actual_sha != expected_sha {
-        return Err((
-            StatusCode::BAD_GATEWAY,
-            format!(
-                "SHA-256 integrity mismatch for '{}': expected {expected_sha}, got {actual_sha}",
-                check.asset_name
-            ),
-        ));
-    }
+    let (bytes, actual_sha) = download_and_verify_release_bytes(
+        &client,
+        &asset_url,
+        &api_url,
+        &check.asset_name,
+        &expected_sha,
+    )
+    .await?;
 
     let exe_path = std::env::current_exe().map_err(|e| {
         (
@@ -678,19 +738,50 @@ pub async fn download_verify_and_install_update(
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
+    let mut sibling_updated = false;
+    if let (Some(sib_path), Some(sib_name), Some(sib_url), Some(sib_sha)) = (
+        resolve_sibling_executable_path(&exe_path),
+        check.sibling_asset_name.as_deref(),
+        check.sibling_asset_url.as_deref(),
+        check.sibling_checksum_sha256.as_deref(),
+    ) {
+        match download_and_verify_release_bytes(&client, sib_url, &api_url, sib_name, sib_sha).await
+        {
+            Ok((sib_bytes, _)) => {
+                match apply_binary_bytes_atomically(&sib_path, &sib_bytes).await {
+                    Ok(()) => sibling_updated = true,
+                    Err(e) => {
+                        tracing::warn!(path = %sib_path.display(), error = %e, "Failed syncing sibling binary during update")
+                    }
+                }
+            }
+            Err((_, e)) => {
+                tracing::warn!(asset = sib_name, error = %e, "Failed downloading sibling binary during update")
+            }
+        }
+    }
+
+    let message = if sibling_updated {
+        format!(
+            "Verified SHA-256 and installed VoxForge v{latest_version} (including companion binary). Restart VoxForge to activate."
+        )
+    } else {
+        format!(
+            "Verified SHA-256 and installed VoxForge v{latest_version}. Restart VoxForge to activate."
+        )
+    };
+
     let response = UpdateApplyResponse {
         status: "applied".to_string(),
         previous_version: check.current_version,
-        new_version: latest_version.clone(),
+        new_version: latest_version,
         asset_name: check.asset_name,
         sha256_verified: true,
         sha256: actual_sha,
         executable_path: exe_path.display().to_string(),
         restart_required: true,
         restarting: false,
-        message: format!(
-            "Verified SHA-256 and installed VoxForge v{latest_version}. Restart VoxForge to activate."
-        ),
+        message,
     };
     *applied_update_store().write().await = Some(response.clone());
     Ok(response)

@@ -190,3 +190,9 @@ jobs:
           (cd release-assets && sha256sum $(LC_ALL=C ls -1) > ../checksums.txt)
           cat checksums.txt
           gh release upload "$TAG" checksums.txt --repo "${{ github.repository }}" --clobber
+          SETUP_SHA=$(awk '$2 == "VoxForge_Setup_x64.exe" { print $1; exit }' checksums.txt)
+          if [ -n "$SETUP_SHA" ] && [ -f "scripts/winget/AMG555.VoxForge.yaml" ]; then
+            CLEAN_VER="${TAG#v}"
+            sed -E "s|(InstallerUrl: .*/download/)[^/]+(/VoxForge_Setup_x64\.exe)|\1${TAG}\2|; s|(PackageVersion: ).*|\1${CLEAN_VER}|; s|(InstallerSha256: ).*|\1${SETUP_SHA}|" scripts/winget/AMG555.VoxForge.yaml > AMG555.VoxForge.yaml
+            gh release upload "$TAG" AMG555.VoxForge.yaml --repo "${{ github.repository }}" --clobber
+          fi

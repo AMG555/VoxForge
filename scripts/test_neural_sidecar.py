@@ -376,3 +376,18 @@ def test_indicf5_mock_per_sentence_pause_chillu_carrier_and_close_mic_intimate(m
     lf_out = float(np.mean(fft_out[(freqs > 140) & (freqs < 220)]))
     assert (hf_out / max(lf_out, 1e-6)) < (hf_in / max(lf_in, 1e-6))
 
+
+def test_asr_roundtrip_token_scorer():
+    from scripts import verify_asr_roundtrip as asr_rt
+
+    expected = "ഒന്ന്. നല്ല ശബ്ദം, രണ്ടാമത്തെ ലക്ഷണം!"
+    recognized = "ഒന്നു നല്ല ശബ്ദം രണ്ടാമത്തെ ലക്ഷണം"
+    report = asr_rt.score_transcript_roundtrip(expected, recognized)
+    assert report["recall"] == 1.0
+    assert report["missing_tokens"] == []
+
+    dropped = asr_rt.score_transcript_roundtrip(expected, "നല്ല ശബ്ദം ലക്ഷണം")
+    assert dropped["recall"] < 0.75
+    assert "രണ്ടാമത്തെ" in dropped["missing_tokens"]
+
+
