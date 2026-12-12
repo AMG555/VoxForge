@@ -80,6 +80,46 @@ jobs:
           pip install --quiet pytest numpy
           python -m pytest scripts/test_neural_sidecar.py -v
 
+  e2e-smoke:
+    name: Headless E2E Browser Smoke
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Linux Tauri WebKit Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Build VoxForge Binary
+        run: cargo build --bin voxforge
+
+      - name: Install Playwright Chromium & Run Smoke Suite
+        run: |
+          mkdir -p /tmp/pw-smoke
+          npm --prefix /tmp/pw-smoke install --no-save playwright >/dev/null
+          /tmp/pw-smoke/node_modules/.bin/playwright install chromium --with-deps
+          VOXFORGE_SIDECAR_URL=off VOXFORGE_DISABLE_UPDATE_CHECK=1 ./target/debug/voxforge serve --port 18080 >/tmp/voxforge-e2e.log 2>&1 &
+          SRV_PID=$!
+          trap "kill $SRV_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/health >/dev/null; then break; fi
+            sleep 1
+          done
+          PLAYWRIGHT_PATH=/tmp/pw-smoke/node_modules/playwright VOXFORGE_E2E_URL=http://127.0.0.1:18080 node scripts/e2e_smoke.mjs
+
   docker-image:
     name: Docker Container Build
     runs-on: ubuntu-latest

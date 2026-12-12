@@ -6,6 +6,18 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.9.4] — 2026-12-12
+
+### Added
+- **Desktop single-instance guard**: Integrated `tauri-plugin-single-instance` so accidental duplicate launches focus the active VoxForge desktop window instead of spawning a duplicate tray instance.
+- **Sibling binary self-update sync**: Updating in-app now atomically verifies and syncs the companion `voxforge` / `voxforge-desktop` binary alongside the active executable when bundled together.
+- **Headless E2E Playwright CI smoke & ASR round-trip harness**: Added `scripts/e2e_smoke.mjs` CI gate across core studio routes and `scripts/verify_asr_roundtrip.py` for offline Indic/Malayalam numeral recall scoring.
+
+### Changed
+- **Automated WinGet checksum sync & unified docs**: `release.yml` now stamps release tags and `VoxForge_Setup_x64.exe` SHA-256 hashes into `AMG555.VoxForge.yaml`; `AGENT.md` and `CLAUDE.md` now point cleanly to `AGENTS.md`.
+
+---
+
 ## [0.9.3] — 2026-12-11
 
 ### Changed
