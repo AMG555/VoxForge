@@ -17,9 +17,9 @@ const colorStyles = {
     accent: 'text-brand',
   },
   sky: {
-    card: 'bg-info/30 border-info/40 text-info',
-    header: 'bg-info/30 border-info/30 text-info',
-    accent: 'text-info',
+    card: 'bg-surface border-line-strong text-content',
+    header: 'bg-app border-line text-content-secondary',
+    accent: 'text-brand',
   },
   emerald: {
     card: 'bg-success/30 border-success/40 text-success',

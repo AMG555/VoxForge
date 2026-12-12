@@ -27,6 +27,78 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({ audioElement, 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [mode, setMode] = useState<'bars' | 'wave'>('bars');
   const animFrameId = useRef<number | null>(null);
+  const peaksRef = useRef<Float32Array | null>(null);
+  const [peaksTick, setPeaksTick] = useState(0);
+
+  // Decode loaded audio source into a 96-bar peak envelope so idle telemetry displays real waveform.
+  const lastDecodedSrcRef = useRef<string>('');
+  useEffect(() => {
+    if (!audioElement) {
+      peaksRef.current = null;
+      lastDecodedSrcRef.current = '';
+      return;
+    }
+    let cancelled = false;
+    const decodePeaks = async () => {
+      const src = audioElement.currentSrc || audioElement.src || '';
+      if (!src) {
+        peaksRef.current = null;
+        lastDecodedSrcRef.current = '';
+        setPeaksTick((t) => t + 1);
+        return;
+      }
+      if (src === lastDecodedSrcRef.current && peaksRef.current) return;
+      try {
+        const res = await fetch(src);
+        if (!res.ok || cancelled) return;
+        const buf = await res.arrayBuffer();
+        const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
+        if (!AudioCtxClass || cancelled) return;
+        const decodeCtx = new AudioCtxClass();
+        try {
+          const decoded = await decodeCtx.decodeAudioData(buf.slice(0));
+          if (cancelled) return;
+          const channel = decoded.getChannelData(0);
+          const buckets = 96;
+          const peaks = new Float32Array(buckets);
+          const blockSize = Math.max(1, Math.floor(channel.length / buckets));
+          let maxPeak = 1e-4;
+          for (let b = 0; b < buckets; b++) {
+            const start = b * blockSize;
+            const end = Math.min(channel.length, start + blockSize);
+            let peak = 0;
+            for (let i = start; i < end; i++) {
+              const abs = Math.abs(channel[i]);
+              if (abs > peak) peak = abs;
+            }
+            peaks[b] = peak;
+            if (peak > maxPeak) maxPeak = peak;
+          }
+          for (let b = 0; b < buckets; b++) {
+            peaks[b] = peaks[b] / maxPeak;
+          }
+          peaksRef.current = peaks;
+          lastDecodedSrcRef.current = src;
+          setPeaksTick((t) => t + 1);
+        } finally {
+          decodeCtx.close().catch(() => {});
+        }
+      } catch {
+        // Non-fatal: fallback cleanly to baseline monitor ticks
+      }
+    };
+    const onLoaded = () => {
+      void decodePeaks();
+    };
+    audioElement.addEventListener('loadedmetadata', onLoaded);
+    audioElement.addEventListener('loadeddata', onLoaded);
+    void decodePeaks();
+    return () => {
+      cancelled = true;
+      audioElement.removeEventListener('loadedmetadata', onLoaded);
+      audioElement.removeEventListener('loadeddata', onLoaded);
+    };
+  }, [audioElement]);
 
   // Acquire (or reuse) the analyser for this audio element.
   useEffect(() => {
@@ -164,6 +236,30 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({ audioElement, 
           ctx2d.lineTo(width, height / 2);
           ctx2d.stroke();
         }
+      } else if (peaksRef.current && peaksRef.current.length > 0) {
+        const peaks = peaksRef.current;
+        const dur = audioElement && Number.isFinite(audioElement.duration) && audioElement.duration > 0
+          ? audioElement.duration
+          : 0;
+        const progress = dur > 0 && audioElement ? Math.min(1, Math.max(0, audioElement.currentTime / dur)) : 0;
+        const barW = width / peaks.length;
+        const playedCutoff = Math.floor(progress * peaks.length);
+        for (let i = 0; i < peaks.length; i++) {
+          const amp = Math.max(0.08, peaks[i]);
+          const h = amp * (height - 12);
+          const y = (height - h) / 2;
+          ctx2d.fillStyle = i < playedCutoff ? '#F5A623' : 'rgba(245, 166, 35, 0.34)';
+          ctx2d.fillRect(i * barW + 0.5, y, Math.max(1.5, barW - 1.5), h);
+        }
+        if (dur > 0) {
+          const px = progress * width;
+          ctx2d.strokeStyle = '#F8FAFC';
+          ctx2d.lineWidth = 1.25;
+          ctx2d.beginPath();
+          ctx2d.moveTo(px, 4);
+          ctx2d.lineTo(px, height - 4);
+          ctx2d.stroke();
+        }
       } else {
         // Calibrated zero-signal baseline ticks
         ctx2d.strokeStyle = 'rgba(148, 163, 184, 0.14)';
@@ -181,13 +277,22 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({ audioElement, 
     };
 
     render();
+    const onScrub = () => {
+      if (!isPlaying) render();
+    };
+    audioElement?.addEventListener('timeupdate', onScrub);
+    audioElement?.addEventListener('seeked', onScrub);
+    audioElement?.addEventListener('ended', onScrub);
 
     return () => {
+      audioElement?.removeEventListener('timeupdate', onScrub);
+      audioElement?.removeEventListener('seeked', onScrub);
+      audioElement?.removeEventListener('ended', onScrub);
       if (animFrameId.current) {
         cancelAnimationFrame(animFrameId.current);
       }
     };
-  }, [audioElement, isPlaying, mode]);
+  }, [audioElement, isPlaying, mode, peaksTick]);
 
   return (
     <div className="relative bg-surface border border-line rounded-lg px-3 py-2.5 overflow-hidden">

@@ -138,7 +138,7 @@ export const CanvasMiniMap: React.FC<CanvasMiniMapProps> = ({
 
         {/* Viewport rectangle */}
         <div
-          className="absolute border border-info bg-info/20 rounded pointer-events-none transition-all duration-75"
+          className="absolute border border-content/75 bg-brand/10 rounded pointer-events-none transition-all duration-75"
           style={{
             left: `${vpLeft}px`,
             top: `${vpTop}px`,
