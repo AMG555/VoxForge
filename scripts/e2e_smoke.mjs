@@ -65,7 +65,7 @@ async function main() {
     await page.getByText(/Hardware Capability Profile/i).waitFor({ timeout: 10000 });
 
     // Open Software Updates modal and confirm GitHub-free wording
-    await page.getByRole('button', { name: /Updates/i }).click();
+    await page.getByRole('button', { name: /^Updates/i }).first().click();
     const dialog = page.getByRole('dialog');
     await dialog.waitFor({ timeout: 10000 });
     const dialogText = await dialog.innerText();
