@@ -160,7 +160,7 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
       aria-modal="true"
       aria-label="Software update manager"
     >
-      <div className="w-full max-w-xl bg-surface border border-line rounded-xl shadow-2xl overflow-hidden text-content">
+      <div className="w-full max-w-xl bg-surface border border-line rounded-xl shadow-2xl overflow-hidden text-content vf-modal-enter">
         {/* Header */}
         <div className="px-5 py-4 bg-app border-b border-line flex items-center justify-between">
           <div className="flex items-center space-x-3">

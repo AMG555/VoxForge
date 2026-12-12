@@ -355,6 +355,7 @@ export const App: React.FC = () => {
 
           <main className="flex-1 flex min-h-0 overflow-hidden">
             <Suspense fallback={<PanelFallback label={activeTab} />}>
+              <div key={activeTab} className="vf-enter flex-1 flex min-w-0 min-h-0 overflow-hidden">
         {activeTab === 'workflows' && (
           <WorkflowsDashboard
             onOpenWorkflow={handleOpenWorkflow}
@@ -397,6 +398,7 @@ export const App: React.FC = () => {
           />
         )}
         {activeTab === 'qa' && <AbTestLab voices={voices} />}
+              </div>
             </Suspense>
           </main>
         </div>

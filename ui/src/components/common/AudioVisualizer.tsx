@@ -298,7 +298,15 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({ audioElement, 
     <div className="relative bg-surface border border-line rounded-lg px-3 py-2.5 overflow-hidden">
       <div className="flex items-center justify-between mb-1.5">
         <span className="text-2xs font-mono tracking-wider text-content-secondary flex items-center gap-1.5">
-          <span className={`w-1.5 h-1.5 rounded-full ${isPlaying ? 'bg-success animate-pulse' : 'bg-content-muted'}`} />
+          {isPlaying ? (
+            <span className="inline-flex items-end gap-0.5 h-2.5" aria-hidden>
+              <span className="w-0.5 h-2.5 rounded-full bg-success vf-eq-bar" />
+              <span className="w-0.5 h-2 rounded-full bg-success vf-eq-bar" style={{ animationDelay: '0.18s' }} />
+              <span className="w-0.5 h-2.5 rounded-full bg-success vf-eq-bar" style={{ animationDelay: '0.32s' }} />
+            </span>
+          ) : (
+            <span className="w-1.5 h-1.5 rounded-full bg-content-muted" />
+          )}
           Audio Monitor
         </span>
         <div className="flex items-center space-x-1 bg-elevated p-0.5 rounded border border-line">

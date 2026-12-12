@@ -221,8 +221,12 @@
     color: var(--vf-text-secondary);
     transition: background var(--vf-dur-fast) var(--vf-ease),
       color var(--vf-dur-fast) var(--vf-ease),
-      border-color var(--vf-dur-fast) var(--vf-ease);
+      border-color var(--vf-dur-fast) var(--vf-ease),
+      transform var(--vf-dur-fast) var(--vf-ease);
     cursor: pointer;
+  }
+  .vf-btn:active:not(:disabled):not([aria-disabled='true']) {
+    transform: scale(0.98);
   }
   .vf-btn:hover {
     background: var(--vf-raised);
@@ -265,8 +269,12 @@
     background: transparent;
     color: var(--vf-text-muted);
     transition: background var(--vf-dur-fast) var(--vf-ease),
-      color var(--vf-dur-fast) var(--vf-ease);
+      color var(--vf-dur-fast) var(--vf-ease),
+      transform var(--vf-dur-fast) var(--vf-ease);
     cursor: pointer;
+  }
+  .vf-icon-btn:active {
+    transform: scale(0.95);
   }
   .vf-icon-btn:hover {
     background: var(--vf-elevated);
@@ -398,4 +406,31 @@
 }
 .vf-enter {
   animation: vf-fade-in var(--vf-dur) var(--vf-ease) both;
+}
+
+@keyframes vf-modal-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.982) translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.vf-modal-enter {
+  animation: vf-modal-pop 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes vf-eq-pulse {
+  0%, 100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+.vf-eq-bar {
+  transform-origin: bottom;
+  animation: vf-eq-pulse 0.65s ease-in-out infinite;
 }

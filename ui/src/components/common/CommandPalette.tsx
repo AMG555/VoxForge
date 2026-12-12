@@ -232,7 +232,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xl bg-surface border border-line-strong rounded-xl shadow-elev2 overflow-hidden vf-enter"
+        className="w-full max-w-xl bg-surface border border-line-strong rounded-xl shadow-elev2 overflow-hidden vf-modal-enter"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
