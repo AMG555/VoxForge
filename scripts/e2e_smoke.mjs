@@ -40,6 +40,19 @@ async function main() {
     const title = await page.title();
     assert.match(title, /VoxForge/i, `Unexpected title: ${title}`);
 
+    // Dismiss First-Run Setup Wizard if auto-opened on a clean host
+    const setupModal = page.locator('[aria-labelledby="voxforge-setup-title"]');
+    if (await setupModal.isVisible().catch(() => false)) {
+      const skipBtn = page.getByRole('button', { name: /Skip for now/i });
+      const closeBtn = page.getByRole('button', { name: 'Close setup wizard' });
+      if (await skipBtn.isVisible().catch(() => false)) {
+        await skipBtn.click();
+      } else {
+        await closeBtn.click();
+      }
+      await setupModal.waitFor({ state: 'hidden', timeout: 5000 });
+    }
+
     // Navigate through core views
     await page.getByRole('button', { name: 'Voice Lab' }).click();
     await page.getByRole('button', { name: /Clone New Voice/i }).waitFor({ timeout: 10000 });
