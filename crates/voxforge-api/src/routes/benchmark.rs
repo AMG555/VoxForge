@@ -16,6 +16,16 @@ use crate::state::AppState;
 /// so concurrent POSTs must not stack unbounded workloads.
 static BENCHMARK_RUNNING: AtomicBool = AtomicBool::new(false);
 
+/// Clears [`BENCHMARK_RUNNING`] on drop, so a panic inside `run_all()` cannot leave
+/// the endpoint permanently returning 409 until the server restarts.
+struct BenchmarkRunGuard;
+
+impl Drop for BenchmarkRunGuard {
+    fn drop(&mut self) {
+        BENCHMARK_RUNNING.store(false, Ordering::Release);
+    }
+}
+
 #[derive(Serialize)]
 pub struct BenchmarkListResponse {
     pub count: usize,
@@ -48,9 +58,9 @@ pub async fn trigger_run(State(state): State<AppState>) -> StatusCode {
     let store = state.benchmark_store.clone();
 
     tokio::spawn(async move {
+        let _guard = BenchmarkRunGuard;
         let runner = BenchmarkRunner::new(registry, store);
         runner.run_all().await;
-        BENCHMARK_RUNNING.store(false, Ordering::Release);
     });
 
     StatusCode::ACCEPTED
