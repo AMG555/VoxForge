@@ -101,7 +101,7 @@ const DEFAULT_PRESETS: StoredWorkflow[] = [
   },
   {
     id: 'preset-podcast',
-    name: 'Multi-Voice Studio Podcast',
+    name: 'Multi-Speaker Podcast',
     category: 'Podcast',
     tags: ['podcast', 'interview', 'mastering'],
     nodes: [

@@ -601,7 +601,7 @@ export const FirstRunWizard: React.FC = () => {
               </div>
             </>
           ) : (
-            /* Live Installer Progress View (VoiceStudio-inspired steps + details + Cancel) */
+            /* Live Installer Progress View (streamed install steps + details + Cancel) */
             <div className="space-y-4">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs font-mono">

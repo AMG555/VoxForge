@@ -147,7 +147,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
     },
     {
       id: 'template-podcast',
-      title: 'Multi-Voice Studio Podcast',
+      title: 'Multi-Speaker Podcast',
       description: 'Host & guest conversational turn-taking, inter-speaker pauses, and high-fidelity DSP mastering filter.',
       category: 'Podcast',
       nodeCount: 6,

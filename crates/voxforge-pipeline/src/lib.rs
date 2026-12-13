@@ -478,7 +478,7 @@ mod tests {
         let executor = PipelineExecutor::new(registry);
         let pipeline = PipelineDefinition {
             id: Uuid::new_v4(),
-            name: "Podcast Multi-Voice Studio".to_string(),
+            name: "Podcast Multi-Speaker".to_string(),
             description: Some("Podcast interview studio".to_string()),
             nodes: vec![
                 PipelineNode {

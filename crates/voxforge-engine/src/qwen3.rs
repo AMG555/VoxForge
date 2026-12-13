@@ -1677,7 +1677,7 @@ impl Qwen3TtsEngine {
             edge.synthesize(&synth_req).await?
         };
 
-        // 7b. VoiceStudio-grade pure-Rust prosody & modulation transfer (intonation span, contour,
+        // 7b. Broadcast-grade pure-Rust prosody & modulation transfer (intonation span, contour,
         // syllabic stress contrast, spectral tilt, and instruct delivery steering)
         voxforge_audio::ModulationTransfer::apply(
             &mut chunk.pcm_data,
