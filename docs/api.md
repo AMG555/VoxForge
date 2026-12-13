@@ -1175,7 +1175,7 @@ Authorization: Bearer <api_key>
 | GET  | `/v1/jobs/checkpoints` | List longform/audiobook job checkpoint manifests |
 | POST | `/v1/jobs/checkpoint` | Register a longform render job checkpoint |
 | POST | `/v1/jobs/{id}/resume` | Resume an interrupted render job from checkpoint |
-| GET  | `/v1/telephony/twilio/stream` | Bidirectional WebSocket stream for Twilio Media Streams |
+| GET  | `/v1/telephony/twilio/stream` | Twilio Media Streams gateway (returns `501` — media pipeline not wired) |
 | GET  | `/v1/voice-identities` | List portable voice identities |
 | POST | `/v1/voice-identities` | Register/update a portable voice identity |
 | GET  | `/v1/voice-identities/{id}` | Get voice identity by ID |
