@@ -1285,7 +1285,7 @@ mod tests {
         let body = res.into_body().collect().await.unwrap().to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(
-            json["problem_type"].as_str().unwrap(),
+            json["type"].as_str().unwrap_or("<none>"),
             "https://voxforge.org/errors/transcription-failed"
         );
     }
@@ -1889,6 +1889,7 @@ mod tests {
                 serde_json::json!({
                     "audio_base64": wav_b64,
                     "target_voice": "cloned-sts-target",
+                    "asr_model": "mock-asr",
                     "language": "ml-IN",
                     "precision": 24,
                     "response_format": "wav"
@@ -1896,7 +1897,7 @@ mod tests {
                 .to_string(),
             ))
             .unwrap();
-        let sts_res = app.oneshot(sts_req).await.unwrap();
+        let sts_res = app.clone().oneshot(sts_req).await.unwrap();
         assert_eq!(sts_res.status(), StatusCode::OK);
         assert_eq!(
             sts_res
@@ -1905,6 +1906,24 @@ mod tests {
                 .and_then(|v| v.to_str().ok()),
             Some("cloned-sts-target")
         );
+
+        // 3. An unknown explicit ASR engine is a 404, not a silent default.
+        let bad_asr = Request::builder()
+            .method("POST")
+            .uri("/v1/audio/speech-to-speech")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "audio_base64": wav_b64,
+                    "target_voice": "cloned-sts-target",
+                    "asr_model": "nope-asr",
+                    "response_format": "wav"
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let bad_asr_res = app.oneshot(bad_asr).await.unwrap();
+        assert_eq!(bad_asr_res.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

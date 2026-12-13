@@ -50,6 +50,10 @@ pub struct SpeechToSpeechRequest {
     /// Output container format.
     #[serde(default)]
     pub response_format: AudioContainerFormat,
+    /// Optional ASR engine id used to transcribe the source audio (e.g.
+    /// "whisper-base", "mock-asr"). Defaults to the registry's default engine.
+    #[serde(default)]
+    pub asr_model: Option<String>,
 }
 
 pub const MAX_AUDIO_PAYLOAD_CHARS: usize = 32 * 1024 * 1024;
@@ -147,16 +151,31 @@ pub async fn speech_to_speech(
     {
         (neural_text, source_duration_sec)
     } else {
-        let asr_engine = state.asr_registry.default_engine().await.ok_or_else(|| {
-            let err = ProblemDetails {
-                problem_type: "https://voxforge.org/errors/no-asr-engine".to_string(),
-                title: "No Default ASR Engine".to_string(),
-                status: 500,
-                detail: "No default speech recognition engine registered".to_string(),
-                instance: "/v1/audio/speech-to-speech".to_string(),
-            };
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
-        })?;
+        let asr_engine = if let Some(model_id) = payload.asr_model.as_deref() {
+            // An explicitly requested ASR engine that is not registered is an
+            // error, not a silent fall back to the default engine.
+            state.asr_registry.get(model_id).await.ok_or_else(|| {
+                let err = ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/asr-engine-not-found".to_string(),
+                    title: "ASR Engine Not Found".to_string(),
+                    status: StatusCode::NOT_FOUND.as_u16(),
+                    detail: format!("ASR engine '{model_id}' not found in registry"),
+                    instance: "/v1/audio/speech-to-speech".to_string(),
+                };
+                (StatusCode::NOT_FOUND, Json(err))
+            })?
+        } else {
+            state.asr_registry.default_engine().await.ok_or_else(|| {
+                let err = ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/no-asr-engine".to_string(),
+                    title: "No Default ASR Engine".to_string(),
+                    status: 500,
+                    detail: "No default speech recognition engine registered".to_string(),
+                    instance: "/v1/audio/speech-to-speech".to_string(),
+                };
+                (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
+            })?
+        };
 
         let opts = TranscriptionOptions {
             language: payload.language.clone(),
