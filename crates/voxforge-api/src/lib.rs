@@ -337,6 +337,133 @@ mod tests {
         assert_eq!(json["confidence_rating"], "high");
     }
 
+    /// Build a JSON POST request for the router under test.
+    fn json_post(uri: &str, body: serde_json::Value) -> Request<Body> {
+        Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("Content-Type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_unknown_voice_is_not_silently_substituted() {
+        // A concrete-but-unknown voice must be a 404, never the engine's first
+        // voice returned with a 200 (which is a different speaker).
+        let app = create_app(setup_test_state(None).await);
+        let res = app
+            .oneshot(json_post(
+                "/v1/audio/speech",
+                serde_json::json!({ "model": "mock-tts", "input": "hello", "voice": "totally-not-a-voice" }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn test_blank_voice_uses_engine_default() {
+        // Omitting / blanking the voice is the intended "use this engine" case.
+        let app = create_app(setup_test_state(None).await);
+        let res = app
+            .oneshot(json_post(
+                "/v1/audio/speech",
+                serde_json::json!({ "model": "mock-tts", "input": "hello", "voice": "" }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn test_dub_unknown_speaker_returns_404() {
+        let app = create_app(setup_test_state(None).await);
+        let res = app
+            .oneshot(json_post(
+                "/v1/audio/dub",
+                serde_json::json!({ "script": [ { "speaker": "no-such-speaker", "text": "hello" } ] }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn test_dub_invalid_precision_returns_400() {
+        let app = create_app(setup_test_state(None).await);
+        let res = app
+            .oneshot(json_post(
+                "/v1/audio/dub",
+                serde_json::json!({
+                    "script": [ { "speaker": "mock-en-female", "text": "hello" } ],
+                    "precision": 20
+                }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn test_conversion_invalid_precision_returns_400() {
+        let app = create_app(setup_test_state(None).await);
+        let res = app
+            .oneshot(json_post(
+                "/v1/audio/speech-to-speech",
+                serde_json::json!({ "audio_base64": "AAAA", "target_voice": "mock-en-female", "precision": 20 }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn test_jobs_checkpoint_empty_job_id_rejected() {
+        // An empty id would sanitize to the shared "unknown" dir and collide
+        // with other jobs; it must be rejected instead.
+        let app = create_app(setup_test_state(None).await);
+        let res = app
+            .oneshot(json_post(
+                "/v1/jobs/checkpoint",
+                serde_json::json!({ "job_id": "", "job_type": "audiobook", "title": "T", "chapters": [] }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn test_verify_voice_unknown_profile_returns_404() {
+        let app = create_app(setup_test_state(None).await);
+        let pcm: Vec<i16> = (0..9600)
+            .map(|i| ((i as f32 * 0.05).sin() * 12000.0) as i16)
+            .collect();
+        let wav = voxforge_audio::WavEncoder::encode_pcm16_to_wav(&pcm, 24000, 1).unwrap();
+        let audio = hex::encode(&wav);
+        let res = app
+            .oneshot(json_post(
+                "/v1/voices/verify",
+                serde_json::json!({ "test_audio_base64": audio, "voice_profile_id": "no-such-profile" }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn test_compose_in_character_unknown_profile_returns_404() {
+        let app = create_app(setup_test_state(None).await);
+        let res = app
+            .oneshot(json_post(
+                "/v1/voices/no-such-profile/compose",
+                serde_json::json!({ "prompt": "hello" }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
     #[tokio::test]
     async fn test_openai_speech_empty_input_fails() {
         let state = setup_test_state(None).await;
