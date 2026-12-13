@@ -740,7 +740,7 @@ pub async fn synthesize_speech(
         }
     }
 
-    let final_pcm = if pcm_chunks.len() == 1 {
+    let mut final_pcm = if pcm_chunks.len() == 1 {
         pcm_chunks.remove(0)
     } else if pcm_chunks.is_empty() {
         Vec::new()
@@ -748,6 +748,15 @@ pub async fn synthesize_speech(
         let slices: Vec<&[i16]> = pcm_chunks.iter().map(|v| v.as_slice()).collect();
         AudioMerger::concatenate_with_equal_power_crossfade(&slices, sample_rate, crossfade_ms)
     };
+
+    // The cloned-voice path consumed `instruct` inside the engine; every engine
+    // reaching this generic path does not, so apply the delivery style here to
+    // keep the studio delivery control meaningful on cloud/base voices.
+    if let Some(instruct) = payload.instruct.as_deref().filter(|s| !s.trim().is_empty()) {
+        if !final_pcm.is_empty() {
+            voxforge_audio::apply_instruct_style(&mut final_pcm, sample_rate, instruct);
+        }
+    }
 
     let elapsed = start.elapsed();
     state
@@ -819,8 +828,19 @@ pub async fn synthesize_speech_stream(
         })?
     };
 
+    let instruct_filter = payload.instruct.clone().filter(|s| !s.trim().is_empty());
+
     let stream = poll_fn(move |cx| match rx.poll_recv(cx) {
-        std::task::Poll::Ready(Some(Ok(chunk))) => {
+        std::task::Poll::Ready(Some(Ok(mut chunk))) => {
+            if let Some(instruct) = instruct_filter.as_deref() {
+                if !chunk.pcm_data.is_empty() {
+                    voxforge_audio::apply_instruct_style(
+                        &mut chunk.pcm_data,
+                        chunk.sample_rate,
+                        instruct,
+                    );
+                }
+            }
             let bytes: Vec<u8> = chunk
                 .pcm_data
                 .iter()
@@ -1032,10 +1052,21 @@ async fn handle_speech_socket(mut socket: WebSocket, state: AppState) {
                         }
                     };
 
+                let ws_instruct = req.instruct.clone().filter(|s| !s.trim().is_empty());
+
                 let mut total_samples = 0;
                 while let Some(chunk_res) = rx.recv().await {
                     match chunk_res {
-                        Ok(chunk) => {
+                        Ok(mut chunk) => {
+                            if let Some(instruct) = ws_instruct.as_deref() {
+                                if !chunk.pcm_data.is_empty() {
+                                    voxforge_audio::apply_instruct_style(
+                                        &mut chunk.pcm_data,
+                                        chunk.sample_rate,
+                                        instruct,
+                                    );
+                                }
+                            }
                             total_samples += chunk.pcm_data.len();
                             let bytes: Vec<u8> = chunk
                                 .pcm_data

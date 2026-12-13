@@ -49,6 +49,20 @@ pub fn apply_whisper_style(pcm: &mut [i16], sample_rate: u32) {
     crate::dsp::ModulationTransfer::apply(pcm, sample_rate, None, Some("whisper soft"));
 }
 
+/// Apply an instruct-driven delivery style (e.g. `"whisper"`, `"urgent"`,
+/// `"cheerful"`) to already-synthesized speech.
+///
+/// Engines with a native cloning/prosody pipeline consume `instruct` themselves.
+/// Cloud and other non-clone voices do not, so the route applies the same
+/// instruct targets (pitch-span, dynamic contrast, spectral tilt, breathiness)
+/// here to keep the studio delivery control meaningful on every engine.
+pub fn apply_instruct_style(pcm: &mut [i16], sample_rate: u32, instruct: &str) {
+    if instruct.trim().is_empty() {
+        return;
+    }
+    crate::dsp::ModulationTransfer::apply(pcm, sample_rate, None, Some(instruct));
+}
+
 /// Parse paralinguistic tags and text into an ordered sequence of segments.
 ///
 /// `[whisper]` (or `[whispered]`) turns the whisper delivery style on for the
@@ -391,6 +405,29 @@ mod tests {
         let before = pcm.clone();
         apply_whisper_style(&mut pcm, sr);
         assert_ne!(pcm, before, "whisper style must change the waveform");
+    }
+
+    #[test]
+    fn test_apply_instruct_style_alters_signal_but_blank_is_noop() {
+        let sr = 24000u32;
+        let make = || -> Vec<i16> {
+            (0..sr)
+                .map(|i| {
+                    let t = i as f32 / sr as f32;
+                    (16000.0 * (2.0 * std::f32::consts::PI * 180.0 * t).sin()) as i16
+                })
+                .collect()
+        };
+
+        let mut blank = make();
+        let blank_before = blank.clone();
+        apply_instruct_style(&mut blank, sr, "   ");
+        assert_eq!(blank, blank_before, "blank instruct must be a no-op");
+
+        let mut styled = make();
+        let before = styled.clone();
+        apply_instruct_style(&mut styled, sr, "whisper");
+        assert_ne!(styled, before, "instruct style must change the waveform");
     }
 
     #[test]
