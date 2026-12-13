@@ -1236,6 +1236,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_unknown_api_path_returns_json_404_not_spa() {
+        let state = setup_test_state(None).await;
+        let app = create_app(state);
+
+        // A mistyped API endpoint must be a JSON 404, never the SPA HTML shell
+        // served with HTTP 200 (which makes a removed endpoint look alive).
+        for uri in ["/v1/nope", "/v1/audio/does-not-exist", "/mcp/nope"] {
+            let req = Request::builder().uri(uri).body(Body::empty()).unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND, "uri {uri}");
+            let ct = res.headers().get("content-type").unwrap().to_str().unwrap();
+            assert!(ct.contains("application/json"), "uri {uri} ct {ct}");
+            let body = res.into_body().collect().await.unwrap().to_bytes();
+            let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(parsed["status"], 404, "uri {uri}");
+        }
+
+        // Non-API paths still fall back to the SPA shell.
+        let req = Request::builder()
+            .uri("/canvas")
+            .body(Body::empty())
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let ct = res.headers().get("content-type").unwrap().to_str().unwrap();
+        assert!(ct.contains("text/html"));
+    }
+
+    #[tokio::test]
     async fn test_favicon_ico_endpoint() {
         let state = setup_test_state(None).await;
         let app = create_app(state);
