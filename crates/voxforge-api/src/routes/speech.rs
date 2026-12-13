@@ -10,16 +10,17 @@ use axum::{
     response::Response,
     Json,
 };
-use futures::stream;
+use futures::stream::poll_fn;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tokio::sync::mpsc;
 use tracing::warn;
 
 use voxforge_audio::{
     has_paralinguistic_tags, parse_paralinguistic_text, AudioMerger, ParalinguisticSegment,
     ParalinguisticSynthesizer, WavEncoder,
 };
-use voxforge_core::error::ProblemDetails;
+use voxforge_core::error::{ProblemDetails, Result as CoreResult};
 use voxforge_core::models::{AudioChunk, AudioContainerFormat, Voice};
 use voxforge_engine::{SynthesisRequest, TtsEngine};
 use voxforge_router::SynthesisPolicy;
@@ -784,39 +785,55 @@ pub async fn synthesize_speech_stream(
         text: state
             .pronunciation
             .process_with_language(&payload.input, synth_lang),
-        voice_id: voice.id,
+        voice_id: voice.id.clone(),
         speed: payload.speed,
         pitch: payload.pitch.unwrap_or(0.0),
         format: payload.response_format,
     };
 
-    let rx = engine.synthesize_stream(&synth_req).await.map_err(|e| {
-        let err = ProblemDetails {
-            problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
-            title: "Streaming Synthesis Error".to_string(),
-            status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
-            detail: e.to_string(),
-            instance: "/v1/audio/speech/stream".to_string(),
-        };
-        (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
-    })?;
+    // Paralinguistic tags (`[laugh]`, `[whisper]…[/whisper]`, `[pause:500ms]`)
+    // must be honoured on the streaming surface too — otherwise the tags leak
+    // into the prompt and get spoken literally. Build a chunk channel from the
+    // parsed segments; a plain prompt keeps the engine's native stream.
+    let mut rx: mpsc::Receiver<CoreResult<AudioChunk>> = if has_paralinguistic_tags(&payload.input)
+    {
+        let (tx, rx) = mpsc::channel(16);
+        let seg_state = state.clone();
+        let seg_engine = engine.clone();
+        let seg_voice = voice.clone();
+        let seg_payload = payload.clone();
+        tokio::spawn(async move {
+            stream_tagged_segments(tx, seg_state, seg_engine, seg_payload, seg_voice).await;
+        });
+        rx
+    } else {
+        engine.synthesize_stream(&synth_req).await.map_err(|e| {
+            let err = ProblemDetails {
+                problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
+                title: "Streaming Synthesis Error".to_string(),
+                status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+                detail: e.to_string(),
+                instance: "/v1/audio/speech/stream".to_string(),
+            };
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
+        })?
+    };
 
-    let stream = stream::unfold(rx, |mut rx| async move {
-        match rx.recv().await {
-            Some(Ok(chunk)) => {
-                let bytes: Vec<u8> = chunk
-                    .pcm_data
-                    .iter()
-                    .flat_map(|s| s.to_le_bytes())
-                    .collect();
-                Some((Ok::<_, std::io::Error>(Bytes::from(bytes)), rx))
-            }
-            Some(Err(e)) => {
-                warn!("Streaming synthesis chunk error: {e}");
-                None
-            }
-            None => None,
+    let stream = poll_fn(move |cx| match rx.poll_recv(cx) {
+        std::task::Poll::Ready(Some(Ok(chunk))) => {
+            let bytes: Vec<u8> = chunk
+                .pcm_data
+                .iter()
+                .flat_map(|s| s.to_le_bytes())
+                .collect();
+            std::task::Poll::Ready(Some(Ok::<_, std::io::Error>(Bytes::from(bytes))))
         }
+        std::task::Poll::Ready(Some(Err(e))) => {
+            warn!("Streaming synthesis chunk error: {e}");
+            std::task::Poll::Ready(None)
+        }
+        std::task::Poll::Ready(None) => std::task::Poll::Ready(None),
+        std::task::Poll::Pending => std::task::Poll::Pending,
     });
 
     let response = Response::builder()
@@ -840,6 +857,88 @@ pub async fn synthesize_speech_stream(
         })?;
 
     Ok(response)
+}
+
+/// Stream a tagged prompt one segment at a time, splicing procedural emotion
+/// events inline and applying the whisper delivery style to whisper spans.
+async fn stream_tagged_segments(
+    tx: mpsc::Sender<CoreResult<AudioChunk>>,
+    state: AppState,
+    engine: Arc<dyn TtsEngine>,
+    payload: OpenAiSpeechRequest,
+    voice: Voice,
+) {
+    let mut sample_rate = voice.sample_rate_hz;
+    let mut channels = 1u16;
+
+    for seg in parse_paralinguistic_text(&payload.input) {
+        let (text, whispered) = match seg {
+            ParalinguisticSegment::Emotion(tag) => {
+                let event_pcm = ParalinguisticSynthesizer::synthesize_event(tag, sample_rate);
+                if !event_pcm.is_empty() {
+                    let chunk = AudioChunk {
+                        pcm_data: event_pcm,
+                        sample_rate,
+                        channels,
+                        is_final: false,
+                    };
+                    if tx.send(Ok(chunk)).await.is_err() {
+                        return;
+                    }
+                }
+                continue;
+            }
+            ParalinguisticSegment::Text(text) => (text, false),
+            ParalinguisticSegment::Whisper(text) => (text, true),
+        };
+
+        let eff_lang = payload
+            .language
+            .as_deref()
+            .filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("AUTO"))
+            .or(Some(voice.language.as_str()));
+        for chunk_text in split_text_into_chunks(&text, 800) {
+            let synth_lang = effective_pronunciation_language(&chunk_text, eff_lang);
+            let synth_req = SynthesisRequest {
+                text: state
+                    .pronunciation
+                    .process_with_language(&chunk_text, synth_lang),
+                voice_id: voice.id.clone(),
+                speed: payload.speed,
+                pitch: payload.pitch.unwrap_or(0.0),
+                format: payload.response_format,
+            };
+
+            let mut rx = match engine.synthesize_stream(&synth_req).await {
+                Ok(r) => r,
+                Err(e) => {
+                    let _ = tx.send(Err(e)).await;
+                    return;
+                }
+            };
+            while let Some(chunk_res) = rx.recv().await {
+                match chunk_res {
+                    Ok(mut chunk) => {
+                        if whispered {
+                            voxforge_audio::apply_whisper_style(
+                                &mut chunk.pcm_data,
+                                chunk.sample_rate,
+                            );
+                        }
+                        sample_rate = chunk.sample_rate;
+                        channels = chunk.channels;
+                        if tx.send(Ok(chunk)).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Err(e)).await;
+                        return;
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub async fn speech_websocket(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
@@ -890,33 +989,48 @@ async fn handle_speech_socket(mut socket: WebSocket, state: AppState) {
                     }
                 };
 
-                let eff_lang = req
-                    .language
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("AUTO"))
-                    .or(Some(voice.language.as_str()));
-                let synth_lang = effective_pronunciation_language(&req.input, eff_lang);
-                let synth_req = SynthesisRequest {
-                    text: state
-                        .pronunciation
-                        .process_with_language(&req.input, synth_lang),
-                    voice_id: voice.id,
-                    speed: req.speed.clamp(0.25, 4.0),
-                    pitch: req.pitch.unwrap_or(0.0).clamp(-50.0, 50.0),
-                    format: req.response_format,
-                };
-
-                let mut rx = match engine.synthesize_stream(&synth_req).await {
-                    Ok(r) => r,
-                    Err(e) => {
-                        let _ = socket
-                            .send(Message::Text(
-                                json!({ "error": e.to_string() }).to_string().into(),
-                            ))
-                            .await;
-                        continue;
-                    }
-                };
+                // Honour paralinguistic tags on the socket surface too, so tagged
+                // prompts aren't read literally.
+                let mut rx: mpsc::Receiver<CoreResult<AudioChunk>> =
+                    if has_paralinguistic_tags(&req.input) {
+                        let (tx, rx) = mpsc::channel(16);
+                        let seg_state = state.clone();
+                        let seg_engine = engine.clone();
+                        let seg_voice = voice.clone();
+                        let seg_req = req.clone();
+                        tokio::spawn(async move {
+                            stream_tagged_segments(tx, seg_state, seg_engine, seg_req, seg_voice)
+                                .await;
+                        });
+                        rx
+                    } else {
+                        let eff_lang = req
+                            .language
+                            .as_deref()
+                            .filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("AUTO"))
+                            .or(Some(voice.language.as_str()));
+                        let synth_lang = effective_pronunciation_language(&req.input, eff_lang);
+                        let synth_req = SynthesisRequest {
+                            text: state
+                                .pronunciation
+                                .process_with_language(&req.input, synth_lang),
+                            voice_id: voice.id,
+                            speed: req.speed.clamp(0.25, 4.0),
+                            pitch: req.pitch.unwrap_or(0.0).clamp(-50.0, 50.0),
+                            format: req.response_format,
+                        };
+                        match engine.synthesize_stream(&synth_req).await {
+                            Ok(r) => r,
+                            Err(e) => {
+                                let _ = socket
+                                    .send(Message::Text(
+                                        json!({ "error": e.to_string() }).to_string().into(),
+                                    ))
+                                    .await;
+                                continue;
+                            }
+                        }
+                    };
 
                 let mut total_samples = 0;
                 while let Some(chunk_res) = rx.recv().await {

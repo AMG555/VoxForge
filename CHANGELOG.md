@@ -13,8 +13,10 @@ Versioning: [Semantic Versioning](https://semver.org/).
 - **Inline `[whisper]` delivery tag**: Wrap any span of a prompt in `[whisper]…[/whisper]` (a bare `[whisper]` runs to the end) to colorize just that span with the whisper delivery style — reduced pitch span, gentler dynamics, and added aspiration — matching the request-level `instruct: "whisper"` directive. Available from the studio's tag inserter and honored by both the workstation and clone pipelines.
 
 ### Fixed
+- **Streaming speech endpoints panicked per request**: `/v1/audio/speech/stream` wrapped the engine's chunk receiver in `futures::stream::unfold`, which panics (`Unfold must not be polled after it returned Poll::Ready(None)`) as soon as the response body is polled again after completion — every request aborted the connection with a socket reset and killed a worker thread. Replaced with a `poll_fn` adapter over the receiver, which is safe to poll after end-of-stream.
 - **Pronunciation rule tester parity**: The panel's tester and the speech endpoint re-implemented dictionary matching with an ASCII `\b` regex, so previews could disagree with real output and never matched non-Latin terms. Both now call the shared Unicode-aware whole-word matcher.
 - **Muted text contrast**: Raised the muted text token so 11px labels (voice language badges, counters, hints) clear WCAG AA against the elevated surface instead of sitting at 4.21:1.
+- **Paralinguistic tags on `/v1/audio/speech/stream` and `/v1/audio/speech/ws`**: These surfaces passed the prompt straight to the engine, so `[laugh]`, `[pause:…]`, and `[whisper]…[/whisper]` were spoken literally instead of being performed. Both now parse the segment script, splice procedural emotion events inline, and apply the whisper style to whisper spans — matching the non-streaming endpoint.
 
 ---
 
