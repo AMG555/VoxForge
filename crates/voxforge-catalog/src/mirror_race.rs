@@ -49,7 +49,13 @@ impl MirrorRaceManager {
         let client = Client::builder()
             .timeout(Duration::from_secs(5))
             .build()
-            .unwrap_or_default();
+            .unwrap_or_else(|e| {
+                tracing::warn!(
+                    error = %e,
+                    "Failed to build mirror-probe HTTP client with timeout; using default client"
+                );
+                Client::default()
+            });
 
         let candidates = vec![
             MirrorCandidate {

@@ -847,21 +847,27 @@ impl ModelCatalogStore {
     /// Install/download a catalog model, validating host hardware constraints first.
     pub async fn install(&self, id: &str, hardware: &HardwareProfile) -> Result<CatalogItem> {
         let canonical = Self::canonical_model_id(id).to_string();
-        let mut map = self.items.write().await;
-        let item = map
-            .get_mut(&canonical)
-            .ok_or_else(|| VoxForgeError::Engine(format!("Model '{id}' not found in catalog")))?;
+
+        // Snapshot the entry and validate constraints while holding only a read
+        // lock: the download below can take minutes for multi-GB weights and must
+        // not block catalog listings or lookups for the whole workspace.
+        let snapshot = {
+            let map = self.items.read().await;
+            map.get(&canonical).cloned().ok_or_else(|| {
+                VoxForgeError::Engine(format!("Model '{id}' not found in catalog"))
+            })?
+        };
 
         // Validate hardware RAM
-        if hardware.total_memory_mb > 0 && hardware.total_memory_mb < item.min_ram_mb {
+        if hardware.total_memory_mb > 0 && hardware.total_memory_mb < snapshot.min_ram_mb {
             return Err(VoxForgeError::HardwareUnsupported(format!(
                 "Insufficient host RAM: model '{}' requires at least {}MB, but system only has {}MB",
-                id, item.min_ram_mb, hardware.total_memory_mb
+                id, snapshot.min_ram_mb, hardware.total_memory_mb
             )));
         }
 
         // Validate GPU requirement
-        if item.requires_gpu && hardware.gpus.is_empty() {
+        if snapshot.requires_gpu && hardware.gpus.is_empty() {
             return Err(VoxForgeError::HardwareUnsupported(format!(
                 "Dedicated GPU required: model '{}' requires a GPU accelerator, but none was detected",
                 id
@@ -869,7 +875,7 @@ impl ModelCatalogStore {
         }
 
         let models_dir = Self::models_dir();
-        let filename = Self::target_filename_for_model(&canonical, item.format);
+        let filename = Self::target_filename_for_model(&canonical, snapshot.format);
         let target_path = models_dir.join(&filename);
 
         // Attempt live download if URL is HTTP/HTTPS unless explicitly disabled (or test simulated mode)
@@ -879,21 +885,23 @@ impl ModelCatalogStore {
                 .unwrap_or(false);
 
         if !skip_download
-            && (item.download_url.starts_with("http://")
-                || item.download_url.starts_with("https://"))
+            && (snapshot.download_url.starts_with("http://")
+                || snapshot.download_url.starts_with("https://"))
         {
-            Self::download_file(&item.download_url, &target_path, &item.sha256)
+            Self::download_file(&snapshot.download_url, &target_path, &snapshot.sha256)
                 .await
                 .map_err(|e| {
                     VoxForgeError::Engine(format!(
                         "Failed to download model '{}' weights from {}: {}",
-                        id, item.download_url, e
+                        id, snapshot.download_url, e
                     ))
                 })?;
 
             // Companion `.onnx.json` config required by Piper ONNX runtime
-            if item.download_url.contains("piper-voices") && item.download_url.ends_with(".onnx") {
-                let json_url = format!("{}.json", item.download_url);
+            if snapshot.download_url.contains("piper-voices")
+                && snapshot.download_url.ends_with(".onnx")
+            {
+                let json_url = format!("{}.json", snapshot.download_url);
                 let json_dest = models_dir.join(format!("{filename}.json"));
                 Self::download_file(&json_url, &json_dest, "")
                     .await
@@ -916,6 +924,24 @@ impl ModelCatalogStore {
             }
         }
 
+        // Never report Installed for a model whose weights are not actually on
+        // disk. Simulated/test installs are exempt (they intentionally skip the
+        // download), but a real install that produced no file must fail.
+        if !skip_download && !target_path.exists() {
+            return Err(VoxForgeError::Engine(format!(
+                "Model '{}' has no downloadable weights (url: '{}') and no local file at {}",
+                id,
+                snapshot.download_url,
+                target_path.display()
+            )));
+        }
+
+        let mut map = self.items.write().await;
+        let item = map.get_mut(&canonical).ok_or_else(|| {
+            VoxForgeError::Engine(format!(
+                "Model '{id}' was removed from the catalog during install"
+            ))
+        })?;
         item.status = ModelStatus::Installed;
         item.installed_at = Some(Utc::now());
         item.local_path = Some(target_path.to_string_lossy().to_string());
@@ -965,30 +991,46 @@ impl ModelCatalogStore {
             )));
         }
 
-        let mut file = tokio::fs::File::create(dest).await.map_err(|e| {
+        // Stream into a sibling `.part` file and rename into place only after the
+        // digest checks pass, so a failed or aborted download never leaves a
+        // truncated file that later looks like installed weights.
+        let part_path = {
+            let mut p = dest.as_os_str().to_owned();
+            p.push(".part");
+            std::path::PathBuf::from(p)
+        };
+
+        let mut file = tokio::fs::File::create(&part_path).await.map_err(|e| {
             VoxForgeError::AudioProcessing(format!("Failed to create model file: {e}"))
         })?;
 
         let mut hasher = Sha256::new();
         let mut total_bytes: u64 = 0;
-        while let Some(chunk) = res
-            .chunk()
-            .await
-            .map_err(|e| VoxForgeError::Engine(format!("Error streaming model weights: {e}")))?
-        {
+        while let Some(chunk) = res.chunk().await.map_err(|e| {
+            // Best-effort cleanup of the partial file; the error is what matters.
+            let _ = std::fs::remove_file(&part_path);
+            VoxForgeError::Engine(format!("Error streaming model weights: {e}"))
+        })? {
             total_bytes = total_bytes.saturating_add(chunk.len() as u64);
             hasher.update(&chunk);
-            file.write_all(&chunk).await.map_err(|e| {
-                VoxForgeError::AudioProcessing(format!("Failed writing model file: {e}"))
-            })?;
+            if let Err(e) = file.write_all(&chunk).await {
+                let _ = std::fs::remove_file(&part_path);
+                return Err(VoxForgeError::AudioProcessing(format!(
+                    "Failed writing model file: {e}"
+                )));
+            }
         }
 
-        file.flush().await.map_err(|e| {
-            VoxForgeError::AudioProcessing(format!("Failed to flush model file: {e}"))
-        })?;
+        if let Err(e) = file.flush().await {
+            let _ = std::fs::remove_file(&part_path);
+            return Err(VoxForgeError::AudioProcessing(format!(
+                "Failed to flush model file: {e}"
+            )));
+        }
+        drop(file);
 
         if total_bytes < 64 {
-            let _ = tokio::fs::remove_file(dest).await;
+            let _ = tokio::fs::remove_file(&part_path).await;
             return Err(VoxForgeError::Engine(format!(
                 "Downloaded file was unexpectedly small ({total_bytes} bytes)"
             )));
@@ -999,7 +1041,7 @@ impl ModelCatalogStore {
         if pinned {
             if hash != expected_sha256 {
                 // Remove corrupted/tampered file
-                let _ = tokio::fs::remove_file(dest).await;
+                let _ = tokio::fs::remove_file(&part_path).await;
                 return Err(VoxForgeError::Engine(format!(
                     "SHA-256 verification failed for downloaded model: expected {expected_sha256}, got {hash}"
                 )));
@@ -1013,7 +1055,7 @@ impl ModelCatalogStore {
                 .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
                 .unwrap_or(false);
             if strict {
-                let _ = tokio::fs::remove_file(dest).await;
+                let _ = tokio::fs::remove_file(&part_path).await;
                 return Err(VoxForgeError::Engine(format!(
                     "Refusing to install unverified model from {url}: no pinned SHA-256 \
                      (download digest was {hash}; pin it to enable this install)"
@@ -1026,6 +1068,11 @@ impl ModelCatalogStore {
                  VOXFORGE_REQUIRE_MODEL_CHECKSUMS=1 to enforce verification"
             );
         }
+
+        tokio::fs::rename(&part_path, dest).await.map_err(|e| {
+            let _ = std::fs::remove_file(&part_path);
+            VoxForgeError::AudioProcessing(format!("Failed to finalize downloaded model file: {e}"))
+        })?;
 
         Ok(())
     }
@@ -1068,11 +1115,21 @@ impl ModelCatalogStore {
         if let Some(ref path_str) = item.local_path {
             let path = std::path::Path::new(path_str);
             if path.exists() {
-                let _ = tokio::fs::remove_file(path).await;
+                tokio::fs::remove_file(path).await.map_err(|e| {
+                    VoxForgeError::AudioProcessing(format!(
+                        "Failed to remove model weights at '{}': {e}",
+                        path.display()
+                    ))
+                })?;
             }
             let json_sidecar = std::path::PathBuf::from(format!("{path_str}.json"));
             if json_sidecar.exists() {
-                let _ = tokio::fs::remove_file(json_sidecar).await;
+                tokio::fs::remove_file(&json_sidecar).await.map_err(|e| {
+                    VoxForgeError::AudioProcessing(format!(
+                        "Failed to remove model config at '{}': {e}",
+                        json_sidecar.display()
+                    ))
+                })?;
             }
         }
 

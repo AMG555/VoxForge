@@ -20,7 +20,13 @@ impl WorkerClient {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
             .build()
-            .unwrap_or_default();
+            .unwrap_or_else(|e| {
+                tracing::warn!(
+                    error = %e,
+                    "Failed to build worker HTTP client with timeout; using default client"
+                );
+                reqwest::Client::default()
+            });
         Self { client }
     }
 
