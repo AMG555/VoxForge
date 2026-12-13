@@ -138,13 +138,23 @@ impl PipelineExecutor {
                     Ok(Ok(())) => {
                         tracing::info!(output_video = %video_out, "Successfully muxed master audio into output video container");
                     }
+                    // The caller asked for a video output; a failed mux must fail
+                    // the run rather than report success with no video written.
                     Ok(Err(e)) => {
-                        tracing::warn!(error = %e, output_video = %video_out, "Failed muxing master audio into video container");
+                        return Err(VoxForgeError::Internal(format!(
+                            "failed to mux master audio into '{video_out}': {e}"
+                        )));
                     }
                     Err(join_err) => {
-                        tracing::warn!(error = %join_err, output_video = %video_out, "Video-mux task failed to complete");
+                        return Err(VoxForgeError::Internal(format!(
+                            "video-mux task failed to complete for '{video_out}': {join_err}"
+                        )));
                     }
                 }
+            } else {
+                return Err(VoxForgeError::Internal(format!(
+                    "output_video_path '{video_out}' was requested but the source video '{in_video}' does not exist"
+                )));
             }
         }
 
@@ -355,31 +365,35 @@ impl PipelineExecutor {
 
                 ctx.audio_segments.clear();
                 for segment in &ctx.segments {
-                    let voice_id = segment
+                    let explicit_voice_id = segment
                         .voice_id
                         .as_deref()
-                        .or_else(|| node.params.get("voice").and_then(|v| v.as_str()))
-                        .unwrap_or("en-US-AriaNeural");
+                        .or_else(|| node.params.get("voice").and_then(|v| v.as_str()));
+                    let voice_id = explicit_voice_id.unwrap_or("en-US-AriaNeural");
 
                     let (engine, voice) = match self.engine_registry.resolve_voice(voice_id).await {
                         Ok(pair) => pair,
-                        Err(_) => {
-                            // Fallback to first available registered voice
-                            if let Ok(all) = self.engine_registry.list_all_voices().await {
-                                if let Some(first) = all.first() {
-                                    self.engine_registry.resolve_voice(&first.id).await?
-                                } else {
-                                    return Err(VoxForgeError::VoiceNotFound(format!(
-                                        "Voice '{}' not found and no engine voices registered",
-                                        voice_id
-                                    )));
+                        // No voice was requested for this segment (bare node):
+                        // use any available voice so the pipeline still renders.
+                        Err(_) if explicit_voice_id.is_none() => {
+                            match self.engine_registry.list_all_voices().await {
+                                Ok(all) if !all.is_empty() => {
+                                    self.engine_registry.resolve_voice(&all[0].id).await?
                                 }
-                            } else {
-                                return Err(VoxForgeError::VoiceNotFound(format!(
-                                    "Voice '{}' not found",
-                                    voice_id
-                                )));
+                                _ => {
+                                    return Err(VoxForgeError::VoiceNotFound(
+                                        "No engine voices are registered".to_string(),
+                                    ));
+                                }
                             }
+                        }
+                        // A specific voice was named but does not resolve. Failing
+                        // the run beats silently rendering with the first
+                        // registered voice and returning the wrong speaker.
+                        Err(_) => {
+                            return Err(VoxForgeError::VoiceNotFound(format!(
+                                "Voice '{voice_id}' not found in the engine registry"
+                            )));
                         }
                     };
                     let actual_voice_id = voice.id.clone();
@@ -714,10 +728,13 @@ impl PipelineExecutor {
                 } else if !ctx.master_audio_pcm.is_empty() {
                     ctx.master_audio_pcm.clone()
                 } else {
-                    let sample_count = (sample_rate as usize) * 2;
-                    (0..sample_count)
-                        .map(|i| ((i % 100) as i16 - 50) * 100)
-                        .collect()
+                    // No audio to transcribe. Previously a fabricated sawtooth
+                    // tone was transcribed, yielding a meaningless/empty result
+                    // that looked like success.
+                    return Err(VoxForgeError::PipelineExecution {
+                        node_id: node.id.clone(),
+                        reason: "AsrTranscriber has no input audio (input_audio_pcm and master_audio_pcm are both empty)".to_string(),
+                    });
                 };
 
                 let opts = voxforge_asr::TranscriptionOptions {
@@ -961,14 +978,26 @@ impl PipelineExecutor {
                                 .unwrap_or(false);
 
                         if is_safe {
-                            if let Ok(bytes) = std::fs::read(bg_path) {
-                                if bytes.starts_with(b"RIFF") {
-                                    if let Ok((pcm, _sr, _ch)) =
-                                        voxforge_audio::WavEncoder::decode_wav_to_pcm16(&bytes)
-                                    {
-                                        ctx.background_audio_pcm = pcm;
+                            match std::fs::read(bg_path) {
+                                Ok(bytes) if bytes.starts_with(b"RIFF") => {
+                                    match voxforge_audio::WavEncoder::decode_wav_to_pcm16(&bytes) {
+                                        Ok((pcm, _sr, _ch)) => ctx.background_audio_pcm = pcm,
+                                        Err(e) => tracing::warn!(
+                                            path = %bg_path,
+                                            error = %e,
+                                            "AudioMux: background_audio_path could not be decoded as WAV; continuing without a background bed"
+                                        ),
                                     }
                                 }
+                                Ok(_) => tracing::warn!(
+                                    path = %bg_path,
+                                    "AudioMux: background_audio_path is not a RIFF/WAV file; continuing without a background bed"
+                                ),
+                                Err(e) => tracing::warn!(
+                                    path = %bg_path,
+                                    error = %e,
+                                    "AudioMux: background_audio_path could not be read; continuing without a background bed"
+                                ),
                             }
                         } else {
                             tracing::warn!(
