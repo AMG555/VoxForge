@@ -286,20 +286,29 @@ async fn main() -> Result<()> {
     // This ensures the installed app has a stable writable location regardless
     // of where the exe lives (e.g. Downloads folder).
     let default_data_dir = resolve_default_data_dir();
-    let _ = configure_data_directories(&default_data_dir);
 
     let command = cli.command.unwrap_or_else(|| {
         Commands::Serve(ServeArgs {
             port: 8080,
             host: "127.0.0.1".to_string(),
             api_key: None,
-            data_dir: default_data_dir,
+            data_dir: default_data_dir.clone(),
             router_url: None,
             router_api_key: None,
             router_model: None,
             open: true,
         })
     });
+
+    // Configure the data directories from the command's own data dir, once.
+    // `serve --data-dir <dir>` must relocate profiles and models too, not just
+    // jobs/runtime; configuring twice latched profiles/models to the default
+    // location because the second call honoured the env the first call set.
+    let effective_data_dir = match &command {
+        Commands::Serve(args) => args.data_dir.clone(),
+        _ => default_data_dir,
+    };
+    let _ = configure_data_directories(&effective_data_dir);
 
     match command {
         Commands::Serve(args) => run_serve(args).await,
