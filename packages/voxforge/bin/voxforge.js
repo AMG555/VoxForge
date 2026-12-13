@@ -229,15 +229,29 @@ async function main() {
       const sumsText = await fetchText(`${baseReleaseUrl}/checksums.txt`);
       checksums = parseChecksums(sumsText);
     } catch {
-      // Optional if release has not finished uploading checksums
+      // checksums.txt may be missing if the release has not finished uploading.
+    }
+
+    if (checksums.size === 0) {
+      if (process.env.VOXFORGE_REQUIRE_BINARY_CHECKSUM === '1') {
+        console.error('[voxforge] Refusing to download: no checksums.txt published for this release and VOXFORGE_REQUIRE_BINARY_CHECKSUM=1.');
+        console.error('[voxforge] Install manually: cargo install --git https://github.com/AMG555/VoxForge.git voxforge-cli');
+        process.exit(1);
+      }
+      console.error('[voxforge] WARNING: no checksums.txt available for this release; the downloaded binary will NOT be SHA-256 verified.');
+      console.error('[voxforge] Set VOXFORGE_REQUIRE_BINARY_CHECKSUM=1 to refuse unverified downloads.');
     }
 
     const tmpBinaryPath = `${binaryPath}.tmp`;
     let downloaded = false;
     for (const name of candidateNames) {
       const downloadUrl = `${baseReleaseUrl}/${name}`;
+      const expectedSha = checksums.get(name);
+      if (checksums.size > 0 && !expectedSha) {
+        console.error(`[voxforge] WARNING: no checksum published for ${name}; skipping verification for this candidate.`);
+      }
       try {
-        await downloadBinary(downloadUrl, tmpBinaryPath, checksums.get(name));
+        await downloadBinary(downloadUrl, tmpBinaryPath, expectedSha);
         if (process.platform !== 'win32') {
           fs.chmodSync(tmpBinaryPath, 0o755);
         }
