@@ -55,20 +55,24 @@ VoxForge exposes 17 tools covering the full spectrum of speech engineering:
 ### 1. `synthesize_speech`
 Synthesizes speech using local neural TTS engines (Edge-TTS, Kokoro, Piper, Qwen3-TTS), upstream routers, or cloned voices.
 - **Inputs:**
-  - `text` (*string, required*): Text content to speak (max 100,000 characters).
+  - `text` (*string, required*): Text content to speak.
   - `voice` (*string, required*): Voice ID, persona name, or cloned profile ID.
   - `speed` (*number, optional, default: 1.0*): Speech rate multiplier (0.25 to 4.0).
   - `pitch` (*number, optional, default: 0.0*): Pitch shift in semitones (-12.0 to 12.0).
-  - `response_format` (*string, optional, enum: `["wav", "pcm"]`, default: `"wav"`*).
+  - `language` (*string, optional*): BCP-47/ISO language code (e.g. `ml-IN`, `en-US`, `arb`) for cross-lingual synthesis.
+  - `instruct` (*string, optional*): Expressive delivery instruction (e.g. `cheerful`, `whisper`, `storytelling`).
+  - `seed` (*integer, optional*): Deterministic seed for reproducible takes.
+  - `precision` (*integer, optional, enum: `[16, 24, 32]`, default: `16`*): WAV output bit depth.
   - `output_file` (*string, optional*): Local filesystem path to save audio directly. **Recommended for Agentic IDEs** to avoid polluting model token context with large base64/hex audio data.
+  - `output_mode` (*string, optional, enum: `["hex", "file"]`*): Return the audio inline as hex or write it to `output_file` and return the path. Can also be set globally via `VOXFORGE_MCP_OUTPUT_MODE=files`.
 - **Output:** Returns status, voice profile, duration in seconds, sample rate, and either `output_file` metadata or `audio_wav_hex`.
 
 ### 2. `clone_voice`
 Extracts high-dimensional speaker embeddings from reference audio to create a persistent cloned voice profile.
 - **Inputs:**
   - `name` (*string, required*): Display name for the new cloned voice profile.
-  - `reference_audio_path` (*string, optional*): Local filesystem path to reference audio file (.wav, .mp3).
-  - `reference_audio_base64` (*string, optional*): Base64 or hex encoded reference audio.
+  - `reference_audio_path` (*string, optional; one of `reference_audio_path`/`reference_audio_base64` required*): Local filesystem path to reference audio file (.wav, .mp3).
+  - `reference_audio_base64` (*string, optional; the other of the required pair*): Base64 or hex encoded reference audio.
   - `engine_id` (*string, optional, default: `"qwen3-tts"`*): Target cloning engine.
   - `language` (*string, optional, default: `"en-US"`*): ISO language code.
   - `reference_transcript` (*string, optional*): Exact text spoken in reference audio to boost cloning fidelity.
@@ -77,19 +81,19 @@ Extracts high-dimensional speaker embeddings from reference audio to create a pe
 ### 3. `transcribe_audio`
 Transcribes speech audio or video media into text or timed subtitles using Whisper ASR engines.
 - **Inputs:**
-  - `audio_path` (*string, optional*): Local path to audio or video file (`.wav`, `.mp3`, `.mp4`, `.mkv`, `.webm`). Automatically demuxes video tracks using `MediaProcessor`.
-  - `audio_base64` (*string, optional*): Base64 or hex encoded WAV/PCM audio.
+  - `audio_path` (*string, optional; one of `audio_path`/`audio_base64` required*): Local path to audio or video file (`.wav`, `.mp3`, `.mp4`, `.mkv`, `.webm`). Automatically demuxes video tracks using `MediaProcessor`.
+  - `audio_base64` (*string, optional; the other of the required pair*): Base64 or hex encoded WAV/PCM audio.
   - `model` (*string, optional*): ASR model identifier (e.g. `whisper-base`).
   - `language` (*string, optional*): Language code hint (e.g. `en`, `es`).
   - `response_format` (*string, optional, enum: `["json", "verbose_json", "srt", "vtt", "text"]`, default: `"json"`*).
 - **Output:** Structured transcript with word-level timestamps, SRT subtitles, VTT, or plain text.
 
 ### 4. `speech_to_speech`
-Converts source voice audio recording into a target voice persona while preserving timing and cadence.
+Converts a source voice recording into a target voice persona: the source is transcribed and re-synthesized in the target voice (content and language carry over; the original timing and cadence are not preserved).
 - **Inputs:**
   - `target_voice` (*string, required*): Target voice ID or profile to convert into.
-  - `source_audio_path` (*string, optional*): Path to source speech audio file.
-  - `source_audio_base64` (*string, optional*): Base64 or hex encoded source speech.
+  - `source_audio_path` (*string, optional; one of `source_audio_path`/`source_audio_base64` required*): Path to source speech audio file.
+  - `source_audio_base64` (*string, optional; the other of the required pair*): Base64 or hex encoded source speech.
   - `speed` (*number, optional, default: 1.0*): Speed multiplier (0.5 to 2.5).
   - `preserve_tempo` (*boolean, optional*): Whether to preserve exact source duration.
   - `output_file` (*string, optional*): Local path to save converted WAV audio.
@@ -125,8 +129,8 @@ Cleans dictated, transcribed, or LLM-drafted speech text by removing conversatio
 ### 8. `embed_watermark`
 Embeds an invisible spread-spectrum provenance watermark signature into a WAV recording.
 - **Inputs:**
-  - `audio_path` (*string, optional*): Path to source WAV audio file.
-  - `audio_base64` (*string, optional*): Base64 WAV data.
+  - `audio_path` (*string, optional; one of `audio_path`/`audio_base64` required*): Path to source WAV audio file.
+  - `audio_base64` (*string, optional; the other of the required pair*): Base64 WAV data.
   - `payload` (*integer, optional, default: 0x5658*): 16-bit payload signature (0 - 65535).
   - `output_file` (*string, optional*): Path to save watermarked WAV audio.
 - **Output:** Status, signature payload, repetition count, duration, output file.
@@ -134,8 +138,8 @@ Embeds an invisible spread-spectrum provenance watermark signature into a WAV re
 ### 9. `verify_watermark`
 Detects and verifies invisible provenance watermarks in an audio recording.
 - **Inputs:**
-  - `audio_path` (*string, optional*): Path to WAV audio file.
-  - `audio_base64` (*string, optional*): Base64 WAV data.
+  - `audio_path` (*string, optional; one of `audio_path`/`audio_base64` required*): Path to WAV audio file.
+  - `audio_base64` (*string, optional; the other of the required pair*): Base64 WAV data.
 - **Output:** `is_detected` (bool), `payload` (u16), `payload_hex` (string), `confidence` (float), `signature_match` (bool).
 
 ### 10. `list_voices`
@@ -175,7 +179,7 @@ Refines an existing cloned voice profile by incorporating an additional referenc
 
 ### 16. `check_audio`
 Scans a WAV or PCM recording for clipping runs, extended silence holes (>850ms), DC offset drift, and sudden volume jumps.
-- **Inputs:** `audio_path` or `audio_base64`.
+- **Inputs:** `audio_path` or `audio_base64` (one required).
 - **Output:** Signal metrics (peak/RMS dBFS, SNR estimate) and timestamped anomaly warnings.
 
 ### 17. `parse_manuscript`
