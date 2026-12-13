@@ -9,7 +9,7 @@
 use axum::{extract::State, http::StatusCode, Json};
 use serde::{Deserialize, Serialize};
 use voxforge_audio::WavEncoder;
-use voxforge_core::error::ProblemDetails;
+use voxforge_core::error::{ProblemDetails, VoxForgeError};
 use voxforge_core::models::AudioContainerFormat;
 use voxforge_engine::SynthesisRequest;
 
@@ -18,6 +18,10 @@ use crate::state::AppState;
 /// Maximum allowed cue start offset (1 hour). Bounds the mixed output buffer so a
 /// client-supplied `start_seconds` cannot force a multi-gigabyte allocation.
 const MAX_CUE_START_SECONDS: f64 = 3600.0;
+
+/// Maximum allowed inter-line gap (1 minute). An unbounded gap would push the
+/// sequential cursor past the mixed-buffer cap and silently drop later lines.
+const MAX_GAP_MS: u32 = 60_000;
 
 /// A single dialogue line in the dubbing script.
 #[derive(Debug, Deserialize)]
@@ -180,10 +184,28 @@ pub async fn dub_script(
 
     let sample_rate: u32 = 24_000;
     let gap_samples = {
-        let gap_ms = body.gap_ms.unwrap_or(0) as usize;
+        let gap_ms = body.gap_ms.unwrap_or(0).min(MAX_GAP_MS) as usize;
         (gap_ms * sample_rate as usize) / 1000
     };
     let format = body.response_format.unwrap_or(AudioContainerFormat::Wav);
+
+    // Validate the requested bit depth up front: the encoder treats any value
+    // other than 24/32 as 16-bit, so an unsupported value would silently
+    // downgrade the output instead of erroring.
+    if let Some(p) = body.precision {
+        if !matches!(p, 16 | 24 | 32) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/invalid-precision".to_string(),
+                    title: "Invalid Audio Precision".to_string(),
+                    status: 400,
+                    detail: format!("'precision' must be 16, 24, or 32 (got {p})"),
+                    instance: "/v1/audio/dub".to_string(),
+                }),
+            ));
+        }
+    }
 
     // Synthesize each line and collect PCM segments with their target offsets.
     struct Segment {
@@ -228,7 +250,25 @@ pub async fn dub_script(
                     eng.synthesize_cloned_hq(&req)
                         .await
                         .map(|(c, _)| c.pcm_data)
-                        .unwrap_or_default()
+                        .map_err(|e| {
+                            // A failed line must fail the whole request, not
+                            // vanish into an empty segment.
+                            let status = match &e {
+                                VoxForgeError::Config(_) => StatusCode::UNPROCESSABLE_ENTITY,
+                                _ => StatusCode::INTERNAL_SERVER_ERROR,
+                            };
+                            (
+                                status,
+                                Json(ProblemDetails {
+                                    problem_type: "https://voxforge.org/errors/synthesis-failure"
+                                        .to_string(),
+                                    title: "Dubbing Synthesis Failed".to_string(),
+                                    status: status.as_u16(),
+                                    detail: e.to_string(),
+                                    instance: "/v1/audio/dub".to_string(),
+                                }),
+                            )
+                        })?
                 } else {
                     synthesize_via_registry(
                         &state,
@@ -376,52 +416,27 @@ async fn synthesize_via_registry(
     pitch: f32,
     format: AudioContainerFormat,
 ) -> Result<Vec<i16>, (StatusCode, Json<ProblemDetails>)> {
-    let (engine, voice) = match state.engine_registry.resolve_voice(speaker).await {
-        Ok(res) => res,
-        Err(_) => {
-            // Fall back to the first available engine.
-            let engine_ids = state.engine_registry.list_engines().await;
-            let first_engine = if let Some(id) = engine_ids.into_iter().next() {
-                state.engine_registry.get(&id).await
-            } else {
-                None
-            };
-            if let Some(engine) = first_engine {
-                let voices = engine.voices().await.unwrap_or_default();
-                let voice = voices.into_iter().next().ok_or_else(|| {
-                    (
-                        StatusCode::NOT_FOUND,
-                        Json(ProblemDetails {
-                            problem_type: "https://voxforge.org/errors/speaker-not-found"
-                                .to_string(),
-                            title: "Speaker Not Found".to_string(),
-                            status: 404,
-                            detail: format!(
-                                "Speaker '{}' not found in engine registry or voice profiles",
-                                speaker
-                            ),
-                            instance: "/v1/audio/dub".to_string(),
-                        }),
-                    )
-                })?;
-                (engine, voice)
-            } else {
-                return Err((
-                    StatusCode::NOT_FOUND,
-                    Json(ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/speaker-not-found".to_string(),
-                        title: "Speaker Not Found".to_string(),
-                        status: 404,
-                        detail: format!(
-                            "Speaker '{}' not found and no engines are registered",
-                            speaker
-                        ),
-                        instance: "/v1/audio/dub".to_string(),
-                    }),
-                ));
-            }
-        }
-    };
+    // Resolve the named speaker exactly. A name that does not resolve must be a
+    // 404: silently synthesizing with the first registered voice would return
+    // the wrong speaker with HTTP 200 and no indication anything was wrong.
+    let (engine, voice) = state
+        .engine_registry
+        .resolve_voice(speaker)
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::NOT_FOUND,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/speaker-not-found".to_string(),
+                    title: "Speaker Not Found".to_string(),
+                    status: 404,
+                    detail: format!(
+                        "Speaker '{speaker}' not found in the engine registry or voice profiles"
+                    ),
+                    instance: "/v1/audio/dub".to_string(),
+                }),
+            )
+        })?;
 
     let eff_lang = language
         .map(str::trim)

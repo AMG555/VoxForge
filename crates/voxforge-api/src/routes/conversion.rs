@@ -13,6 +13,7 @@ use axum::{
     Json,
 };
 use serde::Deserialize;
+use tracing::warn;
 use voxforge_asr::TranscriptionOptions;
 use voxforge_audio::WavEncoder;
 use voxforge_core::error::ProblemDetails;
@@ -109,6 +110,21 @@ pub async fn speech_to_speech(
         return Err((StatusCode::PAYLOAD_TOO_LARGE, Json(err)));
     }
 
+    // The encoder treats any precision other than 24/32 as 16-bit, so an
+    // unsupported value would silently downgrade the output instead of erroring.
+    if let Some(p) = payload.precision {
+        if !matches!(p, 16 | 24 | 32) {
+            let err = ProblemDetails {
+                problem_type: "https://voxforge.org/errors/invalid-precision".to_string(),
+                title: "Invalid Audio Precision".to_string(),
+                status: StatusCode::BAD_REQUEST.as_u16(),
+                detail: format!("'precision' must be 16, 24, or 32 (got {p})"),
+                instance: "/v1/audio/speech-to-speech".to_string(),
+            };
+            return Err((StatusCode::BAD_REQUEST, Json(err)));
+        }
+    }
+
     let (pcm_samples, sample_rate) = decode_audio(&payload.audio_base64).map_err(|detail| {
         let err = ProblemDetails {
             problem_type: "https://voxforge.org/errors/invalid-audio-input".to_string(),
@@ -175,13 +191,18 @@ pub async fn speech_to_speech(
     }
 
     // 2. Compute speed adjustment if preserve_tempo is requested
+    let requested_speed = if payload.speed.is_finite() {
+        payload.speed.clamp(0.25, 4.0)
+    } else {
+        1.0
+    };
     let target_speed = if payload.preserve_tempo && measured_duration > 0.5 {
         let word_count = text.split_whitespace().count().max(1);
         let estimated_normal_dur = word_count as f64 / 2.8;
         let tempo_ratio = estimated_normal_dur / measured_duration;
-        (tempo_ratio as f32 * payload.speed).clamp(0.6, 2.2)
+        (tempo_ratio as f32 * requested_speed).clamp(0.6, 2.2)
     } else {
-        payload.speed
+        requested_speed
     };
 
     let eff_lang_opt = payload
@@ -198,7 +219,14 @@ pub async fn speech_to_speech(
     {
         let engine = match state.engine_registry.get(&profile.engine_id).await {
             Some(e) => Some(e),
-            None => state.engine_registry.get("qwen3-tts").await,
+            None => {
+                warn!(
+                    profile_id = %profile.id,
+                    engine_id = %profile.engine_id,
+                    "Profile engine is not registered; falling back to qwen3-tts for voice conversion"
+                );
+                state.engine_registry.get("qwen3-tts").await
+            }
         };
         if let Some(eng) = engine.filter(|e| e.supports_cloning()) {
             let norm_lang = eff_lang_opt.as_deref().or(Some(profile.language.as_str()));
