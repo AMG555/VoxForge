@@ -11,6 +11,21 @@ use voxforge_engine::{EngineRegistry, SynthesisRequest};
 use crate::context::{ExecutionContext, ScriptSegment};
 use crate::graph::GraphValidator;
 
+/// Resample a synthesized chunk to the pipeline's mix rate.
+///
+/// Engines do not share one sample rate (Piper renders 22.05 kHz) and a
+/// Synthesizer node can render several speakers, so each segment is brought to
+/// the pipeline rate before it is merged; otherwise the last voice's rate would
+/// silently re-time every earlier segment. A zero source rate is treated as
+/// already-canonical rather than crashing the resampler.
+fn resample_to_pipeline_rate(pcm: Vec<i16>, src_rate: u32, pipeline_rate: u32) -> Vec<i16> {
+    if src_rate == 0 || src_rate == pipeline_rate {
+        pcm
+    } else {
+        voxforge_audio::Resampler::resample(&pcm, src_rate, pipeline_rate)
+    }
+}
+
 pub struct PipelineExecutor {
     engine_registry: Arc<EngineRegistry>,
     asr_registry: Arc<AsrRegistry>,
@@ -403,7 +418,6 @@ impl PipelineExecutor {
                         }
                     };
                     let actual_voice_id = voice.id.clone();
-                    ctx.sample_rate = voice.sample_rate_hz;
 
                     let speed = segment
                         .speed
@@ -433,7 +447,20 @@ impl PipelineExecutor {
                     };
 
                     let chunk = engine.synthesize(&req).await?;
-                    ctx.audio_segments.push(chunk.pcm_data);
+                    // Engines do not share one sample rate (Piper renders 22.05 kHz), and a
+                    // Synthesizer node can render several speakers, so each segment is brought
+                    // to the pipeline rate before it is merged; otherwise the last voice's
+                    // rate would silently re-time every earlier segment.
+                    let target_sr = if ctx.sample_rate == 0 {
+                        24_000
+                    } else {
+                        ctx.sample_rate
+                    };
+                    ctx.audio_segments.push(resample_to_pipeline_rate(
+                        chunk.pcm_data,
+                        chunk.sample_rate,
+                        target_sr,
+                    ));
                 }
                 Ok(())
             }
@@ -1171,4 +1198,32 @@ fn time_stretch_linear(input: &[i16], target_len: usize) -> Vec<i16> {
         output.push(sample.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
     }
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_resample_to_pipeline_rate_maps_and_passes_through() {
+        // 1 s rendered at 22.05 kHz placed into a 24 kHz pipeline -> ~24000 samples.
+        // Left as-is it would play ~8.8% fast and its duration would be misreported.
+        let one_second_22050: Vec<i16> = (0..22050).map(|i| (i % 128) as i16).collect();
+        let out = resample_to_pipeline_rate(one_second_22050, 22050, 24000);
+        assert!(
+            (out.len() as i64 - 24000).abs() <= 48,
+            "expected ~24000 samples, got {}",
+            out.len()
+        );
+
+        // Already at the pipeline rate: returned untouched.
+        let same = vec![3i16, 1, 4, 1, 5];
+        assert_eq!(resample_to_pipeline_rate(same.clone(), 24000, 24000), same);
+
+        // Unknown (zero) source rate: pass through rather than crash the resampler.
+        assert_eq!(
+            resample_to_pipeline_rate(vec![9i16, 9], 0, 24000),
+            vec![9i16, 9]
+        );
+    }
 }
