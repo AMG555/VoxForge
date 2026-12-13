@@ -59,8 +59,17 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
     ),
   };
 
-  const handleCopyConfig = () => {
-    navigator.clipboard.writeText(configSnippets[snippetMode]).catch(() => {});
+  const handleCopyConfig = async () => {
+    const snippet = configSnippets[snippetMode];
+    try {
+      await navigator.clipboard.writeText(snippet);
+    } catch (err) {
+      // Do not claim success when the write failed: the button shows a "copied"
+      // state, so a silent failure would tell the user the snippet is on the
+      // clipboard when it is not.
+      console.warn('Failed to copy MCP config to clipboard', err);
+      return;
+    }
     setCopiedConfig(true);
     setTimeout(() => setCopiedConfig(false), 1800);
   };

@@ -215,13 +215,23 @@ export const FirstRunWizard: React.FC = () => {
   const handleUseRemoteServer = async () => {
     const clean = remoteUrlDraft.trim().replace(/\/+$/, '');
     if (!clean) return;
+    setInstallError(null);
     localStorage.setItem('voxforge_remote_url', clean);
     setApiBaseUrl(clean);
-    await saveConfig({
-      setup_completed: true,
-      runtime_profile: 'remote',
-      remote_server_url: clean,
-    }).catch(() => {});
+    try {
+      await saveConfig({
+        setup_completed: true,
+        runtime_profile: 'remote',
+        remote_server_url: clean,
+      }).unwrap();
+    } catch (err: any) {
+      // Do not reload on a failed save: the wizard would return on the next load
+      // (setup never marked complete) and the remote would look configured when it
+      // is not. Surface the failure so the user can retry or correct the URL.
+      console.error('Failed to persist remote-server setup', err);
+      setInstallError(err?.data?.detail || err?.message || 'Failed saving configuration');
+      return;
+    }
     dispatch(setWizardOpen(false));
     window.location.reload();
   };
