@@ -16,7 +16,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use voxforge_audio::AudioAnalyzer;
-use voxforge_core::error::ProblemDetails;
+use voxforge_core::error::{ProblemDetails, VoxForgeError};
 use voxforge_core::models::{CloneVoiceRequest, VoiceProfile};
 
 use crate::state::AppState;
@@ -88,6 +88,18 @@ pub async fn clone_voice(
     }
 
     if let Some(ref b64) = body.reference_audio_base64 {
+        if b64.trim().is_empty() {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/empty-payload".to_string(),
+                    title: "Empty Reference Audio".to_string(),
+                    status: 400,
+                    detail: "'reference_audio_base64' was provided but is empty".to_string(),
+                    instance: "/v1/voices/clone".to_string(),
+                }),
+            ));
+        }
         if b64.len() > 35 * 1024 * 1024 {
             return Err((
                 StatusCode::BAD_REQUEST,
@@ -140,6 +152,24 @@ pub async fn clone_voice(
                     title: "Invalid Reference Audio Path".to_string(),
                     status: 400,
                     detail: "Path traversal, UNC network paths, and non-audio extensions are strictly prohibited".to_string(),
+                    instance: "/v1/voices/clone".to_string(),
+                }),
+            ));
+        }
+
+        // A syntactically valid but non-existent path used to reach the engine,
+        // where the read failed and surfaced as an HTTP 500. Report it as the
+        // client error it is.
+        if !p.is_file() {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/invalid-path".to_string(),
+                    title: "Reference Audio Not Found".to_string(),
+                    status: 400,
+                    detail: format!(
+                        "Reference audio path '{trimmed}' does not exist or is not a file"
+                    ),
                     instance: "/v1/voices/clone".to_string(),
                 }),
             ));
@@ -244,12 +274,23 @@ pub async fn clone_voice(
     }
 
     let profile = engine.clone_voice(&body).await.map_err(|e| {
+        // Too-short or undecodable reference audio is a client-input problem
+        // (engine reports it as Config), not a server fault.
+        let status = match &e {
+            VoxForgeError::Config(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        };
         (
-            StatusCode::INTERNAL_SERVER_ERROR,
+            status,
             Json(ProblemDetails {
                 problem_type: "https://voxforge.org/errors/cloning-failed".to_string(),
-                title: "Voice Cloning Failed".to_string(),
-                status: 500,
+                title: if status == StatusCode::UNPROCESSABLE_ENTITY {
+                    "Voice Cloning Rejected"
+                } else {
+                    "Voice Cloning Failed"
+                }
+                .to_string(),
+                status: status.as_u16(),
                 detail: e.to_string(),
                 instance: "/v1/voices/clone".to_string(),
             }),
@@ -337,12 +378,23 @@ pub async fn refine_voice_profile(
         .refine_voice_embedding(&profile, &body.audio_base64)
         .await
         .map_err(|e| {
+            // A too-short or undecodable sample (engine `Config` error) is
+            // caused by the request, so it must not be reported as a 500.
+            let status = match &e {
+                VoxForgeError::Config(_) => StatusCode::UNPROCESSABLE_ENTITY,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            };
             (
-                StatusCode::INTERNAL_SERVER_ERROR,
+                status,
                 Json(ProblemDetails {
                     problem_type: "https://voxforge.org/errors/refinement-failed".to_string(),
-                    title: "Voice Refinement Failed".to_string(),
-                    status: 500,
+                    title: if status == StatusCode::UNPROCESSABLE_ENTITY {
+                        "Voice Refinement Rejected"
+                    } else {
+                        "Voice Refinement Failed"
+                    }
+                    .to_string(),
+                    status: status.as_u16(),
                     detail: e.to_string(),
                     instance: format!("/v1/voices/profiles/{id}/refine"),
                 }),
@@ -1159,99 +1211,101 @@ pub async fn verify_voice(
     let test_emb = voxforge_engine::Qwen3TtsEngine::extract_speaker_embedding(&test_samples);
     let test_prosody = voxforge_audio::ProsodyMirror::analyze(&test_samples, test_sr);
 
-    let (ref_emb, ref_f0, ref_f1, ref_f2, ref_pace) = if let Some(ref profile_id) =
-        body.voice_profile_id
-    {
-        let profile_opt = if let Some(p) = state.voice_profiles.get(profile_id).await {
-            Some(p)
-        } else {
-            let list = state.voice_profiles.list().await;
-            list.into_iter().find(|p| {
-                p.id == *profile_id
-                    || p.name.eq_ignore_ascii_case(profile_id)
-                    || profile_id.ends_with(&p.id)
-                    || p.id.ends_with(profile_id)
-            })
-        };
+    // A blank id is not a profile name; treat it as "not supplied" so it can
+    // never fuzzy-match. When an id IS supplied it must resolve exactly (by id,
+    // or case-insensitively by name): a typo must be a 404, never a biometric
+    // verdict for a different speaker.
+    let requested_profile_id = body
+        .voice_profile_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
 
-        if let Some(profile) = profile_opt {
-            let emb = profile.embedding.unwrap_or_else(|| {
-                if let Some(ref b64) = profile.reference_audio_base64 {
-                    if let Ok((samples, _, _)) = decode_b64_to_pcm(b64) {
-                        return voxforge_engine::Qwen3TtsEngine::extract_speaker_embedding(
-                            &samples,
-                        );
-                    }
-                } else if let Some(ref path) = profile.reference_audio_path {
-                    if let Ok(bytes) = std::fs::read(path) {
-                        if let Ok((samples, _)) =
-                            voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(&bytes)
-                        {
-                            return voxforge_engine::Qwen3TtsEngine::extract_speaker_embedding(
-                                &samples,
-                            );
-                        }
-                    }
-                }
-                vec![0.0; 512]
-            });
-            let f0 = profile
-                .metadata
-                .get("f0_mean_hz")
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(150.0);
-            let f1 = profile
-                .metadata
-                .get("formant_f1_hz")
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(500.0);
-            let f2 = profile
-                .metadata
-                .get("formant_f2_hz")
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(1500.0);
-            let pace = profile
-                .metadata
-                .get("syllable_rate")
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(4.2);
-            (emb, f0, f1, f2, pace)
-        } else if let Some(ref ref_b64) = body.reference_audio_base64 {
-            let (ref_samples, ref_sr, _) = decode_b64_to_pcm(ref_b64).map_err(|detail| {
-                (
-                    StatusCode::BAD_REQUEST,
-                    Json(ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/invalid-audio".to_string(),
-                        title: "Invalid Reference Audio".to_string(),
-                        status: 400,
-                        detail,
-                        instance: "/v1/voices/verify".to_string(),
-                    }),
-                )
-            })?;
-            let emb = voxforge_engine::Qwen3TtsEngine::extract_speaker_embedding(&ref_samples);
-            let prosody = voxforge_audio::ProsodyMirror::analyze(&ref_samples, ref_sr);
-            (
-                emb,
-                prosody.f0_mean_hz,
-                prosody.formant_f1_hz,
-                prosody.formant_f2_hz,
-                prosody.syllable_rate,
-            )
-        } else {
+    let (ref_emb, ref_f0, ref_f1, ref_f2, ref_pace) = if let Some(profile_id) = requested_profile_id
+    {
+        let profile = match state.voice_profiles.get(profile_id).await {
+            Some(p) => Some(p),
+            None => {
+                let list = state.voice_profiles.list().await;
+                list.into_iter()
+                    .find(|p| p.name.eq_ignore_ascii_case(profile_id))
+            }
+        };
+        let Some(profile) = profile else {
             return Err((
                 StatusCode::NOT_FOUND,
                 Json(ProblemDetails {
                     problem_type: "https://voxforge.org/errors/profile-not-found".to_string(),
-                    title: "Profile Not Found".to_string(),
+                    title: "Voice Profile Not Found".to_string(),
                     status: 404,
+                    detail: format!("Voice profile '{profile_id}' not found"),
+                    instance: "/v1/voices/verify".to_string(),
+                }),
+            ));
+        };
+
+        // Prefer the stored embedding. Otherwise rebuild it from the profile's
+        // own reference audio. If neither is available, report that instead of
+        // substituting an all-zero vector, which would silently score a
+        // confident mismatch (cosine similarity of a zero vector is 0.0).
+        let emb = if let Some(e) = profile.embedding.clone().filter(|e| !e.is_empty()) {
+            Some(e)
+        } else {
+            profile
+                .reference_audio_base64
+                .as_deref()
+                .and_then(|b64| decode_b64_to_pcm(b64).ok())
+                .map(|(samples, _, _)| {
+                    voxforge_engine::Qwen3TtsEngine::extract_speaker_embedding(&samples)
+                })
+                .or_else(|| {
+                    profile.reference_audio_path.as_deref().and_then(|path| {
+                        std::fs::read(path)
+                            .ok()
+                            .and_then(|bytes| {
+                                voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(&bytes).ok()
+                            })
+                            .map(|(samples, _)| {
+                                voxforge_engine::Qwen3TtsEngine::extract_speaker_embedding(&samples)
+                            })
+                    })
+                })
+        };
+        let Some(emb) = emb else {
+            return Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/profile-has-no-embedding".to_string(),
+                    title: "Profile Has No Speaker Embedding".to_string(),
+                    status: 422,
                     detail: format!(
-                        "Voice profile '{profile_id}' not found and no reference audio provided"
+                        "Voice profile '{profile_id}' has no stored embedding and its reference audio is missing or unreadable"
                     ),
                     instance: "/v1/voices/verify".to_string(),
                 }),
             ));
-        }
+        };
+        let f0 = profile
+            .metadata
+            .get("f0_mean_hz")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(150.0);
+        let f1 = profile
+            .metadata
+            .get("formant_f1_hz")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(500.0);
+        let f2 = profile
+            .metadata
+            .get("formant_f2_hz")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1500.0);
+        let pace = profile
+            .metadata
+            .get("syllable_rate")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(4.2);
+        (emb, f0, f1, f2, pace)
     } else if let Some(ref ref_b64) = body.reference_audio_base64 {
         let (ref_samples, ref_sr, _) = decode_b64_to_pcm(ref_b64).map_err(|detail| {
             (
