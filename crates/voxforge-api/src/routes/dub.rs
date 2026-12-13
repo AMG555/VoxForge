@@ -323,6 +323,31 @@ pub async fn dub_script(
     // Compute total length. Defense-in-depth cap in case a segment's own PCM is
     // unexpectedly long; `start_seconds` is already range-checked above.
     let max_total_samples = (MAX_CUE_START_SECONDS as usize + 60) * sample_rate as usize;
+
+    // A line whose PCM lands past the safety cap used to be silently dropped from
+    // the mixed buffer while still appearing in `lines` metadata, so the client got
+    // truncated audio and a per-line breakdown claiming audio that is not there.
+    // Reject the request instead of returning a partially rendered dub.
+    if let Some(over) = segments
+        .iter()
+        .find(|s| s.start_sample.saturating_add(s.pcm.len()) > max_total_samples)
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/dub-too-long".to_string(),
+                title: "Dubbing Script Too Long".to_string(),
+                status: 400,
+                detail: format!(
+                    "Line for speaker '{}' ends past the maximum mixed length of {} seconds",
+                    over.speaker,
+                    (MAX_CUE_START_SECONDS + 60.0) as u64
+                ),
+                instance: "/v1/audio/dub".to_string(),
+            }),
+        ));
+    }
+
     let total_samples = segments
         .iter()
         .map(|s| s.start_sample + s.pcm.len())
@@ -376,24 +401,41 @@ pub async fn dub_script(
     let precision = body.precision.unwrap_or(16);
 
     // Encode to WAV / PCM and base64 with requested bit depth precision (16/24/32-bit).
+    // A dub mixes a whole file, so the WAV encode can take seconds on minutes of
+    // audio; run it on the blocking pool instead of parking an async worker.
     let audio_bytes = match format {
         AudioContainerFormat::Pcm => mixed
             .iter()
             .flat_map(|s| s.to_le_bytes())
             .collect::<Vec<u8>>(),
-        _ => WavEncoder::encode_pcm_to_wav_with_precision(&mixed, sample_rate, 1, precision)
-            .map_err(|e| {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/encoding-failure".to_string(),
-                        title: "Audio Encoding Error".to_string(),
-                        status: 500,
-                        detail: e.to_string(),
-                        instance: "/v1/audio/dub".to_string(),
-                    }),
-                )
-            })?,
+        _ => tokio::task::spawn_blocking(move || {
+            WavEncoder::encode_pcm_to_wav_with_precision(&mixed, sample_rate, 1, precision)
+        })
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/encoding-failure".to_string(),
+                    title: "Audio Encoding Error".to_string(),
+                    status: 500,
+                    detail: format!("Audio encoder task failed: {e}"),
+                    instance: "/v1/audio/dub".to_string(),
+                }),
+            )
+        })?
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/encoding-failure".to_string(),
+                    title: "Audio Encoding Error".to_string(),
+                    status: 500,
+                    detail: e.to_string(),
+                    instance: "/v1/audio/dub".to_string(),
+                }),
+            )
+        })?,
     };
 
     let audio_base64 = crate::routes::cloning::base64_encode(&audio_bytes);
