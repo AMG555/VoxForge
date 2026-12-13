@@ -94,7 +94,7 @@ pub fn parse_paralinguistic_text(input: &str) -> Vec<ParalinguisticSegment> {
         }
     }
 
-    if segments.is_empty() && !input.trim().is_empty() {
+    if segments.is_empty() && !input.trim().is_empty() && !has_paralinguistic_tags(input) {
         segments.push(text_segment(input.trim(), whispered));
     }
 
@@ -366,6 +366,17 @@ mod tests {
             ParalinguisticSegment::Whisper("I think someone is outside.".into())
         );
         assert!(has_paralinguistic_tags("a [whisper] b"));
+    }
+
+    #[test]
+    fn test_tag_only_input_is_not_spoken_literally() {
+        assert!(parse_paralinguistic_text("[whisper]").is_empty());
+        assert!(parse_paralinguistic_text("[whisper][/whisper]").is_empty());
+        // A lone non-paralinguistic bracket is still preserved as literal text.
+        assert_eq!(
+            parse_paralinguistic_text("[unknown]"),
+            vec![ParalinguisticSegment::Text("[unknown]".into())]
+        );
     }
 
     #[test]
