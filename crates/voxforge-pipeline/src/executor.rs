@@ -177,7 +177,13 @@ impl PipelineExecutor {
                                     .to_string(),
                         });
                     }
-                    ctx.raw_text = Some(text_val.to_string());
+                    // An explicit caller-supplied script (initial_text) takes precedence
+                    // over the node's copy. Without this the template's placeholder
+                    // dialogue clobbered the caller's text and the run "succeeded"
+                    // while speaking the wrong script.
+                    if ctx.raw_text.is_none() {
+                        ctx.raw_text = Some(text_val.to_string());
+                    }
                 }
                 Ok(())
             }

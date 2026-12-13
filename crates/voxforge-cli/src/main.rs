@@ -69,8 +69,9 @@ struct ServeArgs {
     #[arg(short, long, default_value_t = 8080)]
     port: u16,
 
-    /// Network address to bind
-    #[arg(long, default_value = "0.0.0.0")]
+    /// Network address to bind (default: loopback only). Pass 0.0.0.0 to expose
+    /// the API on the network — do that only together with --api-key.
+    #[arg(long, default_value = "127.0.0.1")]
     host: String,
 
     /// Optional API key for authenticating incoming requests
@@ -921,7 +922,9 @@ mod tests {
         match cli.command {
             Some(Commands::Serve(args)) => {
                 assert_eq!(args.port, 8080);
-                assert_eq!(args.host, "0.0.0.0");
+                // `serve` now defaults to loopback: a bare non-loopback bind with
+                // no API key exposed every endpoint to the network.
+                assert_eq!(args.host, "127.0.0.1");
                 assert!(!args.open);
             }
             _ => panic!("Expected Serve command"),
