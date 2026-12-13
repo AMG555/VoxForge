@@ -123,10 +123,53 @@ pub fn is_newer_version(current: &str, candidate: &str) -> bool {
             if (nmaj, nmin, npat) != (cmaj, cmin, cpat) {
                 return (nmaj, nmin, npat) > (cmaj, cmin, cpat);
             }
-            cpre && !npre
+            match (cpre, npre) {
+                // A release supersedes a pre-release of the same core version.
+                (true, false) => true,
+                // A pre-release never supersedes a release.
+                (false, true) => false,
+                // Two releases of the same core version are equal.
+                (false, false) => false,
+                // Two pre-releases: compare identifiers per semver §11 so that
+                // e.g. 1.0.0-rc.2 is offered over 1.0.0-rc.1.
+                (true, true) => compare_prerelease(candidate, current),
+            }
         }
         _ => false,
     }
+}
+
+/// Extract the dot-separated prerelease identifiers (without build metadata).
+fn prerelease_identifiers(raw: &str) -> Vec<String> {
+    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+    let Some((_, pre)) = trimmed.split_once('-') else {
+        return Vec::new();
+    };
+    let pre = pre.split('+').next().unwrap_or(pre);
+    if pre.is_empty() {
+        Vec::new()
+    } else {
+        pre.split('.').map(|s| s.to_string()).collect()
+    }
+}
+
+/// Semver §11 prerelease precedence: `a` is newer than `b`.
+fn compare_prerelease(a: &str, b: &str) -> bool {
+    let a_ids = prerelease_identifiers(a);
+    let b_ids = prerelease_identifiers(b);
+    for (x, y) in a_ids.iter().zip(b_ids.iter()) {
+        match (x.parse::<u64>(), y.parse::<u64>()) {
+            (Ok(xn), Ok(yn)) if xn != yn => return xn > yn,
+            (Ok(_), Ok(_)) => {}
+            // Numeric identifiers always have lower precedence than alphanumeric.
+            (Ok(_), Err(_)) => return false,
+            (Err(_), Ok(_)) => return true,
+            (Err(_), Err(_)) if x != y => return x > y,
+            (Err(_), Err(_)) => {}
+        }
+    }
+    // The longer set of identifiers wins when all shared ones are equal.
+    a_ids.len() > b_ids.len()
 }
 
 /// Extract expected lowercase SHA-256 hex digest for `asset_name` from `checksums.txt`.
@@ -352,9 +395,24 @@ fn is_update_check_disabled() -> bool {
 }
 
 fn build_update_client() -> Result<reqwest::Client, String> {
+    // Follow redirects only while every hop stays on the release-download
+    // allowlist. GitHub serves assets from objects.githubusercontent.com, so a
+    // blanket "no redirects" would break legitimate downloads, but a blanket
+    // "follow" lets a compromised or spoofed URL bounce the client to an
+    // arbitrary host. Validate each hop instead.
+    let api_url = release_api_url();
+    let policy = reqwest::redirect::Policy::custom(move |attempt| {
+        let url = attempt.url().to_string();
+        if is_trusted_release_download_url(&url, &api_url) {
+            attempt.follow()
+        } else {
+            attempt.error(format!("Blocked redirect to untrusted host: {url}"))
+        }
+    });
     reqwest::Client::builder()
         .user_agent(concat!("VoxForge/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(20))
+        .redirect(policy)
         .build()
         .map_err(|e| format!("Failed initializing update HTTP client: {e}"))
 }
@@ -852,9 +910,20 @@ async fn apply_binary_bytes_atomically(exe_path: &Path, bytes: &[u8]) -> Result<
             }
         })?;
         if let Err(e) = std::fs::rename(&staged, exe_path) {
-            let _ = std::fs::rename(&backup, exe_path);
+            // Restoring the original binary is the only way to avoid leaving the
+            // install with no executable at all, so a failed restore must be
+            // reported loudly rather than discarded.
+            let restore_note = match std::fs::rename(&backup, exe_path) {
+                Ok(()) => String::new(),
+                Err(re) => format!(
+                    " The original binary could not be restored from {} ({re}); recover it manually.",
+                    backup.display()
+                ),
+            };
             let _ = std::fs::remove_file(&staged);
-            return Err(format!("Failed activating updated executable: {e}"));
+            return Err(format!(
+                "Failed activating updated executable: {e}.{restore_note}"
+            ));
         }
     }
 
@@ -1424,7 +1493,20 @@ pub async fn start_sidecar_handler(
     let req: StartSidecarRequest = if body.is_empty() {
         StartSidecarRequest::default()
     } else {
-        serde_json::from_slice(&body).unwrap_or_default()
+        serde_json::from_slice(&body).map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/invalid-json".to_string(),
+                    title: "Invalid Request Body".to_string(),
+                    status: 400,
+                    detail: format!(
+                        "Sidecar launch options must be a JSON object; failed to parse body: {e}"
+                    ),
+                    instance: "/v1/system/sidecar/start".to_string(),
+                }),
+            )
+        })?
     };
 
     let (backend, port) =
@@ -2584,6 +2666,14 @@ mod tests {
         assert!(!is_newer_version("0.6.0", "0.6.0"));
         assert!(!is_newer_version("0.6.0", "0.5.0"));
         assert!(!is_newer_version("0.6.0", "0.6.0-rc.1"));
+
+        // Pre-release to pre-release precedence (semver §11): a later rc is
+        // newer; numeric identifiers rank below alphanumeric ones.
+        assert!(is_newer_version("1.0.0-rc.1", "1.0.0-rc.2"));
+        assert!(!is_newer_version("1.0.0-rc.2", "1.0.0-rc.1"));
+        assert!(is_newer_version("1.0.0-rc.9", "1.0.0-rc.10"));
+        assert!(is_newer_version("1.0.0-alpha", "1.0.0-beta"));
+        assert!(is_newer_version("1.0.0-alpha", "1.0.0-alpha.1"));
     }
 
     #[test]
