@@ -222,7 +222,9 @@ pub async fn dub_script(
         let pitch = line.pitch.unwrap_or(0.0).clamp(-50.0, 50.0);
 
         // Try cloned profile first, then fall back to standard engine resolution.
-        let pcm = if let Some(profile) = state.voice_profiles.find(&line.speaker).await {
+        let (pcm_raw, src_rate) = if let Some(profile) =
+            state.voice_profiles.find(&line.speaker).await
+        {
             let engine = state.engine_registry.get(&profile.engine_id).await;
 
             if let Some(eng) = engine {
@@ -249,7 +251,7 @@ pub async fn dub_script(
                     };
                     eng.synthesize_cloned_hq(&req)
                         .await
-                        .map(|(c, _)| c.pcm_data)
+                        .map(|(c, _)| (c.pcm_data, c.sample_rate))
                         .map_err(|e| {
                             // A failed line must fail the whole request, not
                             // vanish into an empty segment.
@@ -305,6 +307,12 @@ pub async fn dub_script(
             )
             .await?
         };
+
+        // Engines do not share one sample rate (Piper renders 22.05 kHz), and a dub
+        // can mix speakers from different engines into a single buffer. Resample each
+        // line to the canonical mix rate so it never plays at the wrong speed/pitch or
+        // reports a duration that does not match the audio.
+        let pcm = resample_line(pcm_raw, src_rate, sample_rate);
 
         let start_sample = if let Some(secs) = line.start_seconds {
             (secs * sample_rate as f64).round() as usize
@@ -448,6 +456,21 @@ pub async fn dub_script(
     }))
 }
 
+/// Resample a synthesized line from its engine rate to the canonical mix rate.
+///
+/// Engines do not share one sample rate (Piper renders 22.05 kHz). Placing a line
+/// rendered at its own rate into a buffer the client decodes at the mix rate plays
+/// it at the wrong speed and pitch and reports a duration that does not match the
+/// audio, so each line is resampled first. A zero source rate is treated as
+/// already-canonical rather than crashing the resampler.
+fn resample_line(pcm: Vec<i16>, src_rate: u32, mix_rate: u32) -> Vec<i16> {
+    if src_rate == mix_rate || src_rate == 0 {
+        pcm
+    } else {
+        voxforge_audio::Resampler::resample(&pcm, src_rate, mix_rate)
+    }
+}
+
 /// Synthesize a single line via the engine registry (non-cloned path).
 async fn synthesize_via_registry(
     state: &AppState,
@@ -457,7 +480,7 @@ async fn synthesize_via_registry(
     speed: f32,
     pitch: f32,
     format: AudioContainerFormat,
-) -> Result<Vec<i16>, (StatusCode, Json<ProblemDetails>)> {
+) -> Result<(Vec<i16>, u32), (StatusCode, Json<ProblemDetails>)> {
     // Resolve the named speaker exactly. A name that does not resolve must be a
     // 404: silently synthesizing with the first registered voice would return
     // the wrong speaker with HTTP 200 and no indication anything was wrong.
@@ -509,7 +532,7 @@ async fn synthesize_via_registry(
             )
         })?;
 
-    Ok(chunk.pcm_data)
+    Ok((chunk.pcm_data, chunk.sample_rate))
 }
 
 #[cfg(test)]
@@ -553,5 +576,25 @@ mod tests {
         assert_eq!(req.precision, Some(24));
         assert_eq!(req.mastering, Some(true));
         assert_eq!(req.script.len(), 1);
+    }
+
+    #[test]
+    fn test_resample_line_maps_engine_rate_to_mix_rate() {
+        // A 1 s line at 22.05 kHz must become ~24 kHz (24000 samples), not stay at
+        // 22050 — otherwise it plays ~8.8% fast and its duration metadata lies.
+        let one_second_22050: Vec<i16> = (0..22050).map(|i| (i % 100) as i16).collect();
+        let out = resample_line(one_second_22050, 22050, 24000);
+        assert!(
+            (out.len() as i64 - 24000).abs() <= 48,
+            "expected ~24000 samples, got {}",
+            out.len()
+        );
+
+        // Already at the mix rate: returned untouched (no quality loss / work).
+        let same = vec![1i16, 2, 3, 4];
+        assert_eq!(resample_line(same.clone(), 24000, 24000), same);
+
+        // A zero source rate is passed through rather than panicking.
+        assert_eq!(resample_line(vec![7i16, 8], 0, 24000), vec![7i16, 8]);
     }
 }
