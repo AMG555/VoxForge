@@ -20,7 +20,7 @@ use voxforge_core::error::ProblemDetails;
 use voxforge_core::models::{AudioContainerFormat, ClonedSynthesisRequest};
 use voxforge_engine::SynthesisRequest;
 
-use crate::routes::cloning::{decode_b64_bytes, decode_b64_to_pcm};
+use crate::routes::cloning::{decode_b64_bytes, decode_b64_to_pcm, looks_like_hex};
 use crate::state::AppState;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -74,10 +74,15 @@ fn decode_audio(payload: &str) -> Result<(Vec<i16>, u32), String> {
         payload.trim()
     };
 
-    let bytes = decode_b64_bytes(clean).or_else(|_| {
-        hex::decode(clean)
-            .map_err(|_| "Invalid audio payload: expected valid base64 or hex encoding".to_string())
-    })?;
+    let bytes = if looks_like_hex(clean) {
+        hex::decode(clean).map_err(|e| format!("Invalid hex audio payload: {e}"))?
+    } else {
+        decode_b64_bytes(clean).or_else(|_| {
+            hex::decode(clean).map_err(|_| {
+                "Invalid audio payload: expected valid base64 or hex encoding".to_string()
+            })
+        })?
+    };
 
     let is_wav = bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE";
     let (samples, sr, _) = decode_b64_to_pcm(payload)?;

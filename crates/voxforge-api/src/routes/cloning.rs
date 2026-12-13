@@ -479,6 +479,15 @@ pub(crate) fn base64_encode(data: &[u8]) -> String {
     out
 }
 
+/// True when `s` looks like a hex-encoded payload rather than base64: an even
+/// number of bytes whose opening characters are all hex digits. Real base64 audio
+/// payloads almost always contain non-hex characters in the opening run, while a
+/// hex string is *also* valid base64 — so a decoder that tries base64 first can
+/// never fall through to hex and silently returns garbage samples instead.
+pub(crate) fn looks_like_hex(s: &str) -> bool {
+    s.len() >= 8 && s.len().is_multiple_of(2) && s.chars().take(32).all(|c| c.is_ascii_hexdigit())
+}
+
 pub(crate) fn decode_b64_bytes(input: &str) -> Result<Vec<u8>, String> {
     let clean = if let Some(idx) = input.find(',') {
         input[idx + 1..].trim()
@@ -513,7 +522,13 @@ pub(crate) fn decode_b64_bytes(input: &str) -> Result<Vec<u8>, String> {
         }
         let val = table[b as usize];
         if val == 0xFF {
-            continue;
+            // Strict: stop on any character outside the base64 alphabet so invalid
+            // input is reported instead of being silently skipped into garbage
+            // samples, and so the hex fallback in `decode_b64_to_pcm` can trigger.
+            return Err(format!(
+                "Invalid base64 character in audio payload: {:?}",
+                b as char
+            ));
         }
         buf = (buf << 6) | (val as u32);
         bits += 6;
@@ -541,8 +556,12 @@ pub(crate) fn decode_b64_to_pcm(input: &str) -> Result<(Vec<i16>, u32, u16), Str
         return Err("Empty audio payload".to_string());
     }
 
-    let out = decode_b64_bytes(clean)
-        .or_else(|_| hex::decode(clean).map_err(|e| format!("Invalid audio encoding: {e}")))?;
+    let out = if looks_like_hex(clean) {
+        hex::decode(clean).map_err(|e| format!("Invalid hex audio payload: {e}"))?
+    } else {
+        decode_b64_bytes(clean)
+            .or_else(|_| hex::decode(clean).map_err(|e| format!("Invalid audio encoding: {e}")))?
+    };
 
     if out.is_empty() {
         return Err("Decoded audio payload is empty".to_string());

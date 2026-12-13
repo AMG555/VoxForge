@@ -261,11 +261,37 @@ fn is_safe_audio_path(path: &str) -> bool {
             _ => {}
         }
     }
-    if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
-        matches!(ext.to_lowercase().as_str(), "wav" | "wave")
-    } else {
-        false
+    let Some(ext) = p.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    if !matches!(ext.to_lowercase().as_str(), "wav" | "wave") {
+        return false;
     }
+
+    // Reject absolute paths into known-sensitive system directories. Documented in
+    // SECURITY.md but previously only relative traversal (`..`) was blocked, so an
+    // absolute `/etc/...` or `C:\Windows\...` path would still be opened and its
+    // contents leaked back as a transcript. Normalise separators so the check works
+    // for both POSIX and Windows paths.
+    let normalized = trimmed.to_lowercase().replace('\\', "/");
+    const FORBIDDEN_DIR_PREFIXES: &[&str] = &[
+        "c:/windows",
+        "c:/program files",
+        "c:/program files (x86)",
+        "c:/system volume information",
+        "/etc",
+        "/proc",
+        "/sys",
+        "/bin",
+        "/sbin",
+        "/usr/bin",
+        "/dev",
+        "/root",
+        "/boot",
+    ];
+    !FORBIDDEN_DIR_PREFIXES
+        .iter()
+        .any(|prefix| normalized.starts_with(prefix))
 }
 
 fn decode_base64_str(input: &str) -> Option<Vec<u8>> {
@@ -296,7 +322,10 @@ fn decode_base64_str(input: &str) -> Option<Vec<u8>> {
         }
         let val = table[b as usize];
         if val == 0xFF {
-            continue;
+            // Strict: reject characters outside the base64 alphabet so invalid input
+            // is not silently skipped into garbage samples, and the hex path below
+            // can run.
+            return None;
         }
         buf = (buf << 6) | (val as u32);
         bits += 6;
@@ -326,12 +355,12 @@ fn decode_audio_input(payload: &TranscriptionRequestPayload) -> Result<(Vec<i16>
             b64.trim()
         };
 
-        let bytes = if let Some(decoded) = decode_base64_str(clean) {
-            decoded
-        } else if let Ok(decoded) = hex::decode(clean) {
+        let bytes = if crate::routes::cloning::looks_like_hex(clean) {
+            hex::decode(clean).map_err(|e| format!("Invalid hex audio payload: {e}"))?
+        } else if let Some(decoded) = decode_base64_str(clean) {
             decoded
         } else {
-            clean.as_bytes().to_vec()
+            return Err("Invalid audio payload: expected base64 or hex encoded audio".to_string());
         };
 
         if bytes.is_empty() {
@@ -414,5 +443,48 @@ mod tests {
         // Non-audio extensions
         assert!(!is_safe_audio_path("payload.exe"));
         assert!(!is_safe_audio_path("config.json"));
+
+        // Absolute paths into sensitive system directories are blocked, even though
+        // they are not directory traversal.
+        assert!(!is_safe_audio_path("/etc/passwd.wav"));
+        assert!(!is_safe_audio_path("/proc/self/environ.wav"));
+        assert!(!is_safe_audio_path(r"C:\Windows\System32\secret.wav"));
+        assert!(!is_safe_audio_path(r"C:\Program Files\app\audio.wav"));
+        // Absolute paths outside those directories are still allowed (local-first API).
+        assert!(is_safe_audio_path(r"C:\Users\me\voice.wav"));
+    }
+
+    fn payload_with_base64(b64: &str) -> TranscriptionRequestPayload {
+        TranscriptionRequestPayload {
+            audio_base64: Some(b64.to_string()),
+            audio_path: None,
+            model: None,
+            language: None,
+            prompt: None,
+            response_format: None,
+            temperature: None,
+            timestamp_granularities: None,
+        }
+    }
+
+    #[test]
+    fn test_decode_base64_str_is_strict() {
+        assert_eq!(decode_base64_str("SGVsbG8="), Some(b"Hello".to_vec()));
+        // A character outside the base64 alphabet must fail, not be skipped.
+        assert_eq!(decode_base64_str("SGVs*bG8="), None);
+    }
+
+    #[test]
+    fn test_hex_audio_is_decoded_not_misread_as_base64() {
+        // Raw 16-bit PCM samples 512, 1024 hex-encode to "00020004"; the field is
+        // documented as base64 *or* hex, and hex is also valid base64, so this must
+        // not be silently base64-decoded into garbage.
+        let (samples, _sr) = decode_audio_input(&payload_with_base64("00020004")).unwrap();
+        assert_eq!(samples, vec![512, 1024]);
+    }
+
+    #[test]
+    fn test_invalid_audio_payload_errors() {
+        assert!(decode_audio_input(&payload_with_base64("not valid audio!!")).is_err());
     }
 }
