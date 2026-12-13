@@ -228,7 +228,16 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
   const pushHistory = useCallback((newWorkflow: StoredWorkflow) => {
     const history = historyRef.current.slice(0, historyIndexRef.current + 1);
-    history.push(JSON.parse(JSON.stringify(newWorkflow)));
+    const snapshot = JSON.parse(JSON.stringify(newWorkflow));
+    // Ignore a snapshot identical to the current top of the stack. Several edit
+    // handlers call this from inside a `setPipeline` updater, and React StrictMode
+    // invokes updaters twice in development — without this guard the undo stack
+    // would record every edit twice.
+    const top = history[history.length - 1];
+    if (top && JSON.stringify(top) === JSON.stringify(snapshot)) {
+      return;
+    }
+    history.push(snapshot);
     if (history.length > 30) history.shift();
     historyRef.current = history;
     historyIndexRef.current = history.length - 1;

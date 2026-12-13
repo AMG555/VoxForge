@@ -63,6 +63,17 @@ export const ApiDocsModal: React.FC<ApiDocsModalProps> = ({ isOpen, onClose }) =
       .finally(() => setLoading(false));
   }, [isOpen]);
 
+  // Dismiss on Escape. The overlay is a `role="dialog"` but previously had no
+  // keyboard way to close it.
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const filtered = endpoints.filter(

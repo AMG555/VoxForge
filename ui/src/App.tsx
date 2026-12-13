@@ -156,7 +156,11 @@ export const App: React.FC = () => {
         const customIds = new Set(custom.map((c) => c.id));
         setVoices(dedupeVoices([...custom, ...fetched.filter((f) => !customIds.has(f.id))]));
       })
-      .catch(() => {
+      .catch((err) => {
+        // Do not fail silently: the server is the source of truth for the voice
+        // catalog, and when it is unreachable the app falls back to a static list
+        // that may not match it.
+        console.error('Failed to load voices from server; using offline fallback list', err);
         const custom = getCustomVoices();
         const fallback: Voice[] = [
           {

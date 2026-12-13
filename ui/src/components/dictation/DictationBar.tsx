@@ -54,6 +54,14 @@ export const DictationBar: React.FC<DictationBarProps> = ({
 
   const isMountedRef = useRef<boolean>(true);
 
+  // Latest state/handlers for the global hotkey listener, which is registered once.
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
+  const isRecordingRef = useRef(isRecording);
+  isRecordingRef.current = isRecording;
+  const startRecordingRef = useRef<() => void>(() => {});
+  const stopRecordingRef = useRef<() => void>(() => {});
+
   // Stop recording if modal closes
   useEffect(() => {
     if (!isOpen && isRecording) {
@@ -63,24 +71,25 @@ export const DictationBar: React.FC<DictationBarProps> = ({
 
   // Global hotkey listener. Ctrl+Shift+D opens the bar when it is closed, and
   // toggles recording only while the bar is actually open, so a hidden bar can no
-  // longer record invisibly.
+  // longer record invisibly. Registered once (deps `[]`): it reads the latest state
+  // through refs. It must never depend on `isRecording`/`isOpen`, because a dependency
+  // change re-runs the effect cleanup the instant recording starts and would stop the
+  // MediaRecorder we just started.
   const onOpenRef = useRef(onOpen);
   onOpenRef.current = onOpen;
   useEffect(() => {
-    isMountedRef.current = true;
-
     const handleKeyDown = (e: KeyboardEvent) => {
       // Toggle dictation with Ctrl+Shift+D
       if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') {
         e.preventDefault();
-        if (!isOpen) {
+        if (!isOpenRef.current) {
           onOpenRef.current?.();
           return;
         }
-        if (isRecording) {
-          stopRecording();
+        if (isRecordingRef.current) {
+          stopRecordingRef.current();
         } else {
-          startRecording();
+          startRecordingRef.current();
         }
       }
     };
@@ -88,6 +97,13 @@ export const DictationBar: React.FC<DictationBarProps> = ({
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
+  // Tear down the recorder, timer, animation frame and audio context only on unmount.
+  // Running this cleanup on ordinary state changes would abort an in-flight recording.
+  useEffect(() => {
+    return () => {
       isMountedRef.current = false;
       if (timerIntervalRef.current) {
         clearInterval(timerIntervalRef.current);
@@ -109,7 +125,7 @@ export const DictationBar: React.FC<DictationBarProps> = ({
         audioContextRef.current.close().catch((err) => console.warn('Failed to close dictation audio context', err));
       }
     };
-  }, [isRecording, isOpen]);
+  }, []);
 
   const startRecording = async () => {
     try {
@@ -239,6 +255,10 @@ export const DictationBar: React.FC<DictationBarProps> = ({
     }
     setIsRecording(false);
   };
+
+  // Publish the handlers for the once-registered global hotkey listener.
+  startRecordingRef.current = startRecording;
+  stopRecordingRef.current = stopRecording;
 
   const applyRefinement = async (draftText: string) => {
     const trimmed = draftText.trim();

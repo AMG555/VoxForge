@@ -203,6 +203,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   const playheadIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const masterAudioRef = useRef<HTMLAudioElement | null>(null);
   const clipAudioRef = useRef<HTMLAudioElement | null>(null);
+  // Object URL backing the currently auditioned clip, so it can be revoked when the
+  // clip is interrupted, replaced, or the component unmounts (not only on `ended`).
+  const clipAudioUrlRef = useRef<string | null>(null);
 
   const totalDurationSec = Math.max(
     20,
@@ -292,6 +295,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         clipAudioRef.current.pause();
         clipAudioRef.current = null;
       }
+      if (clipAudioUrlRef.current) {
+        URL.revokeObjectURL(clipAudioUrlRef.current);
+        clipAudioUrlRef.current = null;
+      }
     };
   }, []);
 
@@ -354,6 +361,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     if (clipAudioRef.current) {
       clipAudioRef.current.pause();
       clipAudioRef.current = null;
+      if (clipAudioUrlRef.current) {
+        URL.revokeObjectURL(clipAudioUrlRef.current);
+        clipAudioUrlRef.current = null;
+      }
       if (playingClipId === clip.id) {
         setPlayingClipId(null);
         return;
@@ -371,10 +382,12 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         });
       }
       const clipUrl = URL.createObjectURL(blob);
+      clipAudioUrlRef.current = clipUrl;
       const audio = new Audio(clipUrl);
       clipAudioRef.current = audio;
       audio.onended = () => {
         setPlayingClipId(null);
+        if (clipAudioUrlRef.current === clipUrl) clipAudioUrlRef.current = null;
         URL.revokeObjectURL(clipUrl);
       };
       audio.play().catch(console.error);

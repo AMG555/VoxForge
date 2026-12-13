@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, BookA, Plus, Trash2, CheckCircle2, Sparkles, Upload, Download, Copy } from 'lucide-react';
+import { X, BookA, Plus, Trash2, CheckCircle2, Sparkles, Upload, Download, Copy, AlertCircle } from 'lucide-react';
 import { api } from '../../services/api';
 
 interface PronunciationModalProps {
@@ -20,6 +20,7 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
   const [note, setNote] = useState('');
   const [testText, setTestText] = useState('Run this SQL query etc.');
   const [testResult, setTestResult] = useState('');
+  const [testError, setTestError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [importText, setImportText] = useState('');
@@ -81,10 +82,15 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
 
   const handleTestApply = async () => {
     if (!testText.trim()) return;
+    setTestError(null);
     try {
       const res = await api.applyPronunciation(testText);
       setTestResult(res.processed);
-    } catch {
+    } catch (err: any) {
+      // Surface the failure rather than silently presenting a client-side regex guess
+      // as if it were the server's normalized output.
+      console.error('Pronunciation preview request failed', err);
+      setTestError(err?.message || 'Pronunciation service unavailable');
       let simulated = testText;
       for (const item of entries) {
         const re = new RegExp(`\\b${item.term}\\b`, 'gi');
@@ -373,6 +379,12 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
               placeholder="Type test sentence here..."
               className="w-full bg-surface border border-line rounded-lg px-3 py-2 text-content placeholder-content-muted focus:border-info focus:outline-none"
             />
+            {testError && (
+              <div className="p-2.5 rounded-lg bg-danger/10 border border-danger/30 text-danger text-xs flex items-start space-x-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>Server preview failed ({testError}); showing a local approximation.</span>
+              </div>
+            )}
             {testResult && (
               <div className="p-2.5 rounded-lg bg-surface-2 border border-info/40 text-info text-xs flex items-start space-x-2">
                 <CheckCircle2 className="w-4 h-4 text-success shrink-0 mt-0.5" />

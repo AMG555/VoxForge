@@ -4177,7 +4177,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                             onClick={() => {
                               if (audioRef.current) {
                                 audioRef.current.currentTime = anomaly.timestamp_seconds;
-                                audioRef.current.play().catch(() => {});
+                                audioRef.current.play().catch((e) => console.warn('Audio playback failed', e));
                               }
                             }}
                             className="px-2 py-0.5 rounded text-2xs font-mono bg-elevated hover:bg-brand hover:text-ink-1000 text-brand font-semibold border border-brand/30 transition-colors"
@@ -4343,7 +4343,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                                 const targetTime = (idx / words.length) * teleprompterDuration;
                                 audioRef.current.currentTime = targetTime;
                                 if (audioRef.current.paused) {
-                                  audioRef.current.play().catch(() => {});
+                                  audioRef.current.play().catch((e) => console.warn('Audio playback failed', e));
                                 }
                               }
                             }}
@@ -4646,7 +4646,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                               setVerificationError(null);
                               if (audioRef.current) {
                                 audioRef.current.src = take.audioUrl;
-                                audioRef.current.play().catch(() => {});
+                                audioRef.current.play().catch((e) => console.warn('Audio playback failed', e));
                                 setIsPlaying(true);
                               }
                             }}

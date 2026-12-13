@@ -92,13 +92,23 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
         if (res.ok) setMcpHealth('connected');
         else setMcpHealth('idle');
       })
-      .catch(() => setMcpHealth('idle'));
+      .catch(() => setMcpHealth('offline'));
 
     return () => {
       window.removeEventListener('voxforge:agent-start', handleAgentStart);
       window.removeEventListener('voxforge:agent-end', handleAgentEnd);
     };
-  }, [serverUrl]);
+  }, [effectiveBase]);
+
+  // Dismiss the flyout with Escape (it is a `role="dialog"` with no keyboard close).
+  useEffect(() => {
+    if (!showFlyout) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowFlyout(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showFlyout]);
 
   return (
     <div className="relative">
@@ -123,6 +133,8 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
                 ? 'bg-brand'
                 : mcpHealth === 'connected'
                 ? 'bg-success'
+                : mcpHealth === 'offline'
+                ? 'bg-danger'
                 : 'bg-content-muted'
             }`}
           />
