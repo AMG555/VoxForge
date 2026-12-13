@@ -257,6 +257,28 @@ async fn resolve_engine_and_voice(
         Ok(res) => Ok(res),
         Err(_) => {
             if let Some(engine) = state.engine_registry.get(&payload.model).await {
+                // Only use the named engine's default voice when the caller did
+                // not ask for a specific voice (blank, or the engine/model id
+                // itself). A concrete but unknown voice name must 404 instead of
+                // silently returning a different speaker.
+                let requested = payload.voice.trim();
+                let wants_engine_default = requested.is_empty()
+                    || requested.eq_ignore_ascii_case(&payload.model)
+                    || requested.eq_ignore_ascii_case(engine.id());
+                if !wants_engine_default {
+                    let err = ProblemDetails {
+                        problem_type: "https://voxforge.org/errors/voice-not-found".to_string(),
+                        title: "Voice Not Found".to_string(),
+                        status: StatusCode::NOT_FOUND.as_u16(),
+                        detail: format!(
+                            "Voice '{}' was not found in engine '{}'. Pass a registered voice id, or omit the voice to use the engine default.",
+                            payload.voice,
+                            engine.id()
+                        ),
+                        instance: "/v1/audio/speech".to_string(),
+                    };
+                    return Err((StatusCode::NOT_FOUND, Json(err)));
+                }
                 let voices = engine.voices().await.unwrap_or_default();
                 let chosen_voice = voices.into_iter().next().unwrap_or(Voice {
                     id: payload.voice.clone(),

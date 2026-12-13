@@ -77,13 +77,16 @@ impl EngineRegistry {
                 return Ok((engine.clone(), voice));
             }
         }
-        // If voice_id is explicitly a custom, zero-shot, or cloned voice profile, resolve to qwen3-tts first
+        // If voice_id is explicitly a custom, zero-shot, or cloned voice profile,
+        // resolve to qwen3-tts first. Only ids carrying a known custom prefix
+        // qualify: an arbitrary string (a typo, or a vendor voice name like
+        // "alloy") must NOT be silently accepted as a custom voice, or the
+        // caller gets a different speaker back with no error.
         if voice_id.starts_with("cloned-")
             || voice_id.starts_with("qwen3-cloned-")
             || voice_id.starts_with("designed-")
             || voice_id.starts_with("persona-")
             || voice_id.starts_with("custom-")
-            || !voice_id.contains('-')
         {
             if let Some(engine) = lock
                 .get("qwen3-tts")

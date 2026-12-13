@@ -176,6 +176,12 @@ mod tests {
 
         let not_found = registry.resolve_voice("non-existent-voice").await;
         assert!(not_found.is_err());
+
+        // A bare, vendor-style token that is not a real voice and not a known
+        // custom-profile prefix must not be accepted as an ad-hoc custom voice:
+        // that silently returns a different speaker with no error.
+        assert!(registry.resolve_voice("alloy").await.is_err());
+        assert!(registry.resolve_voice("foo").await.is_err());
     }
 
     #[tokio::test]
