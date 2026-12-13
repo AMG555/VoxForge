@@ -90,7 +90,11 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                         "description": "Optional exact text transcript of reference audio to improve cloning fidelity"
                     }
                 },
-                "required": ["name"]
+                "required": ["name"],
+                "anyOf": [
+                    { "required": ["reference_audio_base64"] },
+                    { "required": ["reference_audio_path"] }
+                ]
             }),
         },
         McpTool {
@@ -138,7 +142,11 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                         "enum": ["json", "verbose_json", "srt", "vtt", "text"],
                         "description": "Transcription output serialization format. Default: json"
                     }
-                }
+                },
+                "anyOf": [
+                    { "required": ["audio_base64"] },
+                    { "required": ["audio_path"] }
+                ]
             }),
         },
         McpTool {
@@ -177,7 +185,11 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                         "description": "Output payload mode ('hex' or 'file'). 'file' mode saves audio to disk and returns the file path, preserving model context tokens."
                     }
                 },
-                "required": ["target_voice"]
+                "required": ["target_voice"],
+                "anyOf": [
+                    { "required": ["source_audio_base64"] },
+                    { "required": ["source_audio_path"] }
+                ]
             }),
         },
         McpTool {
@@ -292,7 +304,11 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                         "enum": ["hex", "file"],
                         "description": "Output payload mode ('hex' or 'file'). 'file' mode saves audio to disk and returns the file path. Can also be enabled globally via VOXFORGE_MCP_OUTPUT_MODE=files."
                     }
-                }
+                },
+                "anyOf": [
+                    { "required": ["audio_base64"] },
+                    { "required": ["audio_path"] }
+                ]
             }),
         },
         McpTool {
@@ -309,7 +325,11 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                         "type": "string",
                         "description": "Local filesystem path to WAV audio file"
                     }
-                }
+                },
+                "anyOf": [
+                    { "required": ["audio_base64"] },
+                    { "required": ["audio_path"] }
+                ]
             }),
         },
         McpTool {
@@ -392,7 +412,11 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                         "type": "string",
                         "description": "Local filesystem path to WAV audio file"
                     }
-                }
+                },
+                "anyOf": [
+                    { "required": ["audio_base64"] },
+                    { "required": ["audio_path"] }
+                ]
             }),
         },
         McpTool {
@@ -501,4 +525,55 @@ pub fn get_mcp_prompts() -> Vec<McpPrompt> {
             ],
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every tool that consumes caller audio accepts it either inline
+    /// (`*_base64`) or as a path (`*_path`); the handler rejects a call with
+    /// neither, so the schema must advertise that with an `anyOf` or a
+    /// schema-validating client cannot catch the mistake before the call.
+    #[test]
+    fn audio_tools_require_one_audio_source() {
+        let tools = get_mcp_tools();
+        let cases: &[(&str, &[&str])] = &[
+            ("transcribe_audio", &["audio_base64", "audio_path"]),
+            (
+                "clone_voice",
+                &["reference_audio_base64", "reference_audio_path"],
+            ),
+            (
+                "speech_to_speech",
+                &["source_audio_base64", "source_audio_path"],
+            ),
+            ("embed_watermark", &["audio_base64", "audio_path"]),
+            ("verify_watermark", &["audio_base64", "audio_path"]),
+            ("check_audio", &["audio_base64", "audio_path"]),
+        ];
+        for (name, props) in cases {
+            let tool = tools
+                .iter()
+                .find(|t| &t.name == name)
+                .unwrap_or_else(|| panic!("tool {name} not found"));
+            let any_of = tool
+                .input_schema
+                .get("anyOf")
+                .and_then(|v| v.as_array())
+                .unwrap_or_else(|| panic!("{name} schema has no anyOf"));
+            let advertised: Vec<String> = any_of
+                .iter()
+                .flat_map(|alt| alt.get("required").and_then(|v| v.as_array()).cloned())
+                .flat_map(|arr| arr.into_iter())
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect();
+            for p in *props {
+                assert!(
+                    advertised.iter().any(|a| a == p),
+                    "{name} anyOf is missing {p} (advertised: {advertised:?})"
+                );
+            }
+        }
+    }
 }
