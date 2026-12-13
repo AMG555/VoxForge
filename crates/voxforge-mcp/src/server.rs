@@ -859,8 +859,8 @@ impl McpServer {
                         Err(e) => return ToolCallResult::error(e),
                     };
                     match run_blocking(move || {
-                        let bytes = std::fs::read(&safe_path)
-                            .map_err(|e| format!("Read error: {e}"))?;
+                        let bytes =
+                            std::fs::read(&safe_path).map_err(|e| format!("Read error: {e}"))?;
                         WavEncoder::decode_wav_to_mono_pcm16(&bytes)
                             .map_err(|e| format!("WAV decode error: {e}"))
                     })
@@ -1291,8 +1291,7 @@ impl McpServer {
                 let detection = match run_blocking(move || {
                     let (pcm16, sample_rate, _) = WavEncoder::decode_wav_to_pcm16(&wav_bytes)
                         .map_err(|e| format!("WAV decode error: {e}"))?;
-                    let f32_samples: Vec<f32> =
-                        pcm16.iter().map(|&s| s as f32 / 32768.0).collect();
+                    let f32_samples: Vec<f32> = pcm16.iter().map(|&s| s as f32 / 32768.0).collect();
                     let wm = AudioWatermark::new(sample_rate);
                     Ok(wm.detect(&f32_samples))
                 })
@@ -1466,8 +1465,8 @@ impl McpServer {
                         Err(e) => return ToolCallResult::error(e),
                     };
                     match run_blocking(move || {
-                        let bytes = std::fs::read(&safe_path)
-                            .map_err(|e| format!("Read error: {e}"))?;
+                        let bytes =
+                            std::fs::read(&safe_path).map_err(|e| format!("Read error: {e}"))?;
                         WavEncoder::decode_wav_to_pcm16(&bytes)
                             .map_err(|e| format!("WAV decode error: {e}"))
                     })
