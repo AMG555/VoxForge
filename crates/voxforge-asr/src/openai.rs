@@ -326,7 +326,8 @@ mod tests {
             .await
             .expect_err("unreachable upstream must error");
         assert!(
-            err.to_string().contains("Cannot reach upstream ASR endpoint"),
+            err.to_string()
+                .contains("Cannot reach upstream ASR endpoint"),
             "got: {err}"
         );
     }

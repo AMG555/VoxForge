@@ -130,9 +130,7 @@ impl McpServer {
         // receive a response. Both MCP transports always send an id on requests,
         // so an id-less message (notifications/initialized, notifications/
         // cancelled, …) is fire-and-forget.
-        if req.id.is_none() {
-            return None;
-        }
+        let _ = req.id.as_ref()?;
 
         match req.method.as_str() {
             "initialize" => {

@@ -5410,6 +5410,7 @@ dependencies = [
  "uuid",
  "voxforge-asr",
  "voxforge-audio",
+ "voxforge-benchmark",
  "voxforge-catalog",
  "voxforge-core",
  "voxforge-engine",

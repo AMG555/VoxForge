@@ -73,14 +73,14 @@ fn polyphase_resample(input: &[i16], up: usize, down: usize) -> Vec<i16> {
     let num_taps = 64usize; // per polyphase branch
     let total_taps = num_taps * up;
 
-    // Build prototype Kaiser-windowed sinc at the lower Nyquist
-    let cutoff = 0.5 / up.max(down) as f32; // normalised cutoff (0..0.5)
+    // Build prototype Kaiser-windowed sinc at the lower Nyquist.
     // `kaiser_sinc` normalises the prototype so its whole DC gain is 1. Each
     // polyphase branch therefore sums to only ~1/up, which would attenuate an
     // interpolated (up > 1) signal by a factor of `up` — e.g. 16 kHz → 24 kHz
     // (up = 3) came out ~9.5 dB quiet. Scaling by `up` makes every branch sum to
     // ~1, so resampling preserves the signal level. Decimation (up = 1) is
     // unchanged.
+    let cutoff = 0.5 / up.max(down) as f32; // normalised cutoff (0..0.5)
     let h: Vec<f32> = kaiser_sinc(total_taps, cutoff, 5.658)
         .into_iter()
         .map(|x| x * up as f32)

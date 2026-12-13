@@ -255,7 +255,8 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_safe_path_extensions() {        assert!(validate_safe_output_path("audio.exe").is_err());
+    fn test_validate_safe_path_extensions() {
+        assert!(validate_safe_output_path("audio.exe").is_err());
         assert!(validate_safe_output_path("audio.bat").is_err());
         assert!(validate_safe_output_path("audio.wav").is_ok());
         assert!(validate_safe_output_path("speech.srt").is_ok());
