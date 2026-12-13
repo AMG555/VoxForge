@@ -15,7 +15,7 @@ use axum::{
 };
 use serde::Serialize;
 use uuid::Uuid;
-use voxforge_core::error::ProblemDetails;
+use voxforge_core::error::{ProblemDetails, VoxForgeError};
 use voxforge_worker::{WorkerNode, WorkerRegistration};
 
 use crate::state::AppState;
@@ -125,13 +125,25 @@ pub async fn worker_heartbeat(
 ) -> Result<Json<WorkerNode>, (StatusCode, Json<ProblemDetails>)> {
     match state.worker_pool.heartbeat(&id).await {
         Ok(node) => Ok(Json(node)),
-        Err(_) => Err((
+        // The pool reports an unknown worker as a Storage error; map only that
+        // to a 404 so a genuine internal failure is not hidden as not-found.
+        Err(VoxForgeError::Storage(_)) => Err((
             StatusCode::NOT_FOUND,
             Json(ProblemDetails {
                 problem_type: "https://voxforge.org/errors/worker-not-found".to_string(),
                 title: "Worker Not Found".to_string(),
                 status: 404,
                 detail: format!("Worker '{id}' not found in cluster pool"),
+                instance: format!("/v1/workers/{id}/heartbeat"),
+            }),
+        )),
+        Err(e) => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/internal-error".to_string(),
+                title: "Heartbeat Failed".to_string(),
+                status: 500,
+                detail: e.to_string(),
                 instance: format!("/v1/workers/{id}/heartbeat"),
             }),
         )),
