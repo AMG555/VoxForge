@@ -583,6 +583,24 @@ pub async fn save_setup_config_handler(
         cfg.custom_python = if trimmed.is_empty() {
             None
         } else {
+            // This value is later executed as an interpreter, so refuse a path
+            // that cannot be an interpreter instead of persisting a config that
+            // will fail (or run something unintended) at install time.
+            if !looks_like_python_interpreter(Path::new(trimmed)) {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    Json(ProblemDetails {
+                        problem_type: "https://voxforge.org/errors/invalid-python-path".to_string(),
+                        title: "Invalid Python Interpreter".to_string(),
+                        status: 400,
+                        detail: format!(
+                            "'{trimmed}' does not look like a Python interpreter \
+                             (expected python, python3 or py)."
+                        ),
+                        instance: "/v1/system/setup/config".to_string(),
+                    }),
+                ));
+            }
             Some(trimmed.to_string())
         };
     }
@@ -692,6 +710,23 @@ pub async fn test_remote_handler(
         ));
     }
 
+    // This handler issues a server-side request to a caller-supplied URL, so
+    // refuse loopback, link-local (incl. cloud metadata 169.254.169.254) and
+    // internal-name targets. RFC1918 LAN hosts are still allowed: probing a
+    // remote VoxForge workstation on the local network is the point of the tool.
+    if let Err(detail) = reject_unsafe_remote_target(&parsed).await {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/blocked-target".to_string(),
+                title: "Blocked Remote Target".to_string(),
+                status: 403,
+                detail,
+                instance: "/v1/system/setup/test-remote".to_string(),
+            }),
+        ));
+    }
+
     let health_url = format!("{raw}/health");
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(4))
@@ -732,11 +767,57 @@ pub async fn test_remote_handler(
     }
 }
 
+/// Reject server-side request targets that can never be a legitimately
+/// configured remote VoxForge workstation. Loopback, link-local (including the
+/// cloud metadata address 169.254.169.254), unspecified and internal-only
+/// hostnames are refused. RFC1918 LAN addresses are deliberately allowed —
+/// probing another workstation on the same network is the purpose of this tool.
+async fn reject_unsafe_remote_target(url: &reqwest::Url) -> Result<(), String> {
+    let host = url
+        .host_str()
+        .ok_or_else(|| "The URL has no host component".to_string())?;
+
+    let lower = host.to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local") {
+        return Err("Refusing to probe 'localhost' or a .local name".to_string());
+    }
+
+    use std::net::ToSocketAddrs;
+    let port = url.port_or_known_default().unwrap_or(80);
+    let addrs = (host, port)
+        .to_socket_addrs()
+        .map_err(|e| format!("Cannot resolve '{host}': {e}"))?;
+
+    let mut any = false;
+    for addr in addrs {
+        any = true;
+        let ip = addr.ip();
+        let blocked = match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback() || v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast()
+            }
+            std::net::IpAddr::V6(v6) => {
+                if let Some(mapped) = v6.to_ipv4_mapped() {
+                    mapped.is_loopback() || mapped.is_link_local() || mapped.is_unspecified()
+                } else {
+                    v6.is_loopback() || v6.is_unspecified()
+                }
+            }
+        };
+        if blocked {
+            return Err(format!("Refusing to probe internal address {ip}"));
+        }
+    }
+
+    if !any {
+        return Err(format!("'{host}' did not resolve to any address"));
+    }
+
+    Ok(())
+}
+
 async fn append_log(line: impl Into<String>) {
-    let mut guard = JOB_MANAGER
-        .get_or_init(|| Mutex::new(InstallJobManager::default()))
-        .lock()
-        .await;
+    let mut guard = job_manager().lock().await;
     let mut deque: VecDeque<String> = guard.snapshot.logs.iter().cloned().collect();
     deque.push_back(line.into());
     while deque.len() > MAX_LOG_LINES {
@@ -1325,6 +1406,30 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_python_interpreter_name_check() {
+        assert!(looks_like_python_interpreter(Path::new("python")));
+        assert!(looks_like_python_interpreter(Path::new("python3")));
+        assert!(looks_like_python_interpreter(Path::new(
+            "C:/Python311/python.exe"
+        )));
+        assert!(looks_like_python_interpreter(Path::new("py")));
+        assert!(!looks_like_python_interpreter(Path::new("/bin/bash")));
+        assert!(!looks_like_python_interpreter(Path::new("sh")));
+    }
+
+    #[tokio::test]
+    async fn test_remote_probe_rejects_internal_targets() {
+        let localhost = reqwest::Url::parse("http://localhost:8080").unwrap();
+        assert!(reject_unsafe_remote_target(&localhost).await.is_err());
+
+        let loopback = reqwest::Url::parse("http://127.0.0.1:8080").unwrap();
+        assert!(reject_unsafe_remote_target(&loopback).await.is_err());
+
+        let metadata = reqwest::Url::parse("http://169.254.169.254/latest/meta-data").unwrap();
+        assert!(reject_unsafe_remote_target(&metadata).await.is_err());
     }
 
     #[tokio::test]
