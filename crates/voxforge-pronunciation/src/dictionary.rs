@@ -295,6 +295,13 @@ impl PronunciationDictionary {
     /// Apply all dictionary substitutions to `text`.
     /// Matches whole-word occurrences of each term (case-sensitive).
     pub fn apply(&self, text: &str) -> String {
+        self.apply_with_count(text).0
+    }
+
+    /// Apply all dictionary substitutions to `text` and report how many terms
+    /// matched at least once. This is the single source of truth for the
+    /// replacement semantics used both by preview/testers and by synthesis.
+    pub fn apply_with_count(&self, text: &str) -> (String, usize) {
         let lock = self.entries.read().expect("dictionary read lock poisoned");
 
         // Sort by descending term length to avoid partial substitution (e.g. "NoSQL" before "SQL")
@@ -302,18 +309,26 @@ impl PronunciationDictionary {
         terms.sort_by_key(|b| std::cmp::Reverse(b.0.len()));
 
         let mut result = text.to_string();
+        let mut count = 0usize;
         for (term, entry) in terms {
-            result = replace_whole_word(&result, term, &entry.replacement);
+            let (next, replaced) = replace_whole_word(&result, term, &entry.replacement);
+            if replaced {
+                count += 1;
+            }
+            result = next;
         }
-        result
+        (result, count)
     }
 }
 
-/// Replace whole-word occurrences of `term` in `text` with `replacement`.
-/// Word boundary is determined by non-alphanumeric characters.
-fn replace_whole_word(text: &str, term: &str, replacement: &str) -> String {
+/// Replace whole-word occurrences of `term` in `text` with `replacement`,
+/// returning the new text and whether at least one replacement happened.
+/// Word boundary is determined by non-alphanumeric characters (Unicode-aware),
+/// so non-Latin terms match correctly too.
+fn replace_whole_word(text: &str, term: &str, replacement: &str) -> (String, bool) {
     let mut result = String::with_capacity(text.len());
     let mut chars = text.char_indices().peekable();
+    let mut replaced = false;
 
     while let Some((i, c)) = chars.next() {
         if text[i..].starts_with(term) {
@@ -331,6 +346,7 @@ fn replace_whole_word(text: &str, term: &str, replacement: &str) -> String {
 
             if before_is_boundary && after_is_boundary {
                 result.push_str(replacement);
+                replaced = true;
                 // Skip the rest of the matched term
                 for _ in 1..term.chars().count() {
                     chars.next();
@@ -340,7 +356,7 @@ fn replace_whole_word(text: &str, term: &str, replacement: &str) -> String {
         }
         result.push(c);
     }
-    result
+    (result, replaced)
 }
 
 #[cfg(test)]
@@ -418,5 +434,29 @@ mod tests {
         assert_eq!(dict.list().len(), 1);
         assert_eq!(dict.lookup("NewTerm"), Some("new term".to_string()));
         assert_eq!(dict.lookup("SQL"), None);
+    }
+
+    #[test]
+    fn apply_with_count_reports_matched_terms() {
+        let dict = PronunciationDictionary::new();
+        let (out, count) = dict.apply_with_count("Run the SQL query");
+        assert!(out.contains("sequel"));
+        assert_eq!(count, 1);
+
+        let (_out, none) = dict.apply_with_count("Nothing to substitute here zzz");
+        assert_eq!(none, 0);
+    }
+
+    #[test]
+    fn apply_with_count_matches_space_delimited_non_latin_terms() {
+        let dict = PronunciationDictionary::new();
+        dict.upsert(DictionaryEntry {
+            term: "мир".to_string(),
+            replacement: "meer".to_string(),
+            note: None,
+        });
+        let (out, count) = dict.apply_with_count("Привет мир!");
+        assert_eq!(out, "Привет meer!");
+        assert_eq!(count, 1);
     }
 }

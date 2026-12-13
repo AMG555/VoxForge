@@ -180,26 +180,8 @@ pub async fn apply_pronunciation(
     } else {
         body.text
     };
-    let entries = state.pronunciation.dictionary().list();
-
-    let mut processed = original.clone();
-    let mut replacements_count = 0;
-
-    for entry in entries {
-        if entry.term.trim().is_empty() {
-            continue;
-        }
-        let escaped = regex::escape(&entry.term);
-        let pattern = format!(r"(?i)\b{}\b", escaped);
-        if let Ok(re) = regex::Regex::new(&pattern) {
-            if re.is_match(&processed) {
-                processed = re
-                    .replace_all(&processed, entry.replacement.as_str())
-                    .to_string();
-                replacements_count += 1;
-            }
-        }
-    }
+    let (processed, replacements_count) =
+        state.pronunciation.dictionary().apply_with_count(&original);
 
     Json(ApplyPronunciationResponse {
         original,
