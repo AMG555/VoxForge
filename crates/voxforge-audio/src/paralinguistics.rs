@@ -157,6 +157,10 @@ pub struct ParalinguisticSynthesizer;
 impl ParalinguisticSynthesizer {
     /// Synthesize high-fidelity PCM audio for a paralinguistic emotion event.
     pub fn synthesize_event(tag: ParalinguisticTag, sample_rate: u32) -> Vec<i16> {
+        // `sample_rate` comes from decoded media headers and is not validated
+        // upstream, so a crafted file could request a multi-gigabyte allocation
+        // (or divide by zero) for a single event. Clamp to a sane audio range.
+        let sample_rate = sample_rate.clamp(8_000, 192_000);
         match tag {
             ParalinguisticTag::PauseMs(ms) => {
                 let duration_s = (ms.min(10_000) as f32) / 1000.0;
