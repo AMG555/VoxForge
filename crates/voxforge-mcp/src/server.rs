@@ -142,11 +142,18 @@ impl McpServer {
             }
         };
 
-        // JSON-RPC 2.0: a request without an `id` is a notification and MUST NOT
-        // receive a response. Both MCP transports always send an id on requests,
-        // so an id-less message (notifications/initialized, notifications/
-        // cancelled, …) is fire-and-forget.
-        let _ = req.id.as_ref()?;
+        // JSON-RPC 2.0: a message with no `id` member is a notification and MUST
+        // NOT receive a response (notifications/initialized, notifications/
+        // cancelled, …). An explicit `"id": null` is still a request — null ids
+        // are discouraged but allowed — so key off the member's presence, not
+        // whether it deserialized to `Some`.
+        let has_id = parsed
+            .as_object()
+            .map(|obj| obj.contains_key("id"))
+            .unwrap_or(false);
+        if !has_id {
+            return None;
+        }
 
         match req.method.as_str() {
             "initialize" => {
@@ -1655,6 +1662,15 @@ mod tests {
             .handle_message(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
             .await
             .is_none());
+
+        // An explicit null id is still a request and gets a null-id response.
+        let null_id = server
+            .handle_message(r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#)
+            .await
+            .expect("a request with an explicit null id must receive a response");
+        let null_id: serde_json::Value = serde_json::from_str(&null_id).unwrap();
+        assert!(null_id["id"].is_null());
+        assert!(null_id["result"].is_object());
 
         // Valid JSON that is not a Request object is -32600, echoing the id.
         let invalid = server
