@@ -1,5 +1,7 @@
 use std::sync::Arc;
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{
+    AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
+};
 use voxforge_asr::{AsrRegistry, TranscriptionOptions};
 use voxforge_audio::dsp::{AudioWatermark, DEFAULT_SIGNATURE_PAYLOAD};
 use voxforge_audio::{MediaProcessor, WavEncoder};
@@ -20,6 +22,20 @@ use crate::security::{
     validate_text_length,
 };
 use crate::tools::{get_mcp_prompts, get_mcp_resources, get_mcp_tools};
+
+/// Run a CPU/IO-bound closure on the Tokio blocking pool so a large file read,
+/// WAV decode, or DSP pass cannot stall the async runtime. Maps a join failure
+/// to a user-facing error string.
+async fn run_blocking<T, F>(f: F) -> Result<T, String>
+where
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+    T: Send + 'static,
+{
+    match tokio::task::spawn_blocking(f).await {
+        Ok(result) => result,
+        Err(join_err) => Err(format!("Background task failed to complete: {join_err}")),
+    }
+}
 
 /// Full in-process MCP server dispatching to VoxForge speech runtimes.
 pub struct McpServer {
@@ -207,23 +223,33 @@ impl McpServer {
 
                 let content_opt = match uri {
                     "voxforge://voices" => {
+                        // A failed engine enumeration must surface as an error, not
+                        // as a success response that quietly omits every voice.
+                        let voices = match self.engine_registry.list_all_voices().await {
+                            Ok(v) => v,
+                            Err(e) => {
+                                let resp = JsonRpcResponse::error(
+                                    req.id.clone(),
+                                    -32603,
+                                    format!("Failed to enumerate voices: {e}"),
+                                );
+                                return serde_json::to_string(&resp).ok();
+                            }
+                        };
                         let mut all_voices = Vec::new();
                         let mut seen: std::collections::HashSet<String> =
                             std::collections::HashSet::new();
-                        if let Ok(voices) = self.engine_registry.list_all_voices().await {
-                            for v in voices {
-                                let is_cloned =
-                                    v.tags.iter().any(|t| t == "cloned" || t == "custom");
-                                seen.insert(v.id.clone());
-                                all_voices.push(serde_json::json!({
-                                    "id": v.id,
-                                    "name": v.name,
-                                    "engine": v.engine_id,
-                                    "language": v.language,
-                                    "gender": format!("{:?}", v.gender).to_lowercase(),
-                                    "is_cloned": is_cloned
-                                }));
-                            }
+                        for v in voices {
+                            let is_cloned = v.tags.iter().any(|t| t == "cloned" || t == "custom");
+                            seen.insert(v.id.clone());
+                            all_voices.push(serde_json::json!({
+                                "id": v.id,
+                                "name": v.name,
+                                "engine": v.engine_id,
+                                "language": v.language,
+                                "gender": format!("{:?}", v.gender).to_lowercase(),
+                                "is_cloned": is_cloned
+                            }));
                         }
                         let profiles = self.voice_profiles.list().await;
                         for p in profiles {
@@ -290,7 +316,7 @@ impl McpServer {
                     None => {
                         let resp = JsonRpcResponse::error(
                             req.id,
-                            -32602,
+                            -32002,
                             format!("Resource not found: '{uri}'"),
                         );
                         serde_json::to_string(&resp).ok()
@@ -331,7 +357,7 @@ impl McpServer {
                 } else {
                     let resp = JsonRpcResponse::error(
                         req.id,
-                        -32602,
+                        -32002,
                         format!("Prompt not found: '{prompt_name}'"),
                     );
                     serde_json::to_string(&resp).ok()
@@ -489,10 +515,11 @@ impl McpServer {
                         };
                         match engine.synthesize(&req).await {
                             Ok(chunk) => {
-                                let wav_bytes = match WavEncoder::encode_pcm16_to_wav(
+                                let wav_bytes = match WavEncoder::encode_pcm_to_wav_with_precision(
                                     &chunk.pcm_data,
                                     chunk.sample_rate,
                                     1,
+                                    precision.unwrap_or(16),
                                 ) {
                                     Ok(b) => b,
                                     Err(e) => return ToolCallResult::error(e.to_string()),
@@ -557,14 +584,15 @@ impl McpServer {
                         Ok(p) => p,
                         Err(e) => return ToolCallResult::error(e),
                     };
-                    match std::fs::read(&safe_path) {
-                        Ok(bytes) => hex::encode(bytes),
-                        Err(e) => {
-                            return ToolCallResult::error(format!(
-                                "Failed reading reference audio file {:?}: {e}",
-                                safe_path
-                            ))
-                        }
+                    match run_blocking(move || {
+                        std::fs::read(&safe_path).map(hex::encode).map_err(|e| {
+                            format!("Failed reading reference audio file {safe_path:?}: {e}")
+                        })
+                    })
+                    .await
+                    {
+                        Ok(hex) => hex,
+                        Err(e) => return ToolCallResult::error(e),
                     }
                 } else if let Some(b64) = ref_audio_b64 {
                     match safe_decode_audio_bytes(b64) {
@@ -830,22 +858,30 @@ impl McpServer {
                         Ok(p) => p,
                         Err(e) => return ToolCallResult::error(e),
                     };
-                    let bytes = match std::fs::read(&safe_path) {
-                        Ok(b) => b,
-                        Err(e) => return ToolCallResult::error(format!("Read error: {e}")),
-                    };
-                    match WavEncoder::decode_wav_to_mono_pcm16(&bytes) {
-                        Ok((samples, sr)) => (samples, sr),
-                        Err(e) => return ToolCallResult::error(format!("WAV decode error: {e}")),
+                    match run_blocking(move || {
+                        let bytes = std::fs::read(&safe_path)
+                            .map_err(|e| format!("Read error: {e}"))?;
+                        WavEncoder::decode_wav_to_mono_pcm16(&bytes)
+                            .map_err(|e| format!("WAV decode error: {e}"))
+                    })
+                    .await
+                    {
+                        Ok(v) => v,
+                        Err(e) => return ToolCallResult::error(e),
                     }
                 } else if let Some(b64) = source_b64 {
                     let bytes = match safe_decode_audio_bytes(b64) {
                         Ok(b) => b,
                         Err(e) => return ToolCallResult::error(e),
                     };
-                    match WavEncoder::decode_wav_to_mono_pcm16(&bytes) {
-                        Ok((samples, sr)) => (samples, sr),
-                        Err(e) => return ToolCallResult::error(format!("WAV decode error: {e}")),
+                    match run_blocking(move || {
+                        WavEncoder::decode_wav_to_mono_pcm16(&bytes)
+                            .map_err(|e| format!("WAV decode error: {e}"))
+                    })
+                    .await
+                    {
+                        Ok(v) => v,
+                        Err(e) => return ToolCallResult::error(e),
                     }
                 } else {
                     return ToolCallResult::error(
@@ -1114,10 +1150,16 @@ impl McpServer {
             "embed_watermark" => {
                 let audio_b64 = args.get("audio_base64").and_then(|b| b.as_str());
                 let audio_path = args.get("audio_path").and_then(|p| p.as_str());
-                let payload =
-                    args.get("payload")
-                        .and_then(|p| p.as_u64())
-                        .unwrap_or(DEFAULT_SIGNATURE_PAYLOAD as u64) as u16;
+                let payload = match args.get("payload").and_then(|p| p.as_u64()) {
+                    Some(v) if v <= u16::MAX as u64 => v as u16,
+                    Some(v) => {
+                        return ToolCallResult::error(format!(
+                            "Parameter 'payload' must be between 0 and {} (received {v})",
+                            u16::MAX
+                        ))
+                    }
+                    None => DEFAULT_SIGNATURE_PAYLOAD,
+                };
                 let output_file = args.get("output_file").and_then(|f| f.as_str());
                 let output_mode = args.get("output_mode").and_then(|m| m.as_str());
 
@@ -1144,9 +1186,13 @@ impl McpServer {
                         Ok(p) => p,
                         Err(e) => return ToolCallResult::error(e),
                     };
-                    match std::fs::read(&safe_path) {
+                    match run_blocking(move || {
+                        std::fs::read(&safe_path).map_err(|e| format!("Read error: {e}"))
+                    })
+                    .await
+                    {
                         Ok(b) => b,
-                        Err(e) => return ToolCallResult::error(format!("Read error: {e}")),
+                        Err(e) => return ToolCallResult::error(e),
                     }
                 } else if let Some(b64) = audio_b64 {
                     match safe_decode_audio_bytes(b64) {
@@ -1159,31 +1205,41 @@ impl McpServer {
                     );
                 };
 
-                let (mut pcm16, sample_rate, channels) =
-                    match WavEncoder::decode_wav_to_pcm16(&wav_bytes) {
-                        Ok(r) => r,
-                        Err(e) => return ToolCallResult::error(format!("WAV decode error: {e}")),
+                // WAV decode, watermark embedding, and re-encode are CPU-bound.
+                let (watermarked_wav, sample_count, sample_rate, repetitions) =
+                    match run_blocking(move || {
+                        let (mut pcm16, sample_rate, channels) =
+                            WavEncoder::decode_wav_to_pcm16(&wav_bytes)
+                                .map_err(|e| format!("WAV decode error: {e}"))?;
+                        let wm = AudioWatermark::new(sample_rate);
+                        let mut f32_samples: Vec<f32> =
+                            pcm16.iter().map(|&s| s as f32 / 32768.0).collect();
+                        let repetitions = wm.embed(&mut f32_samples, payload);
+                        for (dst, src) in pcm16.iter_mut().zip(f32_samples.iter()) {
+                            *dst = (src.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+                        }
+                        let wav = WavEncoder::encode_pcm16_to_wav(&pcm16, sample_rate, channels)
+                            .map_err(|e| format!("WAV encode error: {e}"))?;
+                        Ok((wav, pcm16.len(), sample_rate, repetitions))
+                    })
+                    .await
+                    {
+                        Ok(v) => v,
+                        Err(e) => return ToolCallResult::error(e),
                     };
 
-                let wm = AudioWatermark::new(sample_rate);
-                let mut f32_samples: Vec<f32> = pcm16.iter().map(|&s| s as f32 / 32768.0).collect();
-                let repetitions = wm.embed(&mut f32_samples, payload);
-
-                for (dst, src) in pcm16.iter_mut().zip(f32_samples.iter()) {
-                    *dst = (src.clamp(-1.0, 1.0) * 32767.0).round() as i16;
-                }
-
-                let watermarked_wav =
-                    match WavEncoder::encode_pcm16_to_wav(&pcm16, sample_rate, channels) {
-                        Ok(b) => b,
-                        Err(e) => return ToolCallResult::error(format!("WAV encode error: {e}")),
-                    };
-
-                let duration = pcm16.len() as f32 / sample_rate as f32;
+                let duration = sample_count as f32 / sample_rate as f32;
 
                 if let Some(ref out_path) = safe_out_path {
-                    if let Err(e) = std::fs::write(out_path, &watermarked_wav) {
-                        return ToolCallResult::error(format!("Save error: {e}"));
+                    let write_path = out_path.clone();
+                    let write_bytes = watermarked_wav.clone();
+                    if let Err(e) = run_blocking(move || {
+                        std::fs::write(&write_path, &write_bytes)
+                            .map_err(|e| format!("Save error: {e}"))
+                    })
+                    .await
+                    {
+                        return ToolCallResult::error(e);
                     }
                     return ToolCallResult::json(&serde_json::json!({
                         "status": "watermarked",
@@ -1213,9 +1269,13 @@ impl McpServer {
                         Ok(p) => p,
                         Err(e) => return ToolCallResult::error(e),
                     };
-                    match std::fs::read(&safe_path) {
+                    match run_blocking(move || {
+                        std::fs::read(&safe_path).map_err(|e| format!("Read error: {e}"))
+                    })
+                    .await
+                    {
                         Ok(b) => b,
-                        Err(e) => return ToolCallResult::error(format!("Read error: {e}")),
+                        Err(e) => return ToolCallResult::error(e),
                     }
                 } else if let Some(b64) = audio_b64 {
                     match safe_decode_audio_bytes(b64) {
@@ -1228,14 +1288,19 @@ impl McpServer {
                     );
                 };
 
-                let (pcm16, sample_rate, _) = match WavEncoder::decode_wav_to_pcm16(&wav_bytes) {
-                    Ok(r) => r,
-                    Err(e) => return ToolCallResult::error(format!("WAV decode error: {e}")),
+                let detection = match run_blocking(move || {
+                    let (pcm16, sample_rate, _) = WavEncoder::decode_wav_to_pcm16(&wav_bytes)
+                        .map_err(|e| format!("WAV decode error: {e}"))?;
+                    let f32_samples: Vec<f32> =
+                        pcm16.iter().map(|&s| s as f32 / 32768.0).collect();
+                    let wm = AudioWatermark::new(sample_rate);
+                    Ok(wm.detect(&f32_samples))
+                })
+                .await
+                {
+                    Ok(v) => v,
+                    Err(e) => return ToolCallResult::error(e),
                 };
-
-                let f32_samples: Vec<f32> = pcm16.iter().map(|&s| s as f32 / 32768.0).collect();
-                let wm = AudioWatermark::new(sample_rate);
-                let detection = wm.detect(&f32_samples);
 
                 ToolCallResult::json(&serde_json::json!({
                     "is_detected": detection.is_detected,
@@ -1400,28 +1465,36 @@ impl McpServer {
                         Ok(p) => p,
                         Err(e) => return ToolCallResult::error(e),
                     };
-                    let bytes = match std::fs::read(&safe_path) {
-                        Ok(b) => b,
-                        Err(e) => return ToolCallResult::error(format!("Read error: {e}")),
-                    };
-                    match WavEncoder::decode_wav_to_pcm16(&bytes) {
-                        Ok((samples, sr, ch)) => (samples, sr, ch),
-                        Err(e) => return ToolCallResult::error(format!("WAV decode error: {e}")),
+                    match run_blocking(move || {
+                        let bytes = std::fs::read(&safe_path)
+                            .map_err(|e| format!("Read error: {e}"))?;
+                        WavEncoder::decode_wav_to_pcm16(&bytes)
+                            .map_err(|e| format!("WAV decode error: {e}"))
+                    })
+                    .await
+                    {
+                        Ok(v) => v,
+                        Err(e) => return ToolCallResult::error(e),
                     }
                 } else if let Some(b64) = audio_b64 {
                     let bytes = match safe_decode_audio_bytes(b64) {
                         Ok(b) => b,
                         Err(e) => return ToolCallResult::error(e),
                     };
-                    match WavEncoder::decode_wav_to_pcm16(&bytes) {
-                        Ok((samples, sr, ch)) => (samples, sr, ch),
+                    match run_blocking(move || match WavEncoder::decode_wav_to_pcm16(&bytes) {
+                        Ok(r) => Ok(r),
                         Err(_) => {
                             let mut samples = Vec::with_capacity(bytes.len() / 2);
                             for chunk in bytes.chunks_exact(2) {
                                 samples.push(i16::from_le_bytes([chunk[0], chunk[1]]));
                             }
-                            (samples, 24000, 1)
+                            Ok((samples, 24000, 1))
                         }
+                    })
+                    .await
+                    {
+                        Ok(v) => v,
+                        Err(e) => return ToolCallResult::error(e),
                     }
                 } else {
                     return ToolCallResult::error(
@@ -1494,10 +1567,43 @@ impl McpServer {
         R: AsyncBufRead + Unpin,
         W: AsyncWrite + Unpin,
     {
-        let mut lines = reader.lines();
-
-        while let Some(line) = lines.next_line().await? {
-            if let Some(resp) = self.handle_message(&line).await {
+        // Cap the size of a single message. The HTTP transport is bounded by a
+        // 32 MB body limit, but the stdio reader buffered a full line before any
+        // validation, so a malformed giant line could exhaust memory. Read with a
+        // hard byte limit and reject anything larger.
+        const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
+        let mut reader = reader;
+        let mut buf: Vec<u8> = Vec::new();
+        loop {
+            buf.clear();
+            let read = {
+                let mut limited = (&mut reader).take(MAX_MESSAGE_BYTES as u64 + 1);
+                limited.read_until(b'\n', &mut buf).await?
+            };
+            if read == 0 {
+                break;
+            }
+            if buf.len() > MAX_MESSAGE_BYTES {
+                let resp = JsonRpcResponse::error(
+                    None,
+                    -32600,
+                    format!("Message exceeds maximum size of {MAX_MESSAGE_BYTES} bytes"),
+                );
+                if let Ok(encoded) = serde_json::to_string(&resp) {
+                    writer.write_all(encoded.as_bytes()).await?;
+                    writer.write_all(b"\n").await?;
+                    writer.flush().await?;
+                }
+                // The oversized message hit the reader's limit; stop rather than
+                // risk re-parsing the remainder of the same line.
+                break;
+            }
+            let line = String::from_utf8_lossy(&buf);
+            let line = line.trim_end_matches(['\n', '\r']);
+            if line.is_empty() {
+                continue;
+            }
+            if let Some(resp) = self.handle_message(line).await {
                 writer.write_all(resp.as_bytes()).await?;
                 writer.write_all(b"\n").await?;
                 writer.flush().await?;

@@ -101,23 +101,9 @@ fn validate_safe_path_internal(
     }
 
     // Block sensitive system directories. Normalise separators to '/' on both
-    // sides so the check works on POSIX paths too (the old code rewrote every
-    // '/' to '\', turning "/etc/passwd" into "\etc\passwd" and defeating the
-    // /etc, /proc, /sys ... entries entirely).
-    //
-    // Also unwrap Windows verbatim/device prefixes first: `\\?\C:\Windows\...`
-    // and `\\.\C:\Windows\...` are the same file as `C:\Windows\...` but their
-    // raw string does not start with `c:/windows`, so without this step they
-    // slipped straight past the forbidden-directory check.
-    let mut path_str_lower = trimmed.to_lowercase().replace('\\', "/");
-    if let Some(rest) = path_str_lower.strip_prefix("//?/unc/") {
-        path_str_lower = format!("//{rest}");
-    } else if let Some(rest) = path_str_lower
-        .strip_prefix("//?/")
-        .or_else(|| path_str_lower.strip_prefix("//./"))
-    {
-        path_str_lower = rest.to_string();
-    }
+    // sides so the check works on POSIX paths too, and unwrap Windows
+    // verbatim/device prefixes first (`\\?\C:\Windows\...` is the same file as
+    // `C:\Windows\...` but did not match the raw prefix).
     let forbidden_prefixes = [
         "c:/windows",
         "c:/program files",
@@ -133,10 +119,29 @@ fn validate_safe_path_internal(
         "/root",
     ];
 
-    for prefix in forbidden_prefixes {
-        if path_str_lower.starts_with(prefix) {
+    let path_str_lower = normalize_for_compare(trimmed);
+    if let Some(blocked) = forbidden_prefixes
+        .iter()
+        .find(|prefix| path_str_lower.starts_with(*prefix))
+    {
+        return Err(format!(
+            "Access to system directory '{blocked}' is blocked for security"
+        ));
+    }
+
+    // The checks above are purely lexical. A symlink inside an allowed directory
+    // can still point at a system file, and a Windows 8.3 short name
+    // (`PROGRA~1`) does not match the literal prefix. Resolve the path (or its
+    // nearest existing ancestor, for a not-yet-created output file) and re-check
+    // the real location before handing it to the caller.
+    if let Ok(resolved) = resolve_existing_ancestor(path) {
+        let resolved_lower = normalize_for_compare(&resolved.to_string_lossy());
+        if let Some(blocked) = forbidden_prefixes
+            .iter()
+            .find(|prefix| resolved_lower.starts_with(*prefix))
+        {
             return Err(format!(
-                "Access to system directory '{prefix}' is blocked for security"
+                "Resolved path points into a system directory ('{blocked}'), which is blocked"
             ));
         }
     }
@@ -151,6 +156,46 @@ fn validate_safe_path_internal(
     }
 
     Ok(path.to_path_buf())
+}
+
+/// Normalize a path string for prefix comparison: lowercase, forward slashes,
+/// and strip Windows verbatim/device prefixes.
+fn normalize_for_compare(raw: &str) -> String {
+    let mut s = raw.to_lowercase().replace('\\', "/");
+    if let Some(rest) = s.strip_prefix("//?/unc/") {
+        s = format!("//{rest}");
+    } else if let Some(rest) = s.strip_prefix("//?/").or_else(|| s.strip_prefix("//./")) {
+        s = rest.to_string();
+    }
+    s
+}
+
+/// Canonicalize `path`, falling back to the canonical form of its nearest
+/// existing ancestor joined with the remaining (not-yet-created) components.
+fn resolve_existing_ancestor(path: &Path) -> std::io::Result<PathBuf> {
+    let mut probe = path.to_path_buf();
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        match std::fs::canonicalize(&probe) {
+            Ok(base) => {
+                let mut resolved = base;
+                for part in tail.iter().rev() {
+                    resolved.push(part);
+                }
+                return Ok(resolved);
+            }
+            Err(e) => match probe.file_name().map(|n| n.to_os_string()) {
+                Some(name) => {
+                    probe.pop();
+                    tail.push(name);
+                    if probe.as_os_str().is_empty() {
+                        return Err(e);
+                    }
+                }
+                None => return Err(e),
+            },
+        }
+    }
 }
 
 /// Safely decode audio from hex, base64 (with or without data URL), or raw bytes.

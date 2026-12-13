@@ -42,14 +42,9 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                         "enum": [16, 24, 32],
                         "description": "Optional WAV output bit depth (16, 24, or 32). Default is 16"
                     },
-                    "response_format": {
-                        "type": "string",
-                        "enum": ["wav", "pcm"],
-                        "description": "Audio container format. Default is wav"
-                    },
                     "output_file": {
                         "type": "string",
-                        "description": "Optional local file path to save the generated audio (.wav or .pcm). Avoids returning large hex/base64 payload in model context."
+                        "description": "Optional local file path to save the generated WAV audio (.wav). Avoids returning large hex/base64 payload in model context."
                     },
                     "output_mode": {
                         "type": "string",
@@ -111,10 +106,6 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                     "audio_base64": {
                         "type": "string",
                         "description": "Base64 or hex-encoded additional reference audio clip (WAV or PCM)"
-                    },
-                    "transcript": {
-                        "type": "string",
-                        "description": "Optional transcript of the additional sample to improve accuracy"
                     }
                 },
                 "required": ["profile_id", "audio_base64"]
@@ -152,7 +143,7 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
         },
         McpTool {
             name: "speech_to_speech".to_string(),
-            description: "Convert a source voice audio recording into a target voice persona while preserving timing and cadence.".to_string(),
+            description: "Translate a source voice recording into a target voice persona: the source is transcribed and re-synthesized in the target voice (content and language are carried over; original timing and cadence are not preserved).".to_string(),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -295,6 +286,11 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                     "output_file": {
                         "type": "string",
                         "description": "Optional path to save watermarked WAV audio file"
+                    },
+                    "output_mode": {
+                        "type": "string",
+                        "enum": ["hex", "file"],
+                        "description": "Output payload mode ('hex' or 'file'). 'file' mode saves audio to disk and returns the file path. Can also be enabled globally via VOXFORGE_MCP_OUTPUT_MODE=files."
                     }
                 }
             }),

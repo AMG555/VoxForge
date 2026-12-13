@@ -20,22 +20,57 @@ use tower_http::trace::TraceLayer;
 
 pub use state::AppState;
 
+/// True when a browser `Origin` header value is permitted to call the API.
+///
+/// Loopback origins are matched on the *exact* host, not a string prefix: a
+/// prefix test let `http://localhost.evil.com` (and `127.0.0.1.evil.com`) pass
+/// as if they were the local workstation.
+fn is_allowed_origin(origin_str: &str) -> bool {
+    // Non-browser application schemes (desktop shells / editors). These have no
+    // DNS authority to spoof, so a literal prefix match is acceptable.
+    const APP_SCHEME_PREFIXES: &[&str] = &[
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+        "vscode-webview://",
+        "app://",
+    ];
+    if APP_SCHEME_PREFIXES
+        .iter()
+        .any(|p| origin_str.starts_with(p))
+    {
+        return true;
+    }
+
+    let rest = match origin_str
+        .strip_prefix("http://")
+        .or_else(|| origin_str.strip_prefix("https://"))
+    {
+        Some(r) => r,
+        None => return false,
+    };
+    // Authority ends at the first path/query/fragment delimiter.
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    // Drop userinfo, then the port.
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if let Some(bracketed) = host_port.strip_prefix('[') {
+        // IPv6 literal, e.g. `[::1]:8080`.
+        match bracketed.split(']').next() {
+            Some(inner) => inner,
+            None => return false,
+        }
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    matches!(host, "localhost" | "127.0.0.1" | "::1")
+}
+
 pub fn create_app(state: AppState) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::predicate(
             |origin: &HeaderValue, _parts: &axum::http::request::Parts| {
                 if let Ok(origin_str) = origin.to_str() {
-                    if origin_str.starts_with("http://localhost")
-                        || origin_str.starts_with("https://localhost")
-                        || origin_str.starts_with("http://127.0.0.1")
-                        || origin_str.starts_with("https://127.0.0.1")
-                        || origin_str.starts_with("http://[::1]")
-                        || origin_str.starts_with("tauri://localhost")
-                        || origin_str.starts_with("http://tauri.localhost")
-                        || origin_str.starts_with("https://tauri.localhost")
-                        || origin_str.starts_with("vscode-webview://")
-                        || origin_str.starts_with("app://")
-                    {
+                    if is_allowed_origin(origin_str) {
                         return true;
                     }
                     if let Ok(allowed) = std::env::var("VOXFORGE_ALLOWED_ORIGINS") {

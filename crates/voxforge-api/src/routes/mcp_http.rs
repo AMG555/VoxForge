@@ -39,9 +39,11 @@ pub async fn handle_mcp_post(
             .body(Body::from(res_str))
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
     } else {
-        // Notification (e.g. notifications/initialized) - return 204 No Content
+        // Notification (e.g. notifications/initialized): the streamable-HTTP
+        // transport expects 202 Accepted with an empty body for a message that
+        // contains only notifications/responses.
         Response::builder()
-            .status(StatusCode::NO_CONTENT)
+            .status(StatusCode::ACCEPTED)
             .header("x-voxforge-client-id", client_id)
             .body(Body::empty())
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)

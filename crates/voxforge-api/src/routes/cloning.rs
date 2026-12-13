@@ -402,6 +402,10 @@ pub async fn refine_voice_profile(
         })?;
 
     state.voice_profiles.insert(refined.clone()).await;
+    // The refined voice has a new embedding but the same id/version-keyed cache
+    // entries, so drop cached audio for it or the next synth would replay the
+    // pre-refinement voice.
+    state.engine_registry.cache().clear().await;
 
     Ok(Json(refined))
 }
@@ -412,7 +416,12 @@ pub async fn delete_profile(
     Path(id): Path<String>,
 ) -> Result<StatusCode, (StatusCode, Json<ProblemDetails>)> {
     match state.voice_profiles.remove(&id).await {
-        Some(_) => Ok(StatusCode::NO_CONTENT),
+        Some(_) => {
+            // Drop cached audio for the removed voice so it cannot be replayed
+            // from the cache after its profile is gone.
+            state.engine_registry.cache().clear().await;
+            Ok(StatusCode::NO_CONTENT)
+        }
         None => Err((
             StatusCode::NOT_FOUND,
             Json(ProblemDetails {
