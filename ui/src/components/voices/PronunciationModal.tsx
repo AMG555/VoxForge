@@ -191,6 +191,7 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
           </div>
           <button
             onClick={onClose}
+            aria-label="Close pronunciation lexicon"
             className="p-1.5 rounded-lg text-content-secondary hover:text-content hover:bg-elevated transition-colors"
           >
             <X className="w-5 h-5" />
@@ -305,6 +306,7 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
                 <span>Choose file</span>
               </button>
               <select
+                aria-label="Lexicon format"
                 value={importFormat}
                 onChange={(e) => setImportFormat(e.target.value as 'pls' | 'json')}
                 className="bg-surface border border-line rounded-lg px-2 py-1.5 text-content focus:border-brand focus:outline-none"
