@@ -377,6 +377,41 @@ def test_indicf5_mock_per_sentence_pause_chillu_carrier_and_close_mic_intimate(m
     assert (hf_out / max(lf_out, 1e-6)) < (hf_in / max(lf_in, 1e-6))
 
 
+def _fake_post_handler(headers, rfile=None):
+    """Build a SidecarHandler whose sockets are faked, so do_POST can be unit-tested."""
+
+    class FakePostHandler(sidecar.SidecarHandler):
+        def __init__(self):
+            self.path = "/"
+            self.headers = headers
+            self.rfile = rfile if rfile is not None else io.BytesIO(b"{}")
+
+        def _send_json(self, code, data):
+            self.recorded = (code, data)
+
+    return FakePostHandler()
+
+
+def test_do_post_rejects_malformed_and_oversized_content_length():
+    # A non-numeric Content-Length is a bad request, not an unhandled exception.
+    handler = _fake_post_handler({"Content-Length": "not-a-number"})
+    handler.do_POST()
+    assert handler.recorded[0] == 400
+    assert "Content-Length" in handler.recorded[1]["error"]
+
+    # A declared body larger than the cap is refused before any bytes are read.
+    oversized = sidecar.MAX_REQUEST_BYTES + 1
+    handler = _fake_post_handler({"Content-Length": str(oversized)})
+    handler.do_POST()
+    assert handler.recorded[0] == 413
+    assert str(sidecar.MAX_REQUEST_BYTES) in handler.recorded[1]["error"]
+
+    # A negative length is also a bad request.
+    handler = _fake_post_handler({"Content-Length": "-5"})
+    handler.do_POST()
+    assert handler.recorded[0] == 400
+
+
 def test_asr_roundtrip_token_scorer():
     from scripts import verify_asr_roundtrip as asr_rt
 

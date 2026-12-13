@@ -79,6 +79,10 @@ SILENCE_FLOOR_DBFS = -50.0
 SILENCE_FLOOR_AMP = 10.0 ** (SILENCE_FLOOR_DBFS / 20.0)
 REF_TARGET_RMS = 0.1
 MAX_PROMPT_CACHE_ENTRIES = 8
+# Upper bound on a single request body. Reference audio and text arrive inline as
+# base64, so payloads can be sizeable, but the server must never trust the client's
+# `Content-Length` and read an unbounded amount into memory.
+MAX_REQUEST_BYTES = 64 * 1024 * 1024
 
 ACTIVE_BACKEND: Optional[str] = None
 _LOAD_ERROR: Optional[str] = None
@@ -1987,7 +1991,26 @@ class SidecarHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0].rstrip("/")
-        length = int(self.headers.get("Content-Length", 0))
+        raw_length = self.headers.get("Content-Length", "0")
+        try:
+            length = int(raw_length)
+        except (TypeError, ValueError):
+            self._send_json(400, {"error": "Invalid Content-Length header"})
+            return
+        if length < 0:
+            self._send_json(400, {"error": "Invalid Content-Length header"})
+            return
+        if length > MAX_REQUEST_BYTES:
+            self._send_json(
+                413,
+                {
+                    "error": (
+                        f"Request body of {length} bytes exceeds the "
+                        f"{MAX_REQUEST_BYTES} byte limit"
+                    )
+                },
+            )
+            return
         raw = self.rfile.read(length) if length else b"{}"
         try:
             body = json.loads(raw.decode("utf-8"))
