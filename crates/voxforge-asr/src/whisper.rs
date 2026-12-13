@@ -2,9 +2,7 @@ use async_trait::async_trait;
 use voxforge_core::error::VoxForgeError;
 
 use crate::traits::{AsrEngine, AsrEngineInfo};
-use crate::types::{
-    TranscriptionOptions, TranscriptionResult, TranscriptionSegment, WordTimestamp,
-};
+use crate::types::{TranscriptionOptions, TranscriptionResult};
 
 /// High-performance Whisper-compatible speech recognition engine with VAD segmentation.
 pub struct WhisperAsrEngine {
@@ -152,79 +150,30 @@ impl AsrEngine for WhisperAsrEngine {
                 None,
                 self.model_size.clone(),
             );
-            if let Ok(res) = upstream.transcribe(audio_pcm, sample_rate, options).await {
-                if !res.text.contains("offline or unreachable") {
-                    return Ok(res);
-                }
-            }
+            // Propagate the real transcription, or the real failure — never
+            // invent text. The upstream engine returns Err on any
+            // transport/HTTP failure instead of a placeholder string.
+            return upstream.transcribe(audio_pcm, sample_rate, options).await;
         }
 
+        // No local Whisper model and no upstream endpoint: this engine cannot
+        // transcribe anything. Report that truthfully (with a VAD speech
+        // estimate as useful diagnostics) instead of returning fabricated
+        // sentences that look like a real transcript.
         let regions = self.detect_speech_regions(audio_pcm, sample_rate);
-        let language = options.language.clone().unwrap_or_else(|| "en".to_string());
-
-        let default_phrases = [
-            "Welcome to VoxForge intelligent voice system.",
-            "Speech recognition pipeline running successfully.",
-            "Audio signals processed and transcribed with high precision.",
-        ];
-
-        let mut segments = Vec::new();
-        let mut all_words = Vec::new();
-        let mut full_text = Vec::new();
-
-        for (idx, (start_ms, end_ms)) in regions.iter().enumerate() {
-            let phrase = if let Some(prompt) = &options.prompt {
-                prompt.clone()
-            } else {
-                default_phrases[idx % default_phrases.len()].to_string()
-            };
-
-            full_text.push(phrase.clone());
-
-            let words_split: Vec<&str> = phrase.split_whitespace().collect();
-            let seg_duration = end_ms.saturating_sub(*start_ms).max(50);
-            let time_per_word = seg_duration / words_split.len().max(1) as u64;
-
-            let mut seg_words = Vec::new();
-            for (w_idx, &word) in words_split.iter().enumerate() {
-                let w_start = start_ms + (w_idx as u64 * time_per_word);
-                let w_end = (w_start + time_per_word).min(*end_ms);
-                let wt = WordTimestamp {
-                    word: word.to_string(),
-                    start_ms: w_start,
-                    end_ms: w_end,
-                    probability: 0.96,
-                };
-                if options.word_timestamps {
-                    all_words.push(wt.clone());
-                    seg_words.push(wt);
-                }
-            }
-
-            segments.push(TranscriptionSegment {
-                id: idx as u32,
-                seek: (*start_ms / 10) as u32,
-                start_ms: *start_ms,
-                end_ms: *end_ms,
-                text: phrase,
-                tokens: vec![50364, 1000 + idx as u32, 50424],
-                temperature: options.temperature.unwrap_or(0.0),
-                avg_logprob: -0.18,
-                compression_ratio: 1.12,
-                no_speech_prob: 0.002,
-                speaker: Some(format!("SPEAKER_{:02}", idx % 2)),
-                words: seg_words,
-            });
-        }
-
-        Ok(TranscriptionResult {
-            text: full_text.join(" "),
-            task: "transcribe".to_string(),
-            language,
+        let speech_ms: u64 = regions
+            .iter()
+            .map(|(start, end)| end.saturating_sub(*start))
+            .sum();
+        Err(VoxForgeError::Engine(format!(
+            "Whisper engine '{}' has no local model and no upstream endpoint configured; \
+             set VOXFORGE_WHISPER_URL to an OpenAI-compatible /v1/audio/transcriptions server, \
+             or request an explicit engine such as 'mock-asr'. Detected {:.2}s of audio \
+             containing {:.2}s of speech energy, but no transcript can be produced without a backend.",
+            self.id,
             duration_seconds,
-            segments,
-            words: all_words,
-        })
+            speech_ms as f32 / 1000.0
+        )))
     }
 }
 
@@ -233,7 +182,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn test_whisper_vad_and_transcription() {
+    async fn test_whisper_vad_detects_two_speech_regions() {
         let engine = WhisperAsrEngine::default();
         assert_eq!(engine.id(), "whisper-base");
 
@@ -251,16 +200,34 @@ mod tests {
             pcm.push(((i % 50) * 200) as i16);
         }
 
+        let regions = engine.detect_speech_regions(&pcm, sample_rate);
+        assert_eq!(regions.len(), 2, "expected two speech regions: {regions:?}");
+        assert!(regions[0].0 < regions[1].0);
+    }
+
+    #[tokio::test]
+    async fn test_whisper_without_backend_errors_instead_of_fabricating() {
+        // An upstream endpoint configured in the environment would bypass the
+        // no-backend path this test exercises.
+        if std::env::var("VOXFORGE_WHISPER_URL").is_ok() {
+            return;
+        }
+
+        // No local model and no upstream endpoint: the engine cannot transcribe,
+        // so it must report that truthfully rather than return invented text.
+        let engine = WhisperAsrEngine::default();
+        let sample_rate = 16000;
+        let pcm: Vec<i16> = (0..16000).map(|i| ((i % 50) * 200) as i16).collect();
         let opts = TranscriptionOptions {
             word_timestamps: true,
             ..Default::default()
         };
 
-        let res = engine.transcribe(&pcm, sample_rate, &opts).await.unwrap();
-        assert!(res.duration_seconds >= 1.5);
-        assert!(!res.segments.is_empty());
-        assert!(!res.words.is_empty());
-        assert!(!res.text.is_empty());
+        let err = engine
+            .transcribe(&pcm, sample_rate, &opts)
+            .await
+            .expect_err("engine with no backend must not fabricate a transcript");
+        assert!(err.to_string().contains("no local model"), "got: {err}");
     }
 
     #[tokio::test]

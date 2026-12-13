@@ -1174,9 +1174,10 @@ mod tests {
         let bytes: Vec<u8> = fake_pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
         let hex_audio = hex::encode(bytes);
 
-        // 3. Simple JSON transcription with default engine
+        // 3. Simple JSON transcription with an explicit mock engine
         let payload = serde_json::json!({
             "audio_base64": hex_audio,
+            "model": "mock-asr",
             "prompt": "Testing speech recognition pipeline",
             "response_format": "json"
         });
@@ -1219,6 +1220,7 @@ mod tests {
         // 5. SubRip (.srt) subtitle formatting
         let payload = serde_json::json!({
             "audio_base64": hex_audio,
+            "model": "mock-asr",
             "response_format": "srt"
         });
 
@@ -1248,6 +1250,44 @@ mod tests {
             .unwrap();
         let res = app.clone().oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn test_asr_default_engine_without_backend_fails_loudly() {
+        // `whisper-base` ships with no local weights and no upstream URL in a
+        // stock environment. It used to return invented sentences as a 200; it
+        // must now report a clear error instead of fabricating a transcript.
+        if std::env::var("VOXFORGE_WHISPER_URL").is_ok()
+            || std::env::var("VOXFORGE_ASR_URL").is_ok()
+        {
+            return;
+        }
+
+        let state = setup_test_state(None).await;
+        let app = create_app(state);
+
+        let fake_pcm: Vec<i16> = (0..16000).map(|i| ((i % 50) * 150) as i16).collect();
+        let bytes: Vec<u8> = fake_pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let payload = serde_json::json!({
+            "audio_base64": hex::encode(bytes),
+            "model": "whisper-base",
+            "response_format": "json"
+        });
+
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/audio/transcriptions")
+            .header("content-type", "application/json")
+            .body(Body::from(payload.to_string()))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            json["problem_type"].as_str().unwrap(),
+            "https://voxforge.org/errors/transcription-failed"
+        );
     }
 
     #[tokio::test]

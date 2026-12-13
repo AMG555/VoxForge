@@ -33,7 +33,10 @@ impl OpenAiAsrEngine {
             client: Client::builder()
                 .timeout(Duration::from_secs(60))
                 .build()
-                .unwrap_or_default(),
+                .unwrap_or_else(|e| {
+                    warn!(error = %e, "Failed to build ASR HTTP client with timeout; using default client");
+                    Client::default()
+                }),
         }
     }
 
@@ -53,7 +56,10 @@ impl OpenAiAsrEngine {
             client: Client::builder()
                 .timeout(Duration::from_secs(60))
                 .build()
-                .unwrap_or_default(),
+                .unwrap_or_else(|e| {
+                    warn!(error = %e, "Failed to build ASR HTTP client with timeout; using default client");
+                    Client::default()
+                }),
         }
     }
 
@@ -278,54 +284,28 @@ impl AsrEngine for OpenAiAsrEngine {
                     let err_body = resp.text().await.unwrap_or_default();
                     warn!(
                         status = %status,
-                        body = %err_body,
-                        "Upstream ASR returned HTTP error, providing fallback"
+                        endpoint = %self.endpoint_url,
+                        "Upstream ASR returned an HTTP error"
                     );
-                    self.fallback_transcription(audio_pcm, sample_rate, options)
+                    Err(VoxForgeError::Engine(format!(
+                        "Upstream ASR endpoint {} returned HTTP {status}: {}",
+                        self.endpoint_url,
+                        err_body.chars().take(300).collect::<String>()
+                    )))
                 }
             }
             Err(e) => {
                 warn!(
                     error = %e,
                     endpoint = %self.endpoint_url,
-                    "Cannot reach remote ASR endpoint, providing fallback"
+                    "Cannot reach remote ASR endpoint"
                 );
-                self.fallback_transcription(audio_pcm, sample_rate, options)
+                Err(VoxForgeError::Engine(format!(
+                    "Cannot reach upstream ASR endpoint {}: {e}",
+                    self.endpoint_url
+                )))
             }
         }
-    }
-}
-
-impl OpenAiAsrEngine {
-    fn fallback_transcription(
-        &self,
-        audio_pcm: &[i16],
-        sample_rate: u32,
-        _options: &TranscriptionOptions,
-    ) -> Result<TranscriptionResult, VoxForgeError> {
-        let duration_sec = audio_pcm.len() as f32 / sample_rate.max(1) as f32;
-        let text = "[Remote ASR endpoint offline or unreachable]".to_string();
-        Ok(TranscriptionResult {
-            text: text.clone(),
-            task: "transcribe".to_string(),
-            language: "en".to_string(),
-            duration_seconds: duration_sec,
-            segments: vec![TranscriptionSegment {
-                id: 0,
-                seek: 0,
-                start_ms: 0,
-                end_ms: (duration_sec * 1000.0) as u64,
-                text,
-                tokens: Vec::new(),
-                temperature: 0.0,
-                avg_logprob: -0.5,
-                compression_ratio: 1.0,
-                no_speech_prob: 0.1,
-                speaker: None,
-                words: Vec::new(),
-            }],
-            words: Vec::new(),
-        })
     }
 }
 

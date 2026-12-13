@@ -76,10 +76,12 @@ pub struct SimpleTranscriptionResponse {
     pub text: String,
 }
 
-fn with_asr_source_header(mut res: Response, source: &'static str) -> Response {
+fn with_asr_source_header(mut res: Response, source: &str) -> Response {
+    let value =
+        HeaderValue::from_str(source).unwrap_or_else(|_| HeaderValue::from_static("local-engine"));
     res.headers_mut().insert(
         header::HeaderName::from_static("x-voxforge-asr-source"),
-        HeaderValue::from_static(source),
+        value,
     );
     res
 }
@@ -228,7 +230,8 @@ pub async fn transcribe_audio(
             Json(simple).into_response()
         }
     };
-    Ok(with_asr_source_header(response, "local-mock-fallback"))
+    let source = engine.id();
+    Ok(with_asr_source_header(response, &source))
 }
 
 fn is_safe_audio_path(path: &str) -> bool {
