@@ -91,10 +91,12 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
       // as if it were the server's normalized output.
       console.error('Pronunciation preview request failed', err);
       setTestError(err?.message || 'Pronunciation service unavailable');
+      // Escape regex metacharacters so a term like "C++", "etc." or "(sic)" cannot
+      // throw a SyntaxError and abort the whole approximation mid-loop.
       let simulated = testText;
       for (const item of entries) {
-        const re = new RegExp(`\\b${item.term}\\b`, 'gi');
-        simulated = simulated.replace(re, item.replacement);
+        const escaped = item.term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        simulated = simulated.replace(new RegExp(`\\b${escaped}\\b`, 'gi'), item.replacement);
       }
       setTestResult(simulated);
     }
