@@ -95,13 +95,44 @@ impl McpServer {
             return None;
         }
 
-        let req: JsonRpcRequest = match serde_json::from_str(trimmed) {
-            Ok(r) => r,
+        // Distinguish malformed JSON (-32700 Parse error) from well-formed JSON
+        // that is not a valid Request object (-32600 Invalid Request), and reject
+        // batch arrays explicitly instead of mislabelling them as parse errors.
+        let parsed: serde_json::Value = match serde_json::from_str(trimmed) {
+            Ok(v) => v,
             Err(e) => {
                 let err_res = JsonRpcResponse::error(None, -32700, format!("Parse error: {e}"));
                 return serde_json::to_string(&err_res).ok();
             }
         };
+
+        if parsed.is_array() {
+            let err_res = JsonRpcResponse::error(
+                None,
+                -32600,
+                "Batch requests are not supported by this transport",
+            );
+            return serde_json::to_string(&err_res).ok();
+        }
+
+        let req: JsonRpcRequest = match serde_json::from_value(parsed.clone()) {
+            Ok(r) => r,
+            Err(e) => {
+                // Echo the id when one is present so the client can correlate
+                // the error even though the request was malformed.
+                let id = parsed.get("id").cloned().filter(|v| !v.is_null());
+                let err_res = JsonRpcResponse::error(id, -32600, format!("Invalid Request: {e}"));
+                return serde_json::to_string(&err_res).ok();
+            }
+        };
+
+        // JSON-RPC 2.0: a request without an `id` is a notification and MUST NOT
+        // receive a response. Both MCP transports always send an id on requests,
+        // so an id-less message (notifications/initialized, notifications/
+        // cancelled, …) is fire-and-forget.
+        if req.id.is_none() {
+            return None;
+        }
 
         match req.method.as_str() {
             "initialize" => {
@@ -1208,23 +1239,51 @@ impl McpServer {
             }
 
             "list_voices" => {
+                let language_filter = args
+                    .get("language")
+                    .and_then(|l| l.as_str())
+                    .map(|l| l.trim().to_ascii_lowercase())
+                    .filter(|l| !l.is_empty());
+
+                let matches_language = |code: &str| -> bool {
+                    match &language_filter {
+                        None => true,
+                        Some(filter) => {
+                            let code = code.to_ascii_lowercase();
+                            code == *filter || code.starts_with(&format!("{filter}-"))
+                        }
+                    }
+                };
+
                 let mut all_voices = Vec::new();
 
-                if let Ok(voices) = self.engine_registry.list_all_voices().await {
-                    for v in voices {
-                        all_voices.push(serde_json::json!({
-                            "id": v.id,
-                            "name": v.name,
-                            "engine": v.engine_id,
-                            "language": v.language,
-                            "gender": format!("{:?}", v.gender).to_lowercase(),
-                            "is_cloned": false
-                        }));
+                let voices = match self.engine_registry.list_all_voices().await {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return ToolCallResult::error(format!(
+                            "Failed to enumerate engine voices: {e}"
+                        ))
                     }
+                };
+                for v in voices {
+                    if !matches_language(&v.language) {
+                        continue;
+                    }
+                    all_voices.push(serde_json::json!({
+                        "id": v.id,
+                        "name": v.name,
+                        "engine": v.engine_id,
+                        "language": v.language,
+                        "gender": format!("{:?}", v.gender).to_lowercase(),
+                        "is_cloned": false
+                    }));
                 }
 
                 let profiles = self.voice_profiles.list().await;
                 for p in profiles {
+                    if !matches_language(&p.language) {
+                        continue;
+                    }
                     all_voices.push(serde_json::json!({
                         "id": p.id,
                         "name": p.name,
@@ -1242,7 +1301,25 @@ impl McpServer {
             }
 
             "list_models" => {
-                let items = self.model_catalog.list(None, false).await;
+                let model_type = match args.get("type").and_then(|t| t.as_str()) {
+                    Some(raw) => match serde_json::from_value::<voxforge_catalog::ModelType>(
+                        serde_json::Value::String(raw.to_string()),
+                    ) {
+                        Ok(t) => Some(t),
+                        Err(_) => {
+                            return ToolCallResult::error(format!(
+                                "Invalid 'type' filter '{raw}'; expected one of: tts, asr, vad, diarizer"
+                            ))
+                        }
+                    },
+                    None => None,
+                };
+                let installed_only = args
+                    .get("installed_only")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+
+                let items = self.model_catalog.list(model_type, installed_only).await;
                 ToolCallResult::json(&serde_json::json!({
                     "count": items.len(),
                     "models": items
@@ -1270,13 +1347,20 @@ impl McpServer {
                     .get("engine_id")
                     .and_then(|e| e.as_str())
                     .unwrap_or("mock-tts");
-                ToolCallResult::json(&serde_json::json!({
-                    "engine_id": engine_id,
-                    "sentences_tested": 5,
-                    "avg_latency_ms": 12.4,
-                    "rtf": 0.08,
-                    "quality_mos": 4.2
-                }))
+
+                if self.engine_registry.get(engine_id).await.is_none() {
+                    return ToolCallResult::error(format!(
+                        "Unknown engine '{engine_id}': it is not registered in this server"
+                    ));
+                }
+
+                // Run the real latency/throughput suite for the requested engine
+                // instead of returning hardcoded numbers.
+                let store = Arc::new(voxforge_benchmark::BenchmarkStore::new());
+                let runner =
+                    voxforge_benchmark::BenchmarkRunner::new(self.engine_registry.clone(), store);
+                let result = runner.run_engine(engine_id).await;
+                ToolCallResult::json(&result)
             }
 
             "get_cluster_status" => {
@@ -1435,6 +1519,66 @@ mod tests {
         let resp: serde_json::Value = serde_json::from_str(&resp_str).unwrap();
         let tools = resp["result"]["tools"].as_array().unwrap();
         assert!(tools.len() >= 13);
+    }
+
+    #[tokio::test]
+    async fn test_mcp_protocol_shapes_notifications_batches_and_filter_args() {
+        let server = McpServer::with_defaults();
+
+        // A notification (no id) must not receive a response.
+        assert!(server
+            .handle_message(r#"{"jsonrpc":"2.0","method":"ping"}"#)
+            .await
+            .is_none());
+        assert!(server
+            .handle_message(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+            .await
+            .is_none());
+
+        // Valid JSON that is not a Request object is -32600, echoing the id.
+        let invalid = server
+            .handle_message(r#"{"jsonrpc":"2.0","id":7}"#)
+            .await
+            .unwrap();
+        let invalid: serde_json::Value = serde_json::from_str(&invalid).unwrap();
+        assert_eq!(invalid["error"]["code"], -32600);
+        assert_eq!(invalid["id"], 7);
+
+        // Malformed JSON is still -32700 Parse error.
+        let malformed = server.handle_message("{ not json").await.unwrap();
+        let malformed: serde_json::Value = serde_json::from_str(&malformed).unwrap();
+        assert_eq!(malformed["error"]["code"], -32700);
+
+        // A batch array is an Invalid Request, not a parse error.
+        let batch = server
+            .handle_message(r#"[{"jsonrpc":"2.0","id":1,"method":"ping"}]"#)
+            .await
+            .unwrap();
+        let batch: serde_json::Value = serde_json::from_str(&batch).unwrap();
+        assert_eq!(batch["error"]["code"], -32600);
+
+        // list_models honours the advertised 'type' filter and rejects unknown types.
+        let filtered = server
+            .handle_message(r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"list_models","arguments":{"type":"tts"}}}"#)
+            .await
+            .unwrap();
+        let filtered: serde_json::Value = serde_json::from_str(&filtered).unwrap();
+        assert_eq!(filtered["result"]["isError"], false);
+
+        let bad_type = server
+            .handle_message(r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"list_models","arguments":{"type":"nonsense"}}}"#)
+            .await
+            .unwrap();
+        let bad_type: serde_json::Value = serde_json::from_str(&bad_type).unwrap();
+        assert_eq!(bad_type["result"]["isError"], true);
+
+        // benchmark_engine reports an error for an unknown engine instead of fake numbers.
+        let unknown_bench = server
+            .handle_message(r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"benchmark_engine","arguments":{"engine_id":"does-not-exist"}}}"#)
+            .await
+            .unwrap();
+        let unknown_bench: serde_json::Value = serde_json::from_str(&unknown_bench).unwrap();
+        assert_eq!(unknown_bench["result"]["isError"], true);
     }
 
     #[tokio::test]

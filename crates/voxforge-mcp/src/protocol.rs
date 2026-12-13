@@ -93,8 +93,10 @@ impl ToolCallResult {
     }
 
     pub fn json<T: Serialize>(val: &T) -> Self {
-        let text = serde_json::to_string_pretty(val).unwrap_or_default();
-        Self::text(text)
+        match serde_json::to_string_pretty(val) {
+            Ok(text) => Self::text(text),
+            Err(e) => Self::error(format!("Failed to serialize tool result as JSON: {e}")),
+        }
     }
 
     pub fn error(msg: impl Into<String>) -> Self {

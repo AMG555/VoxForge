@@ -53,7 +53,7 @@ impl BenchmarkRunner {
         results
     }
 
-    async fn run_engine(&self, engine_id: &str) -> BenchmarkResult {
+    pub async fn run_engine(&self, engine_id: &str) -> BenchmarkResult {
         let engine = match self.registry.get(engine_id).await {
             Some(e) => e,
             None => {

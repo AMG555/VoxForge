@@ -16,6 +16,7 @@ voxforge-catalog       = { workspace = true }
 voxforge-pipeline      = { workspace = true }
 voxforge-worker        = { workspace = true }
 voxforge-pronunciation = { workspace = true }
+voxforge-benchmark     = { workspace = true }
 async-trait.workspace = true
 tokio                 = { workspace = true, features = ["sync", "rt", "io-util", "macros"] }
 serde.workspace       = true
