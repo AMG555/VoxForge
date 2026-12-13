@@ -326,6 +326,22 @@ async fn main() -> Result<()> {
 }
 
 async fn run_serve(args: ServeArgs) -> Result<()> {
+    // A non-loopback bind exposes the API to the network. Without an API key
+    // every endpoint (including voice cloning and model install) is open, so
+    // say so loudly rather than letting the operator assume it is private.
+    let binds_all_interfaces = matches!(
+        args.host.as_str(),
+        "0.0.0.0" | "::" | "[::]" | "" 
+    ) || args.host.parse::<std::net::IpAddr>().map(|ip| !ip.is_loopback()).unwrap_or(true);
+    if binds_all_interfaces && args.api_key.as_deref().map(str::is_empty).unwrap_or(true) {
+        tracing::warn!(
+            host = %args.host,
+            port = args.port,
+            "Serving on a non-loopback address with no API key: every endpoint is reachable \
+             from the network. Set --api-key (or VOXFORGE_API_KEY), or bind --host 127.0.0.1."
+        );
+    }
+
     let server = start_embedded_server(EmbeddedServerConfig {
         host: args.host,
         port: args.port,
