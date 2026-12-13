@@ -6,6 +6,17 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.9.5] — 2026-12-13
+
+### Added
+- **Static peak waveform preview in `Audio Monitor`**: Decodes newly synthesized audio into a 96-bar amber waveform envelope with synced playhead cursor even when paused, plus live VU micro-bars during playback.
+- **Hardware-grade studio micro-animations**: Added GPU-composited `180ms` view crossfades, `150ms` modal pop-in transitions, and tactile button press feedback (respecting `prefers-reduced-motion`).
+
+### Fixed
+- **Canvas Mini-Map, note card & hint bar polish**: Aligned `CanvasMiniMap` viewport reticle and `StickyNoteCard` styling to the obsidian/amber palette, calibrated `AudioVisualizer` baseline ticks, and prevented `PipelineCanvas` hint pill overlap against `Mini-Map`.
+
+---
+
 ## [0.9.4] — 2026-12-12
 
 ### Added
