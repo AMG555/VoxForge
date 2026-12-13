@@ -208,20 +208,30 @@ impl McpServer {
                 let content_opt = match uri {
                     "voxforge://voices" => {
                         let mut all_voices = Vec::new();
+                        let mut seen: std::collections::HashSet<String> =
+                            std::collections::HashSet::new();
                         if let Ok(voices) = self.engine_registry.list_all_voices().await {
                             for v in voices {
+                                let is_cloned =
+                                    v.tags.iter().any(|t| t == "cloned" || t == "custom");
+                                seen.insert(v.id.clone());
                                 all_voices.push(serde_json::json!({
                                     "id": v.id,
                                     "name": v.name,
                                     "engine": v.engine_id,
                                     "language": v.language,
                                     "gender": format!("{:?}", v.gender).to_lowercase(),
-                                    "is_cloned": false
+                                    "is_cloned": is_cloned
                                 }));
                             }
                         }
                         let profiles = self.voice_profiles.list().await;
                         for p in profiles {
+                            // The engines already list the profiles they know about;
+                            // appending them again would duplicate each clone.
+                            if !seen.insert(p.id.clone()) {
+                                continue;
+                            }
                             all_voices.push(serde_json::json!({
                                 "id": p.id,
                                 "name": p.name,
@@ -1254,6 +1264,7 @@ impl McpServer {
                 };
 
                 let mut all_voices = Vec::new();
+                let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
 
                 let voices = match self.engine_registry.list_all_voices().await {
                     Ok(v) => v,
@@ -1267,19 +1278,26 @@ impl McpServer {
                     if !matches_language(&v.language) {
                         continue;
                     }
+                    let is_cloned = v.tags.iter().any(|t| t == "cloned" || t == "custom");
+                    seen.insert(v.id.clone());
                     all_voices.push(serde_json::json!({
                         "id": v.id,
                         "name": v.name,
                         "engine": v.engine_id,
                         "language": v.language,
                         "gender": format!("{:?}", v.gender).to_lowercase(),
-                        "is_cloned": false
+                        "is_cloned": is_cloned
                     }));
                 }
 
                 let profiles = self.voice_profiles.list().await;
                 for p in profiles {
                     if !matches_language(&p.language) {
+                        continue;
+                    }
+                    // Skip profiles the engines already listed, so a clone is not
+                    // returned twice.
+                    if !seen.insert(p.id.clone()) {
                         continue;
                     }
                     all_voices.push(serde_json::json!({

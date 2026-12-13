@@ -1143,7 +1143,34 @@ mod tests {
         let audio_bytes = res.into_body().collect().await.unwrap().to_bytes();
         assert!(!audio_bytes.is_empty());
 
-        // 5. Delete profile
+        // 5. The public voice list must surface each voice once, even though the
+        // engines and the profile store can both know about a cloned profile.
+        let req = Request::builder()
+            .uri("/v1/voices")
+            .body(Body::empty())
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let listed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let ids: Vec<&str> = listed["voices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["id"].as_str().unwrap())
+            .collect();
+        let unique: std::collections::HashSet<&str> = ids.iter().copied().collect();
+        assert_eq!(
+            ids.len(),
+            unique.len(),
+            "voice list contained duplicate ids: {ids:?}"
+        );
+        assert!(
+            unique.contains(profile_id),
+            "cloned profile '{profile_id}' missing from /v1/voices"
+        );
+
+        // 6. Delete profile
         let req = Request::builder()
             .method("DELETE")
             .uri(format!("/v1/voices/profiles/{profile_id}"))

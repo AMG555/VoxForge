@@ -61,10 +61,18 @@ impl EngineRegistry {
 
     pub async fn list_all_voices(&self) -> Result<Vec<Voice>> {
         let lock = self.engines.read().await;
-        let mut all_voices = Vec::new();
+        let mut all_voices: Vec<Voice> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for engine in lock.values() {
             let voices = engine.voices().await?;
-            all_voices.extend(voices);
+            for v in voices {
+                // Engines may each expose the same cloned profile (the profile
+                // store is shared), so collapse duplicates by id here rather than
+                // returning the same voice several times to every caller.
+                if seen.insert(v.id.clone()) {
+                    all_voices.push(v);
+                }
+            }
         }
         Ok(all_voices)
     }

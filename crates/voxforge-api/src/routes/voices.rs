@@ -57,9 +57,15 @@ pub async fn list_voices(
         )
     })?;
 
-    // Include persistent cloned voice profiles so they are discoverable app-wide
+    // Include persistent cloned voice profiles so they are discoverable app-wide.
+    // The engines already surface the profiles they know about, so only append
+    // the ones not already listed — otherwise every clone appears twice.
     let profiles = state.voice_profiles.list().await;
+    let known: std::collections::HashSet<String> = voices.iter().map(|v| v.id.clone()).collect();
     for p in profiles {
+        if known.contains(&p.id) {
+            continue;
+        }
         voices.push(Voice {
             id: p.id.clone(),
             name: format!("{} (Cloned)", p.name),
