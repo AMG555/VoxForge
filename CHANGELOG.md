@@ -55,6 +55,8 @@ Versioning: [Semantic Versioning](https://semver.org/).
 - **WAV decoding accepted impossible specs and DSP hop math could stall**: sample rates outside 8 kHz–192 kHz and zero-channel headers are now rejected by both decoders, and prosody/silence frame math is clamped so a short buffer cannot drive a zero-length hop.
 
 ### Changed
+- **`GET /mcp` now answers `405 Method Not Allowed`**: the streamable-HTTP transport returns every JSON-RPC response inline on `POST /mcp`, so the old `GET /mcp` SSE handshake opened a stream that never carried a message (a legacy HTTP+SSE client would POST and then hang). Per the MCP streamable-HTTP spec a server that offers no server-initiated stream must reject `GET`; the endpoint is gone.
+- **API keys are header-only again**: with the SSE transport removed, the `GET /mcp` query-string token exception (`?api_key=` / `?token=`) is gone. Every endpoint accepts the key only from `Authorization: Bearer` or `x-api-key`, so a query-string secret can no longer leak through logs, proxies, or browser history.
 - **`serve` binds loopback by default**: `voxforge serve` previously bound `0.0.0.0` with authentication disabled unless an API key was set, exposing every endpoint (including `/mcp`) to the network. The default is now `127.0.0.1`; pass `--host 0.0.0.0` (with `--api-key`) to opt in. `POST /v1/system/setup/test-remote` no longer probes loopback, link-local (including cloud metadata) or internal-only names, and a saved `custom_python` must look like an interpreter.
 
 ---

@@ -14,14 +14,14 @@ VoxForge supports two distinct MCP communication transports:
 │   (Claude Desktop, Cursor, Antigravity, Windsurf, Roo)   │
 └──────────────┬────────────────────────────┬──────────────┘
                │ Local Process              │ Remote / Network
-               │ (JSON-RPC 2.0 via STDIO)   │ (Streamable HTTP / SSE)
+               │ (JSON-RPC 2.0 via STDIO)   │ (Streamable HTTP)
                ▼                            ▼
 ┌──────────────────────────────┐ ┌─────────────────────────┐
 │     voxforge-cli (mcp)        │ │   voxforge-api (serve)   │
 │  - Dedicated stdio pipes     │ │  - /mcp (HTTP POST)     │
-│  - Stderr-routed logging     │ │  - /mcp (SSE GET)       │
-│  - Zero network port binding │ │  - Constant-time Auth   │
-│  - Strict Path Sandboxing    │ │  - Strict CORS Policy   │
+│  - Stderr-routed logging     │ │  - Constant-time Auth   │
+│  - Zero network port binding │ │  - Strict CORS Policy   │
+│  - Strict Path Sandboxing    │ │  - Header-only API key  │
 └──────────────┬───────────────┘ └──────────┬──────────────┘
                │                            │
                ▼                            ▼
@@ -40,11 +40,11 @@ VoxForge supports two distinct MCP communication transports:
 - **Log Isolation:** All internal tracing and debug logs are routed strictly to `stderr` (`.with_writer(std::io::stderr)`), guaranteeing zero non-JSON pollution on `stdout`.
 - **Security:** Zero network exposure. Bounded entirely to the local operating system process permissions and IDE lifecycle.
 
-### Transport 2: Streamable HTTP POST & Server-Sent Events (SSE)
+### Transport 2: Streamable HTTP (POST)
 - **Invocation:** `voxforge serve --port 8080 --api-key <secret>`
-- **HTTP POST Endpoint:** `POST /mcp` — processes individual JSON-RPC requests.
-- **SSE Stream Endpoint:** `GET /mcp` — emits SSE events announcing endpoint availability.
-- **Security:** Enforced token authentication, DNS rebinding validation, payload length limits, and strict origin allowlists.
+- **HTTP POST Endpoint:** `POST /mcp` — processes individual JSON-RPC requests and returns each response inline.
+- **`GET /mcp`:** answers `405 Method Not Allowed`. The server offers no server-initiated SSE stream, so per the MCP streamable-HTTP spec it must not accept a `GET`.
+- **Security:** Enforced token authentication (header only), DNS rebinding validation, payload length limits, and strict origin allowlists.
 
 ---
 
@@ -55,7 +55,7 @@ VoxForge exposes 17 tools covering the full spectrum of speech engineering:
 ### 1. `synthesize_speech`
 Synthesizes speech using local neural TTS engines (Edge-TTS, Kokoro, Piper, Qwen3-TTS), upstream routers, or cloned voices.
 - **Inputs:**
-  - `text` (*string, required*): Text content to speak.
+  - `text` (*string, required*): Text content to speak (max 100,000 characters).
   - `voice` (*string, required*): Voice ID, persona name, or cloned profile ID.
   - `speed` (*number, optional, default: 1.0*): Speech rate multiplier (0.25 to 4.0).
   - `pitch` (*number, optional, default: 0.0*): Pitch shift in semitones (-12.0 to 12.0).
@@ -215,7 +215,7 @@ Pre-engineered prompt workflows available to agents:
 The MCP implementation follows a defense-in-depth security model:
 
 1. **Authentication Enforcement (`auth_middleware`):**
-   When `VOXFORGE_API_KEY` is configured, both `/v1/*` and `/mcp` endpoints require authentication. Tokens can be provided via `Authorization: Bearer <key>` or `x-api-key: <key>`; `GET /mcp` (the SSE transport) additionally accepts `?api_key=<key>` because browsers cannot set headers on an `EventSource`. Elsewhere a query-string secret is rejected so it cannot leak via logs. Tokens are compared strictly using constant-time equality (`subtle::ConstantTimeEq`).
+   When `VOXFORGE_API_KEY` is configured, both `/v1/*` and `/mcp` endpoints require authentication. Tokens can be provided via `Authorization: Bearer <key>` or `x-api-key: <key>`. Query-string secrets (`?api_key=` / `?token=`) are rejected everywhere so they cannot leak via logs. Tokens are compared strictly using constant-time equality (`subtle::ConstantTimeEq`).
 2. **Restricted CORS Policy:**
    Wildcard CORS (`*`) is strictly blocked. Only requests from `localhost`, `127.0.0.1`, `[::1]`, IDE extension origins (`vscode-webview://`, `app://`), or explicit `VOXFORGE_ALLOWED_ORIGINS` are accepted. Prevents malicious web pages from interacting with local VoxForge instances.
 3. **Host Header Validation:**
@@ -288,17 +288,20 @@ Zero-install via `npx` (downloads and verifies native binary automatically) or u
 }
 ```
 
-### E. Remote / Daemon SSE Mode (Any Client)
+### E. Remote / Daemon Mode (Streamable HTTP, Any Client)
 Start server:
 ```bash
 cargo run -p voxforge-cli -- serve --port 8080 --api-key your-secure-token
 ```
-Client configuration:
+Client configuration (the token is sent as a header, e.g. `Authorization: Bearer <token>`):
 ```json
 {
   "mcpServers": {
     "voxforge-remote": {
-      "url": "http://127.0.0.1:8080/mcp?api_key=your-secure-token"
+      "url": "http://127.0.0.1:8080/mcp",
+      "headers": {
+        "Authorization": "Bearer your-secure-token"
+      }
     }
   }
 }

@@ -118,20 +118,6 @@ fn forwarded_client_key(req: &Request) -> Option<String> {
     None
 }
 
-/// Extract an API token passed as a query parameter (`?api_key=` / `?token=`).
-///
-/// Only used for the header-less `GET /mcp` SSE transport; see [`auth_middleware`].
-fn query_api_token(query: Option<&str>) -> Option<&str> {
-    let query = query?;
-    for pair in query.split('&') {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        if (key == "api_key" || key == "token") && !value.is_empty() {
-            return Some(value);
-        }
-    }
-    None
-}
-
 /// Resolve the rate-limit bucket key for a request.
 ///
 /// Forwarding headers (`X-Forwarded-For`, `X-Real-IP`) are attacker-controlled,
@@ -321,22 +307,14 @@ pub async fn auth_middleware(
         .and_then(|h| h.to_str().ok());
 
     // The API key is only accepted from the `Authorization` or `x-api-key`
-    // headers, plus a single narrow exception: the `GET /mcp` SSE transport,
-    // which browser `EventSource` clients cannot authenticate with headers.
-    // Everywhere else a `?api_key=`/`?token=` secret is rejected, because request
-    // URIs are recorded by the trace layer, reverse proxies and the browser
-    // history/referrer, so a query-string secret leaks everywhere it is used.
-    let sse_query_token =
-        if req.method() == axum::http::Method::GET && (path == "/mcp" || path == "/mcp/") {
-            query_api_token(req.uri().query())
-        } else {
-            None
-        };
-
+    // headers. A `?api_key=`/`?token=` secret is rejected everywhere, because
+    // request URIs are recorded by the trace layer, reverse proxies and the
+    // browser history/referrer, so a query-string secret leaks everywhere it is
+    // used. (The header-less `GET /mcp` SSE transport that needed one is gone;
+    // `GET /mcp` now answers 405 and `POST /mcp` carries headers.)
     let token = auth_header
         .map(|auth| auth.strip_prefix("Bearer ").unwrap_or(auth))
-        .or(api_key_header)
-        .or(sse_query_token);
+        .or(api_key_header);
 
     let is_authorized = match token {
         Some(t) => {

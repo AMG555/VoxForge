@@ -1513,16 +1513,15 @@ mod tests {
         let state = setup_test_state(None).await;
         let app = create_app(state);
 
-        // 1. GET /mcp returns SSE stream
+        // 1. GET /mcp is not a route: there is no server-initiated SSE stream,
+        //    so it answers 405 per the MCP streamable-HTTP spec.
         let req = Request::builder()
             .method("GET")
             .uri("/mcp")
             .body(Body::empty())
             .unwrap();
         let res = app.clone().oneshot(req).await.unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let ct = res.headers().get("content-type").unwrap().to_str().unwrap();
-        assert!(ct.contains("text/event-stream"));
+        assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
 
         // 2. POST /mcp with JSON-RPC tools/list returns JSON response
         let mcp_req = serde_json::json!({
@@ -1612,14 +1611,36 @@ mod tests {
         let res = app.clone().oneshot(auth_req).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
 
-        // 3. SSE GET /mcp with query token must succeed
-        let sse_req = Request::builder()
+        // 3. The query-string token exception is gone and GET /mcp is no longer
+        //    a route: a GET carrying only ?api_key= is unauthenticated, and an
+        //    authenticated GET /mcp is 405 (no server-initiated SSE stream).
+        let sse_unauth = Request::builder()
             .method("GET")
             .uri("/mcp?api_key=secret-mcp-key")
             .body(Body::empty())
             .unwrap();
-        let res = app.oneshot(sse_req).await.unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
+        let res = app.clone().oneshot(sse_unauth).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+        let sse_auth = Request::builder()
+            .method("GET")
+            .uri("/mcp")
+            .header("authorization", "Bearer secret-mcp-key")
+            .body(Body::empty())
+            .unwrap();
+        let res = app.clone().oneshot(sse_auth).await.unwrap();
+        assert_eq!(res.status(), StatusCode::METHOD_NOT_ALLOWED);
+
+        // 4. A query-string token is rejected for POST as well; the header is
+        //    the only accepted source.
+        let post_query_token = Request::builder()
+            .method("POST")
+            .uri("/mcp?api_key=secret-mcp-key")
+            .header("content-type", "application/json")
+            .body(Body::from(mcp_req.to_string()))
+            .unwrap();
+        let res = app.oneshot(post_query_token).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]

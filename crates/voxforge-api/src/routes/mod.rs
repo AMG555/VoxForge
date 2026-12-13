@@ -165,10 +165,11 @@ pub fn build_api_router() -> Router<AppState> {
             "/v1/catalog/models/{id}/install",
             post(catalog::install_catalog_model),
         )
-        // Model Context Protocol (MCP) Streamable HTTP + SSE Server
+        // Model Context Protocol (MCP) Streamable HTTP Server.
+        // A server with no SSE stream answers GET with 405 (see the handler).
         .route(
             "/mcp",
-            post(mcp_http::handle_mcp_post).get(mcp_http::handle_mcp_sse),
+            post(mcp_http::handle_mcp_post).get(mcp_http::handle_mcp_get),
         )
         // Verbal Filler & Hallucination Refinement Engine
         .route("/v1/audio/refine", post(refine::refine_text))

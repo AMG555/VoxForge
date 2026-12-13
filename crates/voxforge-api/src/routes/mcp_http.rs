@@ -2,13 +2,8 @@ use axum::{
     body::Body,
     extract::State,
     http::{header, HeaderMap, StatusCode},
-    response::{
-        sse::{Event, KeepAlive, Sse},
-        Response,
-    },
+    response::Response,
 };
-use futures::stream::{self, Stream};
-use std::convert::Infallible;
 
 use crate::state::AppState;
 
@@ -50,11 +45,13 @@ pub async fn handle_mcp_post(
     }
 }
 
-/// Server-Sent Events (SSE) stream endpoint for MCP event subscriptions.
-pub async fn handle_mcp_sse(
-    State(_state): State<AppState>,
-) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let stream = stream::once(async { Ok(Event::default().event("endpoint").data("/mcp")) });
-
-    Sse::new(stream).keep_alive(KeepAlive::default())
+/// `GET /mcp` — no server-initiated stream is offered.
+///
+/// The streamable-HTTP transport returns every JSON-RPC response inline on
+/// `POST /mcp`, so there are no server-to-client messages to push. Per the MCP
+/// streamable-HTTP spec, a server that offers no SSE stream MUST answer `GET`
+/// with `405 Method Not Allowed` rather than open a stream that never carries a
+/// message (the legacy HTTP+SSE handshake this replaced was effectively dead).
+pub async fn handle_mcp_get() -> StatusCode {
+    StatusCode::METHOD_NOT_ALLOWED
 }

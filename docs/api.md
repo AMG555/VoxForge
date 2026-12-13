@@ -17,9 +17,8 @@ Token authentication is **opt-in**. When the server is started with an API key
 Authorization: Bearer <api_key>
 ```
 
-`x-api-key: <api_key>` is accepted as an alternative header, and `GET /mcp` (the SSE
-transport) additionally accepts `?api_key=` because browsers cannot set headers on an
-`EventSource`. Tokens are compared with constant-time equality.
+`x-api-key: <api_key>` is accepted as an alternative header. Query-string secrets
+(`?api_key=` / `?token=`) are rejected. Tokens are compared with constant-time equality.
 
 When no API key is configured (the default for a loopback-only server), authentication is
 disabled and any client that can reach the port may call the API. Bind to a non-loopback
@@ -1238,7 +1237,7 @@ Authorization: Bearer <api_key>
 | GET  | `/docs` | Scalar API documentation UI |
 | GET  | `/openapi.json` | OpenAPI 3.1 spec |
 | POST | `/mcp` | Model Context Protocol (MCP) JSON-RPC 2.0 tool execution |
-| GET  | `/mcp` | Model Context Protocol (MCP) Server-Sent Events (SSE) stream |
+| GET  | `/mcp` | Returns `405 Method Not Allowed` (no server-initiated SSE stream) |
 
 ---
 
