@@ -75,7 +75,16 @@ fn polyphase_resample(input: &[i16], up: usize, down: usize) -> Vec<i16> {
 
     // Build prototype Kaiser-windowed sinc at the lower Nyquist
     let cutoff = 0.5 / up.max(down) as f32; // normalised cutoff (0..0.5)
-    let h = kaiser_sinc(total_taps, cutoff, 5.658);
+    // `kaiser_sinc` normalises the prototype so its whole DC gain is 1. Each
+    // polyphase branch therefore sums to only ~1/up, which would attenuate an
+    // interpolated (up > 1) signal by a factor of `up` — e.g. 16 kHz → 24 kHz
+    // (up = 3) came out ~9.5 dB quiet. Scaling by `up` makes every branch sum to
+    // ~1, so resampling preserves the signal level. Decimation (up = 1) is
+    // unchanged.
+    let h: Vec<f32> = kaiser_sinc(total_taps, cutoff, 5.658)
+        .into_iter()
+        .map(|x| x * up as f32)
+        .collect();
 
     // Polyphase decomposition: branch k = h[k], h[k+up], h[k+2*up], …
     let branches: Vec<Vec<f32>> = (0..up)
@@ -259,5 +268,33 @@ mod tests {
         let samples44: Vec<i16> = vec![500; 4410];
         let out44 = Resampler::to_24k(&samples44, 44100);
         assert!(!out44.is_empty());
+    }
+
+    #[test]
+    fn test_resample_preserves_level_for_upsampling_and_decimation() {
+        // A constant signal must keep roughly its amplitude through the
+        // polyphase filter. Upsampling used to attenuate by the interpolation
+        // factor (16k→24k by 3x, ≈ -9.5 dB).
+        let up_in = vec![1000i16; 1600];
+        let upsampled = Resampler::resample(&up_in, 16000, 24000);
+        let lo = upsampled.len() / 4;
+        let hi = upsampled.len() * 3 / 4;
+        let mid_up: f64 =
+            upsampled[lo..hi].iter().map(|&s| s as f64).sum::<f64>() / (hi - lo) as f64;
+        assert!(
+            (mid_up - 1000.0).abs() < 40.0,
+            "16k→24k level drifted to {mid_up}"
+        );
+
+        let down_in = vec![-800i16; 4800];
+        let decimated = Resampler::decimate_48k_to_24k(&down_in);
+        let lo = decimated.len() / 4;
+        let hi = decimated.len() * 3 / 4;
+        let mid_down: f64 =
+            decimated[lo..hi].iter().map(|&s| s as f64).sum::<f64>() / (hi - lo) as f64;
+        assert!(
+            (mid_down + 800.0).abs() < 40.0,
+            "48k→24k level drifted to {mid_down}"
+        );
     }
 }
