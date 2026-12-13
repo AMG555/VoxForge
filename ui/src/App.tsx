@@ -26,6 +26,19 @@ function dedupeVoices(list: Voice[]): Voice[] {
   return out;
 }
 
+// Cloned voice profiles are persisted server-side and are returned by
+// `GET /v1/voices`. A clone cached in localStorage from an earlier session or a
+// different machine must not stay selectable once the server has answered
+// without it: synthesizing it would silently fall back to a different speaker.
+// Designed/persona/imported voices are client-side constructs, so they are kept.
+function isServerBackedClone(v: Voice): boolean {
+  return (
+    v.tags?.includes('cloned') === true ||
+    v.id.startsWith('qwen3-cloned-') ||
+    v.id.startsWith('cloned-')
+  );
+}
+
 // Non-default panels are code-split so the initial bundle only carries the
 // Workflows dashboard. Each loads on first navigation to its tab.
 const PipelineCanvas = lazy(() =>
@@ -136,7 +149,10 @@ export const App: React.FC = () => {
     api
       .getVoices()
       .then((fetched) => {
-        const custom = dedupeVoices(getCustomVoices());
+        const fetchedIds = new Set(fetched.map((f) => f.id));
+        const custom = dedupeVoices(getCustomVoices()).filter(
+          (v) => !isServerBackedClone(v) || fetchedIds.has(v.id)
+        );
         const customIds = new Set(custom.map((c) => c.id));
         setVoices(dedupeVoices([...custom, ...fetched.filter((f) => !customIds.has(f.id))]));
       })
