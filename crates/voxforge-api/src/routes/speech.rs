@@ -279,7 +279,21 @@ async fn resolve_engine_and_voice(
                     };
                     return Err((StatusCode::NOT_FOUND, Json(err)));
                 }
-                let voices = engine.voices().await.unwrap_or_default();
+                let voices = engine.voices().await.map_err(|e| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(ProblemDetails {
+                            problem_type: "https://voxforge.org/errors/engine-error".to_string(),
+                            title: "Voice Enumeration Failed".to_string(),
+                            status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+                            detail: format!(
+                                "Engine '{}' failed to enumerate its voices: {e}",
+                                engine.id()
+                            ),
+                            instance: "/v1/audio/speech".to_string(),
+                        }),
+                    )
+                })?;
                 let chosen_voice = voices.into_iter().next().unwrap_or(Voice {
                     id: payload.voice.clone(),
                     name: payload.voice.clone(),
