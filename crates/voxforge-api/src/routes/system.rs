@@ -1084,7 +1084,7 @@ fn find_sidecar_script() -> Option<PathBuf> {
             return Some(sibling);
         }
     }
-    materialize_embedded_sidecar_to(&crate::server::resolve_default_data_dir()).ok()
+    materialize_embedded_sidecar_to(&crate::routes::setup::active_data_dir()).ok()
 }
 
 pub(crate) fn suppress_console_window(cmd: &mut tokio::process::Command) {
@@ -1478,7 +1478,7 @@ pub async fn start_sidecar_handler(
         )
     })?;
 
-    let log_dir = crate::server::resolve_default_data_dir().join("logs");
+    let log_dir = crate::routes::setup::active_data_dir().join("logs");
     if let Err(e) = std::fs::create_dir_all(&log_dir) {
         return Err((
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -1751,7 +1751,7 @@ pub async fn install_native_runtime_handler(
         ));
     }
 
-    let bin_root = crate::server::resolve_default_data_dir().join("bin");
+    let bin_root = crate::routes::setup::active_data_dir().join("bin");
     tokio::fs::create_dir_all(&bin_root).await.map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
