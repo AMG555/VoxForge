@@ -67,7 +67,16 @@ pub async fn execute_pipeline(
             )
         })?;
 
-    let _ = state.data_store.save_pipeline(&payload.pipeline).await;
+    // Persisting the definition is a convenience side effect of running it, so a
+    // failure must not fail an already-rendered response — but it must not be
+    // silent either, or the pipeline silently never appears in the library.
+    if let Err(e) = state.data_store.save_pipeline(&payload.pipeline).await {
+        tracing::warn!(
+            error = %e,
+            pipeline_id = %payload.pipeline.id,
+            "Pipeline rendered successfully but could not be saved to the data store"
+        );
+    }
 
     let response = Response::builder()
         .status(StatusCode::OK)
