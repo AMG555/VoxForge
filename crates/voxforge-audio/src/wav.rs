@@ -98,6 +98,24 @@ impl WavEncoder {
         Ok(cursor.into_inner())
     }
 
+    /// Reject WAV headers with an implausible sample rate or channel count before
+    /// any DSP runs. A crafted header (e.g. 40 Hz) otherwise propagates into frame
+    /// math that can stall or produce nonsense.
+    fn validate_spec(spec: &hound::WavSpec) -> Result<()> {
+        if spec.channels == 0 {
+            return Err(VoxForgeError::AudioProcessing(
+                "WAV header declares zero channels".to_string(),
+            ));
+        }
+        if !(8_000..=192_000).contains(&spec.sample_rate) {
+            return Err(VoxForgeError::AudioProcessing(format!(
+                "WAV sample rate {} Hz is outside the supported range 8000..=192000",
+                spec.sample_rate
+            )));
+        }
+        Ok(())
+    }
+
     pub fn decode_wav_to_pcm16(wav_bytes: &[u8]) -> Result<(Vec<i16>, u32, u16)> {
         let cursor = Cursor::new(wav_bytes);
         let mut reader = hound::WavReader::new(cursor).map_err(|e| {
@@ -105,6 +123,7 @@ impl WavEncoder {
         })?;
 
         let spec = reader.spec();
+        Self::validate_spec(&spec)?;
         if reader.duration() > 50_000_000 {
             return Err(VoxForgeError::AudioProcessing(
                 "WAV sample count exceeds maximum supported limit (50M samples)".to_string(),
@@ -261,6 +280,7 @@ impl WavEncoder {
             VoxForgeError::AudioProcessing(format!("Failed to parse WAV header: {}", e))
         })?;
         let spec = reader.spec();
+        Self::validate_spec(&spec)?;
         if reader.duration() > 50_000_000 {
             return Err(VoxForgeError::AudioProcessing(
                 "WAV sample count exceeds maximum supported limit (50M samples)".to_string(),

@@ -133,8 +133,11 @@ impl ProsodyMirror {
         }
 
         let sr = sample_rate as f32;
-        let frame_size = (sr * 0.030) as usize; // 30ms window
-        let hop_size = (sr * 0.015) as usize; // 15ms hop
+        // Defensive clamp: a bogus sample rate read from a crafted WAV header
+        // (e.g. below ~67 Hz) rounds the 15 ms hop to zero, and the frame loop
+        // below would then never advance — hanging the caller.
+        let frame_size = ((sr * 0.030) as usize).max(1); // 30ms window
+        let hop_size = ((sr * 0.015) as usize).max(1); // 15ms hop
 
         let mut rms_sum = 0.0f64;
         for &s in samples {

@@ -227,8 +227,11 @@ impl SilenceTrimmer {
         let sr = sample_rate;
         let window_secs = window_secs.clamp(2.0, 30.0);
         let hop_secs = hop_secs.clamp(0.5, window_secs);
-        let window_len = (sr as f32 * window_secs) as usize;
-        let hop_len = (sr as f32 * hop_secs) as usize;
+        // Floor both to at least one sample: a tiny sample rate (or a caller that
+        // bypasses the WAV-header validation) would otherwise round the hop to
+        // zero and spin this scan forever.
+        let window_len = ((sr as f32 * window_secs) as usize).max(1);
+        let hop_len = ((sr as f32 * hop_secs) as usize).max(1);
 
         // If the audio is shorter than one window, return all of it
         if samples.len() <= window_len {
