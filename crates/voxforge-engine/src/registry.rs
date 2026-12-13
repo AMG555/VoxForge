@@ -39,13 +39,25 @@ impl EngineRegistry {
     }
 
     pub async fn register(&self, engine: Arc<dyn TtsEngine>) {
+        let id = engine.id().to_string();
         let mut lock = self.engines.write().await;
-        lock.insert(engine.id().to_string(), engine);
+        if lock.insert(id.clone(), engine).is_some() {
+            tracing::warn!(
+                engine = %id,
+                "Re-registering an engine with an id that is already registered; the previous engine was replaced"
+            );
+        }
     }
 
     pub fn register_sync(&self, engine: Arc<dyn TtsEngine>) {
+        let id = engine.id().to_string();
         if let Ok(mut lock) = self.engines.try_write() {
-            lock.insert(engine.id().to_string(), engine);
+            if lock.insert(id.clone(), engine).is_some() {
+                tracing::warn!(
+                    engine = %id,
+                    "Re-registering an engine with an id that is already registered; the previous engine was replaced"
+                );
+            }
         }
     }
 

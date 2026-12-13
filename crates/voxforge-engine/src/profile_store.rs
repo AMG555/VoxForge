@@ -188,14 +188,20 @@ impl VoiceProfileStore {
             q_trimmed.as_str()
         };
 
-        for profile in lock.values() {
-            let pid = profile.id.to_lowercase();
-            let pname = profile.name.trim().to_lowercase();
-            if pid == clean || pname == clean || pid == q_trimmed || pname == q_trimmed {
-                return Some(profile.clone());
-            }
-        }
-        None
+        // Deterministic resolution: `lock` is a HashMap, so returning the first
+        // matching value made the result depend on iteration order when two
+        // profiles shared a name (or differed only in case). Sort the matches by
+        // id so the same query always resolves to the same speaker.
+        let mut matches: Vec<&VoiceProfile> = lock
+            .values()
+            .filter(|profile| {
+                let pid = profile.id.to_lowercase();
+                let pname = profile.name.trim().to_lowercase();
+                pid == clean || pname == clean || pid == q_trimmed || pname == q_trimmed
+            })
+            .collect();
+        matches.sort_by(|a, b| a.id.cmp(&b.id));
+        matches.first().map(|p| (*p).clone())
     }
 
     /// List all stored voice profiles sorted by ID.

@@ -674,6 +674,15 @@ pub fn decode_mp3_to_pcm(mp3_bytes: &[u8]) -> Result<(u32, u16, Vec<i16>)> {
         }
     }
 
+    // A stream that yielded no decodable packet must not be reported as a
+    // successful (silent) synthesis.
+    if pcm_samples.is_empty() {
+        return Err(VoxForgeError::AudioProcessing(
+            "Edge-TTS MP3 stream decoded to zero samples; the response was empty or malformed"
+                .to_string(),
+        ));
+    }
+
     // If decoded audio is multi-channel/stereo, downmix with phase-cancellation guard
     if channels > 1 {
         pcm_samples = voxforge_audio::WavEncoder::downmix_interleaved_to_mono(

@@ -1225,14 +1225,33 @@ impl TtsEngine for Qwen3TtsEngine {
             .metadata
             .insert("version".to_string(), format!("{}", updated.version));
 
-        // Persist updated profile to disk
+        // Persist updated profile to disk. Sanitize the id first: `updated.id`
+        // comes from the stored profile, and joining it raw let an id containing
+        // `..` or a path separator write an arbitrary `*.json` outside the
+        // profiles directory.
         let profiles_dir = std::env::var("VOXFORGE_PROFILES_DIR")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|_| std::path::PathBuf::from("data/voice_profiles"));
         let _ = std::fs::create_dir_all(&profiles_dir);
-        let file_path = profiles_dir.join(format!("{}.json", updated.id));
-        if let Ok(json_str) = serde_json::to_string_pretty(&updated) {
-            let _ = std::fs::write(file_path, json_str);
+        match crate::profile_store::VoiceProfileStore::sanitize_id(&updated.id) {
+            Some(safe_id) => {
+                let file_path = profiles_dir.join(format!("{}.json", safe_id));
+                if let Ok(json_str) = serde_json::to_string_pretty(&updated) {
+                    if let Err(e) = std::fs::write(&file_path, json_str) {
+                        tracing::warn!(
+                            path = %file_path.display(),
+                            error = %e,
+                            "Failed to persist refined voice profile to disk"
+                        );
+                    }
+                }
+            }
+            None => {
+                tracing::warn!(
+                    id = %updated.id,
+                    "Refined profile id is not a safe file name; skipped disk persistence"
+                );
+            }
         }
 
         // Update in-memory store
@@ -1330,6 +1349,12 @@ impl Qwen3TtsEngine {
             match self.client.post(url).json(&payload).send().await {
                 Ok(resp) => {
                     if resp.status().is_success() {
+                        let content_type = resp
+                            .headers()
+                            .get("content-type")
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("")
+                            .to_ascii_lowercase();
                         match resp.bytes().await {
                             Ok(bytes) if bytes.starts_with(b"RIFF") => {
                                 match voxforge_audio::WavEncoder::decode_wav_to_mono_f32(&bytes) {
@@ -1372,19 +1397,35 @@ impl Qwen3TtsEngine {
                                 }
                             }
                             Ok(bytes) if !bytes.is_empty() => {
-                                let pcm: Vec<i16> = bytes
-                                    .chunks_exact(2)
-                                    .map(|c| i16::from_le_bytes([c[0], c[1]]))
-                                    .collect();
-                                return Ok((
-                                    AudioChunk {
-                                        sample_rate: self.sample_rate,
-                                        channels: 1,
-                                        pcm_data: pcm,
-                                        is_final: true,
-                                    },
-                                    None,
-                                ));
+                                // A non-RIFF, non-empty body is only raw little-endian
+                                // PCM16 when the server says so. Anything else (a JSON
+                                // error page served with 200, an unexpected container)
+                                // must not be bit-reinterpreted as samples — that would
+                                // return ear-splitting noise as a successful synthesis.
+                                let is_raw_pcm = content_type.contains("octet-stream")
+                                    || content_type.contains("pcm")
+                                    || content_type.contains("l16")
+                                    || content_type.contains("raw");
+                                if is_raw_pcm {
+                                    let pcm: Vec<i16> = bytes
+                                        .chunks_exact(2)
+                                        .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                                        .collect();
+                                    return Ok((
+                                        AudioChunk {
+                                            sample_rate: self.sample_rate,
+                                            channels: 1,
+                                            pcm_data: pcm,
+                                            is_final: true,
+                                        },
+                                        None,
+                                    ));
+                                }
+                                tracing::warn!(
+                                    url = %url,
+                                    content_type = %content_type,
+                                    "Neural sidecar returned a non-RIFF, non-PCM body; ignoring it and falling back to the local DSP pipeline"
+                                );
                             }
                             Ok(_) => {
                                 tracing::warn!(url = %url, "Neural sidecar returned empty response body");
@@ -1409,7 +1450,18 @@ impl Qwen3TtsEngine {
         let ref_audio_opt = if let Some(ref b64) = request.profile.reference_audio_base64 {
             let bytes = decode_audio_payload(b64);
             if bytes.starts_with(b"RIFF") {
-                voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(&bytes).ok()
+                match voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(&bytes) {
+                    Ok(pcm) => Some(pcm),
+                    Err(e) => {
+                        // Do not silently fall back to metadata features: say why the
+                        // stored reference was unusable so the quality drop is traceable.
+                        tracing::warn!(
+                            error = %e,
+                            "Failed to decode the stored reference WAV; falling back to profile metadata features"
+                        );
+                        None
+                    }
+                }
             } else {
                 let pcm: Vec<i16> = bytes
                     .chunks_exact(2)
@@ -1418,14 +1470,35 @@ impl Qwen3TtsEngine {
                 Some((pcm, 24000))
             }
         } else if let Some(ref path_str) = request.profile.reference_audio_path {
-            if let Ok(bytes) = std::fs::read(path_str) {
-                if bytes.starts_with(b"RIFF") {
-                    voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(&bytes).ok()
-                } else {
+            match std::fs::read(path_str) {
+                Ok(bytes) if bytes.starts_with(b"RIFF") => {
+                    match voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(&bytes) {
+                        Ok(pcm) => Some(pcm),
+                        Err(e) => {
+                            tracing::warn!(
+                                path = %path_str,
+                                error = %e,
+                                "Failed to decode the reference WAV on disk; falling back to profile metadata features"
+                            );
+                            None
+                        }
+                    }
+                }
+                Ok(_) => {
+                    tracing::warn!(
+                        path = %path_str,
+                        "Reference audio file is not a RIFF WAV; falling back to profile metadata features"
+                    );
                     None
                 }
-            } else {
-                None
+                Err(e) => {
+                    tracing::warn!(
+                        path = %path_str,
+                        error = %e,
+                        "Failed to read the reference audio file; falling back to profile metadata features"
+                    );
+                    None
+                }
             }
         } else {
             None

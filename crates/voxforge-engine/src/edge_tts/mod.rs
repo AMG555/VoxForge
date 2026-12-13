@@ -781,6 +781,7 @@ impl TtsEngine for EdgeTtsEngine {
         let mut segments: Vec<Vec<i16>> = Vec::with_capacity(runs.len());
         let mut sample_rate = 24000u32;
         let mut channels = 1u16;
+        let mut first_segment = true;
         for (seg_voice, seg_text) in runs {
             let mut seg_req = request.clone();
             seg_req.voice_id = seg_voice;
@@ -791,10 +792,26 @@ impl TtsEngine for EdgeTtsEngine {
                 .map_err(|e| {
                     VoxForgeError::Engine(format!("Edge-TTS neural synthesis failed: {}", e))
                 })?;
-            sample_rate = chunk.sample_rate;
-            channels = chunk.channels;
-            if !chunk.pcm_data.is_empty() {
-                segments.push(chunk.pcm_data);
+            // Take the rate/channels from the first segment and keep them: adopting
+            // the last segment's rate silently mis-timed every earlier segment when
+            // they differed. Mismatched channels cannot be joined at all.
+            if first_segment {
+                sample_rate = chunk.sample_rate;
+                channels = chunk.channels;
+                first_segment = false;
+            }
+            if chunk.channels != channels {
+                return Err(VoxForgeError::Engine(format!(
+                    "Edge-TTS segment returned {} channel(s) but {} were expected",
+                    chunk.channels, channels
+                )));
+            }
+            let mut pcm = chunk.pcm_data;
+            if chunk.sample_rate != sample_rate && !pcm.is_empty() {
+                pcm = voxforge_audio::Resampler::resample(&pcm, chunk.sample_rate, sample_rate);
+            }
+            if !pcm.is_empty() {
+                segments.push(pcm);
             }
         }
 
