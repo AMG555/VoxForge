@@ -1892,12 +1892,10 @@ impl Qwen3TtsEngine {
             // Count the non-tag text segments to estimate proportional placement
             let text_parts: Vec<&str> = segments
                 .iter()
-                .filter_map(|s| {
-                    if let voxforge_audio::ParalinguisticSegment::Text(t) = s {
-                        Some(t.as_str())
-                    } else {
-                        None
-                    }
+                .filter_map(|s| match s {
+                    voxforge_audio::ParalinguisticSegment::Text(t)
+                    | voxforge_audio::ParalinguisticSegment::Whisper(t) => Some(t.as_str()),
+                    _ => None,
                 })
                 .collect();
             let total_text_chars: usize = text_parts.iter().map(|t| t.len()).sum::<usize>().max(1);
@@ -1908,7 +1906,10 @@ impl Qwen3TtsEngine {
 
             for segment in &segments {
                 match segment {
-                    voxforge_audio::ParalinguisticSegment::Text(text) => {
+                    voxforge_audio::ParalinguisticSegment::Text(text)
+                    | voxforge_audio::ParalinguisticSegment::Whisper(text) => {
+                        let whispered =
+                            matches!(segment, voxforge_audio::ParalinguisticSegment::Whisper(_));
                         // Slice the proportional chunk of speech audio for this text segment
                         let char_fraction = text.len() as f32 / total_text_chars as f32;
                         let sample_count =
@@ -1917,7 +1918,13 @@ impl Qwen3TtsEngine {
                             * (text_chars_seen as f32 / total_text_chars as f32))
                             .round() as usize;
                         let end = (start + sample_count).min(chunk.pcm_data.len());
-                        assembled.extend_from_slice(&chunk.pcm_data[start..end]);
+                        if whispered {
+                            let mut seg = chunk.pcm_data[start..end].to_vec();
+                            voxforge_audio::apply_whisper_style(&mut seg, sr);
+                            assembled.extend_from_slice(&seg);
+                        } else {
+                            assembled.extend_from_slice(&chunk.pcm_data[start..end]);
+                        }
                         text_chars_seen += text.len();
                     }
                     voxforge_audio::ParalinguisticSegment::Emotion(tag) => {

@@ -24,7 +24,7 @@ pub use normalizer::{
     AudioNormalizer, LUFS_TARGET_BROADCAST, LUFS_TARGET_VOICE, LUFS_TARGET_YOUTUBE,
 };
 pub use paralinguistics::{
-    has_paralinguistic_tags, parse_paralinguistic_text, ParalinguisticSegment,
+    apply_whisper_style, has_paralinguistic_tags, parse_paralinguistic_text, ParalinguisticSegment,
     ParalinguisticSynthesizer, ParalinguisticTag,
 };
 pub use wav::WavEncoder;

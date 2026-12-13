@@ -18,6 +18,9 @@ pub enum ParalinguisticTag {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParalinguisticSegment {
     Text(String),
+    /// Text authored inside a `[whisper]…[/whisper]` span. Synthesized normally,
+    /// then colourised with the whisper delivery style.
+    Whisper(String),
     Emotion(ParalinguisticTag),
 }
 
@@ -33,13 +36,27 @@ pub fn has_paralinguistic_tags(input: &str) -> bool {
         || lower.contains("[groan")
         || lower.contains("[clear throat")
         || lower.contains("[clearthroat")
+        || lower.contains("[whisper")
+        || lower.contains("[/whisper")
         || lower.contains("[pause:")
 }
 
+/// Apply the whisper delivery style to a span of synthesized speech.
+///
+/// Uses the same instruct-driven modulation targets as `instruct: "whisper"`
+/// so inline `[whisper]` spans match the request-level whisper directive.
+pub fn apply_whisper_style(pcm: &mut [i16], sample_rate: u32) {
+    crate::dsp::ModulationTransfer::apply(pcm, sample_rate, None, Some("whisper soft"));
+}
+
 /// Parse paralinguistic tags and text into an ordered sequence of segments.
+///
+/// `[whisper]` (or `[whispered]`) turns the whisper delivery style on for the
+/// following text until `[/whisper]` or the end of the input.
 pub fn parse_paralinguistic_text(input: &str) -> Vec<ParalinguisticSegment> {
     let mut segments = Vec::new();
     let mut cursor = 0;
+    let mut whispered = false;
 
     while cursor < input.len() {
         if let Some(open_idx) = input[cursor..].find('[') {
@@ -48,17 +65,18 @@ pub fn parse_paralinguistic_text(input: &str) -> Vec<ParalinguisticSegment> {
                 let tag_end = tag_start + close_idx;
                 let text_before = input[cursor..tag_start].trim();
                 if !text_before.is_empty() {
-                    segments.push(ParalinguisticSegment::Text(text_before.to_string()));
+                    segments.push(text_segment(text_before, whispered));
                 }
 
-                let tag_str = &input[tag_start + 1..tag_end].trim().to_lowercase();
-                if let Some(tag) = parse_tag(tag_str) {
-                    segments.push(ParalinguisticSegment::Emotion(tag));
-                } else {
-                    // Unrecognized tag: preserve as literal text
-                    segments.push(ParalinguisticSegment::Text(
-                        input[tag_start..=tag_end].to_string(),
-                    ));
+                let tag_str = input[tag_start + 1..tag_end].trim().to_lowercase();
+                match tag_str.as_str() {
+                    "whisper" | "whispered" => whispered = true,
+                    "/whisper" | "/whispered" => whispered = false,
+                    _ => match parse_tag(tag_str.as_str()) {
+                        Some(tag) => segments.push(ParalinguisticSegment::Emotion(tag)),
+                        // Unrecognized tag: preserve as literal text
+                        None => segments.push(text_segment(&input[tag_start..=tag_end], whispered)),
+                    },
                 }
                 cursor = tag_end + 1;
             } else {
@@ -72,15 +90,24 @@ pub fn parse_paralinguistic_text(input: &str) -> Vec<ParalinguisticSegment> {
     if cursor < input.len() {
         let remainder = input[cursor..].trim();
         if !remainder.is_empty() {
-            segments.push(ParalinguisticSegment::Text(remainder.to_string()));
+            segments.push(text_segment(remainder, whispered));
         }
     }
 
     if segments.is_empty() && !input.trim().is_empty() {
-        segments.push(ParalinguisticSegment::Text(input.trim().to_string()));
+        segments.push(text_segment(input.trim(), whispered));
     }
 
     segments
+}
+
+/// Wrap `text` as a plain or whisper-styled segment depending on the active flag.
+fn text_segment(text: &str, whispered: bool) -> ParalinguisticSegment {
+    if whispered {
+        ParalinguisticSegment::Whisper(text.to_string())
+    } else {
+        ParalinguisticSegment::Text(text.to_string())
+    }
 }
 
 fn parse_tag(tag_str: &str) -> Option<ParalinguisticTag> {
@@ -311,6 +338,48 @@ mod tests {
             segments[4],
             ParalinguisticSegment::Text("Moving on.".into())
         );
+    }
+
+    #[test]
+    fn test_parse_whisper_span() {
+        let input = "Speak up. [whisper] Now I am quiet. [/whisper] And normal again.";
+        let segments = parse_paralinguistic_text(input);
+        assert_eq!(segments.len(), 3);
+        assert_eq!(segments[0], ParalinguisticSegment::Text("Speak up.".into()));
+        assert_eq!(
+            segments[1],
+            ParalinguisticSegment::Whisper("Now I am quiet.".into())
+        );
+        assert_eq!(
+            segments[2],
+            ParalinguisticSegment::Text("And normal again.".into())
+        );
+    }
+
+    #[test]
+    fn test_whisper_without_closing_tag_runs_to_end() {
+        let segments = parse_paralinguistic_text(
+            "Wait... did you hear that? [whisper] I think someone is outside.",
+        );
+        assert_eq!(
+            segments[1],
+            ParalinguisticSegment::Whisper("I think someone is outside.".into())
+        );
+        assert!(has_paralinguistic_tags("a [whisper] b"));
+    }
+
+    #[test]
+    fn test_apply_whisper_style_alters_signal() {
+        let sr = 24000u32;
+        let mut pcm: Vec<i16> = (0..sr)
+            .map(|i| {
+                let t = i as f32 / sr as f32;
+                (16000.0 * (2.0 * std::f32::consts::PI * 180.0 * t).sin()) as i16
+            })
+            .collect();
+        let before = pcm.clone();
+        apply_whisper_style(&mut pcm, sr);
+        assert_ne!(pcm, before, "whisper style must change the waveform");
     }
 
     #[test]

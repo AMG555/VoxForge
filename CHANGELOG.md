@@ -10,6 +10,11 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ### Added
 - **Pronunciation lexicon import/export (W3C PLS)**: The Pronunciation Lexicon panel can now import and export lexicons as W3C Pronunciation Lexicon Specification (`PLS`) XML or JSON. New endpoints `POST /v1/pronunciation/dictionary/import` (merge or replace-all) and `GET /v1/pronunciation/dictionary/export?format=pls|json` make medical, brand, and acronym dictionaries shareable and backs them up, with a drag-free file picker, paste box, and clipboard copy in the UI.
+- **Inline `[whisper]` delivery tag**: Wrap any span of a prompt in `[whisper]…[/whisper]` (a bare `[whisper]` runs to the end) to colorize just that span with the whisper delivery style — reduced pitch span, gentler dynamics, and added aspiration — matching the request-level `instruct: "whisper"` directive. Available from the studio's tag inserter and honored by both the workstation and clone pipelines.
+
+### Fixed
+- **Pronunciation rule tester parity**: The panel's tester and the speech endpoint re-implemented dictionary matching with an ASCII `\b` regex, so previews could disagree with real output and never matched non-Latin terms. Both now call the shared Unicode-aware whole-word matcher.
+- **Muted text contrast**: Raised the muted text token so 11px labels (voice language badges, counters, hints) clear WCAG AA against the elevated surface instead of sitting at 4.21:1.
 
 ---
 

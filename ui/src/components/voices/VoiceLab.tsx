@@ -3349,6 +3349,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 <div className="px-4 py-2 border-t border-line bg-ink-900/60 flex flex-wrap items-center gap-1.5">
                   <span className="text-2xs font-mono text-content-muted mr-1">Insert tag:</span>
                   {[
+                    '[whisper]',
                     '[laugh]',
                     '[chuckle]',
                     '[gasp]',
@@ -3357,6 +3358,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     '[groan]',
                     '[sniff]',
                     '[clear throat]',
+                    '[/whisper]',
                   ].map((tag) => (
                     <button
                       key={tag}

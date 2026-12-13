@@ -635,58 +635,64 @@ pub async fn synthesize_speech(
 
     if has_paralinguistic_tags(&payload.input) {
         let segments = parse_paralinguistic_text(&payload.input);
-        for seg in segments {
-            match seg {
-                ParalinguisticSegment::Text(text) => {
-                    let chunks = split_text_into_chunks(&text, 800);
-                    let eff_lang = payload
-                        .language
-                        .as_deref()
-                        .filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("AUTO"))
-                        .or(Some(voice.language.as_str()));
-                    for chunk_text in chunks {
-                        let synth_lang = effective_pronunciation_language(&chunk_text, eff_lang);
-                        let synth_req = SynthesisRequest {
-                            text: state
-                                .pronunciation
-                                .process_with_language(&chunk_text, synth_lang),
-                            voice_id: voice.id.clone(),
-                            speed: payload.speed,
-                            pitch: payload.pitch.unwrap_or(0.0),
-                            format: payload.response_format,
-                        };
-
-                        let chunk = state
-                            .engine_registry
-                            .synthesize_cached(engine.clone(), &synth_req)
-                            .await
-                            .map_err(|e| {
-                                let (status_code, detail) = e.classify_synthesis_error();
-                                let err = ProblemDetails {
-                                    problem_type: "https://voxforge.org/errors/synthesis-failure"
-                                        .to_string(),
-                                    title: "Synthesis Error".to_string(),
-                                    status: status_code,
-                                    detail,
-                                    instance: "/v1/audio/speech".to_string(),
-                                };
-                                (
-                                    StatusCode::from_u16(status_code)
-                                        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-                                    Json(err),
-                                )
-                            })?;
-                        sample_rate = chunk.sample_rate;
-                        channels = chunk.channels;
-                        pcm_chunks.push(chunk.pcm_data);
-                    }
-                }
+        for seg in &segments {
+            let (text, whispered) = match seg {
                 ParalinguisticSegment::Emotion(tag) => {
-                    let event_pcm = ParalinguisticSynthesizer::synthesize_event(tag, sample_rate);
+                    let event_pcm = ParalinguisticSynthesizer::synthesize_event(*tag, sample_rate);
                     if !event_pcm.is_empty() {
                         pcm_chunks.push(event_pcm);
                     }
+                    continue;
                 }
+                ParalinguisticSegment::Text(text) => (text.as_str(), false),
+                ParalinguisticSegment::Whisper(text) => (text.as_str(), true),
+            };
+
+            let chunks = split_text_into_chunks(text, 800);
+            let eff_lang = payload
+                .language
+                .as_deref()
+                .filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("AUTO"))
+                .or(Some(voice.language.as_str()));
+            for chunk_text in chunks {
+                let synth_lang = effective_pronunciation_language(&chunk_text, eff_lang);
+                let synth_req = SynthesisRequest {
+                    text: state
+                        .pronunciation
+                        .process_with_language(&chunk_text, synth_lang),
+                    voice_id: voice.id.clone(),
+                    speed: payload.speed,
+                    pitch: payload.pitch.unwrap_or(0.0),
+                    format: payload.response_format,
+                };
+
+                let chunk = state
+                    .engine_registry
+                    .synthesize_cached(engine.clone(), &synth_req)
+                    .await
+                    .map_err(|e| {
+                        let (status_code, detail) = e.classify_synthesis_error();
+                        let err = ProblemDetails {
+                            problem_type: "https://voxforge.org/errors/synthesis-failure"
+                                .to_string(),
+                            title: "Synthesis Error".to_string(),
+                            status: status_code,
+                            detail,
+                            instance: "/v1/audio/speech".to_string(),
+                        };
+                        (
+                            StatusCode::from_u16(status_code)
+                                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                            Json(err),
+                        )
+                    })?;
+                let mut pcm = chunk.pcm_data;
+                if whispered {
+                    voxforge_audio::apply_whisper_style(&mut pcm, chunk.sample_rate);
+                }
+                sample_rate = chunk.sample_rate;
+                channels = chunk.channels;
+                pcm_chunks.push(pcm);
             }
         }
     } else {

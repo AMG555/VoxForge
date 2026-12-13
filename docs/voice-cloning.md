@@ -372,7 +372,7 @@ for broadcast-grade mastering:
 | 12 | `DeEsser.process` | 6500 Hz sibilance control |
 | 13 | `BrickwallLimiter` + `MasteringProfile::Broadcast` | Studio peak + broadcast EQ/compress/de-ess |
 | 14 | `NaturalBreath` injection | Pre-speech inhalation aspiration |
-| 15 | Paralinguistic events | `[laugh]`, `[sigh]`, `[gasp]`, `[pause:Xms]` |
+| 15 | Paralinguistic events | `[laugh]`, `[sigh]`, `[gasp]`, `[pause:Xms]`, `[whisper]…[/whisper]` |
 
 ### Broadcast Mastering Profile
 
