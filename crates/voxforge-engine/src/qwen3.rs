@@ -892,6 +892,23 @@ impl TtsEngine for Qwen3TtsEngine {
             (Vec::new(), None)
         };
 
+        // A reference that decodes to (near-)nothing, or to digital silence, produces
+        // an all-zero speaker embedding. That profile is stored and returned as a
+        // success, but it cannot actually clone anything. Reject it as the
+        // client-input problem it is (mirrors `refine_voice_embedding`).
+        if pcm.len() < 2400 {
+            return Err(VoxForgeError::Config(format!(
+                "Reference audio is too short: decoded {} samples ({:.0} ms); minimum 100 ms (2400 samples at 24 kHz) is required",
+                pcm.len(),
+                pcm.len() as f32 / 24.0
+            )));
+        }
+        if pcm.iter().all(|&s| s == 0) {
+            return Err(VoxForgeError::Config(
+                "Reference audio is digital silence; a speaker embedding cannot be extracted from an empty signal".to_string(),
+            ));
+        }
+
         // Primary embedding from the first reference sample
         // Score primary reference quality and store in metadata
         let primary_quality =
@@ -2561,6 +2578,57 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn clone_request_from_pcm(pcm: &[i16]) -> CloneVoiceRequest {
+        let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+        CloneVoiceRequest {
+            name: "Guard Speaker".to_string(),
+            engine_id: "qwen3-tts".to_string(),
+            reference_audio_base64: Some(hex::encode(bytes)),
+            reference_audio_path: None,
+            reference_audio_url: None,
+            reference_transcript: None,
+            additional_reference_audio_base64: vec![],
+            language: "en-US".to_string(),
+            description: None,
+            gender: None,
+            metadata: HashMap::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_clone_voice_rejects_too_short_reference() {
+        // A 50 ms reference cannot yield a real speaker embedding; cloning used to
+        // succeed and store an all-zero embedding instead.
+        let engine = Qwen3TtsEngine::default();
+        let pcm: Vec<i16> = (0..1200).map(|i| ((i % 100) * 100 - 5000) as i16).collect();
+        let err = engine
+            .clone_voice(&clone_request_from_pcm(&pcm))
+            .await
+            .expect_err("too-short reference audio must be rejected");
+        assert!(
+            matches!(err, VoxForgeError::Config(_)),
+            "expected Config error, got {err:?}"
+        );
+        assert!(err.to_string().contains("too short"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn test_clone_voice_rejects_digital_silence() {
+        // Two seconds of pure zeros is long enough by sample count but carries no
+        // speaker information; it must not become a stored profile.
+        let engine = Qwen3TtsEngine::default();
+        let pcm: Vec<i16> = vec![0; 48_000];
+        let err = engine
+            .clone_voice(&clone_request_from_pcm(&pcm))
+            .await
+            .expect_err("digital silence must be rejected");
+        assert!(
+            matches!(err, VoxForgeError::Config(_)),
+            "expected Config error, got {err:?}"
+        );
+        assert!(err.to_string().contains("silence"), "got: {err}");
     }
 
     #[test]
