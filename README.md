@@ -364,7 +364,7 @@ voxforge/
 The workspace features a comprehensive 360+ automated test suite covering acoustic quality metrics, DAG scheduling, topological sorting, storage isolation, hardware tiering, voice cloning, SSRF/update integrity verification, ASR transcriptions, model catalogs, MCP protocol, and REST/WebSocket API endpoints:
 
 ```bash
-# Run all unit and integration tests across crates (120+ tests)
+# Run all unit and integration tests across crates
 cargo test --workspace
 
 # Run dedicated audio metrics and QA benchmark tests

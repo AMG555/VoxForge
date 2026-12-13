@@ -14,7 +14,7 @@
 2. [Quick Start — REST API](#quick-start)
 3. [Reference Audio Requirements](#reference-audio-requirements)
 4. [Multi-Sample Aggregation](#multi-sample-aggregation)
-5. [Language Support (25 languages)](#language-support)
+5. [Language Support (130+ languages)](#language-support)
 6. [Neural Sidecar — True Zero-Shot Cloning](#neural-sidecar)
 7. [Exporting & Importing Voice Profiles](#exporting--importing-voice-profiles)
 8. [Speaker Verification & Comparison](#speaker-verification--comparison)
@@ -162,9 +162,12 @@ curl -X POST http://localhost:8080/v1/voices/profiles/<id>/refine \
 
 ## Language Support
 
-VoxForge automatically selects the correct base voice for 25 languages based on:
-1. **Unicode script detection** — detects the script of the synthesis text directly.
+VoxForge routes to a base voice for **130+ BCP-47 locales** (the built-in Edge-TTS voice
+table), chosen by:
+1. **Unicode script detection** — detects the script of the synthesis text directly (23 scripts).
 2. **BCP-47 profile tag** — uses the `language` field set at clone time.
+
+The table below lists the most common locales; it is a subset of the full table.
 
 | Language | BCP-47 | Script Detection | Male Voice | Female Voice |
 |---|---|---|---|---|

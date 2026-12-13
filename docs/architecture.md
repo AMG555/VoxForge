@@ -159,7 +159,7 @@ crates/
 │   └── src/server.rs      # Axum HTTP/WS server bootstrap
 ├── voxforge-mcp            # [Phase 9] Model Context Protocol JSON-RPC 2.0 Server
 │   ├── src/protocol.rs    # MCP JSON-RPC protocol types, request/response models
-│   ├── src/tools.rs       # 8 MCP tools schema & definitions
+│   ├── src/tools.rs       # 17 MCP tools schema & definitions
 │   └── src/server.rs      # McpServer: in-process tool dispatch and stdio stream loop
 └── voxforge-cli
     └── src/main.rs        # CLI entry point (serve [--open], synth, hardware, engines, bench, ab-test, mcp, transcribe, clone, models)
@@ -291,8 +291,8 @@ classDiagram
    - Private subnets (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) are blocked by default unless explicit permission is granted via `--allow-private-ips`.
 
 3. **Denial-of-Service & Input Boundary Caps**:
-   - `DefaultBodyLimit::max(2 * 1024 * 1024)` limits incoming request sizes to 2MB.
-   - Text synthesis length is capped at 10,000 characters per request with RFC 7807 (HTTP 422 Unprocessable Entity) rejection.
+   - `DefaultBodyLimit::max(32 * 1024 * 1024)` limits incoming request sizes to 32MB.
+   - Text synthesis length is capped at 50,000 characters per request with RFC 7807 (HTTP 422 Unprocessable Entity) rejection.
    - Speed (0.25 to 4.0) and pitch (-50.0 to 50.0 semitones) are clamped to prevent digital filter blowups.
 
 4. **Circuit Breakers & Exponential Backoff**:
@@ -367,11 +367,11 @@ flowchart TD
 ```
 
 1. **Compile-Time Asset Inlining (`rust-embed`)**:
-   - The compiled SPA bundle in `ui/dist` is embedded into the `voxforge-api` crate via `RustEmbed`.
+   - The compiled SPA bundle checked into `crates/voxforge-api/ui_dist/` is embedded into the `voxforge-api` crate via `RustEmbed` (produced by `npm run ui:build`).
    - In single-binary release mode, zero external node dependencies or web servers (e.g. Nginx, Caddy) are required.
 
 2. **SPA History Fallback Router**:
-   - Routes not matching API prefixes (`/v1/`, `/health`, `/metrics`, `/docs`, `/api-docs`) return `index.html` with HTTP 200, enabling clean client-side routing across Webstation tabs (`/studio`, `/voices`, `/cloning`, `/transcribe`, `/pipeline`, `/catalog`, `/benchmarks`, `/settings`).
+   - Routes not matching API prefixes (`/v1/`, `/health`, `/metrics`, `/docs`, `/openapi.json`, `/mcp`) return `index.html` with HTTP 200, enabling clean client-side routing across Webstation tabs (`/studio`, `/voices`, `/cloning`, `/transcribe`, `/pipeline`, `/catalog`, `/benchmarks`, `/settings`).
 
 3. **Multi-Channel Distribution**:
    - **`npx github:AMG555/VoxForge`**: Zero-install runner downloading architecture-specific binaries directly to cache.

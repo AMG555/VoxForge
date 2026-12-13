@@ -202,7 +202,7 @@ cargo build --release --bin voxforge
 ```bash
 cargo test --workspace
 ```
-*Expected: 360+ tests passed across 14 crates, 0 failed.*
+*Expected: the full workspace suite passes across 15 crates, 0 failed.*
 
 ---
 

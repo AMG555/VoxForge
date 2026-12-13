@@ -211,7 +211,7 @@ Pre-engineered prompt workflows available to agents:
 The MCP implementation follows a defense-in-depth security model:
 
 1. **Authentication Enforcement (`auth_middleware`):**
-   When `VOXFORGE_API_KEY` is configured, both `/v1/*` and `/mcp` endpoints require authentication. Tokens can be provided via `Authorization: Bearer <key>`, `x-api-key: <key>`, or `?api_key=<key>` (query parameter support enables SSE browser connections). Tokens are compared strictly using constant-time equality (`subtle::ConstantTimeEq`).
+   When `VOXFORGE_API_KEY` is configured, both `/v1/*` and `/mcp` endpoints require authentication. Tokens can be provided via `Authorization: Bearer <key>` or `x-api-key: <key>`; `GET /mcp` (the SSE transport) additionally accepts `?api_key=<key>` because browsers cannot set headers on an `EventSource`. Elsewhere a query-string secret is rejected so it cannot leak via logs. Tokens are compared strictly using constant-time equality (`subtle::ConstantTimeEq`).
 2. **Restricted CORS Policy:**
    Wildcard CORS (`*`) is strictly blocked. Only requests from `localhost`, `127.0.0.1`, `[::1]`, IDE extension origins (`vscode-webview://`, `app://`), or explicit `VOXFORGE_ALLOWED_ORIGINS` are accepted. Prevents malicious web pages from interacting with local VoxForge instances.
 3. **Host Header Validation:**

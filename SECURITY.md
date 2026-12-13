@@ -56,8 +56,8 @@ VoxForge adheres to an enterprise security baseline:
 - Error payloads and RFC 7807 `ProblemDetails` never echo sensitive authorization headers or credential tokens back to the caller.
 
 ### 3. Denial of Service & Resource Caps (CWE-400)
-- **Request Body Limits:** Enforced 2MB maximum payload limit (`DefaultBodyLimit::max(2 * 1024 * 1024)`) across all API routes to prevent memory exhaustion.
-- **Input Text Bounding:** Synthesis requests are capped at 10,000 characters per request, returning RFC 7807 `ProblemDetails` with HTTP 422 Unprocessable Entity if violated.
+- **Request Body Limits:** Enforced 32MB maximum payload limit (`DefaultBodyLimit::max(32 * 1024 * 1024)`) across all API routes to prevent memory exhaustion.
+- **Input Text Bounding:** Synthesis requests are capped at 50,000 characters per request, returning RFC 7807 `ProblemDetails` with HTTP 422 Unprocessable Entity if violated.
 - **Speed & Pitch Bounds:** Floating-point parameters are strictly clamped (`speed`: 0.25 to 4.0; `pitch`: -50.0 to 50.0 st) to prevent NaN/infinite filter instability.
 - **Per-Client Token-Bucket Rate Limiting:** API (`/v1/*`) and MCP (`/mcp`) routes enforce configurable per-client rate limiting via `VOXFORGE_RATE_LIMIT_RPM` (default: 600 requests/minute, returning HTTP `429 Too Many Requests` with `Retry-After` and RFC 7807 `ProblemDetails`), with bounded bucket cardinality (4,096 keys) to prevent memory exhaustion floods. Health endpoints remain exempt.
 - **Circuit Breakers:** Upstream routing failures trigger an automated circuit breaker after 5 consecutive errors, protecting against thread pool depletion and cascading network delays.
@@ -80,11 +80,11 @@ VoxForge adheres to an enterprise security baseline:
 
 ### 7. Resource & Memory Leak Protections (CWE-404, CWE-775)
 - **RAII Intermediate Audio Cleanup:** Intermediate video demux and mux WAV files are wrapped in `TempFileGuard`, guaranteeing automatic deletion upon scope exit, error, or panic.
-- **WebSocket Input Bounds:** Incoming WebSocket streaming messages are strictly validated against character length limits (10,000 chars) and finite parameter bounds, preventing unbounded memory allocations.
+- **WebSocket Input Bounds:** Incoming WebSocket streaming messages are strictly validated against character length limits (50,000 chars) and finite parameter bounds, preventing unbounded memory allocations.
 - **Backpressure Channels:** All asynchronous audio streaming channels use bounded buffers (capacity 4 to 16) with zero `Box::leak` calls across the workspace.
 
 ### 8. Model Context Protocol (MCP) & Agentic IDE Hardening (CWE-306, CWE-346, CWE-22, CWE-400)
-- **Unified Authentication:** The `/mcp` HTTP and SSE endpoints enforce strict authentication whenever an API key is configured. Requests must supply a valid token via `Authorization: Bearer <token>`, `x-api-key: <token>`, or `?api_key=<token>` / `?token=<token>` (for SSE streams), verified via constant-time comparisons (`subtle::ConstantTimeEq`).
+- **Unified Authentication:** The `/mcp` HTTP and SSE endpoints enforce strict authentication whenever an API key is configured. Requests must supply a valid token via `Authorization: Bearer <token>` or `x-api-key: <token>`; `GET /mcp` (SSE) additionally accepts `?api_key=<token>` / `?token=<token>` because browsers cannot set headers on an `EventSource`. Elsewhere query-string secrets are rejected. Tokens are compared with constant-time equality (`subtle::ConstantTimeEq`).
 - **Restricted CORS Policy:** Wildcard origins are strictly forbidden. CORS is restricted to local loopbacks (`localhost`, `127.0.0.1`, `[::1]`), IDE webview extensions (`vscode-webview://`, `app://`), and explicit `VOXFORGE_ALLOWED_ORIGINS`, preventing cross-origin drive-by attacks from untrusted websites.
-- **Path Sandboxing:** Tool parameters specifying filesystem paths (`output_file`, `audio_path`, `reference_audio_path`) reject directory traversal (`..`), null bytes (`\0`), and sensitive OS directories (`C:\Windows`, `/etc`, etc.), with extension allowlisting.
+- **Path Sandboxing:** Tool parameters specifying filesystem paths (`output_file`, `audio_path`, `reference_audio_path`) reject directory traversal (`..`), null bytes (`\0`), and sensitive OS directories (`C:\Windows`, `/etc`, etc.), with extension allowlisting. The target (or its nearest existing ancestor for a not-yet-created file) is also canonicalized and re-checked, so a symlink or Windows 8.3 short name (`PROGRA~1`) cannot smuggle a system path past the lexical prefix test.
 - **Payload Limits:** Audio payloads (base64/hex) are capped at 32MB and input text is capped at 100,000 characters before allocation to prevent memory exhaustion DoS.

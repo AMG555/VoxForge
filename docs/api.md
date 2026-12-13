@@ -9,18 +9,24 @@
 
 ## 1. Authentication & Security
 
-All API endpoints (except `/health` and public documentation) enforce token authentication:
+Token authentication is **opt-in**. When the server is started with an API key
+(`--api-key` / `VOXFORGE_API_KEY`), every endpoint except `/health`, `/health/ready`,
+`/metrics`, and the public documentation (`/docs`, `/openapi.json`) requires a token:
 
 ```http
 Authorization: Bearer <api_key>
 ```
 
-### Permission Scopes
-- `tts:synthesize`: Generate speech audio via `/v1/audio/speech`.
-- `voices:read`: Query voice profiles and engine inventories.
-- `pipeline:run`: Submit and execute DAG workflow graphs.
-- `pipeline:admin`: Create, update, or delete pipeline definitions.
-- `system:admin`: Access `/metrics`, hardware controls, and engine model downloads.
+`x-api-key: <api_key>` is accepted as an alternative header, and `GET /mcp` (the SSE
+transport) additionally accepts `?api_key=` because browsers cannot set headers on an
+`EventSource`. Tokens are compared with constant-time equality.
+
+When no API key is configured (the default for a loopback-only server), authentication is
+disabled and any client that can reach the port may call the API. Bind to a non-loopback
+interface only together with an API key.
+
+> There is no per-request permission scope system: a valid token grants access to the whole
+> API surface.
 
 ---
 
@@ -57,7 +63,7 @@ Authorization: Bearer <api_key>
 | `voice` | `string` | Yes | - | Voice identifier (e.g. `en-US-AriaNeural`, `en_US-heart`). |
 | `response_format`| `string` | No | `wav` | Audio container: `wav`, `mp3`, `opus`, `aac`, `flac`, `pcm`. |
 | `speed` | `number` | No | `1.0` | Speaking rate multiplier between `0.25` and `4.0`. |
-| `pitch` | `number` | No | `0.0` | Pitch shift in semitones between `-12.0` and `+12.0` (Engine-dependent). |
+| `pitch` | `number` | No | `0.0` | Pitch shift in semitones between `-50.0` and `+50.0` (Engine-dependent). |
 | `loudness_lufs` | `number` | No | `null`| Target EBU R128 integrated loudness (e.g., `-14.0` LUFS for podcasting). |
 | `policy` | `object` | No | `null`| SLA routing policy. When set, `VoiceRouter` auto-selects the best engine. See §9. |
 
@@ -197,14 +203,16 @@ Executes an arbitrary DAG audio pipeline.
     "nodes": [
       {
         "id": "node-1",
-        "type": "text_input",
+        "name": "Script Input",
+        "node_type": "text_input",
         "params": {
           "text": "The wind howled through the mountain pass. 'We must stop here,' said Sean."
         }
       },
       {
         "id": "node-2",
-        "type": "speaker_parser",
+        "name": "Speaker Parser",
+        "node_type": "speaker_parser",
         "params": {
           "rules": [
             { "speaker": "Sean", "regex": "'([^']*)' said Sean" }
@@ -213,7 +221,8 @@ Executes an arbitrary DAG audio pipeline.
       },
       {
         "id": "node-3",
-        "type": "voice_assigner",
+        "name": "Voice Assigner",
+        "node_type": "voice_assigner",
         "params": {
           "default_voice": "en_US-heart",
           "speaker_map": {
@@ -223,14 +232,16 @@ Executes an arbitrary DAG audio pipeline.
       },
       {
         "id": "node-4",
-        "type": "synthesizer",
+        "name": "Synthesizer",
+        "node_type": "synthesizer",
         "params": {
           "format": "wav"
         }
       },
       {
         "id": "node-5",
-        "type": "audio_merge",
+        "name": "Audio Merge",
+        "node_type": "audio_merge",
         "params": {
           "crossfade_ms": 100,
           "normalize_lufs": -14.0
@@ -238,10 +249,10 @@ Executes an arbitrary DAG audio pipeline.
       }
     ],
     "edges": [
-      { "from": "node-1", "to": "node-2" },
-      { "from": "node-2", "to": "node-3" },
-      { "from": "node-3", "to": "node-4" },
-      { "from": "node-4", "to": "node-5" }
+      { "id": "edge-1", "from_node": "node-1", "to_node": "node-2" },
+      { "id": "edge-2", "from_node": "node-2", "to_node": "node-3" },
+      { "id": "edge-3", "from_node": "node-3", "to_node": "node-4" },
+      { "id": "edge-4", "from_node": "node-4", "to_node": "node-5" }
     ]
   }
 }
@@ -256,13 +267,13 @@ Executes an arbitrary DAG audio pipeline.
 
 ## 5. WebSocket Real-Time Audio Streaming
 
-### `GET /v1/stream`
+### `GET /v1/audio/speech/ws`
 
 Bi-directional WebSocket protocol for real-time conversational agents and chunked synthesis.
 
 #### Connection Handshake
 ```
-GET /v1/stream HTTP/1.1
+GET /v1/audio/speech/ws HTTP/1.1
 Host: localhost:8080
 Upgrade: websocket
 Connection: Upgrade
@@ -272,31 +283,28 @@ Authorization: Bearer <api_key>
 ```
 
 #### Protocol Frames
-1. **Client sends configuration frame (JSON)**:
+Each client text frame is one speech request — the same JSON body accepted by
+`POST /v1/audio/speech` (`model`, `input`, `voice`, optional `response_format`, `speed`,
+`pitch`, `language`, `instruct`):
+
+1. **Client sends a synthesis request (JSON)**:
 ```json
 {
-  "type": "config",
   "model": "edge-tts",
+  "input": "Hello world, streaming audio in real-time.",
   "voice": "en-US-AriaNeural",
-  "sample_rate": 24000,
-  "format": "pcm_s16le"
+  "response_format": "pcm"
 }
 ```
-2. **Client streams text tokens (JSON)**:
+2. **Server streams audio chunks (Binary)**: raw little-endian PCM16 frames, delivered as
+   they are synthesized.
+3. **Server signals the end of the turn (JSON)**:
 ```json
-{
-  "type": "text_chunk",
-  "text": "Hello world, streaming audio in real-time."
-}
+{ "event": "done", "total_samples": 96000 }
 ```
-3. **Server sends audio chunks (Binary)**:
-Raw binary PCM/WAV byte frames delivered within milliseconds of phoneme synthesis.
-4. **Client signals end of turn**:
-```json
-{
-  "type": "flush"
-}
-```
+4. **Errors** are reported as a JSON text frame — `{ "error": "..." }` — after which the
+   socket stays open for the next request. A client may process many turns on one socket;
+   pass `input` on every frame (there is no separate `config`/`flush` handshake).
 
 ---
 
@@ -307,21 +315,39 @@ Returns quick liveness status:
 ```json
 {
   "status": "healthy",
-  "version": "1.0.0",
-  "uptime_seconds": 3840
+  "service": "voxforge",
+  "version": "0.9.5",
+  "neural_sidecar": { "running": false }
 }
 ```
 
+`neural_sidecar` is `{ "running": true, "url": "http://127.0.0.1:9000" }` when one of the
+well-known sidecar ports answers a TCP probe within 200 ms.
+
 ### `GET /health/ready`
-Inspects local engine readiness and database connectivity:
+Inspects local engine readiness. Returns `503 Service Unavailable` when every registered
+engine is unhealthy:
 ```json
 {
   "status": "ready",
-  "hardware_tier": "TIER_4_ENTERPRISE",
-  "database": "connected",
-  "engines_ready": ["edge-tts", "kokoro-82m", "piper"]
+  "healthy_engines": 3,
+  "total_engines": 3,
+  "registered_engines": ["edge-tts", "kokoro-82m", "piper"],
+  "engine_health": {
+    "edge-tts": "healthy",
+    "kokoro-82m": "healthy",
+    "piper": "healthy"
+  },
+  "hardware_tier": "TIER_3_PRO",
+  "arch": "x86_64",
+  "os": "windows",
+  "hardware_profile": {}
 }
 ```
+
+`status` is `ready` (all engines healthy), `degraded` (some unhealthy), or `unhealthy`
+(none healthy). `engine_health` maps each engine id to `healthy`, `circuit_open`, or
+`unreachable`.
 
 ### `GET /metrics`
 Standard Prometheus text format (`text/plain; version=0.0.4; charset=utf-8`) output for Grafana, VictoriaMetrics, and Prometheus scrapers:
@@ -364,8 +390,8 @@ voxforge_cache_misses_total 18
 - `x-request-id`: Clients may supply a correlation UUID or string; if omitted, the server generates a UUIDv4 and returns it in the response headers.
 
 ### Request Body & Payload Limits
-- Maximum Request Body Size: `2MB` (`DefaultBodyLimit::max(2 * 1024 * 1024)`).
-- Maximum Text Input Length: `10,000` characters per request. Requests exceeding 10k characters receive HTTP 422 Unprocessable Entity.
+- Maximum Request Body Size: `32 MB` (`DefaultBodyLimit::max(32 * 1024 * 1024)`).
+- Maximum Text Input Length: `50,000` characters per request on the text-bearing routes (`/v1/audio/speech`, `/v1/pipeline/execute`, `/v1/text/refine`, pronunciation). Requests exceeding 50k characters receive HTTP 422 Unprocessable Entity.
 
 All non-2xx responses conform to RFC 7807 Problem Details:
 
@@ -374,7 +400,7 @@ All non-2xx responses conform to RFC 7807 Problem Details:
   "type": "https://voxforge.org/errors/input-too-large",
   "title": "Input Text Exceeds Limit",
   "status": 422,
-  "detail": "The 'input' parameter cannot exceed 10,000 characters per request",
+  "detail": "The 'input' parameter cannot exceed 50,000 characters per request",
   "instance": "/v1/audio/speech"
 }
 ```
@@ -714,7 +740,7 @@ Returns all stored persistent voice profiles, including built-in defaults.
       "id": "profile-narrator-alex",
       "name": "Alex Narrator",
       "engine_id": "qwen3-tts",
-      "speaker_embedding": [0.012, -0.045, 0.088],
+      "embedding": [0.012, -0.045, 0.088],
       "gender": "neutral",
       "language": "en-US",
       "description": "Crisp documentary narration voice",
@@ -742,10 +768,15 @@ Clones a voice by extracting speaker embeddings from a reference audio clip (3�
 ```
 
 - `reference_transcript` *(optional)*: Ground-truth text spoken in the reference audio clip. Essential for cross-lingual zero-shot alignment engines (e.g. Qwen3-TTS microservices).
-- `clone_capabilities` *(optional)*: List of supported capabilities (e.g. `["streaming", "cross-lingual"]`).
+- `additional_reference_audio_base64` *(optional)*: Extra clips whose acoustic embeddings are averaged with the primary reference for a more stable speaker identity.
+- `reference_audio_url` *(optional)*: HTTP(S) URL of the reference audio (SSRF-validated).
+- `gender` *(optional)*: `male`, `female`, or `neutral`.
+- `metadata` *(optional)*: Free-form string map stored with the profile.
 
 #### Response (`201 Created`)
-Returns the newly created `VoiceProfile` containing assigned `id`, extracted `speaker_embedding`, and reference transcript.
+Returns the newly created `VoiceProfile`. `clone_capabilities` — the list of capabilities
+supported for the extracted profile (e.g. `["streaming", "cross-lingual"]`) — is populated
+on the response; it is not a request field.
 
 ### `GET /v1/voices/profiles/{id}`
 
@@ -961,14 +992,25 @@ voxforge mcp
 
 ### Available MCP Tools
 
+VoxForge exposes **17 tools**:
+
 1. **`synthesize_speech`**: Generate speech audio directly using any registered voice or cloned identity.
 2. **`clone_voice`**: Zero-shot voice cloning from reference audio samples.
-3. **`transcribe_audio`**: Audio speech recognition (ASR) to text or timestamped segments.
-4. **`execute_pipeline`**: High-performance multi-node audio DAG execution (e.g. `video_dubbing`, `audiobook`).
-5. **`list_voices`**: Query all available voices across local engines, routers, and cloned profiles.
-6. **`list_models`**: Inspect curated model weights in the local catalog.
-7. **`benchmark_engine`**: Profile latency, RTF, and throughput of speech engines.
-8. **`get_cluster_status`**: Query host hardware resources and distributed worker cluster status.
+3. **`refine_voice`**: Improve an existing voice profile with additional reference audio.
+4. **`transcribe_audio`**: Audio speech recognition (ASR) to text or timestamped segments.
+5. **`speech_to_speech`**: Transcribe a source recording and re-synthesize it in a target voice persona.
+6. **`execute_pipeline`**: High-performance multi-node audio DAG execution (e.g. `video_dubbing`, `audiobook`).
+7. **`manage_pronunciation`**: Add, list, or remove custom pronunciation entries.
+8. **`refine_text`**: Clean up a script — strip filler words and repeated hallucination loops.
+9. **`embed_watermark`**: Embed an invisible provenance watermark into WAV audio.
+10. **`verify_watermark`**: Detect a previously embedded watermark signature.
+11. **`list_voices`**: Query all available voices across local engines, routers, and cloned profiles.
+12. **`list_models`**: Inspect curated model weights in the local catalog.
+13. **`install_model`**: Download and install a catalog model into the local cache.
+14. **`benchmark_engine`**: Profile latency, RTF, and throughput of speech engines.
+15. **`get_cluster_status`**: Query host hardware resources and distributed worker cluster status.
+16. **`check_audio`**: Measure duration, sample rate, channels, and loudness of an audio file.
+17. **`parse_manuscript`**: Split a manuscript into chapters and scenes.
 
 ### Example MCP Configuration (`claude_desktop_config.json`)
 
@@ -1001,7 +1043,7 @@ Serves bundled Vite frontend assets (JavaScript bundles, CSS stylesheets, SVGs, 
 
 ### `GET /{path}` (SPA Fallback Routing)
 
-Any path that does not match an API prefix (`/v1/`, `/health`, `/metrics`, `/docs`, `/api-docs`) and does not resolve to a static asset file automatically streams `index.html`. This powers HTML5 client-side navigation without server-side 404 errors across all Webstation studio tabs:
+Any path that does not match an API prefix (`/v1/`, `/health`, `/metrics`, `/docs`, `/openapi.json`, `/mcp`) and does not resolve to a static asset file automatically streams `index.html`. This powers HTML5 client-side navigation without server-side 404 errors across all Webstation studio tabs:
 - `/studio` - Text-to-Speech playground and DAW multitrack inspector
 - `/voices` - Voice browser and engine capability explorer
 - `/cloning` - Zero-shot speaker cloning studio
@@ -1043,7 +1085,7 @@ Authorization: Bearer <api_key>
 | `text_input` | Ingests narrative or dialogue script | `text`: Script content with speaker markers (e.g. `Host: Hello` or `[Dispatch] Falcon-1`) |
 | `speaker_parser` | Splits script into chronological speaker segments | Supports `Speaker: Line`, `[Speaker] Line`, and `(Speaker) Line` formats |
 | `voice_assigner` | Maps speaker identities to specific neural voices | `default_voice`: Fallback voice (e.g. `en-US-JennyNeural`)<br>`speaker_map`: Key-value object mapping speaker names to voice IDs |
-| `synthesizer` | Synthesizes individual speech segments | `voice`: Optional override voice ID<br>`speed`: Rate multiplier (`0.50` to `2.00`)<br>`pitch`: Pitch shift in semitones (`-12.0` to `+12.0`) |
+| `synthesizer` | Synthesizes individual speech segments | `voice`: Optional override voice ID<br>`speed`: Rate multiplier (engine-dependent, typically `0.25`–`4.00`)<br>`pitch`: Pitch shift in semitones (engine-dependent, `-50.0` to `+50.0`) |
 | `audio_filter` | Studio mastering DSP processing chain | `enable_eq`: Boolean or `eq` object (`low_gain_db`, `mid_gain_db`, `high_gain_db`)<br>`enable_compressor`: Boolean or `compressor` object (`threshold_dbfs`, `ratio`, `attack_ms`, `release_ms`, `makeup_gain_db`)<br>`enable_limiter`: Boolean or `limiter` object (`ceiling_dbfs`)<br>`normalize`: Peak normalization to 95% (-0.5 dBFS)<br>`silence_trim`: Silence trimmer object (`threshold_dbfs`, `padding_ms`) |
 | `audio_merge` | Merges audio segments with crossfade / pause | `pause_ms`: Inter-speaker pause duration in milliseconds (e.g. 80ms, 150ms, 220ms, 450ms) |
 | `output_sink` | Encodes final master studio broadcast track | Formats to 16-bit linear PCM WAV container |
