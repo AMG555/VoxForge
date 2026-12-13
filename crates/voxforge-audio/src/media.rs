@@ -30,9 +30,12 @@ impl MediaProcessor {
             }
         }
 
-        // Direct execution probe fallback
-        if Command::new("ffmpeg").arg("-version").output().is_ok() {
-            return Some(PathBuf::from("ffmpeg"));
+        // Direct execution probe fallback: a bare spawn succeeding only proves
+        // a process started, so require a successful exit before trusting it.
+        if let Ok(output) = Command::new("ffmpeg").arg("-version").output() {
+            if output.status.success() {
+                return Some(PathBuf::from("ffmpeg"));
+            }
         }
 
         None
