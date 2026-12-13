@@ -556,6 +556,29 @@ export const api = {
     return parseJson(res);
   },
 
+  async importLexicon(payload: { format: 'pls' | 'json'; content: string; replace?: boolean }): Promise<{ imported: number; total_entries: number; format: string; replaced: boolean }> {
+    const res = await request(`${BASE_URL}/v1/pronunciation/dictionary/import`, {
+      method: 'POST',
+      headers: getHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Failed to import lexicon' }));
+      throw new Error(err.detail || 'Failed to import lexicon');
+    }
+    return parseJson(res);
+  },
+
+  async exportLexicon(format: 'pls' | 'json', lang?: string): Promise<string> {
+    const params = new URLSearchParams({ format });
+    if (lang) params.set('lang', lang);
+    const res = await request(`${BASE_URL}/v1/pronunciation/dictionary/export?${params.toString()}`, {
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to export lexicon');
+    return res.text();
+  },
+
   async verifyWatermark(audioBase64: string): Promise<{ is_detected: boolean; confidence: number; payload?: number; signature_match: boolean; sample_rate: number; duration_seconds: number }> {
     const res = await longRequest(`${BASE_URL}/v1/audio/verify-watermark`, {
       method: 'POST',

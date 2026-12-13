@@ -270,6 +270,22 @@ impl PronunciationDictionary {
         entries
     }
 
+    /// Replace every entry with `entries`. Returns the number of entries that
+    /// existed before the replacement. Used by lexicon imports that request a
+    /// destructive overwrite instead of a merge.
+    pub fn replace_all(&self, entries: Vec<DictionaryEntry>) -> usize {
+        let mut lock = self
+            .entries
+            .write()
+            .expect("dictionary write lock poisoned");
+        let previous = lock.len();
+        lock.clear();
+        for entry in entries {
+            lock.insert(entry.term.clone(), entry);
+        }
+        previous
+    }
+
     /// Look up the replacement for `term`. Returns `None` if not in dictionary.
     pub fn lookup(&self, term: &str) -> Option<String> {
         let lock = self.entries.read().expect("dictionary read lock poisoned");
@@ -388,5 +404,19 @@ mod tests {
         let mut sorted = terms.clone();
         sorted.sort();
         assert_eq!(terms, sorted);
+    }
+
+    #[test]
+    fn replace_all_swaps_dictionary_contents() {
+        let dict = PronunciationDictionary::new();
+        let previous = dict.replace_all(vec![DictionaryEntry {
+            term: "NewTerm".to_string(),
+            replacement: "new term".to_string(),
+            note: None,
+        }]);
+        assert!(previous > 0, "seeded dictionary should report prior count");
+        assert_eq!(dict.list().len(), 1);
+        assert_eq!(dict.lookup("NewTerm"), Some("new term".to_string()));
+        assert_eq!(dict.lookup("SQL"), None);
     }
 }

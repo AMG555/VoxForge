@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { X, BookA, Plus, Trash2, CheckCircle2, Sparkles } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { X, BookA, Plus, Trash2, CheckCircle2, Sparkles, Upload, Download, Copy } from 'lucide-react';
 import { api } from '../../services/api';
 
 interface PronunciationModalProps {
@@ -22,6 +22,12 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
   const [testResult, setTestResult] = useState('');
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+  const [importText, setImportText] = useState('');
+  const [importFormat, setImportFormat] = useState<'pls' | 'json'>('pls');
+  const [importReplace, setImportReplace] = useState(false);
+  const [ioStatus, setIoStatus] = useState<{ text: string; error: boolean } | null>(null);
+  const [ioBusy, setIoBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const loadEntries = async () => {
     try {
@@ -85,6 +91,78 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
         simulated = simulated.replace(re, item.replacement);
       }
       setTestResult(simulated);
+    }
+  };
+
+  const handleImportFile = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result ?? '');
+      setImportText(text);
+      setImportFormat(/\.json$/i.test(file.name) ? 'json' : 'pls');
+      setIoStatus({ text: `Loaded ${file.name}`, error: false });
+    };
+    reader.onerror = () => setIoStatus({ text: `Could not read ${file.name}`, error: true });
+    reader.readAsText(file);
+    event.target.value = '';
+  };
+
+  const handleImport = async () => {
+    if (!importText.trim()) {
+      setIoStatus({ text: 'Paste a lexicon or choose a file first', error: true });
+      return;
+    }
+    try {
+      setIoBusy(true);
+      const res = await api.importLexicon({
+        format: importFormat,
+        content: importText,
+        replace: importReplace,
+      });
+      await loadEntries();
+      setImportText('');
+      setIoStatus({
+        text: `Imported ${res.imported} ${res.imported === 1 ? 'entry' : 'entries'} (${res.replaced ? 'replaced' : 'merged'}) — ${res.total_entries} total`,
+        error: false,
+      });
+    } catch (err: any) {
+      setIoStatus({ text: err?.message || 'Import failed', error: true });
+    } finally {
+      setIoBusy(false);
+    }
+  };
+
+  const handleExport = async (format: 'pls' | 'json') => {
+    try {
+      setIoBusy(true);
+      const content = await api.exportLexicon(format);
+      const type = format === 'pls' ? 'application/pls+xml' : 'application/json';
+      const blob = new Blob([content], { type });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `voxforge-lexicon.${format}`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      setIoStatus({ text: `Exported ${entries.length} entries as ${format.toUpperCase()}`, error: false });
+    } catch (err: any) {
+      setIoStatus({ text: err?.message || 'Export failed', error: true });
+    } finally {
+      setIoBusy(false);
+    }
+  };
+
+  const handleCopy = async () => {
+    try {
+      const content = await api.exportLexicon('pls');
+      await navigator.clipboard.writeText(content);
+      setIoStatus({ text: 'Lexicon PLS copied to clipboard', error: false });
+    } catch {
+      setIoStatus({ text: 'Clipboard unavailable in this context', error: true });
     }
   };
 
@@ -172,6 +250,106 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
               </div>
             </div>
           </form>
+
+          {/* Import / Export Lexicon */}
+          <div className="p-4 rounded-xl bg-app border border-line space-y-3">
+            <div className="flex items-center justify-between text-2xs tracking-wider text-brand font-bold">
+              <span>Import / Export Lexicon</span>
+              <div className="flex items-center space-x-2 normal-case">
+                <button
+                  type="button"
+                  onClick={() => handleExport('pls')}
+                  disabled={ioBusy}
+                  className="flex items-center space-x-1 text-2xs text-content-secondary hover:text-brand disabled:opacity-50 transition-colors"
+                  title="Download the lexicon as a W3C PLS (XML) document"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>PLS</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExport('json')}
+                  disabled={ioBusy}
+                  className="flex items-center space-x-1 text-2xs text-content-secondary hover:text-brand disabled:opacity-50 transition-colors"
+                  title="Download the lexicon as JSON"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>JSON</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  disabled={ioBusy}
+                  className="flex items-center space-x-1 text-2xs text-content-secondary hover:text-brand disabled:opacity-50 transition-colors"
+                  title="Copy the PLS lexicon to the clipboard"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copy</span>
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pls,.xml,.json,application/pls+xml,application/xml,application/json"
+                onChange={handleImportFile}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-elevated hover:bg-line text-content border border-line transition-colors"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Choose file</span>
+              </button>
+              <select
+                value={importFormat}
+                onChange={(e) => setImportFormat(e.target.value as 'pls' | 'json')}
+                className="bg-surface border border-line rounded-lg px-2 py-1.5 text-content focus:border-brand focus:outline-none"
+              >
+                <option value="pls">PLS (XML)</option>
+                <option value="json">JSON</option>
+              </select>
+              <label className="flex items-center space-x-1.5 text-2xs text-content-secondary cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={importReplace}
+                  onChange={(e) => setImportReplace(e.target.checked)}
+                  className="accent-brand"
+                />
+                <span>Replace all entries</span>
+              </label>
+            </div>
+            <textarea
+              value={importText}
+              onChange={(e) => setImportText(e.target.value)}
+              placeholder="Paste a PLS (W3C pronunciation lexicon) or JSON lexicon here…"
+              rows={3}
+              className="w-full bg-surface border border-line rounded-lg px-3 py-2 text-content placeholder-content-muted focus:border-brand focus:outline-none text-2xs resize-y"
+            />
+            <div className="flex items-center justify-between gap-3">
+              {ioStatus ? (
+                <span className={`text-2xs ${ioStatus.error ? 'text-danger' : 'text-success'}`}>
+                  {ioStatus.text}
+                </span>
+              ) : (
+                <span className="text-2xs text-content-muted">
+                  Accepts PLS XML lexemes or a JSON array of entries.
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={handleImport}
+                disabled={ioBusy || !importText.trim()}
+                className="px-3 py-1.5 rounded-lg bg-brand/15 hover:bg-brand/25 text-brand border border-brand/40 font-bold flex items-center space-x-1.5 disabled:opacity-50 transition-colors shrink-0"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Import</span>
+              </button>
+            </div>
+          </div>
 
           {/* Live Tester */}
           <div className="p-4 rounded-xl bg-app border border-line space-y-3">

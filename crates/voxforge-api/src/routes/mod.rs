@@ -69,6 +69,14 @@ pub fn build_api_router() -> Router<AppState> {
             delete(pronunciation::delete_entry),
         )
         .route(
+            "/v1/pronunciation/dictionary/import",
+            post(pronunciation::import_lexicon),
+        )
+        .route(
+            "/v1/pronunciation/dictionary/export",
+            get(pronunciation::export_lexicon),
+        )
+        .route(
             "/v1/pronunciation/apply",
             post(pronunciation::apply_pronunciation),
         )
@@ -222,4 +230,17 @@ pub fn build_api_router() -> Router<AppState> {
             "/v1/system/setup/cancel",
             post(setup::cancel_setup_install_handler),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn api_router_builds_without_route_conflicts() {
+        // `build_api_router` panics on duplicate or conflicting route patterns
+        // (e.g. a static path overlapping a `{param}` sibling). Building it here
+        // turns such a conflict into a test failure instead of a boot crash.
+        let _router = build_api_router();
+    }
 }

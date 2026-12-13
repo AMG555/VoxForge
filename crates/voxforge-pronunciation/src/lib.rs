@@ -28,9 +28,11 @@ pub mod dictionary;
 pub mod normalizer;
 pub mod number_words_ml;
 pub mod number_words_ur;
+pub mod pls;
 pub mod processor;
 
 pub use chunker::{chunk_text, effective_max_chars};
 pub use dictionary::{DictionaryEntry, PronunciationDictionary};
 pub use normalizer::TextNormalizer;
+pub use pls::{parse_json, parse_pls, to_pls, LexiconFormat};
 pub use processor::{ProcessorConfig, PronunciationProcessor};

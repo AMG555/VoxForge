@@ -1,19 +1,22 @@
 //! REST endpoints for runtime pronunciation dictionary management.
 //!
-//! | Method | Path                                  | Description                   |
-//! |--------|---------------------------------------|-------------------------------|
-//! | GET    | `/v1/pronunciation/dictionary`        | List all dictionary entries   |
-//! | POST   | `/v1/pronunciation/dictionary`        | Add or update an entry        |
-//! | DELETE | `/v1/pronunciation/dictionary/{term}` | Remove an entry               |
+//! | Method | Path                                         | Description                   |
+//! |--------|----------------------------------------------|-------------------------------|
+//! | GET    | `/v1/pronunciation/dictionary`               | List all dictionary entries   |
+//! | POST   | `/v1/pronunciation/dictionary`               | Add or update an entry        |
+//! | DELETE | `/v1/pronunciation/dictionary/{term}`        | Remove an entry               |
+//! | POST   | `/v1/pronunciation/dictionary/import`        | Bulk-import a PLS/JSON lexicon|
+//! | GET    | `/v1/pronunciation/dictionary/export`        | Export the lexicon as PLS/JSON|
 
 use axum::{
-    extract::{Path, State},
-    http::StatusCode,
+    extract::{Path, Query, State},
+    http::{header, StatusCode},
+    response::{IntoResponse, Response},
     Json,
 };
 use serde::{Deserialize, Serialize};
 use voxforge_core::error::ProblemDetails;
-use voxforge_pronunciation::DictionaryEntry;
+use voxforge_pronunciation::{DictionaryEntry, LexiconFormat};
 
 use crate::state::AppState;
 
@@ -203,4 +206,142 @@ pub async fn apply_pronunciation(
         processed,
         replacements_count,
     })
+}
+
+/// Request body for `POST /v1/pronunciation/dictionary/import`.
+#[derive(Debug, Deserialize)]
+pub struct ImportLexiconRequest {
+    /// Lexicon format: `pls` (default) or `json`.
+    #[serde(default)]
+    pub format: Option<String>,
+    /// Raw lexicon document text.
+    pub content: String,
+    /// When true, replace the entire dictionary instead of merging.
+    #[serde(default)]
+    pub replace: bool,
+}
+
+/// Response body for a successful lexicon import.
+#[derive(Debug, Serialize)]
+pub struct ImportLexiconResponse {
+    /// Number of entries parsed from the document.
+    pub imported: usize,
+    /// Number of entries in the dictionary after the import.
+    pub total_entries: usize,
+    /// Canonical format that was parsed.
+    pub format: String,
+    /// True when the dictionary was replaced rather than merged.
+    pub replaced: bool,
+}
+
+/// Response body for `GET /v1/pronunciation/dictionary/export`.
+#[derive(Debug, Deserialize)]
+pub struct ExportLexiconQuery {
+    /// Lexicon format: `pls` (default) or `json`.
+    #[serde(default)]
+    pub format: Option<String>,
+    /// BCP-47 language tag written to the PLS `xml:lang` attribute.
+    #[serde(default)]
+    pub lang: Option<String>,
+}
+
+fn lexicon_problem(status: StatusCode, title: &str, detail: String, instance: &str) -> Response {
+    (
+        status,
+        Json(ProblemDetails {
+            problem_type: "https://voxforge.org/errors/invalid-lexicon".to_string(),
+            title: title.to_string(),
+            status: status.as_u16(),
+            detail,
+            instance: instance.to_string(),
+        }),
+    )
+        .into_response()
+}
+
+/// `POST /v1/pronunciation/dictionary/import` — bulk-load a PLS or JSON lexicon.
+pub async fn import_lexicon(
+    State(state): State<AppState>,
+    Json(body): Json<ImportLexiconRequest>,
+) -> Response {
+    let format = match LexiconFormat::parse(body.format.as_deref().unwrap_or("pls")) {
+        Ok(f) => f,
+        Err(detail) => {
+            return lexicon_problem(
+                StatusCode::BAD_REQUEST,
+                "Invalid Lexicon Format",
+                detail,
+                "/v1/pronunciation/dictionary/import",
+            )
+        }
+    };
+    let parsed = match format {
+        LexiconFormat::Pls => voxforge_pronunciation::parse_pls(&body.content),
+        LexiconFormat::Json => voxforge_pronunciation::parse_json(&body.content),
+    };
+    let entries = match parsed {
+        Ok(entries) => entries,
+        Err(detail) => {
+            return lexicon_problem(
+                StatusCode::BAD_REQUEST,
+                "Invalid Lexicon Document",
+                detail,
+                "/v1/pronunciation/dictionary/import",
+            )
+        }
+    };
+
+    let imported = entries.len();
+    if body.replace {
+        state.pronunciation.dictionary().replace_all(entries);
+    } else {
+        for entry in entries {
+            state.pronunciation.dictionary().upsert(entry);
+        }
+    }
+    let total_entries = state.pronunciation.dictionary().list().len();
+
+    Json(ImportLexiconResponse {
+        imported,
+        total_entries,
+        format: format.as_str().to_string(),
+        replaced: body.replace,
+    })
+    .into_response()
+}
+
+/// `GET /v1/pronunciation/dictionary/export` — download the lexicon as PLS/JSON.
+pub async fn export_lexicon(
+    State(state): State<AppState>,
+    Query(query): Query<ExportLexiconQuery>,
+) -> Response {
+    let format = match LexiconFormat::parse(query.format.as_deref().unwrap_or("pls")) {
+        Ok(f) => f,
+        Err(detail) => {
+            return lexicon_problem(
+                StatusCode::BAD_REQUEST,
+                "Invalid Lexicon Format",
+                detail,
+                "/v1/pronunciation/dictionary/export",
+            )
+        }
+    };
+    let entries = state.pronunciation.dictionary().list();
+    let body = match format {
+        LexiconFormat::Pls => {
+            voxforge_pronunciation::to_pls(&entries, query.lang.as_deref().unwrap_or("en-US"))
+        }
+        LexiconFormat::Json => match serde_json::to_string_pretty(&entries) {
+            Ok(json) => json,
+            Err(err) => {
+                return lexicon_problem(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Lexicon Serialization Failed",
+                    err.to_string(),
+                    "/v1/pronunciation/dictionary/export",
+                )
+            }
+        },
+    };
+    ([(header::CONTENT_TYPE, format.mime_type())], body).into_response()
 }
