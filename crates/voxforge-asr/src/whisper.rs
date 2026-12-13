@@ -54,6 +54,10 @@ impl WhisperAsrEngine {
             let dur_ms = (pcm.len() as f32 / sample_rate as f32 * 1000.0) as u64;
             return vec![(0, dur_ms)];
         }
+        // Derive the frame duration from the real frame size rather than assuming
+        // exactly 20 ms: rates not divisible by 50 (e.g. 11025 Hz → 220 samples
+        // ≈ 19.95 ms) would otherwise accumulate timestamp drift.
+        let frame_ms = (frame_size as u64 * 1000) / sample_rate as u64;
 
         let mut in_speech = false;
         let mut start_frame = 0;
@@ -71,8 +75,8 @@ impl WhisperAsrEngine {
                 }
             } else if in_speech {
                 in_speech = false;
-                let start_ms = (start_frame * 20) as u64;
-                let end_ms = (frame_idx * 20) as u64;
+                let start_ms = start_frame as u64 * frame_ms;
+                let end_ms = frame_idx as u64 * frame_ms;
                 if end_ms.saturating_sub(start_ms) >= 100 {
                     regions.push((start_ms, end_ms));
                 }
@@ -80,7 +84,7 @@ impl WhisperAsrEngine {
         }
 
         if in_speech {
-            let start_ms = (start_frame * 20) as u64;
+            let start_ms = start_frame as u64 * frame_ms;
             let end_ms = (pcm.len() as f32 / sample_rate as f32 * 1000.0) as u64;
             regions.push((start_ms, end_ms));
         }
@@ -157,10 +161,22 @@ impl AsrEngine for WhisperAsrEngine {
         }
 
         // No local Whisper model and no upstream endpoint: this engine cannot
-        // transcribe anything. Report that truthfully (with a VAD speech
-        // estimate as useful diagnostics) instead of returning fabricated
-        // sentences that look like a real transcript.
+        // transcribe. Report that truthfully (with a VAD speech estimate as
+        // useful diagnostics) instead of returning fabricated sentences that
+        // look like a real transcript.
         let regions = self.detect_speech_regions(audio_pcm, sample_rate);
+        if regions.is_empty() {
+            // No speech energy detected, so there is genuinely nothing to
+            // transcribe: an empty transcript is honest here, not fabricated.
+            return Ok(TranscriptionResult {
+                text: String::new(),
+                task: "transcribe".to_string(),
+                language: options.language.clone().unwrap_or_else(|| "en".to_string()),
+                duration_seconds,
+                segments: Vec::new(),
+                words: Vec::new(),
+            });
+        }
         let speech_ms: u64 = regions
             .iter()
             .map(|(start, end)| end.saturating_sub(*start))

@@ -314,13 +314,20 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn test_openai_asr_offline_fallback() {
+    async fn test_openai_asr_unreachable_endpoint_errors() {
         let engine = OpenAiAsrEngine::new("http://127.0.0.1:19999/v1/audio/transcriptions");
         let pcm = vec![0i16; 16000]; // 1 second
         let opts = TranscriptionOptions::default();
 
-        let res = engine.transcribe(&pcm, 16000, &opts).await.unwrap();
-        assert_eq!(res.duration_seconds, 1.0);
-        assert!(res.text.contains("offline"));
+        // An unreachable upstream must surface as an error, not a placeholder
+        // transcript masquerading as a successful result.
+        let err = engine
+            .transcribe(&pcm, 16000, &opts)
+            .await
+            .expect_err("unreachable upstream must error");
+        assert!(
+            err.to_string().contains("Cannot reach upstream ASR endpoint"),
+            "got: {err}"
+        );
     }
 }
