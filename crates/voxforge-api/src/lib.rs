@@ -1638,6 +1638,29 @@ mod tests {
         let res = app.clone().oneshot(evil_req).await.unwrap();
         assert!(res.headers().get("access-control-allow-origin").is_none());
 
+        // A host that merely starts with "localhost" (prefix spoof) must not be
+        // treated as the local workstation.
+        let spoof_req = Request::builder()
+            .method("OPTIONS")
+            .uri("/v1/models")
+            .header("origin", "http://localhost.evil.com")
+            .header("access-control-request-method", "GET")
+            .body(Body::empty())
+            .unwrap();
+        let res = app.clone().oneshot(spoof_req).await.unwrap();
+        assert!(res.headers().get("access-control-allow-origin").is_none());
+
+        // Loopback IP with a spoofing suffix must also be rejected.
+        let spoof_ip_req = Request::builder()
+            .method("OPTIONS")
+            .uri("/v1/models")
+            .header("origin", "http://127.0.0.1.evil.com")
+            .header("access-control-request-method", "GET")
+            .body(Body::empty())
+            .unwrap();
+        let res = app.clone().oneshot(spoof_ip_req).await.unwrap();
+        assert!(res.headers().get("access-control-allow-origin").is_none());
+
         // Localhost origin must be permitted
         let local_req = Request::builder()
             .method("OPTIONS")
