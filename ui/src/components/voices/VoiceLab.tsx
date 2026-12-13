@@ -2012,7 +2012,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       setCloneAudioBase64(demo.wavBase64);
       assessReferenceClip(demo.wavBase64);
       setAudioQuality(demo.metrics);
-      setCloneName(demo.name);
+      // Only suggest a name from the demo when the user has not typed one —
+      // loading a reference clip must not silently replace their choice.
+      if (!cloneName.trim()) setCloneName(demo.name);
       setCalibrationTranscriptSynced(false);
       setCloneTranscript(demo.transcript);
       setCloneFileName(`${demo.name} (Enhanced 24kHz Reference WAV)`);
