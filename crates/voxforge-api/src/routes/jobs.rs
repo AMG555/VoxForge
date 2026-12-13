@@ -143,6 +143,46 @@ pub async fn create_checkpoint_handler(
         ));
     }
 
+    // An empty id sanitizes to the shared literal "unknown", which would make
+    // unrelated jobs overwrite each other; reject it instead of silently
+    // aliasing them together.
+    if body.job_id.trim().is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/missing-job-id".to_string(),
+                title: "Missing Job ID".to_string(),
+                status: 400,
+                detail: "The 'job_id' field must not be empty".to_string(),
+                instance: "/v1/jobs/checkpoint".to_string(),
+            }),
+        ));
+    }
+    if body.job_type.trim().is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/missing-job-type".to_string(),
+                title: "Missing Job Type".to_string(),
+                status: 400,
+                detail: "The 'job_type' field must not be empty".to_string(),
+                instance: "/v1/jobs/checkpoint".to_string(),
+            }),
+        ));
+    }
+    if body.title.trim().is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/missing-title".to_string(),
+                title: "Missing Title".to_string(),
+                status: 400,
+                detail: "The 'title' field must not be empty".to_string(),
+                instance: "/v1/jobs/checkpoint".to_string(),
+            }),
+        ));
+    }
+
     // Reject oversized chapter text so the whole manuscript cannot be used to
     // exhaust memory/disk via the 32 MB body limit.
     const MAX_CHAPTER_TEXT_BYTES: usize = 5 * 1024 * 1024;
@@ -159,13 +199,47 @@ pub async fn create_checkpoint_handler(
                 }),
             ));
         }
+        if ch.title.trim().is_empty() {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/missing-chapter-title".to_string(),
+                    title: "Missing Chapter Title".to_string(),
+                    status: 400,
+                    detail: format!("Chapter {i} has an empty 'title'"),
+                    instance: "/v1/jobs/checkpoint".to_string(),
+                }),
+            ));
+        }
+        if ch.voice_id.trim().is_empty() {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/missing-chapter-voice".to_string(),
+                    title: "Missing Chapter Voice".to_string(),
+                    status: 400,
+                    detail: format!("Chapter {i} has an empty 'voice_id'"),
+                    instance: "/v1/jobs/checkpoint".to_string(),
+                }),
+            ));
+        }
     }
 
     let work_dir = get_work_dir(&body.job_id);
 
     let mut manifest = JobCheckpointManifest::new(body.job_id, body.job_type, body.title);
     for ch in body.chapters {
-        manifest.add_chapter(ch.title, ch.text, ch.voice_id, ch.speed.unwrap_or(1.0));
+        let speed = ch
+            .speed
+            .map(|s| {
+                if s.is_finite() {
+                    s.clamp(0.25, 4.0)
+                } else {
+                    1.0
+                }
+            })
+            .unwrap_or(1.0);
+        manifest.add_chapter(ch.title, ch.text, ch.voice_id, speed);
     }
 
     manifest.save_to_dir(&work_dir).map_err(|e| {
@@ -260,8 +334,17 @@ pub async fn parse_manuscript_handler(
         ));
     }
 
-    let default_voice = body.default_voice.as_deref().unwrap_or("en-US-AriaNeural");
-    let default_speed = body.default_speed.unwrap_or(1.0).clamp(0.5, 2.5);
+    let default_voice = body
+        .default_voice
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("en-US-AriaNeural");
+    let default_speed = body
+        .default_speed
+        .filter(|s| s.is_finite())
+        .unwrap_or(1.0)
+        .clamp(0.5, 2.5);
     let title = body
         .title
         .unwrap_or_else(|| "Untitled Audiobook".to_string());
@@ -278,9 +361,17 @@ pub async fn parse_manuscript_handler(
         .sum();
     let estimated_duration_minutes = total_words as f32 / 150.0;
 
-    let manifest = if let Some(job_id) = body.job_id {
-        let work_dir = get_work_dir(&job_id);
-        let mut m = JobCheckpointManifest::new(job_id, "audiobook".to_string(), title.clone());
+    // A blank job_id would sanitize to the shared "unknown" dir and collide with
+    // other jobs, so treat it as "not requested".
+    let job_id = body
+        .job_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let manifest = if let Some(job_id) = job_id {
+        let work_dir = get_work_dir(job_id);
+        let mut m =
+            JobCheckpointManifest::new(job_id.to_string(), "audiobook".to_string(), title.clone());
         for ch in &chapters {
             m.add_chapter(
                 ch.title.clone(),
@@ -289,7 +380,20 @@ pub async fn parse_manuscript_handler(
                 ch.speed,
             );
         }
-        let _ = m.save_to_dir(&work_dir);
+        // Previously the save error was discarded, so the client was told the
+        // job was registered while nothing was written to disk.
+        m.save_to_dir(&work_dir).map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/io-error".to_string(),
+                    title: "Failed to Save Checkpoint".to_string(),
+                    status: 500,
+                    detail: e.to_string(),
+                    instance: "/v1/jobs/parse-manuscript".to_string(),
+                }),
+            )
+        })?;
         Some(m)
     } else {
         None
