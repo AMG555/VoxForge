@@ -104,7 +104,20 @@ fn validate_safe_path_internal(
     // sides so the check works on POSIX paths too (the old code rewrote every
     // '/' to '\', turning "/etc/passwd" into "\etc\passwd" and defeating the
     // /etc, /proc, /sys ... entries entirely).
-    let path_str_lower = trimmed.to_lowercase().replace('\\', "/");
+    //
+    // Also unwrap Windows verbatim/device prefixes first: `\\?\C:\Windows\...`
+    // and `\\.\C:\Windows\...` are the same file as `C:\Windows\...` but their
+    // raw string does not start with `c:/windows`, so without this step they
+    // slipped straight past the forbidden-directory check.
+    let mut path_str_lower = trimmed.to_lowercase().replace('\\', "/");
+    if let Some(rest) = path_str_lower.strip_prefix("//?/unc/") {
+        path_str_lower = format!("//{rest}");
+    } else if let Some(rest) = path_str_lower
+        .strip_prefix("//?/")
+        .or_else(|| path_str_lower.strip_prefix("//./"))
+    {
+        path_str_lower = rest.to_string();
+    }
     let forbidden_prefixes = [
         "c:/windows",
         "c:/program files",
@@ -233,8 +246,16 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_safe_path_extensions() {
-        assert!(validate_safe_output_path("audio.exe").is_err());
+    fn test_validate_safe_path_verbatim_prefix_bypass() {
+        // Verbatim/device prefixes name the same file but defeat a naive
+        // string-prefix check; they must still be blocked.
+        assert!(validate_safe_output_path(r"\\?\C:\Windows\System32\evil.wav").is_err());
+        assert!(validate_safe_output_path(r"\\.\C:\Windows\evil.pcm").is_err());
+        assert!(validate_safe_output_path(r"\\?\UNC\server\share\evil.wav").is_ok());
+    }
+
+    #[test]
+    fn test_validate_safe_path_extensions() {        assert!(validate_safe_output_path("audio.exe").is_err());
         assert!(validate_safe_output_path("audio.bat").is_err());
         assert!(validate_safe_output_path("audio.wav").is_ok());
         assert!(validate_safe_output_path("speech.srt").is_ok());
