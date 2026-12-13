@@ -5,6 +5,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::state::AppState;
+use voxforge_core::error::ProblemDetails;
 
 static FILLER_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -49,14 +50,20 @@ pub const MAX_REFINE_TEXT_CHARS: usize = 50_000;
 pub async fn refine_text(
     State(_state): State<AppState>,
     Json(payload): Json<RefineTextRequest>,
-) -> Result<Json<RefineTextResponse>, (StatusCode, String)> {
+) -> Result<Json<RefineTextResponse>, (StatusCode, Json<ProblemDetails>)> {
     if payload.text.len() > MAX_REFINE_TEXT_CHARS {
         return Err((
             StatusCode::UNPROCESSABLE_ENTITY,
-            format!(
-                "Input text exceeds the {} character limit",
-                MAX_REFINE_TEXT_CHARS
-            ),
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/text-too-long".to_string(),
+                title: "Text Too Long".to_string(),
+                status: StatusCode::UNPROCESSABLE_ENTITY.as_u16(),
+                detail: format!(
+                    "Input text exceeds the {} character limit",
+                    MAX_REFINE_TEXT_CHARS
+                ),
+                instance: "/v1/audio/refine".to_string(),
+            }),
         ));
     }
 
