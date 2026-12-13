@@ -23,7 +23,7 @@
   /* Text */
   --vf-text: #f3f4f6;
   --vf-text-secondary: #a1a8b5;
-  --vf-text-muted: #767e8d;
+  --vf-text-muted: #8b93a2;
 
   /* Brand + functional accents (one forge amber hero accent) */
   --vf-amber: #f59e0b;
@@ -46,7 +46,7 @@
   --vf-line-strong-rgb: 52 59 72;
   --vf-text-rgb: 243 244 246;
   --vf-text-secondary-rgb: 161 168 181;
-  --vf-text-muted-rgb: 118 126 141;
+  --vf-text-muted-rgb: 139 147 162;
   --vf-amber-rgb: 245 158 11;
   --vf-amber-strong-rgb: 251 191 36;
   --vf-cyan-rgb: 56 189 248;
