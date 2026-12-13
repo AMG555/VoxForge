@@ -268,6 +268,8 @@ enum ModelsCommands {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let filtered_args = voxforge_api::routes::system::wait_for_parent_process_exit_if_requested();
+
     let subscriber = FmtSubscriber::builder()
         .with_max_level(Level::INFO)
         .with_target(false)
@@ -275,7 +277,7 @@ async fn main() -> Result<()> {
         .finish();
     tracing::subscriber::set_global_default(subscriber).ok();
 
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(filtered_args);
 
     // Remove leftover `.old` executable backups from previous Windows in-place updates
     voxforge_api::routes::system::cleanup_stale_update_backups();

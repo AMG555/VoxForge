@@ -142,10 +142,17 @@ async fn boot_backend() -> Result<StartedServer, String> {
 }
 
 fn main() {
-    if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
+    let filtered_args = voxforge_api::routes::system::wait_for_parent_process_exit_if_requested();
+    if filtered_args
+        .iter()
+        .any(|arg| arg == "--version" || arg == "-V")
+    {
         println!("voxforge-desktop {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+
+    // Remove leftover `.old` executable backups from previous Windows in-place updates
+    voxforge_api::routes::system::cleanup_stale_update_backups();
 
     let subscriber = FmtSubscriber::builder()
         .with_max_level(Level::INFO)
@@ -215,6 +222,11 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("error building VoxForge desktop application");
+
+    let exit_handle = app.handle().clone();
+    voxforge_api::routes::system::register_graceful_exit_handler(std::sync::Arc::new(move || {
+        exit_handle.exit(0);
+    }));
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
