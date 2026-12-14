@@ -1466,7 +1466,22 @@ pub async fn export_profile_as_bundle(
         )
     })?;
 
-    Ok(Json(voxforge_engine::PersonaBundle::from_profile(profile)))
+    // Inline the reference audio so the bundle is self-contained; a profile
+    // cloned from a local path would otherwise export a machine-local path.
+    let bundle = voxforge_engine::PersonaBundle::from_profile_embedded(profile).map_err(|e| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/persona-export-failed".to_string(),
+                title: "Persona Export Failed".to_string(),
+                status: 422,
+                detail: format!("Cannot export profile '{id}' as a portable bundle: {e}"),
+                instance: format!("/v1/voices/profiles/{id}/export"),
+            }),
+        )
+    })?;
+
+    Ok(Json(bundle))
 }
 
 /// `POST /v1/voices/profiles/compare` — compute embedding cosine similarity between two profiles.

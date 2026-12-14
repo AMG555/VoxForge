@@ -159,7 +159,7 @@ crates/
 │   └── src/server.rs      # Axum HTTP/WS server bootstrap
 ├── voxforge-mcp            # [Phase 9] Model Context Protocol JSON-RPC 2.0 Server
 │   ├── src/protocol.rs    # MCP JSON-RPC protocol types, request/response models
-│   ├── src/tools.rs       # 17 MCP tools schema & definitions
+│   ├── src/tools.rs       # 19 MCP tools schema & definitions
 │   └── src/server.rs      # McpServer: in-process tool dispatch and stdio stream loop
 └── voxforge-cli
     └── src/main.rs        # CLI entry point (serve [--open], synth, hardware, engines, bench, ab-test, mcp, transcribe, clone, models)

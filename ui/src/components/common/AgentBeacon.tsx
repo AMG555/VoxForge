@@ -130,7 +130,7 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
           ? 'vf-tint-brand'
           : 'bg-elevated border-line text-content-secondary hover:text-content hover:border-line-strong'
         }`}
-        title="MCP agent bridge (17 tools)"
+        title="MCP agent bridge (19 tools)"
       >
         <span className="relative flex h-2 w-2">
           {isSpeaking && (
@@ -179,7 +179,7 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
               <div>
                 <span className="text-xs font-bold tracking-wide block">MCP Agent Bridge</span>
                   <span className="text-2xs font-mono text-success">
-                  17 Tools · 4 Resources · 2 Prompts
+                  19 Tools · 4 Resources · 2 Prompts
                 </span>
               </div>
             </div>

@@ -4,6 +4,7 @@
 #![allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
 
 pub mod ab_test;
+pub mod base64;
 pub mod cache;
 pub mod edge_tts;
 pub mod identity;

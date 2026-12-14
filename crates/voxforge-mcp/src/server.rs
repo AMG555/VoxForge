@@ -717,6 +717,137 @@ impl McpServer {
                 }
             }
 
+            "export_voice_profile" => {
+                let profile_id = args
+                    .get("profile_id")
+                    .and_then(|p| p.as_str())
+                    .unwrap_or("");
+                if profile_id.trim().is_empty() {
+                    return ToolCallResult::error("Parameter 'profile_id' is required");
+                }
+
+                let profile = match self.voice_profiles.get(profile_id).await {
+                    Some(p) => p,
+                    None => {
+                        return ToolCallResult::error(format!(
+                            "Voice profile '{profile_id}' not found"
+                        ))
+                    }
+                };
+
+                let bundle = match voxforge_engine::PersonaBundle::from_profile_embedded(profile) {
+                    Ok(b) => b,
+                    Err(e) => return ToolCallResult::error(format!("Export failed: {e}")),
+                };
+                let has_reference_audio = bundle.profile.reference_audio_base64.is_some();
+                let bundle_json = match bundle.to_json() {
+                    Ok(j) => j,
+                    Err(e) => {
+                        return ToolCallResult::error(format!("Bundle serialization failed: {e}"))
+                    }
+                };
+                let bundle_value: serde_json::Value = match serde_json::from_str(&bundle_json) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return ToolCallResult::error(format!("Bundle serialization failed: {e}"))
+                    }
+                };
+
+                if let Some(out_str) = args.get("output_file").and_then(|f| f.as_str()) {
+                    let out_path = match validate_safe_output_path(out_str) {
+                        Ok(p) => p,
+                        Err(e) => return ToolCallResult::error(e),
+                    };
+                    let bundle_bytes = bundle_json.len();
+                    let write_path = out_path.clone();
+                    if let Err(e) = run_blocking(move || {
+                        std::fs::write(&write_path, bundle_json.as_bytes())
+                            .map_err(|e| format!("Failed writing bundle to {write_path:?}: {e}"))
+                    })
+                    .await
+                    {
+                        return ToolCallResult::error(e);
+                    }
+                    ToolCallResult::json(&serde_json::json!({
+                        "status": "exported",
+                        "profile_id": bundle_value["profile"]["id"].clone(),
+                        "name": bundle_value["profile"]["name"].clone(),
+                        "format_version": bundle_value["format_version"].clone(),
+                        "reference_audio_embedded": has_reference_audio,
+                        "bundle_bytes": bundle_bytes,
+                        "output_file": out_path.to_string_lossy(),
+                    }))
+                } else {
+                    ToolCallResult::json(&serde_json::json!({
+                        "status": "exported",
+                        "profile_id": bundle_value["profile"]["id"].clone(),
+                        "name": bundle_value["profile"]["name"].clone(),
+                        "format_version": bundle_value["format_version"].clone(),
+                        "reference_audio_embedded": has_reference_audio,
+                        "bundle": bundle_value,
+                    }))
+                }
+            }
+
+            "import_voice_profile" => {
+                let bundle = if let Some(value) = args.get("bundle") {
+                    match serde_json::from_value::<voxforge_engine::PersonaBundle>(value.clone()) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            return ToolCallResult::error(format!("Invalid persona bundle: {e}"))
+                        }
+                    }
+                } else if let Some(path_str) = args.get("bundle_path").and_then(|p| p.as_str()) {
+                    let safe_path = match validate_safe_input_path(path_str) {
+                        Ok(p) => p,
+                        Err(e) => return ToolCallResult::error(e),
+                    };
+                    let content = match run_blocking(move || {
+                        std::fs::read_to_string(&safe_path)
+                            .map_err(|e| format!("Failed reading bundle file {safe_path:?}: {e}"))
+                    })
+                    .await
+                    {
+                        Ok(c) => c,
+                        Err(e) => return ToolCallResult::error(e),
+                    };
+                    match voxforge_engine::PersonaBundle::from_json(&content) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            return ToolCallResult::error(format!(
+                                "Invalid persona bundle file: {e}"
+                            ))
+                        }
+                    }
+                } else {
+                    return ToolCallResult::error("Either 'bundle' or 'bundle_path' is required");
+                };
+
+                let profile = bundle.unpack_profile();
+                if profile.id.trim().is_empty() {
+                    return ToolCallResult::error(
+                        "Imported persona bundle has an empty voice profile id",
+                    );
+                }
+                if profile.name.trim().is_empty() {
+                    return ToolCallResult::error(
+                        "Imported persona bundle has an empty voice profile name",
+                    );
+                }
+
+                let summary = serde_json::json!({
+                    "status": "imported",
+                    "profile_id": profile.id.clone(),
+                    "name": profile.name.clone(),
+                    "engine_id": profile.engine_id.clone(),
+                    "language": profile.language.clone(),
+                    "embedding_dim": profile.embedding.as_ref().map(|e| e.len()).unwrap_or(0),
+                    "reference_audio_embedded": profile.reference_audio_base64.is_some(),
+                });
+                self.voice_profiles.insert(profile).await;
+                ToolCallResult::json(&summary)
+            }
+
             "transcribe_audio" => {
                 let audio_raw = args.get("audio_base64").and_then(|a| a.as_str());
                 let audio_path = args.get("audio_path").and_then(|p| p.as_str());
@@ -1647,6 +1778,9 @@ mod tests {
         let resp: serde_json::Value = serde_json::from_str(&resp_str).unwrap();
         let tools = resp["result"]["tools"].as_array().unwrap();
         assert!(tools.len() >= 13);
+        let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+        assert!(names.contains(&"export_voice_profile"));
+        assert!(names.contains(&"import_voice_profile"));
     }
 
     #[tokio::test]
@@ -1918,5 +2052,112 @@ mod tests {
         let file_bytes = std::fs::read(file_path).unwrap();
         assert!(file_bytes.starts_with(b"RIFF"));
         let _ = std::fs::remove_file(file_path);
+    }
+
+    #[tokio::test]
+    async fn test_mcp_voice_profile_export_import_round_trip_is_portable() {
+        let server = McpServer::with_defaults();
+
+        // A profile cloned from a local path stores only that path (as the qwen3
+        // engine does). Simulate one, with a real file on disk.
+        let dir = std::env::temp_dir().join(format!(
+            "voxforge_mcp_persona_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ref_path = dir.join("reference.wav");
+        let payload = b"RIFF____WAVE__portable-reference";
+        std::fs::write(&ref_path, payload).unwrap();
+
+        let profile = voxforge_core::models::VoiceProfile {
+            id: "qwen3-cloned-portable".to_string(),
+            name: "Portable Clone".to_string(),
+            engine_id: "qwen3-tts".to_string(),
+            description: None,
+            language: "en-US".to_string(),
+            gender: None,
+            reference_audio_path: Some(ref_path.to_string_lossy().into_owned()),
+            reference_audio_base64: None,
+            reference_transcript: None,
+            embedding: Some(vec![0.01; 512]),
+            clone_capabilities: None,
+            similarity_score: None,
+            sample_count: 1,
+            version: 1,
+            metadata: std::collections::HashMap::new(),
+            created_at: chrono::Utc::now(),
+            refined_at: None,
+        };
+        server.voice_profiles.insert(profile).await;
+
+        // 1. Export inline — the bundle must carry the audio, not the path.
+        let export_call = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 30,
+            "method": "tools/call",
+            "params": {
+                "name": "export_voice_profile",
+                "arguments": { "profile_id": "qwen3-cloned-portable" }
+            }
+        });
+        let resp: serde_json::Value = serde_json::from_str(
+            &server
+                .handle_message(&export_call.to_string())
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(resp["result"]["isError"], false);
+        let export_result: serde_json::Value =
+            serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(export_result["status"], "exported");
+        assert_eq!(export_result["reference_audio_embedded"], true);
+        assert!(export_result["bundle"]["profile"]["reference_audio_path"].is_null());
+        let bundle = export_result["bundle"].clone();
+
+        // 2. The original machine's file disappears.
+        std::fs::remove_file(&ref_path).unwrap();
+        server.voice_profiles.remove("qwen3-cloned-portable").await;
+
+        // 3. Import the bundle on "another machine" and confirm the audio survived.
+        let import_call = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 31,
+            "method": "tools/call",
+            "params": {
+                "name": "import_voice_profile",
+                "arguments": { "bundle": bundle }
+            }
+        });
+        let resp: serde_json::Value = serde_json::from_str(
+            &server
+                .handle_message(&import_call.to_string())
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(resp["result"]["isError"], false);
+        let import_result: serde_json::Value =
+            serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(import_result["status"], "imported");
+        assert_eq!(import_result["reference_audio_embedded"], true);
+
+        let restored = server
+            .voice_profiles
+            .get("qwen3-cloned-portable")
+            .await
+            .expect("imported profile is registered");
+        assert!(restored.reference_audio_path.is_none());
+        assert_eq!(
+            voxforge_engine::base64::decode(restored.reference_audio_base64.as_deref().unwrap())
+                .unwrap(),
+            payload
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

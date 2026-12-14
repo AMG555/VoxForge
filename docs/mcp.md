@@ -48,9 +48,9 @@ VoxForge supports two distinct MCP communication transports:
 
 ---
 
-## 2. Complete MCP Tool Registry (17 Tools)
+## 2. Complete MCP Tool Registry (19 Tools)
 
-VoxForge exposes 17 tools covering the full spectrum of speech engineering:
+VoxForge exposes 19 tools covering the full spectrum of speech engineering:
 
 ### 1. `synthesize_speech`
 Synthesizes speech using local neural TTS engines (Edge-TTS, Kokoro, Piper, Qwen3-TTS), upstream routers, or cloned voices.
@@ -186,6 +186,20 @@ Scans a WAV or PCM recording for clipping runs, extended silence holes (>850ms),
 Parses raw markdown books or long-form articles into structured chapters with word counts and duration estimates for audiobook production.
 - **Inputs:** `manuscript_text` (*string, required*), `title` (*string, optional*), `default_voice`, `default_speed`.
 - **Output:** Chapter list with word counts, SHA-256 hashes, and total duration estimates.
+
+### 18. `export_voice_profile`
+Exports a cloned voice profile as a self-contained `.voxpersona` persona bundle (profile metadata, 512-D embedding, prosody defaults, and Base64-inlined reference audio) suitable for import on any machine.
+- **Inputs:**
+  - `profile_id` (*string, required*): ID of the voice profile to export (see `list_voices`).
+  - `output_file` (*string, optional*): Local path to write the bundle JSON (e.g. `voice.voxpersona`). When omitted the full bundle is returned inline.
+- **Output:** Status, profile ID, name, format version, whether reference audio was inlined, and either the inline `bundle` object or the written `output_file` path with byte size. A profile cloned from a local path has that file read and inlined, so the export never depends on the exporter's disk.
+
+### 19. `import_voice_profile`
+Imports a `.voxpersona` persona bundle and registers it as a persistent cloned voice profile, so a voice cloned on one machine can be used on another.
+- **Inputs:**
+  - `bundle` (*object, optional; one of `bundle`/`bundle_path` required*): The persona bundle object as returned by `export_voice_profile`.
+  - `bundle_path` (*string, optional; the other of the required pair*): Local path to a `.voxpersona`/`.json` bundle file.
+- **Output:** Status, profile ID, name, engine, language, embedding dimension, and whether reference audio was inlined.
 
 ---
 

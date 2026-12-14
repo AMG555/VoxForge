@@ -116,6 +116,45 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
             }),
         },
         McpTool {
+            name: "export_voice_profile".to_string(),
+            description: "Export a cloned voice profile as a self-contained .voxpersona persona bundle (profile metadata, 512-D embedding, prosody defaults, and Base64-inlined reference audio) that can be imported on any machine. Optionally writes the bundle JSON to a local file.".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "profile_id": {
+                        "type": "string",
+                        "description": "ID of the voice profile to export (see list_voices)"
+                    },
+                    "output_file": {
+                        "type": "string",
+                        "description": "Optional local path to write the bundle JSON (e.g. voice.voxpersona). When omitted the bundle is returned inline."
+                    }
+                },
+                "required": ["profile_id"]
+            }),
+        },
+        McpTool {
+            name: "import_voice_profile".to_string(),
+            description: "Import a .voxpersona persona bundle (inline object or local file) and register it as a persistent cloned voice profile, so a voice cloned on one machine can be used on another.".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "bundle": {
+                        "type": "object",
+                        "description": "The persona bundle object (as returned by export_voice_profile)"
+                    },
+                    "bundle_path": {
+                        "type": "string",
+                        "description": "Local filesystem path to a .voxpersona/.json bundle file"
+                    }
+                },
+                "anyOf": [
+                    { "required": ["bundle"] },
+                    { "required": ["bundle_path"] }
+                ]
+            }),
+        },
+        McpTool {
             name: "transcribe_audio".to_string(),
             description: "Transcribe audio speech into text or timed subtitles using neural Whisper ASR engines. Accepts file path or base64 data.".to_string(),
             input_schema: serde_json::json!({

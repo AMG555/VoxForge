@@ -2397,7 +2397,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     <Upload className="w-3.5 h-3.5 text-content-muted" />
                     <span>Upload Preset</span>
                   </button>
-                  {selectedVoice && (
+                  {selectedVoice && isCustomVoice(selectedVoice) && (
                     <button
                       type="button"
                       onClick={() => {

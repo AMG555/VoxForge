@@ -991,7 +991,7 @@ voxforge mcp
 
 ### Available MCP Tools
 
-VoxForge exposes **17 tools**:
+VoxForge exposes **19 tools**:
 
 1. **`synthesize_speech`**: Generate speech audio directly using any registered voice or cloned identity.
 2. **`clone_voice`**: Zero-shot voice cloning from reference audio samples.
@@ -1010,6 +1010,8 @@ VoxForge exposes **17 tools**:
 15. **`get_cluster_status`**: Query host hardware resources and distributed worker cluster status.
 16. **`check_audio`**: Measure duration, sample rate, channels, and loudness of an audio file.
 17. **`parse_manuscript`**: Split a manuscript into chapters and scenes.
+18. **`export_voice_profile`**: Export a cloned profile as a self-contained, portable `.voxpersona` bundle with inlined reference audio.
+19. **`import_voice_profile`**: Import a `.voxpersona` bundle (inline object or local file) as a persistent clone, so a voice cloned on one machine works on another.
 
 ### Example MCP Configuration (`claude_desktop_config.json`)
 

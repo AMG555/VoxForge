@@ -194,7 +194,16 @@ pub async fn export_persona(
         )
     })?;
 
-    let bundle = voxforge_engine::PersonaBundle::from_profile(profile);
+    // Build a self-contained bundle: a profile cloned from a local path has its
+    // reference audio inlined as Base64 so the export works on any machine.
+    let bundle = voxforge_engine::PersonaBundle::from_profile_embedded(profile).map_err(|e| {
+        problem(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Persona Export Failed",
+            format!("Cannot export profile '{id}' as a portable bundle: {e}"),
+            "/v1/voices/{id}/export",
+        )
+    })?;
     Ok(Json(bundle))
 }
 
