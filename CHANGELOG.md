@@ -6,7 +6,7 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [Unreleased]
+## [0.10.0] — 2026-12-15
 
 ### Added
 - **Pronunciation lexicon import/export (W3C PLS)**: The Pronunciation Lexicon panel can now import and export lexicons as W3C Pronunciation Lexicon Specification (`PLS`) XML or JSON. New endpoints `POST /v1/pronunciation/dictionary/import` (merge or replace-all) and `GET /v1/pronunciation/dictionary/export?format=pls|json` make medical, brand, and acronym dictionaries shareable and backs them up, with a drag-free file picker, paste box, and clipboard copy in the UI.
