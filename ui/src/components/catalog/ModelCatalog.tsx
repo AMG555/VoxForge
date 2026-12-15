@@ -1006,7 +1006,12 @@ export const ModelCatalog: React.FC = () => {
                         </button>
                       </div>
                     ) : isWorking && progress ? (
-                      <div className="space-y-1.5 vf-tnum" role="status" aria-live="polite">
+                      <div
+                        className="space-y-1.5 vf-tnum"
+                        role="status"
+                        aria-live="polite"
+                        title={progress.message || undefined}
+                      >
                         <div className="flex items-center justify-between text-2xs font-mono">
                           <span className="text-content-secondary">
                             {progress.phase === 'verifying'
@@ -1030,7 +1035,13 @@ export const ModelCatalog: React.FC = () => {
                           />
                         </div>
                         <div className="flex items-center justify-between text-2xs font-mono text-content-muted">
-                          <span>{progress.bytes_per_sec > 0 ? `${formatBytes(progress.bytes_per_sec)}/s` : 'starting…'}</span>
+                          <span>
+                            {progress.bytes_per_sec > 0
+                              ? `${formatBytes(progress.bytes_per_sec)}/s`
+                              : progress.bytes_downloaded > 0 && progress.phase === 'downloading'
+                                ? 'stalled'
+                                : 'starting…'}
+                          </span>
                           <span>{progress.eta_secs != null ? `${formatEta(progress.eta_secs)} left` : ''}</span>
                         </div>
                       </div>

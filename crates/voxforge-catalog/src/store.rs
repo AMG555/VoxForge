@@ -1043,6 +1043,21 @@ impl ModelCatalogStore {
             .await
             .map(|meta| meta.len())
             .unwrap_or(0);
+        if resume_from > 0 {
+            // Ranges from an interrupted parallel attempt do not line up with a
+            // contiguous resume; drop them so they cannot be stitched into the
+            // wrong offsets.
+            for index in 0..8u64 {
+                let _ = tokio::fs::remove_file(Self::chunk_path(&part_path, index)).await;
+            }
+            if let Some(id) = progress_id {
+                progress::set_phase(
+                    id,
+                    progress::InstallPhase::Downloading,
+                    "Resuming partial download",
+                );
+            }
+        }
 
         let mut complete = false;
 
@@ -1054,11 +1069,20 @@ impl ModelCatalogStore {
             .and_then(|v| v.trim().parse::<usize>().ok())
             .map(|n| n.clamp(1, 8))
             .unwrap_or(4);
+        let parallel_min_bytes = std::env::var("VOXFORGE_PARALLEL_MIN_BYTES")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(32 * 1024 * 1024);
         if resume_from == 0 && connections > 1 {
-            if let Some(total) = Self::probe_total_size(&client, url).await {
-                if total >= 32 * 1024 * 1024 {
+            match Self::probe_total_size(&client, url).await {
+                Some(total) if total >= parallel_min_bytes => {
                     if let Some(id) = progress_id {
                         progress::set_total(id, total, 0);
+                        progress::set_phase(
+                            id,
+                            progress::InstallPhase::Downloading,
+                            &format!("Downloading weights over {connections} connections"),
+                        );
                     }
                     Self::download_in_parallel(
                         &client,
@@ -1069,8 +1093,24 @@ impl ModelCatalogStore {
                         progress_id,
                     )
                     .await?;
+                    if let Some(id) = progress_id {
+                        progress::set_phase(
+                            id,
+                            progress::InstallPhase::Downloading,
+                            "Assembling downloaded ranges",
+                        );
+                    }
                     complete = true;
                 }
+                Some(total) => tracing::debug!(
+                    total,
+                    parallel_min_bytes,
+                    "Model is smaller than the parallel download threshold"
+                ),
+                None => tracing::info!(
+                    %url,
+                    "Model host offered no ranged length; downloading as a single stream"
+                ),
             }
         }
 
@@ -1208,26 +1248,25 @@ impl ModelCatalogStore {
         Ok(())
     }
 
-    /// `Content-Length` + `Accept-Ranges: bytes` of a remote file, when offered.
+    /// Total size of a remote file, probed with a one-byte ranged `GET`.
+    ///
+    /// `HEAD` is the cheaper way to ask, but the CDN in front of the curated
+    /// catalog does not answer it with `Accept-Ranges` (and can reject it), which
+    /// silently disabled the parallel downloader. A one-byte `Range` probe uses
+    /// exactly the request the downloader is about to make, and `Content-Range`
+    /// carries both the size and the range support.
     async fn probe_total_size(client: &reqwest::Client, url: &str) -> Option<u64> {
         let res = client
-            .head(url)
-            .timeout(std::time::Duration::from_secs(15))
+            .get(url)
+            .header(reqwest::header::RANGE, "bytes=0-0")
+            .timeout(std::time::Duration::from_secs(30))
             .send()
             .await
             .ok()?;
-        if !res.status().is_success() {
+        if res.status() != reqwest::StatusCode::PARTIAL_CONTENT {
             return None;
         }
-        let ranges = res
-            .headers()
-            .get(reqwest::header::ACCEPT_RANGES)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        if !ranges.to_ascii_lowercase().contains("bytes") {
-            return None;
-        }
-        res.content_length().filter(|len| *len > 0)
+        Self::total_from_content_range(&res).filter(|total| *total > 1)
     }
 
     /// Total size from a `Content-Range: bytes 0-0/1234` response header.
@@ -1239,8 +1278,16 @@ impl ModelCatalogStore {
             .and_then(|total| total.trim().parse::<u64>().ok())
     }
 
-    /// Pull `total` bytes as `connections` byte ranges in parallel, then stitch
-    /// the pieces into `part_path` in order.
+    /// Per-range scratch file used by the parallel downloader.
+    fn chunk_path(part_path: &std::path::Path, index: u64) -> std::path::PathBuf {
+        let mut p = part_path.as_os_str().to_owned();
+        p.push(format!(".chunk{index}"));
+        std::path::PathBuf::from(p)
+    }
+
+    /// Pull `total` bytes as `connections` byte ranges in parallel, resuming any
+    /// range a previous attempt already left on disk, then stitch the pieces
+    /// into `part_path` in order.
     async fn download_in_parallel(
         client: &reqwest::Client,
         url: &str,
@@ -1253,47 +1300,88 @@ impl ModelCatalogStore {
         use tokio::io::AsyncWriteExt;
 
         let chunk_size = total.div_ceil(connections as u64);
-        let mut handles = Vec::new();
 
+        // Plan every range before starting any of them so the resume baseline is
+        // published first: a resumed download that reports 0% while a third of the
+        // file is already on disk looks stalled.
+        let mut plan: Vec<(u64, u64, u64, std::path::PathBuf, u64)> = Vec::new();
+        let mut already: u64 = 0;
         for index in 0..connections as u64 {
             let start = index * chunk_size;
             if start >= total {
                 break;
             }
             let end = (start + chunk_size).min(total) - 1;
-            let chunk_path = {
-                let mut p = part_path.as_os_str().to_owned();
-                p.push(format!(".chunk{index}"));
-                std::path::PathBuf::from(p)
-            };
+            let expected = end - start + 1;
+            let chunk_path = Self::chunk_path(part_path, index);
+
+            // A chunk file on disk is a valid prefix of its own range, so a
+            // killed attempt resumes here instead of pulling the file again.
+            let mut have = tokio::fs::metadata(&chunk_path)
+                .await
+                .map(|meta| meta.len())
+                .unwrap_or(0);
+            if have > expected {
+                // Not a prefix of this range (different file or connection
+                // plan); it cannot be trusted, so start this range over.
+                let _ = tokio::fs::remove_file(&chunk_path).await;
+                have = 0;
+            }
+            already += have;
+            plan.push((index, start, end, chunk_path, have));
+        }
+
+        if let Some(id) = progress_id {
+            progress::set_total(id, total, already);
+        }
+        if already > 0 {
+            tracing::info!(
+                cached_bytes = already,
+                ranges = plan.len(),
+                "Resuming parallel model download"
+            );
+        }
+
+        let mut handles = Vec::new();
+        for (index, start, end, chunk_path, have) in plan {
+            if have == end - start + 1 {
+                continue;
+            }
+
             let client = client.clone();
             let url = url.to_string();
             let chunk_path_for_task = chunk_path.clone();
             let progress_id = progress_id.map(|id| id.to_string());
+            let from = start + have;
             handles.push((
+                index,
                 chunk_path,
                 tokio::spawn(async move {
+                    let requested = format!("bytes={from}-{end}");
                     let res = client
                         .get(&url)
-                        .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
+                        .header(reqwest::header::RANGE, requested.clone())
                         .send()
                         .await
                         .map_err(|e| {
                             VoxForgeError::Engine(format!(
-                                "Failed to open ranged download {start}-{end}: {e}"
+                                "Failed to open ranged download {requested}: {e}"
                             ))
                         })?;
                     if res.status() != reqwest::StatusCode::PARTIAL_CONTENT {
                         return Err(VoxForgeError::Engine(format!(
-                            "Model host ignored the byte range {start}-{end} (status {})",
+                            "Model host ignored the byte range {requested} (status {})",
                             res.status()
                         )));
                     }
-                    let mut file = tokio::fs::File::create(&chunk_path_for_task)
+                    let mut file = tokio::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&chunk_path_for_task)
                         .await
                         .map_err(|e| {
                             VoxForgeError::AudioProcessing(format!(
-                                "Failed to create download chunk: {e}"
+                                "Failed to open download chunk: {e}"
                             ))
                         })?;
                     let mut res = res;
@@ -1314,47 +1402,60 @@ impl ModelCatalogStore {
                             "Failed to flush download chunk: {e}"
                         ))
                     })?;
-                    Ok::<std::path::PathBuf, VoxForgeError>(chunk_path_for_task)
+                    Ok::<(), VoxForgeError>(())
                 }),
             ));
         }
 
-        let mut chunk_paths = Vec::with_capacity(handles.len());
         let mut failure: Option<VoxForgeError> = None;
-        for (path, handle) in handles {
+        for (_, _, handle) in handles {
             match handle.await {
-                Ok(Ok(done)) => chunk_paths.push(done),
+                Ok(Ok(())) => {}
                 Ok(Err(e)) => {
+                    // Chunk files are valid prefixes; a retry resumes from their
+                    // lengths, so they are deliberately left on disk.
                     failure.get_or_insert(e);
-                    let _ = tokio::fs::remove_file(&path).await;
                 }
                 Err(e) => {
                     failure.get_or_insert(VoxForgeError::Engine(format!(
                         "Download worker panicked: {e}"
                     )));
-                    let _ = tokio::fs::remove_file(&path).await;
                 }
             }
         }
 
         if let Some(e) = failure {
-            for path in chunk_paths {
-                let _ = tokio::fs::remove_file(&path).await;
-            }
             return Err(e);
         }
 
         let mut file = tokio::fs::File::create(part_path).await.map_err(|e| {
             VoxForgeError::AudioProcessing(format!("Failed to assemble model file: {e}"))
         })?;
-        for path in chunk_paths {
-            let mut chunk = tokio::fs::File::open(&path).await.map_err(|e| {
+        for index in 0..connections as u64 {
+            let start = index * chunk_size;
+            if start >= total {
+                break;
+            }
+            let end = (start + chunk_size).min(total) - 1;
+            let expected = end - start + 1;
+            let chunk_path = Self::chunk_path(part_path, index);
+            let have = tokio::fs::metadata(&chunk_path)
+                .await
+                .map(|meta| meta.len())
+                .unwrap_or(0);
+            if have != expected {
+                return Err(VoxForgeError::Engine(format!(
+                    "Download range {start}-{end} is incomplete ({have} of {expected} bytes); \
+                     keeping it for the next attempt"
+                )));
+            }
+            let mut chunk = tokio::fs::File::open(&chunk_path).await.map_err(|e| {
                 VoxForgeError::AudioProcessing(format!("Failed to read download chunk: {e}"))
             })?;
             tokio::io::copy(&mut chunk, &mut file).await.map_err(|e| {
                 VoxForgeError::AudioProcessing(format!("Failed to assemble download chunks: {e}"))
             })?;
-            let _ = tokio::fs::remove_file(&path).await;
+            let _ = tokio::fs::remove_file(&chunk_path).await;
         }
         file.flush().await.map_err(|e| {
             VoxForgeError::AudioProcessing(format!("Failed to flush assembled model file: {e}"))

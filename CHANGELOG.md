@@ -6,6 +6,17 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.10.2] — 2026-12-15
+
+### Fixed
+- **Parallel model downloads never actually ran**: the downloader probed the file size with a `HEAD` request and required `Accept-Ranges` on the answer. The CDN in front of the curated catalog does not return that header for `HEAD`, so every install silently fell back to one blocking stream — the four-connection downloader shipped in 0.10.1 was dead code in practice. The size probe is now a one-byte `Range: bytes=0-0` `GET`, which is the same request the downloader is about to make and carries the length in `Content-Range`. On this link a single connection moved 0.17–0.4 MB/s while four ranges moved 3.8 MB/s.
+- **Interrupted multi-connection downloads started over from zero**: each range was written to a temporary `.chunkN` file that was deleted on failure, so a cancelled or crashed install lost every byte and left the scratch files behind. Range files are now kept and treated as valid prefixes — the next attempt requests only the tail of each range. Resuming a 63 MB voice after killing the server at 18 MB announced `cached_bytes=18299858` and finished the remainder.
+- **Progress text froze at "Preparing download"** for the whole transfer. The install now reports `Resuming partial download`, `Downloading weights over N connections`, `Assembling downloaded ranges`, `Verifying checksum`, and `Installed`.
+- **Speed and ETA were lifetime averages, not current throughput**: a resumed download reported the cached bytes as if they had just arrived, and the estimate collapsed to zero once byte updates became dense because the sample buffer filled with same-millisecond readings. Throughput is now a mean over the last six seconds, one sample per 100 ms, and the resumed prefix restarts the window instead of counting as speed. Percent also includes cached bytes, so a resumed install no longer sits at 0% while a third of the file is on disk.
+- **The catalog now says `stalled`** instead of `starting…` when a download has moved bytes but is no longer moving any, and the progress block shows the phase message as a tooltip.
+
+---
+
 ## [0.10.1] — 2026-12-15
 
 ### Added

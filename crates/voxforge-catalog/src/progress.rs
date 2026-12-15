@@ -9,8 +9,12 @@
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
+
+/// How far back the throughput estimate looks. Short enough to react to a
+/// stall or a burst, long enough that HTTP chunk jitter does not swing the ETA.
+const RATE_WINDOW_MS: i64 = 6_000;
 
 /// Coarse lifecycle of one install, in the order it moves through them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -38,28 +42,60 @@ pub struct InstallProgress {
     pub total_bytes: Option<u64>,
     /// 0–100, rounded; `None` when the total is unknown.
     pub percent: Option<f32>,
-    /// Smoothed throughput over the last sampling window, in bytes/second.
+    /// Mean throughput over the last few seconds, in bytes/second.
     pub bytes_per_sec: f64,
-    /// Seconds remaining at the current smoothed rate, `None` when unknown.
+    /// Seconds remaining at the current rate, `None` when unknown.
     pub eta_secs: Option<f64>,
     pub message: String,
     pub started_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub finished_at: Option<DateTime<Utc>>,
+    /// `(sampled_at, bytes_downloaded)` pairs backing the rate estimate.
+    #[serde(skip)]
+    samples: VecDeque<(DateTime<Utc>, u64)>,
 }
 
 impl InstallProgress {
+    fn new(model_id: &str, now: DateTime<Utc>) -> Self {
+        Self {
+            model_id: model_id.to_string(),
+            phase: InstallPhase::Queued,
+            bytes_downloaded: 0,
+            total_bytes: None,
+            percent: Some(0.0),
+            bytes_per_sec: 0.0,
+            eta_secs: None,
+            message: String::new(),
+            started_at: now,
+            updated_at: now,
+            finished_at: None,
+            samples: VecDeque::from([(now, 0)]),
+        }
+    }
+
     /// Fill in the derived fields. Kept separate from mutation so every read
     /// reports a consistent snapshot.
     fn refresh(&mut self, now: DateTime<Utc>) {
-        let elapsed = (now - self.started_at).num_milliseconds() as f64 / 1000.0;
-        // Ignore the first fraction of a second: an instantaneous rate computed
-        // from two samples is noise, and it makes an ETA jitter wildly.
-        self.bytes_per_sec = if elapsed > 0.75 {
-            self.bytes_downloaded as f64 / elapsed
-        } else {
-            0.0
+        self.push_sample(now);
+
+        // A rate needs a real interval; two reads microseconds apart are noise.
+        self.bytes_per_sec = match (self.samples.front(), self.samples.back()) {
+            (Some((first_at, first_bytes)), Some((last_at, last_bytes)))
+                if last_bytes > first_bytes =>
+            {
+                let secs = (*last_at - *first_at).num_milliseconds() as f64 / 1000.0;
+                if secs >= 0.5 {
+                    (*last_bytes - *first_bytes) as f64 / secs
+                } else {
+                    0.0
+                }
+            }
+            _ => 0.0,
         };
+        if self.phase == InstallPhase::Installed {
+            self.bytes_per_sec = 0.0;
+        }
+
         self.percent = self.total_bytes.and_then(|total| {
             (total > 0)
                 .then(|| ((self.bytes_downloaded.min(total) as f64 / total as f64) * 100.0) as f32)
@@ -72,6 +108,32 @@ impl InstallProgress {
             _ => None,
         };
         self.updated_at = now;
+    }
+
+    /// Append the current byte count and drop samples older than the window.
+    fn push_sample(&mut self, now: DateTime<Utc>) {
+        // Bytes arrive as thousands of tiny reads. Sampling every one fills the
+        // window with samples from the same few milliseconds, leaving the rate
+        // either undefined or wildly noisy; one sample per 100 ms is plenty to
+        // see a burst or a stall.
+        if let Some((last_at, _)) = self.samples.back() {
+            if (now - *last_at).num_milliseconds() < 100 {
+                return;
+            }
+        }
+        self.samples.push_back((now, self.bytes_downloaded));
+        let cutoff = now - chrono::Duration::milliseconds(RATE_WINDOW_MS);
+        while self.samples.len() > 2 {
+            match self.samples.front() {
+                Some((at, _)) if *at < cutoff => {
+                    self.samples.pop_front();
+                }
+                _ => break,
+            }
+        }
+        while self.samples.len() > 256 {
+            self.samples.pop_front();
+        }
     }
 }
 
@@ -95,19 +157,7 @@ fn with_entry(model_id: &str, f: impl FnOnce(&mut InstallProgress)) {
 /// Start (or restart) tracking an install.
 pub fn begin(model_id: &str) {
     let now = Utc::now();
-    let mut entry = InstallProgress {
-        model_id: model_id.to_string(),
-        phase: InstallPhase::Queued,
-        bytes_downloaded: 0,
-        total_bytes: None,
-        percent: Some(0.0),
-        bytes_per_sec: 0.0,
-        eta_secs: None,
-        message: String::new(),
-        started_at: now,
-        updated_at: now,
-        finished_at: None,
-    };
+    let mut entry = InstallProgress::new(model_id, now);
     entry.refresh(now);
     let mut map = match registry().lock() {
         Ok(map) => map,
@@ -155,11 +205,16 @@ pub fn set_phase(model_id: &str, phase: InstallPhase, message: &str) {
 }
 
 /// Record the total length so percent and ETA become meaningful. `already`
-/// carries over bytes from a resumed partial download.
+/// carries over bytes from a resumed partial download; those bytes are progress
+/// but they are not throughput, so the rate window restarts here.
 pub fn set_total(model_id: &str, total: u64, already: u64) {
+    let now = Utc::now();
     with_entry(model_id, |entry| {
         entry.total_bytes = Some(total);
         entry.bytes_downloaded = already.min(total);
+        let credited = entry.bytes_downloaded;
+        entry.samples.clear();
+        entry.samples.push_back((now, credited));
     });
 }
 
@@ -242,5 +297,82 @@ mod tests {
         assert_eq!(p.phase, InstallPhase::Installed);
         assert_eq!(p.bytes_downloaded, 2048);
         assert!(p.finished_at.is_some());
+    }
+
+    #[test]
+    fn rate_uses_the_recent_window_not_the_lifetime_average() {
+        let start = Utc::now();
+        let mut p = InstallProgress::new("test-window", start);
+        p.phase = InstallPhase::Downloading;
+        p.total_bytes = Some(2_000_000);
+        p.bytes_downloaded = 1_800_000;
+        // Lifetime average would be ~18 kB/s (1.8 MB over 100 s), but the last
+        // 4 s moved 800 kB, so the live rate is ~200 kB/s.
+        p.samples = VecDeque::from([
+            (start + chrono::Duration::seconds(96), 1_000_000),
+            (start + chrono::Duration::seconds(100), 1_800_000),
+        ]);
+        p.refresh(start + chrono::Duration::seconds(100));
+        assert!(
+            (190_000.0..=210_000.0).contains(&p.bytes_per_sec),
+            "expected ~200 kB/s, got {}",
+            p.bytes_per_sec
+        );
+        // 200 kB left at 200 kB/s is about one second, not the 11 s a lifetime
+        // average would have predicted.
+        let eta = p.eta_secs.expect("eta");
+        assert!((0.9..=1.1).contains(&eta), "expected ~1 s, got {eta}");
+    }
+
+    #[test]
+    fn resumed_bytes_are_progress_but_not_speed() {
+        begin("test-resume-rate");
+        set_total("test-resume-rate", 10_000_000, 5_000_000);
+        let p = get("test-resume-rate").expect("tracked");
+        assert_eq!(p.bytes_downloaded, 5_000_000);
+        assert_eq!(p.percent, Some(50.0));
+        assert_eq!(
+            p.bytes_per_sec, 0.0,
+            "cached bytes must not inflate the rate"
+        );
+        assert!(p.eta_secs.is_none());
+    }
+
+    #[test]
+    fn dense_byte_updates_keep_a_usable_window() {
+        let start = Utc::now();
+        let mut p = InstallProgress::new("test-dense", start);
+        p.phase = InstallPhase::Downloading;
+        p.total_bytes = Some(3_000_000);
+        // Three seconds of 1 kB reads arriving every millisecond, i.e. ~1 MB/s.
+        let mut bytes = 0u64;
+        for ms in 1..=3000 {
+            bytes += 1_000;
+            p.bytes_downloaded = bytes;
+            p.refresh(start + chrono::Duration::milliseconds(ms));
+        }
+        assert!(
+            (900_000.0..=1_100_000.0).contains(&p.bytes_per_sec),
+            "dense updates collapsed the rate estimate to {}",
+            p.bytes_per_sec
+        );
+    }
+
+    #[test]
+    fn a_stalled_download_stops_reporting_speed() {
+        let start = Utc::now();
+        let mut p = InstallProgress::new("test-stall", start);
+        p.phase = InstallPhase::Downloading;
+        p.total_bytes = Some(10_000_000);
+        p.bytes_downloaded = 1_000_000;
+        p.samples = VecDeque::from([
+            (start + chrono::Duration::seconds(90), 900_000),
+            (start + chrono::Duration::seconds(100), 1_000_000),
+        ]);
+        // Ten seconds of polling with no new bytes: the old samples age out and
+        // the rate must fall to zero rather than coasting at the old number.
+        p.refresh(start + chrono::Duration::seconds(110));
+        assert_eq!(p.bytes_per_sec, 0.0);
+        assert!(p.eta_secs.is_none());
     }
 }
