@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
@@ -81,6 +81,8 @@ export const FirstRunWizard: React.FC = () => {
   } | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
   const [hasTrackedJob, setHasTrackedJob] = useState(false);
+  const [progressDismissed, setProgressDismissed] = useState(false);
+  const dismissRef = useRef<() => void>(() => {});
   const { data: progress } = useGetInstallProgressQuery(undefined, {
     skip: !isWizardOpen,
     pollingInterval: hasTrackedJob ? 800 : 2500,
@@ -109,11 +111,30 @@ export const FirstRunWizard: React.FC = () => {
     }
   }, [progress?.status, hasTrackedJob, refetchStatus]);
 
-  if (!isWizardOpen) return null;
+  useEffect(() => {
+    if (!isWizardOpen) return;
+    // Reopening the wizard after sending an install to the background should
+    // bring the live progress back rather than the profile chooser.
+    setProgressDismissed(false);
+  }, [isWizardOpen]);
+
+  // Dismissal is persisted, so this must run before the early return below.
+  useEffect(() => {
+    if (!isWizardOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && progress?.status !== 'running') {
+        event.stopPropagation();
+        void dismissRef.current?.();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isWizardOpen, progress?.status]);
 
   const isRunning = progress?.status === 'running';
   const showProgressScreen =
-    hasTrackedJob || isRunning || progress?.status === 'completed';
+    !progressDismissed &&
+    (hasTrackedJob || isRunning || progress?.status === 'completed');
 
   const gpuDesc =
     status?.hardware.gpus?.[0]?.name ||
@@ -181,6 +202,7 @@ export const FirstRunWizard: React.FC = () => {
     }
     setInstallError(null);
     setHasTrackedJob(true);
+    setProgressDismissed(false);
     try {
       await startInstall({
         profile: selectedProfile,
@@ -241,6 +263,61 @@ export const FirstRunWizard: React.FC = () => {
     dispatch(setWizardOpen(false));
   };
 
+  /**
+   * Closing the wizard used to leave `setup_completed` false, so the same dialog
+   * reopened on every launch even though a runtime was already installed. A
+   * dismissal is a decision: record it (keeping whatever profile is configured)
+   * and stop asking.
+   */
+  const handleDismiss = async () => {
+    setHasTrackedJob(false);
+    dispatch(setWizardOpen(false));
+    try {
+      await saveConfig({
+        setup_completed: true,
+        runtime_profile: status?.config.runtime_profile || 'rust_core',
+        runtime_dir: runtimeDirDraft || status?.config.runtime_dir || undefined,
+        telemetry_opt_in: telemetryOptIn,
+      }).unwrap();
+    } catch (err) {
+      // The profile still works for this session; the wizard will offer itself
+      // again next launch because nothing was persisted, which is the honest
+      // outcome when the server rejected the config write.
+      console.error('Could not persist setup completion after dismissing the wizard', err);
+    }
+  };
+  dismissRef.current = handleDismiss;
+
+  // Everything the installer would provision is already on disk: say so instead
+  // of offering to install it again. Only VoxForge-managed artifacts count —
+  // packages in an unrelated system Python are not this install.
+  const alreadyInstalled = Boolean(
+    status &&
+      (status.managed_venv_ready ||
+        status.piper_native_installed ||
+        (status.installed_model_files?.length ?? 0) > 0)
+  );
+
+  const handleFinishInstalled = async () => {
+    setInstallError(null);
+    try {
+      await saveConfig({
+        setup_completed: true,
+        runtime_profile:
+          status?.config.runtime_profile && status.config.runtime_profile !== 'rust_core'
+            ? status.config.runtime_profile
+            : selectedProfile,
+        runtime_dir: runtimeDirDraft || status?.config.runtime_dir || undefined,
+        telemetry_opt_in: telemetryOptIn,
+      }).unwrap();
+      dispatch(setWizardOpen(false));
+    } catch (err: any) {
+      setInstallError(err?.data?.detail || err?.message || 'Failed saving configuration');
+    }
+  };
+
+  if (!isWizardOpen) return null;
+
   return (
     <div
     className="fixed inset-0 z-50 bg-ink-1000 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto"
@@ -281,10 +358,7 @@ export const FirstRunWizard: React.FC = () => {
           {!isRunning && (
             <button
               type="button"
-              onClick={() => {
-                setHasTrackedJob(false);
-                dispatch(setWizardOpen(false));
-              }}
+              onClick={() => void handleDismiss()}
               className="p-1.5 rounded text-content-muted hover:text-content hover:bg-elevated transition-colors"
               aria-label="Close setup wizard"
             >
@@ -296,6 +370,30 @@ export const FirstRunWizard: React.FC = () => {
         <div className="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
           {!showProgressScreen ? (
             <>
+              {alreadyInstalled && (
+                <div className="bg-success/10 border border-success/30 rounded-lg p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="text-xs font-semibold text-success flex items-center space-x-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Runtime already installed</span>
+                    </div>
+                    <p className="text-2xs text-content-secondary break-all">
+                      {status?.managed_venv_python || status?.config.runtime_dir}
+                      {status?.installed_packages.torch ? ' · PyTorch detected' : ''}
+                      {status?.installed_packages.cuda_torch ? ' · CUDA' : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleFinishInstalled()}
+                    disabled={isSavingConfig}
+                    className="px-3 py-1.5 rounded-lg bg-success/20 hover:bg-success/30 border border-success/40 text-success text-xs font-semibold shrink-0 disabled:opacity-50"
+                  >
+                    Finish setup
+                  </button>
+                </div>
+              )}
+
               {/* Standalone Zero-Python Piper Native Binary Banner */}
               <div className="bg-success/10 border border-success/30 rounded-lg p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-0.5">
@@ -445,7 +543,9 @@ export const FirstRunWizard: React.FC = () => {
                   <span>
                     {selectedProfile === 'rust_core'
                       ? 'Continue with Native Rust Core'
-                      : 'Install Optional Python Sidecar'}
+                      : alreadyInstalled
+                        ? 'Reinstall Python sidecar'
+                        : 'Install Optional Python Sidecar'}
                   </span>
                 </button>
 
@@ -681,19 +781,33 @@ export const FirstRunWizard: React.FC = () => {
 
                 <div className="flex items-center space-x-2">
                   {isRunning ? (
-                    <button
-                      type="button"
-                      onClick={() => cancelInstall()}
-                      disabled={isCancelling}
-                      className="px-3.5 py-1.5 rounded bg-danger/20 hover:bg-danger/30 border border-danger/40 text-xs font-semibold text-danger"
-                    >
-                      {isCancelling ? 'Cancelling...' : 'Cancel'}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          dispatch(setWizardOpen(false));
+                        }}
+                        className="px-3.5 py-1.5 rounded bg-elevated hover:bg-line border border-line-strong text-xs text-content"
+                      >
+                        Run in background
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => cancelInstall()}
+                        disabled={isCancelling}
+                        className="px-3.5 py-1.5 rounded bg-danger/20 hover:bg-danger/30 border border-danger/40 text-xs font-semibold text-danger"
+                      >
+                        {isCancelling ? 'Cancelling...' : 'Cancel'}
+                      </button>
+                    </>
                   ) : (
                     <>
                       <button
                         type="button"
-                        onClick={() => setHasTrackedJob(false)}
+                        onClick={() => {
+                          setHasTrackedJob(false);
+                          setProgressDismissed(true);
+                        }}
                         className="px-3.5 py-1.5 rounded bg-elevated hover:bg-line border border-line-strong text-xs text-content"
                       >
                         Back

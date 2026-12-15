@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
-import { Navigation, TopContextBar, TabId } from './components/Navigation';
+import { Navigation, TopContextBar, TabId, TAB_META } from './components/Navigation';
 import { WorkflowsDashboard } from './components/workflows/WorkflowsDashboard';
 import { DictationBar } from './components/dictation/DictationBar';
 import { UpdateCenter } from './components/common/UpdateCenter';
@@ -12,7 +12,7 @@ import { HardwareInfo, SystemUpdateInfo, Voice } from './types';
 import { api, UNAUTHORIZED_EVENT } from './services/api';
 import { WorkflowStorage } from './services/workflowStorage';
 import { useAppDispatch } from './store';
-import { useGetSetupStatusQuery } from './store/setupApi';
+import { useGetSetupStatusQuery, useSaveSetupConfigMutation } from './store/setupApi';
 import { setWizardOpen } from './store/setupSlice';
 
 function dedupeVoices(list: Voice[]): Voice[] {
@@ -73,7 +73,12 @@ const PanelFallback: React.FC<{ label: string }> = ({ label }) => (
 
 export const App: React.FC = () => {
   const dispatch = useAppDispatch();
-  const [activeTab, setActiveTab] = useState<TabId>('workflows');
+  const [activeTab, setActiveTab] = useState<TabId>(() => {
+    const fromHash = window.location.hash.replace(/^#\/?/, '').split('/')[0];
+    return fromHash && Object.prototype.hasOwnProperty.call(TAB_META, fromHash)
+      ? (fromHash as TabId)
+      : 'workflows';
+  });
   const [activeWorkflowId, setActiveWorkflowId] = useState<string>(() => WorkflowStorage.getActiveWorkflowId());
   const [hardware, setHardware] = useState<HardwareInfo | null>(null);
   const [voices, setVoices] = useState<Voice[]>([]);
@@ -88,6 +93,36 @@ export const App: React.FC = () => {
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState<boolean>(false);
   const autoOpenedWizardRef = useRef<boolean>(false);
+
+  // Tab state used to live only in React, so the browser/desktop Back button did
+  // nothing (or left the app). The hash now holds the current tab: browser Back
+  // and Forward walk the same history the tab bar created, and a reload restores
+  // the view you were on.
+  useEffect(() => {
+    const target = `#/${activeTab}`;
+    if (window.location.hash === target) return;
+    const state = { tab: activeTab };
+    if (!window.location.hash) {
+      // The first tab is not a navigation step; drop it from history so Back at
+      // the start of the session still leaves the app instead of bouncing.
+      window.history.replaceState(state, '', target);
+    } else {
+      window.history.pushState(state, '', target);
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    const onPopState = (event: PopStateEvent) => {
+      const fromState = (event.state as { tab?: string } | null)?.tab;
+      const fromHash = window.location.hash.replace(/^#\/?/, '').split('/')[0];
+      const next = fromState || fromHash;
+      if (next && Object.prototype.hasOwnProperty.call(TAB_META, next)) {
+        setActiveTab(next as TabId);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   useEffect(() => {
     const onUnauthorized = () => setIsTokenPromptOpen(true);
@@ -107,13 +142,39 @@ export const App: React.FC = () => {
   }, []);
 
   const { data: setupStatus } = useGetSetupStatusQuery();
+  const [saveSetupConfig] = useSaveSetupConfigMutation();
+  const selfHealedSetupRef = useRef<boolean>(false);
 
   useEffect(() => {
-    if (setupStatus && !setupStatus.config.setup_completed && !autoOpenedWizardRef.current) {
+    if (!setupStatus || setupStatus.config.setup_completed) return;
+
+    // Something VoxForge itself provisioned is already present (a managed venv,
+    // its own Piper binary, or catalog weights). Packages that merely exist in
+    // whatever Python happens to be on PATH are not VoxForge's install.
+    const anythingInstalled =
+      setupStatus.managed_venv_ready ||
+      setupStatus.piper_native_installed ||
+      (setupStatus.installed_model_files?.length ?? 0) > 0;
+
+    if (anythingInstalled) {
+      if (selfHealedSetupRef.current) return;
+      selfHealedSetupRef.current = true;
+      void saveSetupConfig({
+        setup_completed: true,
+        runtime_profile: setupStatus.config.runtime_profile || 'rust_core',
+      })
+        .unwrap()
+        .catch((err) => {
+          console.warn('Could not record existing runtime as installed', err);
+        });
+      return;
+    }
+
+    if (!autoOpenedWizardRef.current) {
       autoOpenedWizardRef.current = true;
       dispatch(setWizardOpen(true));
     }
-  }, [setupStatus, dispatch]);
+  }, [setupStatus, dispatch, saveSetupConfig]);
 
   const refreshSystemUpdate = async (force = false) => {
     setIsCheckingUpdates(true);
