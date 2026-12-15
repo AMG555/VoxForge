@@ -27,6 +27,51 @@ use voxforge_router::SynthesisPolicy;
 
 use crate::state::AppState;
 
+/// RAII guard for a distributed-worker lease.
+///
+/// The lease is normally released by [`WorkerLease::release`], but if the request
+/// future is dropped early — client disconnect, a panic, or an error path that
+/// returns before the explicit release — [`Drop`] schedules a release so the worker
+/// cannot remain stuck `Busy` forever.
+struct WorkerLease {
+    pool: Arc<voxforge_worker::WorkerPool>,
+    worker_id: uuid::Uuid,
+    active: bool,
+}
+
+impl WorkerLease {
+    fn new(pool: Arc<voxforge_worker::WorkerPool>, worker_id: uuid::Uuid) -> Self {
+        Self {
+            pool,
+            worker_id,
+            active: true,
+        }
+    }
+
+    /// Release the lease now (consumes the guard so it will not release twice).
+    async fn release(mut self) {
+        self.active = false;
+        let _ = self.pool.release_lease(&self.worker_id).await;
+    }
+}
+
+impl Drop for WorkerLease {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        let pool = self.pool.clone();
+        let worker_id = self.worker_id;
+        // Best-effort release. If dropped outside a runtime there is nothing to do,
+        // but every request path here runs inside Tokio.
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let _ = pool.release_lease(&worker_id).await;
+            });
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OpenAiSpeechRequest {
     pub model: String,
@@ -451,6 +496,11 @@ pub async fn synthesize_speech(
                 return Err((StatusCode::TOO_MANY_REQUESTS, Json(err)));
             }
 
+            // From here the lease is held: the guard releases it on any early return
+            // (serialization error, panic, client disconnect) as well as on the normal
+            // path, so an aborted request cannot leak the worker's capacity.
+            let lease = WorkerLease::new(state.worker_pool.clone(), worker.worker_id);
+
             let mut worker_payload = match serde_json::to_value(&payload) {
                 Ok(val) => val,
                 Err(e) => {
@@ -475,7 +525,7 @@ pub async fn synthesize_speech(
                 .worker_client
                 .dispatch_raw(&worker, &worker_payload)
                 .await;
-            let _ = state.worker_pool.release_lease(&worker.worker_id).await;
+            lease.release().await;
 
             return match dispatch_res {
                 Ok(audio_bytes) => {
