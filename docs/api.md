@@ -1,6 +1,6 @@
 # VoxForge API Specification
 
-**Version:** 0.10.3  
+**Version:** 0.11.0  
 **OpenAPI Specification:** 3.1.0  
 **Protocol:** HTTPS / WSS  
 **Base URL:** `http://localhost:8080` (Default Local)
@@ -315,7 +315,7 @@ Returns quick liveness status:
 {
   "status": "healthy",
   "service": "voxforge",
-  "version": "0.10.3",
+  "version": "0.11.0",
   "neural_sidecar": { "running": false }
 }
 ```
@@ -918,7 +918,7 @@ Transcribes speech audio into text or timed subtitles (SRT/VTT). Fully compatibl
 
 ## 17. Model Catalog & Local Weights Manager
 
-VoxForge provides local lifecycle management for open-weights TTS, ASR, and VAD models. It validates host hardware constraints (RAM, GPU accelerators) and verifies cryptographic checksums (SHA-256) upon installation.
+VoxForge provides local lifecycle management for open-weights TTS, ASR, and VAD models. It validates host hardware constraints (RAM, GPU accelerators) and verifies pinned SHA-256 cryptographically before a weight file is moved into place. Every curated entry pins an upstream digest; see `docs/model-provenance.md` for the full manifest and licence notes.
 
 ### `GET /v1/catalog/models`
 
@@ -939,9 +939,12 @@ Browse the model catalog with optional filters.
       "description": "State-of-the-art 82M parameter lightweight text-to-speech model",
       "model_type": "tts",
       "format": "onnx",
-      "size_bytes": 335544320,
-      "sha256": "b2c3d4e5f6a10718...",
-      "download_url": "https://huggingface.co/hexgrad/Kokoro-82M/resolve/main/kokoro-v0_19.onnx",
+      "size_bytes": 325058560,
+      "sha256": "8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb",
+      "download_url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model.onnx",
+      "docs_url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX",
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX",
       "min_ram_mb": 2048,
       "requires_gpu": false,
       "supported_languages": ["en", "es", "fr", "ja", "zh"],

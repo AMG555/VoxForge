@@ -6,31 +6,31 @@
 
 **Standalone Rust + Tauri v2 Desktop App, Zero-Shot Voice Cloning & Neural TTS Studio**
 
-[![Download VoxForge](https://img.shields.io/badge/⬇️_Download-VoxForge_v0.10.3-20bf6b?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyem0tMiAxNWwtNS01IDEuNDEtMS40MUwxMCAxNC4xN2w3LjU5LTcuNTlMMTkgOGwtOSA5eiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/AMG555/VoxForge/releases/latest)
-[![Release](https://img.shields.io/badge/Release-v0.10.3-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
+[![Download VoxForge](https://img.shields.io/badge/⬇️_Download-VoxForge_v0.11.0-20bf6b?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyem0tMiAxNWwtNS01IDEuNDEtMS40MUwxMCAxNC4xN2w3LjU5LTcuNTlMMTkgOGwtOSA5eiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/AMG555/VoxForge/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.11.0-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
 
-[![Status](https://img.shields.io/badge/Status-Production_Ready_v0.10.3-brightgreen.svg)](docs/architecture.md)
+[![Status](https://img.shields.io/badge/Status-Public_Beta_v0.11.0-orange.svg)](docs/architecture.md)
 [![License](https://img.shields.io/badge/License-Apache_2.0_OR_MIT-blue.svg)](#license)
 [![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange.svg)](https://www.rust-lang.org)
 [![Desktop](https://img.shields.io/badge/Desktop-Tauri_v2_%2B_React_19-61dafb.svg)](https://v2.tauri.app)
 [![API](https://img.shields.io/badge/API-OpenAI_TTS_Compatible-green.svg)](docs/api.md)
 [![Platform](https://img.shields.io/badge/Platform-Linux_%7C_macOS_%7C_Windows-lightgrey.svg)](docs/architecture.md)
 
-*An open-source, private, self-hosted neural speech workstation and native desktop app in Rust. Zero-Python core startup with native Piper C++, 646+ language zero-shot cloning, Cantonese/global neural voices, optional PyTorch extensions (Chatterbox-Turbo, KittenTTS 2, F5-TTS, Canto-TTS, Kokoro), broadcast DSP mastering, and MCP server.*
+*An open-source, local-first neural speech workstation and native desktop app in Rust. Zero-Python core startup with native Piper C++, zero-shot reference cloning via Qwen3-TTS, 130+ Edge-TTS locales plus native-script routing, optional PyTorch extensions (Chatterbox-Turbo, KittenTTS 2, F5-TTS, Canto-TTS, Kokoro), broadcast DSP mastering, and an MCP server.*
 
-[Downloads](#-direct-downloads--instant-setup) • [TTS Engines & Models](docs/tts-engines.md) • [Features](#-key-capabilities) • [Installation Guide](docs/installation.md) • [User Manual](docs/user-guide.md) • [Architecture](docs/architecture.md) • [API Spec](docs/api.md) • [Wireframes](docs/wireframes.md) • [Hardware Tiers](#hardware-profiler)
+[Downloads](#-direct-downloads--instant-setup) • [TTS Engines & Models](docs/tts-engines.md) • [Features](#-key-capabilities) • [Benchmarks](docs/benchmarks.md) • [Model Provenance](docs/model-provenance.md) • [Installation Guide](docs/installation.md) • [User Manual](docs/user-guide.md) • [Architecture](docs/architecture.md) • [API Spec](docs/api.md) • [MCP](docs/mcp.md) • [Wireframes](docs/wireframes.md)
 
 </div>
 
 ---
 
 > [!NOTE]
-> **Project Status: Standalone Desktop + API v0.10.3**  
-> Built as a 15-crate Rust workspace with a native **Tauri v2 Desktop App** (`voxforge-desktop`) + CLI/API daemon (`voxforge`): zero-Python startup (`Native Rust Core` + 1-click standalone native Piper C++ runtime) plus optional PyTorch sidecar engines (Chatterbox-Turbo, Chatterbox-23Lang, KittenTTS 2, F5-TTS, Canto-TTS, OmniVoice, CosyVoice, Kokoro), zero-shot voice cloning across 646 languages, voice blend studio, Whisper ASR, visual DAG pipeline builder, 19-tool MCP server, SHA-256 verified auto-updater, and OpenAI-compatible API. All 15 crates pass automated tests.
+> **Project Status: Public Beta — Desktop + API v0.11.0**  
+> Built as a 15-crate Rust workspace with a native **Tauri v2 Desktop App** (`voxforge-desktop`) + CLI/API daemon (`voxforge`): zero-Python startup (`Native Rust Core` + 1-click standalone native Piper C++ runtime) plus optional PyTorch sidecar engines (Chatterbox-Turbo, Chatterbox-23Lang, KittenTTS 2, F5-TTS, Canto-TTS, OmniVoice, CosyVoice, Kokoro). Zero-shot reference cloning runs through the Qwen3-TTS path (English + Mandarin reference audio; other scripts route to the closest available base voice). Also includes voice blend studio, Whisper ASR, visual DAG pipeline builder, 19-tool MCP server, SHA-256 verified auto-updater, and OpenAI-compatible API.
 
 > [!TIP]
-> **100% Local & Privacy Guaranteed**  
-> All neural voice synthesis, cloning, and transcription execute directly on your machine. Zero telemetry, zero audio streaming to external clouds, zero tracking. Fully functional offline.
+> **Local-first by default — know which engine leaves the machine**  
+> Piper, Kokoro, Qwen3-TTS and Whisper run on your hardware. Edge-TTS is a Microsoft cloud relay and streams the requested text for synthesis; select a local engine for air-gapped work. The auto-updater checks GitHub Releases at startup unless `VOXFORGE_DISABLE_UPDATE_CHECK=1` is set. No telemetry, no voice recordings uploaded, no tracking.
 
 ---
 
@@ -41,7 +41,7 @@
 Running an AI coding assistant? Copy-paste this single prompt to have your agent clone, build, launch, and verify VoxForge automatically:
 
 ```text
-Clone https://github.com/AMG555/VoxForge.git, navigate into VoxForge, launch the speech synthesis server and visual workstation (run `cargo run --bin voxforge` or use `./run.bat` on Windows / `./run.sh` on macOS/Linux; fallback to `npx github:AMG555/VoxForge` or `docker compose up -d` if no Rust compiler is installed), and verify that http://localhost:8080/health returns status ok.
+Clone https://github.com/AMG555/VoxForge.git, navigate into VoxForge, launch the speech synthesis server and visual workstation (run `cargo run --bin voxforge` or use `./run.bat` on Windows / `./run.sh` on macOS/Linux; fallback to `npx github:AMG555/VoxForge` or `docker compose up -d` if no Rust compiler is installed), and verify that http://localhost:8080/health returns `"status":"healthy"`.
 ```
 
 ---
@@ -54,7 +54,22 @@ Clone https://github.com/AMG555/VoxForge.git, navigate into VoxForge, launch the
 | **Clone & Run (Cargo)** | `git clone https://github.com/AMG555/VoxForge.git`<br>`cd VoxForge && cargo run --bin voxforge` | Builds Rust daemon + embedded React 19 UI, opens `http://localhost:8080` |
 | **Windows 1-Click** | Double-click `run.bat` | Auto-detects MSVC compiler, builds & opens workstation |
 | **Linux / macOS 1-Click** | `./run.sh` | Shell launcher for workstation daemon |
-| **Docker Container** | `docker compose up -d` | Builds and launches container with backend, embedded UI & Postgres |
+| **Docker (prebuilt)** | `docker run -p 8080:8080 -v voxforge-data:/app/data ghcr.io/amg555/voxforge:latest` | Pulls the release image (backend + embedded UI) |
+| **Docker Compose (source)** | `docker compose up -d` | Builds locally; add `--profile db` for the optional Postgres sidecar |
+
+---
+
+## 🧪 Proof: What Actually Runs
+
+| Voice Lab — native Piper, offline | Model Catalog — pinned checksum + licence |
+| :---: | :---: |
+| ![Voice Lab after synthesizing a line with the local Piper engine](assets/screenshots/voice-lab.png) | ![Catalog card showing the Verified badge and License link](assets/screenshots/catalog.png) |
+
+Both screenshots were captured from the `0.11.0` build on Windows 11 with the
+pinned `piper-en-lessac-medium` weights installed through the catalogue. The
+left panel rendered 7.4 s of audio locally (no cloud); the right panel shows the
+digest-backed `Verified` badge and the upstream licence link. Measured latency
+and the reproduction commands: [docs/benchmarks.md](docs/benchmarks.md).
 
 ---
 
@@ -77,7 +92,7 @@ Install standalone binary into system PATH or cleanly remove it with 1 command:
 
 - **🎙️ Unified Multi-Engine Speech Synthesis**: Abstract local neural and cloud speech engines (OmniVoice, CosyVoice 3, Kokoro-82M, Piper ONNX, Edge-TTS, and OpenAI Router) behind a single OpenAI-compatible API (`/v1/audio/speech`).
 - **🧬 Zero-Shot Voice Cloning & Voice Lab**: Extract 512-D neural speaker identity embeddings from 3-second reference audio (`POST /v1/voices/clone`). Includes 80Hz Butterworth filtering, adaptive energy VAD, peak normalization (-0.5 dBFS), 5-axis Director AI controls, and portable `.voxpersona` bundle sharing.
-- **🌐 646+ Languages & Cross-Lingual Synthesis**: Synthesize speech across 646+ languages and dialects with native Unicode script detection (Devanagari, Arabic, CJK, Malayalam, Cyrillic, Latin) and automatic RTL text alignment.
+- **🌐 Multi-Language & Cross-Lingual Synthesis**: Native script detection for 23 writing systems (Devanagari, Arabic, CJK, Malayalam, Cyrillic, Latin) routes text to the best available voice. Edge-TTS exposes 130+ BCP-47 locales; Piper/Kokoro/Qwen3 coverage depends on the installed weights (see [TTS Engines & Models](docs/tts-engines.md)).
 - **🔀 Voice Blend Studio & Biometric Verification**: Interpolate continuous acoustic speaker embeddings between two voice profiles with spherical linear interpolation (`POST /v1/voices/profiles/blend`), and verify speaker identity similarity across 5 acoustic dimensions (`POST /v1/voices/verify`).
 - **🎛️ Visual DAG Pipeline Studio**: Infinite node canvas with focal zoom (`0.25x` to `2.5x`), Kahn's topological execution, magnetic snapping, multi-node clipboard copying (`Ctrl+C`), video dubbing time-stretching (WSOLA), and audiobook resumption checkpointing (`resume.json`).
 - **🤖 Model Context Protocol (MCP) Server**: Built-in JSON-RPC 2.0 server over `stdio` and Streamable HTTP (`POST /mcp`) providing 19 speech tools, 4 resource streams, and 2 prompts with 1-click config export in the Studio navbar (`MCP Bridge`) for Claude Desktop, Cursor, Google Antigravity, and Windsurf.
@@ -154,6 +169,10 @@ For complete technical specifications, sequence diagrams, and lifecycle document
 - [Model Context Protocol (MCP) Integration](docs/mcp.md)
 - [UI/UX Wireframes & Component Specs](docs/wireframes.md)
 - [REST & WebSocket API Reference](docs/api.md)
+- [Client Recipes (cURL, Python, OpenAI SDK, Node, MCP)](docs/client-recipes.md)
+- [Model Provenance, Checksums & Licences](docs/model-provenance.md)
+- [Measured Benchmarks & Reproducible Methodology](docs/benchmarks.md)
+- [Install VoxForge as an Agent](docs/install/agent.md)
 - [Architecture Decision Records (ADRs)](docs/decisions/)
 
 ---
@@ -193,12 +212,20 @@ Connect Claude Desktop, Cursor, Google Antigravity, Windsurf, or Roo Code direct
 
 ### 2. Docker Containers (All-in-One & Neural Stack)
 
-Launch the unified container (backend + embedded visual UI) from a cloned repository:
+Pull the release image (backend + embedded visual UI):
+
+```bash
+docker run -d --name voxforge -p 8080:8080 \
+  -v voxforge-data:/app/data -v voxforge-models:/app/models \
+  ghcr.io/amg555/voxforge:latest
+```
+
+Or build from a cloned repository:
 
 ```bash
 docker compose up -d
 ```
-Or start multi-service stack with persistent database and neural microservices:
+Postgres is optional and opt-in; start it with `docker compose --profile db up -d`. The neural stack compose file is a source-build path:
 ```bash
 docker compose -f docker-compose.neural.yml up -d
 ```
@@ -356,12 +383,12 @@ voxforge/
 ### Prerequisites
 
 - Rust 1.80+ (`cargo`, `rustc`)
-- Node.js 20+ & pnpm (for Web UI development)
-- SQLite3 / PostgreSQL (optional for local database verification)
+- Node.js 20+ & npm (for Web UI development)
+- SQLite3 / PostgreSQL (optional; SQLite is the default store)
 
 ### Running Rust Workspace Tests
 
-The workspace features a comprehensive 360+ automated test suite covering acoustic quality metrics, DAG scheduling, topological sorting, storage isolation, hardware tiering, voice cloning, SSRF/update integrity verification, ASR transcriptions, model catalogs, MCP protocol, and REST/WebSocket API endpoints:
+The workspace test suite covers acoustic quality metrics, DAG scheduling, topological sorting, storage isolation, hardware tiering, voice cloning, SSRF/update integrity verification, ASR transcriptions, model catalogue checksum pinning, MCP protocol, and REST/WebSocket API endpoints:
 
 ```bash
 # Run all unit and integration tests across crates

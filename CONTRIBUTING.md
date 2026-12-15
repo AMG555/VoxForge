@@ -68,8 +68,36 @@ We welcome ideas for new engines, audio processing nodes, or UI workflows!
 
 ## Architecture Overview
 
-- `crates/voxforge-core`: Shared audio buffers, pipeline primitives, config types.
-- `crates/voxforge-engine`: Neural TTS engine adapters (Piper, XTTS, Kokoro, Whisper).
-- `crates/voxforge-server`: High-performance Axum HTTP/WebSocket streaming server.
-- `crates/voxforge-cli`: Turnkey CLI and background server launcher.
-- `ui/`: Modern neural audio workstation frontend built with TypeScript & Vanilla CSS.
+- `crates/voxforge-core`: Domain models, audio buffers, error taxonomy, `DataStore` trait.
+- `crates/voxforge-engine`: TTS engine adapters (Piper, Kokoro, Edge-TTS, Qwen3-TTS, OpenAI router).
+- `crates/voxforge-api`: Axum REST/WebSocket server, embedded Studio UI, OpenAPI, MCP HTTP bridge.
+- `crates/voxforge-audio`: DSP, mastering, watermarking, media demux/mux.
+- `crates/voxforge-catalog`: Curated model catalogue, checksum-verified downloads.
+- `crates/voxforge-mcp`: JSON-RPC 2.0 MCP server (19 tools, 4 resources, 2 prompts).
+- `crates/voxforge-cli`: Unified CLI (`serve`, `synth`, `bench`, `ab-test`, `models`, `mcp`, `update`).
+- `ui/`: React 19 + TypeScript + Tailwind Studio (embedded from `crates/voxforge-api/ui_dist/`).
+
+See `AGENTS.md` for the canonical module map and the gotchas that bite most often.
+
+---
+
+## Commit & PR Conventions
+
+- Use conventional commits: `fix(api): ...`, `feat(engine): ...`, `docs: ...`,
+  `ci: ...`, `chore(release): ...`.
+- Keep each commit atomic and buildable; do not mix a refactor with a behaviour
+  change.
+- Run the same gates CI runs before pushing:
+
+  ```bash
+  cargo fmt --all --check
+  cargo clippy --workspace --all-targets -- -D warnings
+  cargo test --workspace
+  npm --prefix ui run lint
+  npm run ui:build   # only if ui/ changed; commit crates/voxforge-api/ui_dist/
+  ```
+
+- Do not weaken a test, a lint, or a checksum pin to get a green build. If a
+  gate looks wrong, say so in the PR instead of editing it.
+- New model catalogue entries must include a pinned `sha256`, `license`, and
+  `license_url`; `cargo test -p voxforge-catalog` enforces this.
