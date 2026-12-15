@@ -13,7 +13,6 @@ use axum::{
     Json,
 };
 use serde::{Deserialize, Serialize};
-use std::io::Cursor;
 use voxforge_asr::{AsrEngineInfo, TranscriptionOptions};
 use voxforge_core::error::ProblemDetails;
 
@@ -367,16 +366,19 @@ fn decode_audio_input(payload: &TranscriptionRequestPayload) -> Result<(Vec<i16>
             return Err("Decoded audio payload is empty".to_string());
         }
 
-        // Try reading as WAV with hound
+        // A RIFF/WAVE container is decoded through the shared WAV decoder, which
+        // handles 16/24/32-bit int and 32-bit float, validates the header, and caps
+        // the sample count. A container that cannot be decoded is an error — never
+        // fall through to the raw-PCM branch below, which would feed garbage to the
+        // ASR engine and return a fabricated transcript with HTTP 200.
         if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
-            let cursor = Cursor::new(&bytes);
-            if let Ok(mut reader) = hound::WavReader::new(cursor) {
-                let spec = reader.spec();
-                let samples: Result<Vec<i16>, _> = reader.samples::<i16>().collect();
-                if let Ok(s) = samples {
-                    return Ok((s, spec.sample_rate));
-                }
+            let (samples, sample_rate) =
+                voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(&bytes)
+                    .map_err(|e| format!("Invalid WAV audio payload: {e}"))?;
+            if samples.is_empty() {
+                return Err("WAV file contains no audio samples".to_string());
             }
+            return Ok((samples, sample_rate));
         }
 
         // Fallback: parse 16-bit little-endian samples at 16000Hz
@@ -397,14 +399,14 @@ fn decode_audio_input(payload: &TranscriptionRequestPayload) -> Result<(Vec<i16>
             return Err("Invalid audio file path: directory traversal is strictly forbidden and file must be a .wav".to_string());
         }
 
-        if let Ok(mut reader) = hound::WavReader::open(path) {
-            let spec = reader.spec();
-            let samples: Result<Vec<i16>, _> = reader.samples::<i16>().collect();
-            if let Ok(s) = samples {
-                return Ok((s, spec.sample_rate));
-            }
+        let bytes =
+            std::fs::read(path).map_err(|e| format!("Could not read audio file '{path}': {e}"))?;
+        let (samples, sample_rate) = voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(&bytes)
+            .map_err(|e| format!("Invalid WAV file at '{path}': {e}"))?;
+        if samples.is_empty() {
+            return Err(format!("WAV file at '{path}' contains no audio samples"));
         }
-        return Err(format!("Could not read valid WAV file at '{path}'"));
+        return Ok((samples, sample_rate));
     }
 
     Err("Either 'audio_base64' or 'audio_path' must be provided".to_string())
@@ -486,5 +488,72 @@ mod tests {
     #[test]
     fn test_invalid_audio_payload_errors() {
         assert!(decode_audio_input(&payload_with_base64("not valid audio!!")).is_err());
+    }
+
+    fn wav_bytes_float32() -> Vec<u8> {
+        use hound::{SampleFormat, WavSpec, WavWriter};
+        let spec = WavSpec {
+            channels: 1,
+            sample_rate: 16000,
+            bits_per_sample: 32,
+            sample_format: SampleFormat::Float,
+        };
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = WavWriter::new(&mut buf, spec).unwrap();
+            for _ in 0..160 {
+                writer.write_sample(0.1f32).unwrap();
+            }
+            writer.finalize().unwrap();
+        }
+        buf.into_inner()
+    }
+
+    #[test]
+    fn test_decode_converts_non_16_bit_wav_instead_of_garbage_pcm() {
+        // A RIFF/WAVE container holding 32-bit float samples used to fail the direct
+        // 16-bit read and fall through to the raw-PCM branch, feeding garbage to the
+        // ASR engine. It must now be decoded properly (converted to 16-bit PCM).
+        let wav = wav_bytes_float32();
+        assert_eq!(&wav[0..4], b"RIFF");
+        let (samples, sr) = decode_audio_input(&payload_with_base64(&hex::encode(&wav)))
+            .expect("float WAV decodes");
+        assert_eq!(samples.len(), 160);
+        assert_eq!(sr, 16000);
+        // 0.1 * 32767 ≈ 3277, well inside i16 range and not a zero/garbage block.
+        assert!(samples.iter().any(|&s| s != 0));
+    }
+
+    #[test]
+    fn test_decode_rejects_malformed_wav_container() {
+        // A file that claims to be RIFF/WAVE but cannot be parsed must error, not be
+        // reinterpreted as raw PCM.
+        let bad = b"RIFF____WAVE______________________".to_vec();
+        let err = decode_audio_input(&payload_with_base64(&hex::encode(&bad)))
+            .expect_err("malformed WAV container must be rejected");
+        assert!(err.contains("Invalid WAV audio payload"), "got: {err}");
+    }
+
+    #[test]
+    fn test_decode_accepts_valid_16_bit_wav() {
+        use hound::{SampleFormat, WavSpec, WavWriter};
+        let spec = WavSpec {
+            channels: 1,
+            sample_rate: 16000,
+            bits_per_sample: 16,
+            sample_format: SampleFormat::Int,
+        };
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = WavWriter::new(&mut buf, spec).unwrap();
+            for i in 0..160i16 {
+                writer.write_sample(i * 100).unwrap();
+            }
+            writer.finalize().unwrap();
+        }
+        let (samples, sr) =
+            decode_audio_input(&payload_with_base64(&hex::encode(buf.into_inner()))).unwrap();
+        assert_eq!(samples.len(), 160);
+        assert_eq!(sr, 16000);
     }
 }

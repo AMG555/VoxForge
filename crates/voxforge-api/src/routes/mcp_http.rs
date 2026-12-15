@@ -1,7 +1,7 @@
 use axum::{
     body::Body,
     extract::State,
-    http::{header, HeaderMap, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::Response,
 };
 
@@ -52,6 +52,11 @@ pub async fn handle_mcp_post(
 /// streamable-HTTP spec, a server that offers no SSE stream MUST answer `GET`
 /// with `405 Method Not Allowed` rather than open a stream that never carries a
 /// message (the legacy HTTP+SSE handshake this replaced was effectively dead).
-pub async fn handle_mcp_get() -> StatusCode {
-    StatusCode::METHOD_NOT_ALLOWED
+pub async fn handle_mcp_get() -> Response {
+    let mut res = Response::new(Body::empty());
+    *res.status_mut() = StatusCode::METHOD_NOT_ALLOWED;
+    // RFC 9110 §15.5.6: a 405 response MUST list the supported methods.
+    res.headers_mut()
+        .insert(header::ALLOW, HeaderValue::from_static("POST"));
+    res
 }

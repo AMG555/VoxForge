@@ -212,28 +212,89 @@ pub async fn import_persona(
     State(state): State<AppState>,
     Json(bundle): Json<voxforge_engine::PersonaBundle>,
 ) -> Result<Json<voxforge_core::models::VoiceProfile>, (StatusCode, Json<ProblemDetails>)> {
-    let profile = bundle.unpack_profile();
+    // Validate the untrusted bundle before it can reach the store: reject blank
+    // ids/names, unsupported format versions, and bundles that smuggle a
+    // filesystem path instead of inlined audio.
+    let profile = bundle
+        .unpack_profile_for_import()
+        .map_err(|e| import_bundle_error(&e))?;
 
-    // A blank id cannot be persisted (the store sanitizes it away) and would be
-    // reported as a successful import while never reaching disk.
-    if profile.id.trim().is_empty() {
+    // An id that is too long or sanitizes away would be reported as a successful
+    // import while never reaching disk, so refuse it up front.
+    if voxforge_engine::VoiceProfileStore::sanitize_id(&profile.id).is_none() {
         return Err(problem(
             StatusCode::BAD_REQUEST,
             "Invalid Persona Bundle",
-            "Imported persona bundle has an empty voice profile id".to_string(),
+            format!(
+                "Imported persona bundle id '{}' is not a valid, persistable profile id \
+                 (must be 1-128 characters)",
+                profile.id
+            ),
             "/v1/voices/import",
         ));
     }
-    if profile.name.trim().is_empty() {
+    if profile
+        .reference_audio_base64
+        .as_deref()
+        .map(str::len)
+        .unwrap_or(0)
+        > MAX_PERSONA_AUDIO_BASE64
+    {
         return Err(problem(
-            StatusCode::BAD_REQUEST,
-            "Invalid Persona Bundle",
-            "Imported persona bundle has an empty voice profile name".to_string(),
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Persona Bundle Too Large",
+            format!(
+                "Inlined reference audio exceeds the {} byte import limit",
+                MAX_PERSONA_AUDIO_BASE64
+            ),
             "/v1/voices/import",
         ));
     }
 
-    state.voice_profiles.insert(profile.clone()).await;
+    // Persist durably: a write failure must not be reported as a successful import.
+    state
+        .voice_profiles
+        .insert_checked(profile.clone())
+        .await
+        .map_err(|e| {
+            problem(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Persona Import Failed",
+                format!("Failed to persist imported voice profile: {e}"),
+                "/v1/voices/import",
+            )
+        })?;
 
     Ok(Json(profile))
+}
+
+/// Largest inlined reference-audio payload accepted on import (Base64 characters,
+/// ≈ 24 MB of audio). Keeps a malicious bundle from ballooning memory before decode.
+const MAX_PERSONA_AUDIO_BASE64: usize = 32 * 1024 * 1024;
+
+/// Map a bundle validation failure to the matching HTTP problem response.
+fn import_bundle_error(
+    e: &voxforge_engine::PersonaBundleError,
+) -> (StatusCode, Json<ProblemDetails>) {
+    use voxforge_engine::PersonaBundleError as E;
+    match e {
+        E::UnsupportedFormatVersion { .. } | E::ReferenceAudioPathRejected { .. } => problem(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Invalid Persona Bundle",
+            e.to_string(),
+            "/v1/voices/import",
+        ),
+        E::MissingProfileId | E::MissingProfileName => problem(
+            StatusCode::BAD_REQUEST,
+            "Invalid Persona Bundle",
+            e.to_string(),
+            "/v1/voices/import",
+        ),
+        E::ReferenceAudioUnreadable { .. } => problem(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Invalid Persona Bundle",
+            e.to_string(),
+            "/v1/voices/import",
+        ),
+    }
 }
