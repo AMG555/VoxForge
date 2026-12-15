@@ -193,6 +193,27 @@ export interface CatalogListPayload {
   models: CatalogItem[];
 }
 
+/** Live progress for one model install, mirrored from the server. */
+export interface InstallProgress {
+  model_id: string;
+  phase: 'queued' | 'downloading' | 'verifying' | 'installed' | 'failed';
+  bytes_downloaded: number;
+  total_bytes: number | null;
+  percent: number | null;
+  bytes_per_sec: number;
+  eta_secs: number | null;
+  message: string;
+  started_at: string;
+  updated_at: string;
+  finished_at: string | null;
+}
+
+export interface InstallAcceptedPayload {
+  model_id: string;
+  status: 'accepted';
+  progress: InstallProgress | null;
+}
+
 export interface EngineHealthInfo {
   id: string;
   name: string;
@@ -422,6 +443,8 @@ export interface SetupStatusResponse {
   hardware: HardwareProfileFull;
   discovered_pythons: DiscoveredPython[];
   installed_packages: PythonPackagesStatus;
+  installed_model_files: string[];
+  piper_native_installed: boolean;
   profiles: RuntimeProfileSpec[];
 }
 

@@ -20,7 +20,7 @@ import {
   ChevronUp,
   Search,
 } from 'lucide-react';
-import { CatalogItem, HardwareProfile, RuntimeStatusResponse } from '../../types';
+import { CatalogItem, HardwareProfile, InstallProgress, RuntimeStatusResponse } from '../../types';
 import { ScreenHeader } from '../common/ScreenHeader';
 import { getFitBadgeClasses } from '../../services/engineMetadata';
 import { isTauriRuntime, openExternalUrl } from '../../services/desktopBridge';
@@ -33,6 +33,25 @@ const RUNTIME_LABELS: Record<string, string> = {
   python_kokoro: 'Optional Kokoro Sidecar',
   python_sidecar: 'Optional Python Sidecar',
   onnx_runtime: 'ONNX Weights',
+};
+
+const formatBytes = (bytes: number): string => {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const magnitude = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const value = bytes / 1024 ** magnitude;
+  return `${value >= 100 || magnitude === 0 ? Math.round(value) : value.toFixed(1)} ${units[magnitude]}`;
+};
+
+const formatEta = (seconds: number): string => {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  const total = Math.round(seconds);
+  if (total < 60) return `${total}s`;
+  const minutes = Math.floor(total / 60);
+  const rest = total % 60;
+  if (minutes < 60) return rest ? `${minutes}m ${rest}s` : `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${minutes % 60}m`;
 };
 
 export const ModelCatalog: React.FC = () => {
@@ -49,6 +68,8 @@ export const ModelCatalog: React.FC = () => {
   const [bestFitOnly, setBestFitOnly] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [installingId, setInstallingId] = useState<string | null>(null);
+  const [installProgress, setInstallProgress] = useState<Record<string, InstallProgress>>({});
+  const cancelledPollsRef = useRef<Set<string>>(new Set());
   const [runtimeBusy, setRuntimeBusy] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [confirmUninstallId, setConfirmUninstallId] = useState<string | null>(null);
@@ -246,30 +267,94 @@ export const ModelCatalog: React.FC = () => {
     }
   };
 
+  /**
+   * Poll the server until the install leaves the "working" phases. The download
+   * itself runs server-side, so navigating away or closing the panel cannot kill
+   * it — only the progress display stops updating.
+   */
+  const trackInstall = async (id: string) => {
+    cancelledPollsRef.current.delete(id);
+    while (!unmountedRef.current && !cancelledPollsRef.current.has(id)) {
+      let progress: InstallProgress | null = null;
+      try {
+        progress = await api.getInstallProgress(id);
+      } catch {
+        // A transient poll failure is not an install failure; try again.
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        continue;
+      }
+      if (unmountedRef.current || cancelledPollsRef.current.has(id)) return;
+      if (!progress) {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        continue;
+      }
+      setInstallProgress((prev) => ({ ...prev, [id]: progress as InstallProgress }));
+      if (progress.phase === 'installed') {
+        setInstallingId((current) => (current === id ? null : current));
+        await fetchModels();
+        setMessage({ text: `Model '${id}' installed successfully and ready!`, type: 'success' });
+        return;
+      }
+      if (progress.phase === 'failed') {
+        setInstallingId((current) => (current === id ? null : current));
+        setMessage({ text: progress.message || `Failed to install '${id}'`, type: 'error' });
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 700));
+    }
+  };
+
   const handleInstall = async (id: string) => {
     setInstallingId(id);
     setMessage(null);
+    setInstallProgress((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
     try {
-      const res = await api.installModel(id);
-      setModels((prev) =>
-        prev.map((m) =>
-          m.id === id
-            ? {
-                ...m,
-                status: 'installed',
-                local_path: res.local_path || `models/${id}.onnx`,
-              }
-            : m
-        )
-      );
-      setMessage({ text: `Model '${id}' installed successfully and ready!`, type: 'success' });
-      await fetchModels();
+      // Background mode returns in milliseconds and keeps downloading even if the
+      // panel closes; progress then comes from `/v1/catalog/installs/{id}`.
+      const res = await api.installModel(id, { background: true });
+      const accepted = res as { progress?: InstallProgress | null };
+      if (accepted.progress) {
+        setInstallProgress((prev) => ({ ...prev, [id]: accepted.progress as InstallProgress }));
+      }
+      await trackInstall(id);
     } catch (err: any) {
-      setMessage({ text: err.message || `Failed to install '${id}'`, type: 'error' });
-    } finally {
-      setInstallingId(null);
+      setInstallingId((current) => (current === id ? null : current));
+      setMessage({ text: err?.message || `Failed to install '${id}'`, type: 'error' });
     }
   };
+
+  // An install may already be running (started here before a reload, or from
+  // another tab). Pick those up instead of pretending nothing is happening.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const installs = await api.listInstalls();
+        if (cancelled || unmountedRef.current) return;
+        const active = installs.filter(
+          (entry) => entry.phase === 'queued' || entry.phase === 'downloading' || entry.phase === 'verifying'
+        );
+        if (active.length === 0) return;
+        setInstallProgress((prev) => {
+          const next = { ...prev };
+          for (const entry of active) next[entry.model_id] = entry;
+          return next;
+        });
+        setInstallingId(active[0].model_id);
+        for (const entry of active) void trackInstall(entry.model_id);
+      } catch {
+        // No tracked installs, or the server is older than this endpoint.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleUninstall = async (id: string) => {
     if (confirmUninstallId !== id) {
@@ -345,7 +430,11 @@ export const ModelCatalog: React.FC = () => {
                 </span>
               </div>
               <span className="text-2xs font-mono vf-tnum text-content-muted">
-                {runtimes.installed_model_files.length} local weight file(s)
+                {runtimes.installed_model_files.length === 0
+                  ? 'No local weights installed'
+                  : `${runtimes.installed_model_files.length} local weight file${
+                      runtimes.installed_model_files.length === 1 ? '' : 's'
+                    }`}
               </span>
             </div>
 
@@ -767,6 +856,12 @@ export const ModelCatalog: React.FC = () => {
             .map((model) => {
             const isInstalled = model.status?.toLowerCase() === 'installed';
             const isInstalling = installingId === model.id;
+            const progress = installProgress[model.id];
+            const isWorking =
+              !!progress &&
+              (progress.phase === 'queued' ||
+                progress.phase === 'downloading' ||
+                progress.phase === 'verifying');
             const sizeMb = Math.round(model.size_bytes / (1024 * 1024));
             const fit = model.system_fit;
             const vramRecommended = (model.min_vram_mb ?? 0) > 0
@@ -910,6 +1005,35 @@ export const ModelCatalog: React.FC = () => {
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
+                    ) : isWorking && progress ? (
+                      <div className="space-y-1.5 vf-tnum" role="status" aria-live="polite">
+                        <div className="flex items-center justify-between text-2xs font-mono">
+                          <span className="text-content-secondary">
+                            {progress.phase === 'verifying'
+                              ? 'Verifying checksum'
+                              : progress.phase === 'queued'
+                                ? 'Queued'
+                                : `Downloading ${formatBytes(progress.bytes_downloaded)}${
+                                    progress.total_bytes ? ` / ${formatBytes(progress.total_bytes)}` : ''
+                                  }`}
+                          </span>
+                          <span className="text-content">
+                            {progress.percent != null ? `${Math.round(progress.percent)}%` : '…'}
+                          </span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-elevated overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-[width] duration-500 ease-out ${
+                              progress.phase === 'verifying' ? 'bg-info animate-pulse' : 'bg-brand'
+                            }`}
+                            style={{ width: `${Math.max(4, progress.percent ?? 4)}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-2xs font-mono text-content-muted">
+                          <span>{progress.bytes_per_sec > 0 ? `${formatBytes(progress.bytes_per_sec)}/s` : 'starting…'}</span>
+                          <span>{progress.eta_secs != null ? `${formatEta(progress.eta_secs)} left` : ''}</span>
+                        </div>
+                      </div>
                     ) : (
                       <button
                         onClick={() => handleInstall(model.id)}
@@ -919,7 +1043,7 @@ export const ModelCatalog: React.FC = () => {
                         {isInstalling ? (
                           <>
                             <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                            <span>Installing...</span>
+                            <span>Starting…</span>
                           </>
                         ) : (
                           <>

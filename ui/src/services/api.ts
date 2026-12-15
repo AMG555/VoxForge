@@ -7,6 +7,8 @@ import {
   CatalogListPayload,
   CloneVoicePayload,
   HardwareInfo,
+  InstallAcceptedPayload,
+  InstallProgress,
   PipelineDefinition,
   RefineVoicePayload,
   RuntimeStatusResponse,
@@ -291,16 +293,39 @@ export const api = {
     return parseJson(res);
   },
 
-  async installModel(id: string): Promise<CatalogItem> {
-    const res = await longRequest(`${BASE_URL}/v1/catalog/models/${encodeURIComponent(id)}/install`, {
-      method: 'POST',
-      headers: getHeaders({ 'Content-Type': 'application/json' }),
-    });
+  async installModel(id: string, options?: { background?: boolean }): Promise<CatalogItem | InstallAcceptedPayload> {
+    const query = options?.background ? '?background=true' : '';
+    const res = await longRequest(
+      `${BASE_URL}/v1/catalog/models/${encodeURIComponent(id)}/install${query}`,
+      {
+        method: 'POST',
+        headers: getHeaders({ 'Content-Type': 'application/json' }),
+      }
+    );
     if (!res.ok) {
       const err = await res.json().catch(() => ({ detail: 'Model install failed' }));
       throw new Error(err.detail || 'Model install failed');
     }
     return parseJson(res);
+  },
+
+  /** Progress for one install, or null when the server tracks nothing for it. */
+  async getInstallProgress(id: string): Promise<InstallProgress | null> {
+    const res = await request(
+      `${BASE_URL}/v1/catalog/installs/${encodeURIComponent(id)}`,
+      { headers: getHeaders() }
+    );
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error('Failed to read install progress');
+    return parseJson(res);
+  },
+
+  /** Every tracked install, including ones started from another tab or session. */
+  async listInstalls(): Promise<InstallProgress[]> {
+    const res = await request(`${BASE_URL}/v1/catalog/installs`, { headers: getHeaders() });
+    if (!res.ok) throw new Error('Failed to list installs');
+    const payload = (await parseJson(res)) as { installs?: InstallProgress[] };
+    return payload?.installs ?? [];
   },
 
   async uninstallModel(id: string): Promise<CatalogItem> {

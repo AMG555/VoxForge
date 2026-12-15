@@ -106,6 +106,18 @@ pub(crate) const ROUTE_OPERATIONS: &[RouteOperation] = &[
         "Models",
         "Install a catalog model",
     ),
+    op(
+        "/v1/catalog/installs",
+        GET,
+        "Models",
+        "List live model installs",
+    ),
+    op(
+        "/v1/catalog/installs/{id}",
+        GET,
+        "Models",
+        "Get live install progress",
+    ),
     // Voices
     op("/v1/voices", GET, "Voices", "List voice profiles"),
     op(

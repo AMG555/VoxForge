@@ -75,6 +75,15 @@ pub struct SetupStatusResponse {
     pub hardware: HardwareProfile,
     pub discovered_pythons: Vec<DiscoveredPython>,
     pub installed_packages: PythonPackagesStatus,
+    /// Catalog models whose weights are on disk right now.
+    ///
+    /// Onboarding used to decide "nothing is installed" from the Python package
+    /// probe alone, so installing a native Piper model (or anything through the
+    /// catalog) left the setup wizard asking to install things that were already
+    /// there.
+    pub installed_model_files: Vec<String>,
+    /// VoxForge's own managed Piper binary is present.
+    pub piper_native_installed: bool,
     pub profiles: Vec<RuntimeProfileSpec>,
 }
 
@@ -535,6 +544,7 @@ pub async fn get_setup_status(State(state): State<AppState>) -> Json<SetupStatus
         discover_python_interpreters(&rt_dir),
     );
     let installed_packages = probe_python_packages(active_py.as_deref()).await;
+    let installed_model_files = state.model_catalog.list_installed_ids().await;
     let (disk_available_bytes, disk_total_bytes) = query_disk_space_for_path(&rt_dir);
 
     Json(SetupStatusResponse {
@@ -549,6 +559,8 @@ pub async fn get_setup_status(State(state): State<AppState>) -> Json<SetupStatus
         hardware: state.hardware_profile.clone(),
         discovered_pythons,
         installed_packages,
+        installed_model_files,
+        piper_native_installed: voxforge_engine::piper::managed_piper_binary_path().is_some(),
         profiles: runtime_profile_specs(),
     })
 }

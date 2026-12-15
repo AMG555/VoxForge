@@ -166,6 +166,11 @@ pub fn build_api_router() -> Router<AppState> {
             "/v1/catalog/models/{id}/install",
             post(catalog::install_catalog_model),
         )
+        .route("/v1/catalog/installs", get(catalog::list_catalog_installs))
+        .route(
+            "/v1/catalog/installs/{id}",
+            get(catalog::get_catalog_install),
+        )
         // Model Context Protocol (MCP) Streamable HTTP Server.
         // A server with no SSE stream answers GET with 405 (see the handler).
         .route(

@@ -845,15 +845,45 @@ impl ModelCatalogStore {
     }
 
     /// Install/download a catalog model, validating host hardware constraints first.
+    ///
+    /// The whole lifecycle is published through [`crate::progress`] so the API can
+    /// report bytes, throughput and an ETA while the download runs.
     pub async fn install(&self, id: &str, hardware: &HardwareProfile) -> Result<CatalogItem> {
         let canonical = Self::canonical_model_id(id).to_string();
+        crate::progress::begin(&canonical);
+        crate::progress::set_phase(
+            &canonical,
+            crate::progress::InstallPhase::Downloading,
+            "Preparing download",
+        );
+        let result = self.install_tracked(id, hardware, &canonical).await;
+        match &result {
+            Ok(_) => crate::progress::set_phase(
+                &canonical,
+                crate::progress::InstallPhase::Installed,
+                "Installed",
+            ),
+            Err(e) => crate::progress::set_phase(
+                &canonical,
+                crate::progress::InstallPhase::Failed,
+                &e.to_string(),
+            ),
+        }
+        result
+    }
 
+    async fn install_tracked(
+        &self,
+        id: &str,
+        hardware: &HardwareProfile,
+        canonical: &str,
+    ) -> Result<CatalogItem> {
         // Snapshot the entry and validate constraints while holding only a read
         // lock: the download below can take minutes for multi-GB weights and must
         // not block catalog listings or lookups for the whole workspace.
         let snapshot = {
             let map = self.items.read().await;
-            map.get(&canonical).cloned().ok_or_else(|| {
+            map.get(canonical).cloned().ok_or_else(|| {
                 VoxForgeError::Engine(format!("Model '{id}' not found in catalog"))
             })?
         };
@@ -875,7 +905,7 @@ impl ModelCatalogStore {
         }
 
         let models_dir = Self::models_dir();
-        let filename = Self::target_filename_for_model(&canonical, snapshot.format);
+        let filename = Self::target_filename_for_model(canonical, snapshot.format);
         let target_path = models_dir.join(&filename);
 
         // Attempt live download if URL is HTTP/HTTPS unless explicitly disabled (or test simulated mode)
@@ -888,14 +918,19 @@ impl ModelCatalogStore {
             && (snapshot.download_url.starts_with("http://")
                 || snapshot.download_url.starts_with("https://"))
         {
-            Self::download_file(&snapshot.download_url, &target_path, &snapshot.sha256)
-                .await
-                .map_err(|e| {
-                    VoxForgeError::Engine(format!(
-                        "Failed to download model '{}' weights from {}: {}",
-                        id, snapshot.download_url, e
-                    ))
-                })?;
+            Self::download_file_with_progress(
+                &snapshot.download_url,
+                &target_path,
+                &snapshot.sha256,
+                Some(canonical),
+            )
+            .await
+            .map_err(|e| {
+                VoxForgeError::Engine(format!(
+                    "Failed to download model '{}' weights from {}: {}",
+                    id, snapshot.download_url, e
+                ))
+            })?;
 
             // Companion `.onnx.json` config required by Piper ONNX runtime
             if snapshot.download_url.contains("piper-voices")
@@ -937,7 +972,7 @@ impl ModelCatalogStore {
         }
 
         let mut map = self.items.write().await;
-        let item = map.get_mut(&canonical).ok_or_else(|| {
+        let item = map.get_mut(canonical).ok_or_else(|| {
             VoxForgeError::Engine(format!(
                 "Model '{id}' was removed from the catalog during install"
             ))
@@ -950,12 +985,31 @@ impl ModelCatalogStore {
     }
 
     /// Stream download weights from remote URL, computing SHA-256 and saving to disk.
+    ///
+    /// Bytes land in a sibling `.part` file and are renamed into place only after
+    /// the digest check, so a failed transfer never leaves a truncated file that
+    /// later looks like installed weights.
     pub async fn download_file(
         url: &str,
         dest: &std::path::Path,
         expected_sha256: &str,
     ) -> Result<()> {
-        use sha2::{Digest, Sha256};
+        Self::download_file_with_progress(url, dest, expected_sha256, None).await
+    }
+
+    /// [`Self::download_file`] plus live progress published under `progress_id`.
+    ///
+    /// Two things keep this at line speed: an interrupted transfer resumes from
+    /// the bytes already on disk, and a large file is pulled as several byte
+    /// ranges in parallel so a single capped connection does not become the
+    /// ceiling for the whole install.
+    pub async fn download_file_with_progress(
+        url: &str,
+        dest: &std::path::Path,
+        expected_sha256: &str,
+        progress_id: Option<&str>,
+    ) -> Result<()> {
+        use crate::progress;
         use tokio::io::AsyncWriteExt;
 
         if !Self::is_allowed_model_host(url) {
@@ -979,56 +1033,127 @@ impl ModelCatalogStore {
             .build()
             .map_err(|e| VoxForgeError::Engine(format!("Failed to build HTTP client: {e}")))?;
 
-        let mut res =
-            client.get(url).send().await.map_err(|e| {
-                VoxForgeError::Engine(format!("Failed to connect to model host: {e}"))
-            })?;
-
-        if !res.status().is_success() {
-            return Err(VoxForgeError::Engine(format!(
-                "Model download HTTP error: status {}",
-                res.status()
-            )));
-        }
-
-        // Stream into a sibling `.part` file and rename into place only after the
-        // digest checks pass, so a failed or aborted download never leaves a
-        // truncated file that later looks like installed weights.
         let part_path = {
             let mut p = dest.as_os_str().to_owned();
             p.push(".part");
             std::path::PathBuf::from(p)
         };
 
-        let mut file = tokio::fs::File::create(&part_path).await.map_err(|e| {
-            VoxForgeError::AudioProcessing(format!("Failed to create model file: {e}"))
-        })?;
+        let resume_from = tokio::fs::metadata(&part_path)
+            .await
+            .map(|meta| meta.len())
+            .unwrap_or(0);
 
-        let mut hasher = Sha256::new();
-        let mut total_bytes: u64 = 0;
-        while let Some(chunk) = res.chunk().await.map_err(|e| {
-            // Best-effort cleanup of the partial file; the error is what matters.
-            let _ = std::fs::remove_file(&part_path);
-            VoxForgeError::Engine(format!("Error streaming model weights: {e}"))
-        })? {
-            total_bytes = total_bytes.saturating_add(chunk.len() as u64);
-            hasher.update(&chunk);
-            if let Err(e) = file.write_all(&chunk).await {
-                let _ = std::fs::remove_file(&part_path);
-                return Err(VoxForgeError::AudioProcessing(format!(
-                    "Failed writing model file: {e}"
-                )));
+        let mut complete = false;
+
+        // Parallel ranged transfer only from a clean slate: resuming several
+        // ranges at once would need per-chunk bookkeeping that a single resumed
+        // stream already handles correctly.
+        let connections = std::env::var("VOXFORGE_DOWNLOAD_CONNECTIONS")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .map(|n| n.clamp(1, 8))
+            .unwrap_or(4);
+        if resume_from == 0 && connections > 1 {
+            if let Some(total) = Self::probe_total_size(&client, url).await {
+                if total >= 32 * 1024 * 1024 {
+                    if let Some(id) = progress_id {
+                        progress::set_total(id, total, 0);
+                    }
+                    Self::download_in_parallel(
+                        &client,
+                        url,
+                        &part_path,
+                        total,
+                        connections,
+                        progress_id,
+                    )
+                    .await?;
+                    complete = true;
+                }
             }
         }
 
-        if let Err(e) = file.flush().await {
-            let _ = std::fs::remove_file(&part_path);
-            return Err(VoxForgeError::AudioProcessing(format!(
-                "Failed to flush model file: {e}"
-            )));
-        }
-        drop(file);
+        if !complete {
+            // A `Range` request on the partial file resumes it; a server that
+            // answers 200 ignored the range, so the transfer restarts cleanly.
+            let offset = resume_from;
+            let mut request = client.get(url);
+            if offset > 0 {
+                request = request.header(reqwest::header::RANGE, format!("bytes={offset}-"));
+            }
+            let mut res = request.send().await.map_err(|e| {
+                VoxForgeError::Engine(format!("Failed to connect to model host: {e}"))
+            })?;
 
+            let mut status = res.status();
+            if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && offset > 0 {
+                // The partial file is not a valid prefix (stale or corrupt).
+                let _ = tokio::fs::remove_file(&part_path).await;
+                res = client.get(url).send().await.map_err(|e| {
+                    VoxForgeError::Engine(format!("Failed to restart model download: {e}"))
+                })?;
+                status = res.status();
+            }
+            if !status.is_success() {
+                return Err(VoxForgeError::Engine(format!(
+                    "Model download HTTP error: status {status}"
+                )));
+            }
+
+            let resuming = status == reqwest::StatusCode::PARTIAL_CONTENT && offset > 0;
+            let total = if resuming {
+                Self::total_from_content_range(&res)
+                    .or_else(|| res.content_length().map(|len| len + offset))
+            } else {
+                res.content_length()
+            };
+            if let Some(id) = progress_id {
+                if let Some(total) = total {
+                    progress::set_total(id, total, if resuming { offset } else { 0 });
+                }
+            }
+
+            let mut file = tokio::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .append(resuming)
+                .truncate(!resuming)
+                .open(&part_path)
+                .await
+                .map_err(|e| {
+                    VoxForgeError::AudioProcessing(format!("Failed to create model file: {e}"))
+                })?;
+
+            while let Some(chunk) = res.chunk().await.map_err(|e| {
+                // Best-effort cleanup of the partial file; the error is what matters.
+                let _ = std::fs::remove_file(&part_path);
+                VoxForgeError::Engine(format!("Error streaming model weights: {e}"))
+            })? {
+                if let Some(id) = progress_id {
+                    progress::add_bytes(id, chunk.len() as u64);
+                }
+                if let Err(e) = file.write_all(&chunk).await {
+                    let _ = std::fs::remove_file(&part_path);
+                    return Err(VoxForgeError::AudioProcessing(format!(
+                        "Failed writing model file: {e}"
+                    )));
+                }
+            }
+
+            if let Err(e) = file.flush().await {
+                let _ = std::fs::remove_file(&part_path);
+                return Err(VoxForgeError::AudioProcessing(format!(
+                    "Failed to flush model file: {e}"
+                )));
+            }
+            drop(file);
+        }
+
+        let total_bytes = tokio::fs::metadata(&part_path)
+            .await
+            .map(|meta| meta.len())
+            .unwrap_or(0);
         if total_bytes < 64 {
             let _ = tokio::fs::remove_file(&part_path).await;
             return Err(VoxForgeError::Engine(format!(
@@ -1036,7 +1161,13 @@ impl ModelCatalogStore {
             )));
         }
 
-        let hash = hex::encode(hasher.finalize());
+        // Hash from disk once: a resumed or parallel transfer has no single
+        // stream to digest on the way in.
+        if let Some(id) = progress_id {
+            progress::set_phase(id, progress::InstallPhase::Verifying, "Verifying checksum");
+        }
+        let hash = Self::sha256_of_file(&part_path).await?;
+
         let pinned = !expected_sha256.is_empty() && !expected_sha256.starts_with("placeholder");
         if pinned {
             if hash != expected_sha256 {
@@ -1077,6 +1208,182 @@ impl ModelCatalogStore {
         Ok(())
     }
 
+    /// `Content-Length` + `Accept-Ranges: bytes` of a remote file, when offered.
+    async fn probe_total_size(client: &reqwest::Client, url: &str) -> Option<u64> {
+        let res = client
+            .head(url)
+            .timeout(std::time::Duration::from_secs(15))
+            .send()
+            .await
+            .ok()?;
+        if !res.status().is_success() {
+            return None;
+        }
+        let ranges = res
+            .headers()
+            .get(reqwest::header::ACCEPT_RANGES)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        if !ranges.to_ascii_lowercase().contains("bytes") {
+            return None;
+        }
+        res.content_length().filter(|len| *len > 0)
+    }
+
+    /// Total size from a `Content-Range: bytes 0-0/1234` response header.
+    fn total_from_content_range(res: &reqwest::Response) -> Option<u64> {
+        res.headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.rsplit('/').next())
+            .and_then(|total| total.trim().parse::<u64>().ok())
+    }
+
+    /// Pull `total` bytes as `connections` byte ranges in parallel, then stitch
+    /// the pieces into `part_path` in order.
+    async fn download_in_parallel(
+        client: &reqwest::Client,
+        url: &str,
+        part_path: &std::path::Path,
+        total: u64,
+        connections: usize,
+        progress_id: Option<&str>,
+    ) -> Result<()> {
+        use crate::progress;
+        use tokio::io::AsyncWriteExt;
+
+        let chunk_size = total.div_ceil(connections as u64);
+        let mut handles = Vec::new();
+
+        for index in 0..connections as u64 {
+            let start = index * chunk_size;
+            if start >= total {
+                break;
+            }
+            let end = (start + chunk_size).min(total) - 1;
+            let chunk_path = {
+                let mut p = part_path.as_os_str().to_owned();
+                p.push(format!(".chunk{index}"));
+                std::path::PathBuf::from(p)
+            };
+            let client = client.clone();
+            let url = url.to_string();
+            let chunk_path_for_task = chunk_path.clone();
+            let progress_id = progress_id.map(|id| id.to_string());
+            handles.push((
+                chunk_path,
+                tokio::spawn(async move {
+                    let res = client
+                        .get(&url)
+                        .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
+                        .send()
+                        .await
+                        .map_err(|e| {
+                            VoxForgeError::Engine(format!(
+                                "Failed to open ranged download {start}-{end}: {e}"
+                            ))
+                        })?;
+                    if res.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+                        return Err(VoxForgeError::Engine(format!(
+                            "Model host ignored the byte range {start}-{end} (status {})",
+                            res.status()
+                        )));
+                    }
+                    let mut file = tokio::fs::File::create(&chunk_path_for_task)
+                        .await
+                        .map_err(|e| {
+                            VoxForgeError::AudioProcessing(format!(
+                                "Failed to create download chunk: {e}"
+                            ))
+                        })?;
+                    let mut res = res;
+                    while let Some(bytes) = res.chunk().await.map_err(|e| {
+                        VoxForgeError::Engine(format!("Error streaming download chunk: {e}"))
+                    })? {
+                        file.write_all(&bytes).await.map_err(|e| {
+                            VoxForgeError::AudioProcessing(format!(
+                                "Failed writing download chunk: {e}"
+                            ))
+                        })?;
+                        if let Some(id) = progress_id.as_deref() {
+                            progress::add_bytes(id, bytes.len() as u64);
+                        }
+                    }
+                    file.flush().await.map_err(|e| {
+                        VoxForgeError::AudioProcessing(format!(
+                            "Failed to flush download chunk: {e}"
+                        ))
+                    })?;
+                    Ok::<std::path::PathBuf, VoxForgeError>(chunk_path_for_task)
+                }),
+            ));
+        }
+
+        let mut chunk_paths = Vec::with_capacity(handles.len());
+        let mut failure: Option<VoxForgeError> = None;
+        for (path, handle) in handles {
+            match handle.await {
+                Ok(Ok(done)) => chunk_paths.push(done),
+                Ok(Err(e)) => {
+                    failure.get_or_insert(e);
+                    let _ = tokio::fs::remove_file(&path).await;
+                }
+                Err(e) => {
+                    failure.get_or_insert(VoxForgeError::Engine(format!(
+                        "Download worker panicked: {e}"
+                    )));
+                    let _ = tokio::fs::remove_file(&path).await;
+                }
+            }
+        }
+
+        if let Some(e) = failure {
+            for path in chunk_paths {
+                let _ = tokio::fs::remove_file(&path).await;
+            }
+            return Err(e);
+        }
+
+        let mut file = tokio::fs::File::create(part_path).await.map_err(|e| {
+            VoxForgeError::AudioProcessing(format!("Failed to assemble model file: {e}"))
+        })?;
+        for path in chunk_paths {
+            let mut chunk = tokio::fs::File::open(&path).await.map_err(|e| {
+                VoxForgeError::AudioProcessing(format!("Failed to read download chunk: {e}"))
+            })?;
+            tokio::io::copy(&mut chunk, &mut file).await.map_err(|e| {
+                VoxForgeError::AudioProcessing(format!("Failed to assemble download chunks: {e}"))
+            })?;
+            let _ = tokio::fs::remove_file(&path).await;
+        }
+        file.flush().await.map_err(|e| {
+            VoxForgeError::AudioProcessing(format!("Failed to flush assembled model file: {e}"))
+        })?;
+        Ok(())
+    }
+
+    /// SHA-256 of a file on disk, streamed in bounded chunks.
+    async fn sha256_of_file(path: &std::path::Path) -> Result<String> {
+        use sha2::{Digest, Sha256};
+        use tokio::io::AsyncReadExt;
+
+        let mut file = tokio::fs::File::open(path).await.map_err(|e| {
+            VoxForgeError::AudioProcessing(format!("Failed to open downloaded file: {e}"))
+        })?;
+        let mut hasher = Sha256::new();
+        let mut buffer = vec![0u8; 1024 * 1024];
+        loop {
+            let read = file.read(&mut buffer).await.map_err(|e| {
+                VoxForgeError::AudioProcessing(format!("Failed to read downloaded file: {e}"))
+            })?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+        Ok(hex::encode(hasher.finalize()))
+    }
+
     /// Hosts the curated catalog is permitted to fetch weights from.
     ///
     /// Rejects a tampered catalog entry or redirect pointing at an arbitrary
@@ -1095,6 +1402,20 @@ impl ModelCatalogStore {
             ),
             _ => false,
         }
+    }
+
+    /// Ids of every model whose weights are installed right now.
+    ///
+    /// Sorted so the onboarding snapshot is stable between calls.
+    pub async fn list_installed_ids(&self) -> Vec<String> {
+        let map = self.items.read().await;
+        let mut ids: Vec<String> = map
+            .values()
+            .filter(|item| item.status == ModelStatus::Installed)
+            .map(|item| item.id.clone())
+            .collect();
+        ids.sort();
+        ids
     }
 
     /// Uninstall/remove local model weights.
@@ -1136,6 +1457,7 @@ impl ModelCatalogStore {
         item.status = ModelStatus::Available;
         item.installed_at = None;
         item.local_path = None;
+        crate::progress::forget(canonical);
 
         Ok(item.clone())
     }

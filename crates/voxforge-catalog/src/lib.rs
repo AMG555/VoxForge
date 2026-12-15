@@ -6,6 +6,7 @@
 
 pub mod mirror_race;
 pub mod models;
+pub mod progress;
 pub mod store;
 
 pub use mirror_race::{MirrorCandidate, MirrorProbeResult, MirrorRaceManager, MirrorRaceResult};
@@ -13,4 +14,5 @@ pub use models::{
     assess_system_fit, CatalogItem, ModelFormat, ModelStatus, ModelType, QualityTier,
     SystemFitAssessment, SystemFitTier,
 };
+pub use progress::{InstallPhase, InstallProgress};
 pub use store::ModelCatalogStore;
