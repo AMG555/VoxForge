@@ -157,11 +157,21 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
             title="Sort and filter all 646 languages by region or accent"
           >
             <Globe2 className="w-3.5 h-3.5" />
-            <span>Sort · 646</span>
+            <span>All 646 languages</span>
           </button>
 
-          <span className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-app border border-line text-2xs font-mono text-content-secondary">
+          <span
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-app border border-line text-2xs font-mono text-content-secondary"
+            title={
+              selectedLanguageCode === 'AUTO'
+                ? `Detected from the text typed above (${Math.round(detectedLang.confidence * 100)}% confidence)`
+                : `Output language is pinned manually; the text reads as ${detectedLang.name}`
+            }
+          >
             <span className="w-1.5 h-1.5 rounded-full bg-success shrink-0" />
+            <span className="text-content-muted">
+              {selectedLanguageCode === 'AUTO' ? 'Detected' : 'Pinned'}
+            </span>
             <span className="text-content font-medium truncate max-w-[125px]">{detectedLang.name}</span>
             {selectedLanguageCode === 'AUTO' && (
               <span className="text-content-muted">

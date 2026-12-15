@@ -105,6 +105,10 @@ export interface VoiceTake {
   renderTimeMs?: number;
 }
 
+/** A profile may legitimately have no resolved language ("AUTO"); render that as a choice, not a code. */
+const languageLabel = (language?: string | null): string =>
+  !language || language.trim().toUpperCase() === 'AUTO' ? 'Auto-detect' : language;
+
 interface VoiceLabProps {
   voices: Voice[];
   hardware?: HardwareInfo | null;
@@ -279,6 +283,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [spokenPrompt, setSpokenPrompt] = useState<string>(
     '"Do you see how the morning sun transforms the room into a golden paradise?" he whispered with wonder in his voice as his eyes watched the play of light on the old wooden floorboards.'
   );
+  /** Exactly what was typed, before any speech-oriented rewriting. */
+  const [sourcePrompt, setSourcePrompt] = useState<string | null>(null);
+  /** Named rewrites applied between the typed text and the spoken text. */
+  const [spokenPromptAdjustments, setSpokenPromptAdjustments] = useState<string[]>([]);
+  const [showPromptDiff, setShowPromptDiff] = useState<boolean>(false);
 
   // Speech-to-Speech Voice Conversion Studio State
   const [stsIsRecording, setStsIsRecording] = useState<boolean>(false);
@@ -1090,15 +1099,20 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       }
       // Pre-process text with conversational cadence humanization if enabled in Pro Studio mode
       let promptText = text;
+      const adjustments: string[] = [];
 
       // If Romanized dialect (Manglish/Hinglish/Tanglish) and auto-transliteration is enabled,
       // convert to native script for the synthesis engine to pronounce naturally with native inflection
       if (autoTransliterateOnSynth && detectedLang.isRomanizedDialect && detectedLang.nativeTargetCode) {
-        promptText = transliterateToNativeScript(promptText, detectedLang.code);
+        const transliterated = transliterateToNativeScript(promptText, detectedLang.code);
+        if (transliterated !== promptText) {
+          adjustments.push(`Transliterated to ${detectedLang.code} script`);
+          promptText = transliterated;
+        }
       }
 
       if (studioMode && humanizeCadence) {
-        promptText = promptText.replace(
+        const humanized = promptText.replace(
           /\b(and|but|because|although|however|meanwhile|since|ennitt|enkilum|athukond|pinne|aur|lekin|kyunki|magar|isliye|aana|analum)\b/gi,
           (_match, p1, offset) => {
             if (offset > 15 && offset < promptText.length - 15) {
@@ -1107,7 +1121,17 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             return p1;
           }
         );
+        if (humanized !== promptText) {
+          adjustments.push('Cadence humanizer inserted pauses');
+          promptText = humanized;
+        }
       }
+      // Whatever was actually synthesized has to be visible: silently speaking
+      // something other than the typed text is how "the output is not exact"
+      // happens with no way to tell why.
+      setSourcePrompt(text);
+      setSpokenPromptAdjustments(adjustments);
+      if (adjustments.length === 0) setShowPromptDiff(false);
 
       let blob: Blob;
       const renderStartTime = performance.now();
@@ -1763,17 +1787,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     setIsCloning(true);
     setCloneError(null);
     try {
-      let resolvedLang = cloneLanguage;
-      if (resolvedLang === 'AUTO') {
-        if (cloneTranscript && cloneTranscript.trim().length > 1) {
-          const detected = detectLanguage(cloneTranscript);
-          resolvedLang = detected.code !== 'unknown' ? detected.code : 'en-US';
-        } else if (detectedLang.code && detectedLang.code !== 'unknown') {
-          resolvedLang = detectedLang.code;
-        } else {
-          resolvedLang = 'en-US';
-        }
-      }
+      // "Auto-detect" means the *reference clip*, so the server decides from the
+      // reference transcript. It used to inherit the language of whatever text
+      // happened to be in the main synthesis box, which mislabelled the profile.
+      const resolvedLang = cloneLanguage;
 
       const isGuidedCalibration = cloneMode === 'record' && cloneCaptureStyle === 'guided';
       const res = await api.cloneVoice({
@@ -2228,12 +2245,15 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               }`}
             >
               <div className="flex items-center justify-between gap-1.5">
-                <h4 className={`text-xs truncate flex-1 ${selected ? 'text-content font-semibold' : 'text-content-secondary group-hover:text-content'}`}>
+                <h4
+                  title={voice.name}
+                  className={`text-xs truncate flex-1 ${selected ? 'text-content font-semibold' : 'text-content-secondary group-hover:text-content'}`}
+                >
                   {voice.name}
                 </h4>
                 <div className="flex items-center gap-1 shrink-0">
                   <span className="text-2xs font-mono text-content-muted vf-tnum">
-                    {voice.language}
+                    {languageLabel(voice.language)}
                   </span>
                   {isCustomVoice(voice) && (
                     <button
@@ -2248,8 +2268,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 </div>
               </div>
               <div className="flex items-center justify-between mt-0.5 text-2xs text-content-muted">
-                <span className="truncate flex items-center gap-1">
-                  <span>{voice.engine_id}</span>
+                <span className="truncate flex items-center gap-1" title={`${voice.engine_id} · ${voice.id}`}>
+                  <span className="truncate">
+                    {ENGINE_REFERENCE_MAP[voice.engine_id]?.name || voice.engine_id}
+                  </span>
                   {(voice.id.toLowerCase().includes('x_low') || voice.id.toLowerCase().endsWith('-low')) && (
                     <span className="px-1 rounded bg-app border border-line text-[10px] text-content-muted">compact</span>
                   )}
@@ -2289,7 +2311,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 {selectedVoice && getEngineBadge(selectedVoice.engine_id)}
               </div>
               <div className="flex items-center gap-2 text-2xs text-content-muted font-mono vf-tnum mt-0.5">
-                <span>{selectedVoice?.language} · {selectedVoice?.sample_rate_hz} Hz</span>
+                <span>{languageLabel(selectedVoice?.language)} · {selectedVoice?.sample_rate_hz} Hz</span>
                 {selectedVoice && ENGINE_REFERENCE_MAP[selectedVoice.engine_id] && (() => {
                   const fit = assessEngineSystemFit(selectedVoice.engine_id, hardware);
                   return (
@@ -3344,6 +3366,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 rows={8}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  // Ctrl/Cmd+Enter renders without reaching for the button.
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault();
+                    if (!isGenerating && text.trim()) void handleGenerate();
+                  }
+                }}
                 className="w-full bg-transparent p-4 sm:p-5 text-content text-base focus:outline-none resize-y leading-relaxed min-h-[210px]"
                 placeholder='Type in any language or dialect (English, മലയാളം, Manglish "adipoli machane", हिन्दी, Hinglish "kya haal hai bhai", Tamil, etc.)…'
               />
@@ -4103,6 +4132,26 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 </div>
             )}
 
+          {!audioUrl && takes.length === 0 && (
+            <div className="mt-3 flex items-start gap-3 rounded-lg border border-line bg-ink-900/60 px-3.5 py-3">
+              <Wand2 className="w-4 h-4 text-brand mt-0.5 shrink-0" />
+              <div className="text-2xs text-content-secondary leading-relaxed space-y-1">
+                <p className="text-xs text-content font-medium">Nothing rendered yet</p>
+                <p>
+                  Pick a voice in the roster, write the script, then press{' '}
+                  <kbd className="px-1 py-0.5 rounded border border-line bg-app font-mono text-[10px]">Ctrl</kbd>
+                  {' + '}
+                  <kbd className="px-1 py-0.5 rounded border border-line bg-app font-mono text-[10px]">Enter</kbd>{' '}
+                  or hit <span className="text-brand">Generate Audio</span>.
+                </p>
+                <p className="text-content-muted">
+                  Cloned voices stay under the <span className="text-content-secondary">Cloned</span> tab; installed
+                  local engines appear under <span className="text-content-secondary">Local</span>.
+                </p>
+              </div>
+            </div>
+          )}
+
           {audioUrl && (
             <div className="space-y-4">
               <AudioVisualizer
@@ -4322,8 +4371,39 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         <span className="hidden sm:inline text-2xs text-content-muted border border-line px-1.5 py-0.5 rounded">
                         Click word to seek
                       </span>
+                      {spokenPromptAdjustments.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowPromptDiff((v) => !v)}
+                          className="text-2xs font-mono border border-brand/35 bg-brand/10 text-brand px-1.5 py-0.5 rounded hover:bg-brand/20"
+                          title="The spoken text differs from what you typed"
+                          aria-expanded={showPromptDiff}
+                        >
+                          Adjusted for speech · {showPromptDiff ? 'hide original' : 'see original'}
+                        </button>
+                      )}
                     </div>
                   </div>
+
+                  {showPromptDiff && spokenPromptAdjustments.length > 0 && (
+                    <div className="rounded-lg border border-brand/25 bg-app p-3 space-y-2 text-2xs font-mono">
+                      <div className="text-content-muted">
+                        Applied: {spokenPromptAdjustments.join(' · ')}
+                      </div>
+                      <div>
+                        <div className="text-content-muted mb-1">You typed</div>
+                        <p className="text-content-secondary whitespace-pre-wrap leading-relaxed max-h-24 overflow-y-auto">
+                          {sourcePrompt ?? '(unknown)'}
+                        </p>
+                      </div>
+                      <div>
+                        <div className="text-content-muted mb-1">Actually spoken</div>
+                        <p className="text-content whitespace-pre-wrap leading-relaxed max-h-24 overflow-y-auto">
+                          {spokenPrompt}
+                        </p>
+                      </div>
+                    </div>
+                  )}
 
                     <div className="flex flex-wrap gap-1.5 p-3 rounded-lg bg-app border border-elevated max-h-48 overflow-y-auto leading-relaxed select-none">
                     {(() => {
@@ -4385,7 +4465,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
       {/* Right Studio Inspector: Controls & Takes */}
       {showInspector && (
-        <aside className="fixed inset-y-0 right-0 z-40 w-[min(300px,88vw)] shadow-elev2 xl:static xl:z-auto xl:w-[288px] xl:shadow-none shrink-0 border-l border-line bg-surface flex flex-col min-h-0 select-none">
+        <aside className="fixed inset-y-0 right-0 z-40 w-full sm:w-[min(320px,90vw)] shadow-elev2 xl:static xl:z-auto xl:w-[288px] xl:shadow-none shrink-0 border-l border-line bg-surface flex flex-col min-h-0 select-none">
           <div className="h-10 px-2.5 border-b border-line flex items-center justify-between gap-2 shrink-0 bg-ink-900/40">
             <div className="flex-1 grid grid-cols-2 gap-1 bg-ink-900 p-0.5 rounded-lg border border-line text-2xs">
               <button
@@ -6097,7 +6177,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     <option value="" disabled>Select Voice A</option>
                     {localVoices.filter(isCustomVoice).map((v) => (
                       <option key={`blend-a-${v.id}`} value={v.id}>
-                        {v.name} ({v.language})
+                        {v.name} ({languageLabel(v.language)})
                       </option>
                     ))}
                   </select>
@@ -6115,7 +6195,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     <option value="" disabled>Select Voice B</option>
                     {localVoices.filter(isCustomVoice).map((v) => (
                       <option key={`blend-b-${v.id}`} value={v.id}>
-                        {v.name} ({v.language})
+                        {v.name} ({languageLabel(v.language)})
                       </option>
                     ))}
                   </select>
