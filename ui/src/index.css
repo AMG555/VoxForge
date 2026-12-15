@@ -183,6 +183,19 @@
       scroll-behavior: auto !important;
     }
   }
+
+  /* WCAG 2.2 SC 2.5.8 (Target Size, Minimum = 24x24). The dense toolbars use
+     16-22px icon buttons, which are fine with a mouse but hard to hit with a
+     finger. Grow the hit area on touch devices only, so desktop density is
+     unchanged. */
+  @media (pointer: coarse) {
+    button,
+    [role='button'],
+    [role='tab'] {
+      min-height: 24px;
+      min-width: 24px;
+    }
+  }
 }
 
 @layer components {

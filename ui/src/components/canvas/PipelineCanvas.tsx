@@ -1866,7 +1866,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             )}
           </div>
 
-          <div className="flex items-center space-x-2">
+          <div className="flex flex-wrap items-center justify-end gap-2 min-w-0 max-w-full">
             {/* Add Node Dropdown */}
             <div className="relative">
               <button
