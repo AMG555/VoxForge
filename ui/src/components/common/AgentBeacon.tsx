@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Bot, Radio, CheckCircle, ExternalLink, X, Copy, Check } from 'lucide-react';
-import { getApiBaseUrl } from '../../services/api';
+import { getApiBaseUrl, getHeaders } from '../../services/api';
 
 interface AgentBeaconProps {
   serverUrl?: string;
@@ -88,9 +88,12 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
     window.addEventListener('voxforge:agent-end', handleAgentEnd);
 
     const endpoint = effectiveBase ? `${effectiveBase}/mcp` : '/mcp';
-    const token = typeof window !== 'undefined' ? localStorage.getItem('voxforge_api_key') : null;
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (token) headers['Authorization'] = `Bearer ${token}`;
+    // Server token, not the router provider key: /mcp is protected by the same
+    // --api-key as the rest of the API.
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...getHeaders(),
+    };
 
     fetch(endpoint, {
       method: 'POST',

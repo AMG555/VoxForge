@@ -24,8 +24,30 @@ export const setApiBaseUrl = (url: string): void => {
   BASE_URL = url.trim().replace(/\/+$/, '');
 };
 
+/**
+ * The token this browser sends to the VoxForge server itself, used only when the
+ * deployment was started with `--api-key`. It is deliberately separate from
+ * `voxforge_api_key`, which is the router provider's secret: mixing them leaked a
+ * third-party API key to the local server as a Bearer token and left a
+ * token-protected server with no way to authenticate from the browser at all.
+ */
+const SERVER_TOKEN_STORAGE_KEY = 'voxforge_server_token';
+
+/** Fired (once per window) when the server answers 401, so the UI can ask for a token. */
+export const UNAUTHORIZED_EVENT = 'voxforge:unauthorized';
+
+export const getServerToken = (): string =>
+  typeof window !== 'undefined' ? localStorage.getItem(SERVER_TOKEN_STORAGE_KEY) || '' : '';
+
+export const setServerToken = (token: string): void => {
+  if (typeof window === 'undefined') return;
+  const trimmed = token.trim();
+  if (trimmed) localStorage.setItem(SERVER_TOKEN_STORAGE_KEY, trimmed);
+  else localStorage.removeItem(SERVER_TOKEN_STORAGE_KEY);
+};
+
 export const getHeaders = (customHeaders: Record<string, string> = {}): Record<string, string> => {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('voxforge_api_key') : null;
+  const token = getServerToken();
   const headers: Record<string, string> = { ...customHeaders };
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
@@ -74,7 +96,13 @@ export async function request(
     else external.addEventListener('abort', onExternalAbort);
   }
   try {
-    return await fetch(input, { ...init, signal: controller.signal });
+    const response = await fetch(input, { ...init, signal: controller.signal });
+    if (response.status === 401 && typeof window !== 'undefined') {
+      // Tell the app shell once; it offers a token prompt. Every caller still sees
+      // the 401 itself, so an error message is never swallowed.
+      window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
+    }
+    return response;
   } catch (err) {
     if (timedOut) throw new Error(`Request to ${input} timed out after ${timeoutMs}ms`);
     throw err;

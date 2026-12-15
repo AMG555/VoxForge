@@ -4,11 +4,12 @@ import { WorkflowsDashboard } from './components/workflows/WorkflowsDashboard';
 import { DictationBar } from './components/dictation/DictationBar';
 import { UpdateCenter } from './components/common/UpdateCenter';
 import { ApiDocsModal } from './components/common/ApiDocsModal';
+import { ServerAccessToken } from './components/common/ServerAccessToken';
 import { CommandPalette } from './components/common/CommandPalette';
 import { TitleBar } from './components/desktop/TitleBar';
 import { FirstRunWizard } from './components/setup/FirstRunWizard';
 import { HardwareInfo, SystemUpdateInfo, Voice } from './types';
-import { api } from './services/api';
+import { api, UNAUTHORIZED_EVENT } from './services/api';
 import { WorkflowStorage } from './services/workflowStorage';
 import { useAppDispatch } from './store';
 import { useGetSetupStatusQuery } from './store/setupApi';
@@ -83,9 +84,16 @@ export const App: React.FC = () => {
   const [autoStartUpdate, setAutoStartUpdate] = useState<boolean>(false);
   const [isCheckingUpdates, setIsCheckingUpdates] = useState<boolean>(false);
   const [isApiDocsOpen, setIsApiDocsOpen] = useState<boolean>(false);
+  const [isTokenPromptOpen, setIsTokenPromptOpen] = useState<boolean>(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState<boolean>(false);
   const autoOpenedWizardRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const onUnauthorized = () => setIsTokenPromptOpen(true);
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -468,6 +476,10 @@ export const App: React.FC = () => {
 
       <FirstRunWizard />
       <ApiDocsModal isOpen={isApiDocsOpen} onClose={() => setIsApiDocsOpen(false)} />
+      <ServerAccessToken
+        isOpen={isTokenPromptOpen}
+        onClose={() => setIsTokenPromptOpen(false)}
+      />
     </div>
   );
 };
