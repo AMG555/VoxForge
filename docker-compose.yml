@@ -1,5 +1,6 @@
 services:
   voxforge-daemon:
+    image: ghcr.io/amg555/voxforge:latest
     build:
       context: .
       dockerfile: Dockerfile
