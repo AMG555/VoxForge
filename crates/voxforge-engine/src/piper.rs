@@ -229,35 +229,48 @@ impl PiperTtsEngine {
     }
 }
 
-/// Locate bundled standalone native `piper` binary inside VoxForge data directory (`<data_dir>/bin/piper/`).
-pub fn managed_piper_binary_path() -> Option<PathBuf> {
-    let mut bases = Vec::new();
+/// Locate the standalone native `piper` binary that lives inside a specific
+/// VoxForge data directory: `<data_dir>/bin/piper/piper` or `<data_dir>/bin/piper`.
+pub fn managed_piper_binary_in(data_dir: &std::path::Path) -> Option<PathBuf> {
+    let exe_name = if cfg!(windows) { "piper.exe" } else { "piper" };
+    [
+        data_dir.join("bin").join("piper").join(exe_name),
+        data_dir.join("bin").join(exe_name),
+    ]
+    .into_iter()
+    .find(|cand| cand.is_file())
+}
+
+/// The data directory this process is using, resolved the same way the server
+/// resolves it at startup.
+fn active_data_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("VOXFORGE_DATA_DIR") {
         let p = PathBuf::from(dir.trim());
         if !p.as_os_str().is_empty() {
-            bases.push(p);
+            return p;
         }
     }
     #[cfg(target_os = "windows")]
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        bases.push(PathBuf::from(appdata).join("VoxForge"));
-    }
-    if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
-        bases.push(PathBuf::from(home).join(".voxforge"));
-    }
-
-    let exe_name = if cfg!(windows) { "piper.exe" } else { "piper" };
-    for base in bases {
-        for cand in [
-            base.join("bin").join("piper").join(exe_name),
-            base.join("bin").join(exe_name),
-        ] {
-            if cand.is_file() {
-                return Some(cand);
-            }
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            return PathBuf::from(appdata).join("VoxForge");
         }
     }
-    None
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    home.join(".voxforge")
+}
+
+/// Locate the native `piper` binary for the *active* data directory.
+///
+/// Deliberately scoped to one directory: searching `%APPDATA%\VoxForge` and
+/// `~/.voxforge` as well made an old install count as "already installed" for a
+/// server running on a different `--data-dir`, which suppressed first-run setup
+/// on a brand-new data directory.
+pub fn managed_piper_binary_path() -> Option<PathBuf> {
+    managed_piper_binary_in(&active_data_dir())
 }
 
 fn which_piper() -> Option<String> {
@@ -577,6 +590,57 @@ impl TtsEngine for PiperTtsEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scratch_dir(label: &str) -> PathBuf {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("vf-piper-{label}-{unique}"));
+        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        dir
+    }
+
+    /// A managed binary is only recognised inside the data directory that holds
+    /// it; an install elsewhere must not count for this process.
+    #[test]
+    fn test_managed_piper_binary_is_scoped_to_one_data_dir() {
+        let exe_name = if cfg!(windows) { "piper.exe" } else { "piper" };
+        let root = scratch_dir("scoped");
+        let with_piper = root.join("installed");
+        let empty = root.join("fresh");
+        std::fs::create_dir_all(with_piper.join("bin").join("piper")).unwrap();
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::write(with_piper.join("bin").join("piper").join(exe_name), b"stub").unwrap();
+
+        let found = managed_piper_binary_in(&with_piper);
+        assert_eq!(
+            found.as_deref(),
+            Some(
+                with_piper
+                    .join("bin")
+                    .join("piper")
+                    .join(exe_name)
+                    .as_path()
+            ),
+            "binary inside its own data dir must be found"
+        );
+        assert_eq!(
+            managed_piper_binary_in(&empty),
+            None,
+            "a pristine data dir must not inherit another install"
+        );
+
+        // The flat `<data_dir>/bin/piper` layout is used by some archive builds.
+        std::fs::create_dir_all(empty.join("bin")).unwrap();
+        std::fs::write(empty.join("bin").join(exe_name), b"stub").unwrap();
+        assert_eq!(
+            managed_piper_binary_in(&empty).as_deref(),
+            Some(empty.join("bin").join(exe_name).as_path())
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[tokio::test]
     async fn test_piper_engine_voices_and_capabilities() {

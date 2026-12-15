@@ -6,6 +6,13 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.10.3] — 2026-12-15
+
+### Fixed
+- **A new data directory inherited the previous install's runtime**: the managed-Piper lookup searched `%APPDATA%\VoxForge` and `~/.voxforge` in addition to the active data directory, so a server started on a fresh `--data-dir` reported `piper_native_installed: true`, the UI self-heal marked setup complete, and first-run setup never appeared. The lookup is now scoped to the data directory this process is using: reproduced on 0.10.2 with a stub `%APPDATA%\VoxForge\bin\piper\piper.exe` and an empty data dir (`piper_native_installed: true`), now `false` with the wizard showing, and `true` only once the binary exists inside that data directory.
+
+---
+
 ## [0.10.2] — 2026-12-15
 
 ### Fixed
