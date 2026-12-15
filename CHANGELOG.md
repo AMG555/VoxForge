@@ -6,6 +6,24 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.10.1] — 2026-12-15
+
+### Added
+- **Cloned voices keep the language of their reference**: `POST /v1/voices/clone` with `language` empty or `"AUTO"` now detects the language from `reference_transcript` (16 stop-word sets, diacritic hints, and a confidence margin over the runner-up) instead of inheriting whatever the main text box held. Explicit codes still win, and a reference with no transcript stays honestly `AUTO` rather than guessing.
+- **Live install progress and true background downloads**: model weights download resumably from a `.part` file via `Range`, verify their SHA-256 from disk after transfer (so a resumed stream still verifies), and split files of 32 MiB and up across four ranged connections for throughput. `POST /v1/catalog/models/{id}/install?background=true` returns `202 Accepted` and detaches the job from the request, `GET /v1/catalog/installs` and `/v1/catalog/installs/{id}` report `queued → downloading → verifying → installed|failed` with bytes, percent, speed, and ETA, and the UI polls them so a closed tab no longer aborts a download.
+- **The studio says what it actually spoke**: the cadence humanizer and romanized-to-native transliteration rewrote the prompt invisibly. The Voice Lab now records the source text and every rewrite it applied, and offers an `Adjusted for speech` panel with *You typed* / *Actually spoken*.
+- **`Ctrl`/`Cmd`+`Enter` renders** from the script editor.
+
+### Fixed
+- **Cloned voices all landed in the same register**: clone pitch was calibrated against a nominal base-voice F0 table that is wrong on real voices (Guy is listed at 118 Hz and measures 147), so clones from different speakers came out within a few Hz of each other. Pitch is now calibrated against the measured F0 of the chosen base voice (cached per process), with the table kept only as a fallback; speaker identity is decided from pitch and formant agreement rather than the 512-D cosine.
+- **Onboarding asked to install what was already installed**: dismissing the wizard never persisted `setup_completed`, so it re-opened on every load, and the "is anything installed" check only looked at Python packages. Dismissal, Escape, and the close button now persist it, `/v1/system/setup-status` reports the installed catalog model ids and whether the managed Piper binary exists, and an install that is already present marks setup complete instead of prompting again.
+- **The Back button did nothing**: the active tab lived only in React state, so browser and desktop Back either left the app or was ignored. The tab is mirrored into the URL hash with `pushState`, restored from `popstate`, and kept on reload; the first entry uses `replaceState` so Back at the start of a session still leaves.
+
+### Changed
+- **Voice Lab clarity**: roster rows show the engine's human name plus a full-name tooltip instead of repeating a raw id, the language bar reads `All 646 languages` and labels its chip `Detected` or `Pinned`, the empty stage states the next action, and the inspector is full width under `sm`. The catalog header counts weights in words.
+
+---
+
 ## [0.10.0] — 2026-12-15
 
 ### Added
