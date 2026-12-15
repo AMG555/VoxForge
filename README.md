@@ -67,9 +67,10 @@ Clone https://github.com/AMG555/VoxForge.git, navigate into VoxForge, launch the
 
 Both screenshots were captured from the `0.11.0` build on Windows 11 with the
 pinned `piper-en-lessac-medium` weights installed through the catalogue. The
-left panel rendered 7.4 s of audio locally (no cloud); the right panel shows the
-digest-backed `Verified` badge and the upstream licence link. Measured latency
-and the reproduction commands: [docs/benchmarks.md](docs/benchmarks.md).
+left panel rendered the line locally through the native Piper runtime (no
+cloud); the right panel shows the digest-backed `Verified` badge and the
+upstream licence link. Measured latency and the reproduction commands:
+[docs/benchmarks.md](docs/benchmarks.md).
 
 ---
 
