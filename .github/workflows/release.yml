@@ -179,6 +179,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+
       - name: Download All Release Assets & Compute Checksums
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -186,13 +188,26 @@ jobs:
         run: |
           mkdir -p release-assets
           gh release download "$TAG" --repo "${{ github.repository }}" --dir release-assets --pattern '*' --skip-existing
-          rm -f release-assets/checksums.txt
+          # checksums.txt and the winget manifest are generated here, never hashed.
+          rm -f release-assets/checksums.txt release-assets/AMG555.VoxForge.yaml
           (cd release-assets && sha256sum $(LC_ALL=C ls -1) > ../checksums.txt)
           cat checksums.txt
           gh release upload "$TAG" checksums.txt --repo "${{ github.repository }}" --clobber
+
+      - name: Stamp winget manifest with the installer version and checksum
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
           SETUP_SHA=$(awk '$2 == "VoxForge_Setup_x64.exe" { print $1; exit }' checksums.txt)
-          if [ -n "$SETUP_SHA" ] && [ -f "scripts/winget/AMG555.VoxForge.yaml" ]; then
-            CLEAN_VER="${TAG#v}"
-            sed -E "s|(InstallerUrl: .*/download/)[^/]+(/VoxForge_Setup_x64\.exe)|\1${TAG}\2|; s|(PackageVersion: ).*|\1${CLEAN_VER}|; s|(InstallerSha256: ).*|\1${SETUP_SHA}|" scripts/winget/AMG555.VoxForge.yaml > AMG555.VoxForge.yaml
-            gh release upload "$TAG" AMG555.VoxForge.yaml --repo "${{ github.repository }}" --clobber
+          if [ -z "$SETUP_SHA" ]; then
+            echo "::error::VoxForge_Setup_x64.exe is missing from checksums.txt; the Windows installer was not built."
+            exit 1
           fi
+          if [ ! -f "scripts/winget/AMG555.VoxForge.yaml" ]; then
+            echo "::error::scripts/winget/AMG555.VoxForge.yaml was not found in the checkout."
+            exit 1
+          fi
+          CLEAN_VER="${TAG#v}"
+          sed -E "s|(InstallerUrl: .*/download/)[^/]+(/VoxForge_Setup_x64\.exe)|\1${TAG}\2|; s|(PackageVersion: ).*|\1${CLEAN_VER}|; s|(InstallerSha256: ).*|\1${SETUP_SHA}|" scripts/winget/AMG555.VoxForge.yaml > AMG555.VoxForge.yaml
+          gh release upload "$TAG" AMG555.VoxForge.yaml --repo "${{ github.repository }}" --clobber
