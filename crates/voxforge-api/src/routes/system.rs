@@ -15,8 +15,16 @@ const DEFAULT_RELEASE_API_URL: &str =
 const UPDATE_CACHE_TTL: Duration = Duration::from_secs(900);
 const MAX_UPDATE_BINARY_BYTES: usize = 128 * 1024 * 1024;
 
+const RUNTIME_STATUS_CACHE_TTL: Duration = Duration::from_secs(20);
+
 static UPDATE_CACHE: OnceLock<RwLock<Option<(Instant, String, UpdateCheckResponse)>>> =
     OnceLock::new();
+/// Host inspection spawns `python -c 'import torch'` (seconds on machines with
+/// torch installed) and runs several CLI probes, so the result is cached briefly.
+/// Install/start/stop handlers invalidate it so the setup UI still sees changes.
+static RUNTIME_STATUS_CACHE: OnceLock<RwLock<Option<(Instant, RuntimeStatusResponse)>>> =
+    OnceLock::new();
+static RUNTIME_STATUS_PROBE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static APPLIED_UPDATE: OnceLock<RwLock<Option<UpdateApplyResponse>>> = OnceLock::new();
 static GRACEFUL_EXIT_HANDLER: OnceLock<std::sync::Arc<dyn Fn() + Send + Sync>> = OnceLock::new();
 
@@ -1430,6 +1438,37 @@ pub fn is_trusted_piper_download_url(url: &str) -> bool {
 
 /// GET /v1/system/runtimes — inspect Python libraries, CLI tools, sidecar state, and local model files.
 pub async fn get_runtime_status() -> Json<RuntimeStatusResponse> {
+    let cache = RUNTIME_STATUS_CACHE.get_or_init(|| RwLock::new(None));
+    if let Some(cached) = cache.read().await.as_ref() {
+        if cached.0.elapsed() < RUNTIME_STATUS_CACHE_TTL {
+            return Json(cached.1.clone());
+        }
+    }
+
+    // Serialize cold probes so concurrent polls cannot spawn competing
+    // `python -c` subprocesses; the loser re-checks the cache and returns it.
+    let probe_lock = RUNTIME_STATUS_PROBE_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
+    let _probe_guard = probe_lock.lock().await;
+    if let Some(cached) = cache.read().await.as_ref() {
+        if cached.0.elapsed() < RUNTIME_STATUS_CACHE_TTL {
+            return Json(cached.1.clone());
+        }
+    }
+
+    let status = probe_runtime_status().await;
+    *cache.write().await = Some((Instant::now(), status.clone()));
+    Json(status)
+}
+
+/// Drop the cached host inspection so the next request re-probes. Called after
+/// runtime installs and sidecar start/stop so the setup UI is never stale.
+pub async fn invalidate_runtime_status_cache() {
+    if let Some(cache) = RUNTIME_STATUS_CACHE.get() {
+        *cache.write().await = None;
+    }
+}
+
+async fn probe_runtime_status() -> RuntimeStatusResponse {
     let neural_url = std::env::var("VOXFORGE_SIDECAR_URL")
         .unwrap_or_else(|_| "http://127.0.0.1:9000".to_string());
     let kokoro_url = std::env::var("VOXFORGE_KOKORO_URL")
@@ -1469,7 +1508,7 @@ pub async fn get_runtime_status() -> Json<RuntimeStatusResponse> {
     }
     installed_model_files.sort();
 
-    Json(RuntimeStatusResponse {
+    RuntimeStatusResponse {
         rust_core_ready: true,
         python_available: python_executable.is_some(),
         python_executable,
@@ -1483,7 +1522,7 @@ pub async fn get_runtime_status() -> Json<RuntimeStatusResponse> {
         ffmpeg_available,
         python_packages,
         installed_model_files,
-    })
+    }
 }
 
 /// POST /v1/system/sidecar/start — start the local Python neural sidecar in the background.
@@ -1525,6 +1564,7 @@ pub async fn start_sidecar_handler(
 
     let target_url = format!("http://127.0.0.1:{port}");
     if probe_http_health(&target_url).await.running {
+        invalidate_runtime_status_cache().await;
         return Ok(Json(json!({
             "status": "already_running",
             "backend": backend,
@@ -1533,7 +1573,6 @@ pub async fn start_sidecar_handler(
             "message": format!("Neural sidecar ({backend}) is already active on {target_url}")
         })));
     }
-
     let python_exe = probe_python_executable().await.ok_or_else(|| {
         (
             StatusCode::FAILED_DEPENDENCY,
@@ -1658,6 +1697,10 @@ pub async fn start_sidecar_handler(
     }
 
     let is_up = probe_http_health(&target_url).await.running;
+    // The returned sidecar/health state feeds both probes, so drop the cached
+    // host inspection; a fresh GET should reflect what was just started/stopped.
+    invalidate_runtime_status_cache().await;
+
     Ok(Json(json!({
         "status": if is_up { "running" } else { "starting" },
         "backend": backend,
@@ -1762,6 +1805,8 @@ pub async fn install_runtime_package_handler(
             }),
         ));
     }
+
+    invalidate_runtime_status_cache().await;
 
     Ok(Json(json!({
         "status": "installed",
@@ -2071,6 +2116,8 @@ pub async fn install_native_runtime_handler(
             }),
         ));
     }
+
+    invalidate_runtime_status_cache().await;
 
     Ok(Json(json!({
         "status": "installed",
