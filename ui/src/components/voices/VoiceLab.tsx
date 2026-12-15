@@ -358,6 +358,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [isVerifyingVoice, setIsVerifyingVoice] = useState<boolean>(false);
   const [verificationResult, setVerificationResult] = useState<{
     similarity_score: number;
+    embedding_similarity: number;
     is_match: boolean;
     confidence_rating: 'high' | 'medium' | 'low';
     reference_f0_hz: number;
@@ -4246,12 +4247,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
-                    <div className="p-2.5 bg-app rounded-lg border border-line">
+                      <div className="p-2.5 bg-app rounded-lg border border-line">
                       <div className="text-2xs text-content-muted font-mono">Neural Timbre</div>
                       <div className="text-sm font-bold text-content font-mono mt-0.5">
-                        {verificationResult.timbre_match_percent.toFixed(1)}%
+                        {(verificationResult.embedding_similarity * 100).toFixed(1)}%
                       </div>
-                        <div className="text-2xs text-content-secondary">512-D Cosine</div>
+                        <div className="text-2xs text-content-secondary">512-D cosine, inspection only</div>
                     </div>
 
                       <div className="p-2.5 bg-app rounded-lg border border-line">

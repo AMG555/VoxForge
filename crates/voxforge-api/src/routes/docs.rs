@@ -454,7 +454,8 @@ pub(crate) fn curated_spec() -> serde_json::Value {
                                     "schema": {
                                         "type": "object",
                                         "properties": {
-                                            "similarity_score": { "type": "number", "example": 0.94 },
+                                            "similarity_score": { "type": "number", "description": "Calibrated identity score (pitch + formant envelope + embedding agreement), 0-1", "example": 0.94 },
+                                            "embedding_similarity": { "type": "number", "description": "Raw cosine similarity of the 512-D acoustic embedding. Reported for inspection; not used as the identity verdict", "example": 0.97 },
                                             "is_match": { "type": "boolean", "example": true },
                                             "confidence_rating": { "type": "string", "example": "high" },
                                             "reference_f0_hz": { "type": "number", "example": 142.5 },

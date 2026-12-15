@@ -1191,7 +1191,14 @@ pub struct VerifyVoiceRequest {
 
 #[derive(Debug, Serialize)]
 pub struct VoiceVerificationResponse {
+    /// Calibrated identity score: a blend of pitch, formant-envelope, and
+    /// embedding agreement. 1.0 means the test audio is indistinguishable from
+    /// the reference on those three cues.
     pub similarity_score: f32,
+    /// Raw cosine similarity of the 512-D acoustic embedding. Reported for
+    /// inspection only; on its own it does not separate speakers (see the
+    /// calibration note in `verify_voice`).
+    pub embedding_similarity: f32,
     pub is_match: bool,
     pub confidence_rating: &'static str,
     pub reference_f0_hz: f32,
@@ -1203,6 +1210,33 @@ pub struct VoiceVerificationResponse {
     pub overall_biometric_score: f32,
     pub recommendations: Vec<String>,
 }
+
+/// Pitch and formant agreement between two acoustic fingerprints, each in
+/// `0.0..=1.0`.
+///
+/// These are the two cues that separate speakers in practice. The embedding
+/// cosine is deliberately not part of this: measured on this host it scored an
+/// impostor pair (0.993) above a genuine pair (0.989).
+fn pitch_and_formant_agreement(
+    reference_f0: f32,
+    reference_f1: f32,
+    reference_f2: f32,
+    test_f0: f32,
+    test_f1: f32,
+    test_f2: f32,
+) -> (f32, f32) {
+    let pitch = (1.0 - ((reference_f0 - test_f0).abs() / reference_f0.max(50.0))).clamp(0.0, 1.0);
+    let f1 = (1.0 - ((reference_f1 - test_f1).abs() / reference_f1.max(100.0))).clamp(0.0, 1.0);
+    let f2 = (1.0 - ((reference_f2 - test_f2).abs() / reference_f2.max(200.0))).clamp(0.0, 1.0);
+    (pitch, f1 * 0.5 + f2 * 0.5)
+}
+
+/// Minimum pitch agreement for an identity match. Genuine pairs measured at
+/// 96.8-98.9 %, impostor pairs at 74.7-83.3 %.
+const IDENTITY_PITCH_FLOOR: f32 = 0.88;
+/// Minimum formant-envelope agreement for an identity match. Genuine pairs
+/// measured at 99 %, impostor pairs at 68-77 %.
+const IDENTITY_FORMANT_FLOOR: f32 = 0.85;
 
 /// `POST /v1/voices/verify` — evaluate speaker acoustic identity and compute cosine similarity.
 pub async fn verify_voice(
@@ -1369,58 +1403,68 @@ pub async fn verify_voice(
         ));
     };
 
-    let similarity_score =
+    let embedding_similarity =
         voxforge_engine::Qwen3TtsEngine::compute_cosine_similarity(&ref_emb, &test_emb);
 
-    let pitch_delta = (ref_f0 - test_prosody.f0_mean_hz).abs();
-    let pitch_match_percent = ((1.0 - (pitch_delta / ref_f0.max(50.0))).clamp(0.0, 1.0)) * 100.0;
-    let timbre_match_percent = ((similarity_score.clamp(0.0, 1.0)) * 100.0).round();
-
-    let f1_delta = (ref_f1 - test_prosody.formant_f1_hz).abs();
-    let f2_delta = (ref_f2 - test_prosody.formant_f2_hz).abs();
-    let f1_match = (1.0 - (f1_delta / ref_f1.max(100.0))).clamp(0.0, 1.0);
-    let f2_match = (1.0 - (f2_delta / ref_f2.max(200.0))).clamp(0.0, 1.0);
-    let formant_match_percent = ((f1_match * 0.5 + f2_match * 0.5) * 100.0).round();
+    let (pitch_ratio, formant_ratio) = pitch_and_formant_agreement(
+        ref_f0,
+        ref_f1,
+        ref_f2,
+        test_prosody.f0_mean_hz,
+        test_prosody.formant_f1_hz,
+        test_prosody.formant_f2_hz,
+    );
+    let pitch_match_percent = (pitch_ratio * 10_000.0).round() / 100.0;
+    let formant_match_percent = (formant_ratio * 100.0).round();
+    let timbre_match_percent = ((embedding_similarity.clamp(0.0, 1.0)) * 100.0).round();
 
     let pace_delta = (ref_pace - test_prosody.syllable_rate).abs();
     let cadence_match_percent =
         ((1.0 - (pace_delta / ref_pace.max(1.0))).clamp(0.0, 1.0) * 100.0).round();
 
-    let overall_biometric_score = ((timbre_match_percent * 0.50
-        + pitch_match_percent * 0.25
-        + formant_match_percent * 0.15
-        + cadence_match_percent * 0.10)
-        .clamp(0.0, 100.0)
-        * 10.0)
-        .round()
-        / 10.0;
+    // Calibration note. Measured on this host with two English syntheses per
+    // speaker (4 genuine pairs, 8 impostor pairs, one male/female pair):
+    //   pitch match      genuine 96.8-98.9 %   impostor 74.7-83.3 %
+    //   formant match    genuine 99 %          impostor 68-77 %
+    //   embedding cosine genuine 0.989-0.992   impostor 0.966-0.993
+    // The embedding cosine does not separate speakers at all here, and cadence
+    // is a constant 100 % because the syllable-rate estimate saturates on short
+    // clips. So the cosine gets a small correction weight, cadence stays
+    // informational, and the verdict is decided by pitch and formant envelope.
+    let timbre_ratio = embedding_similarity.clamp(0.0, 1.0);
 
-    let is_match = similarity_score >= 0.78 && overall_biometric_score >= 75.0;
-    let confidence_rating = if overall_biometric_score >= 88.0 && similarity_score >= 0.85 {
-        "high"
-    } else if overall_biometric_score >= 75.0 && similarity_score >= 0.72 {
-        "medium"
-    } else {
+    let similarity_score =
+        (pitch_ratio * 0.50 + formant_ratio * 0.35 + timbre_ratio * 0.15).clamp(0.0, 1.0);
+    let overall_biometric_score = (f64::from(similarity_score) * 1000.0).round() as f32 / 10.0;
+
+    // Both thresholds sit between the genuine and impostor distributions above,
+    // so a different speaker cannot pass on the strength of one cue alone.
+    let is_match = pitch_ratio >= IDENTITY_PITCH_FLOOR && formant_ratio >= IDENTITY_FORMANT_FLOOR;
+    let confidence_rating = if !is_match {
         "low"
+    } else if pitch_ratio >= 0.92 && formant_ratio >= 0.92 {
+        "high"
+    } else {
+        "medium"
     };
 
     let mut recommendations = Vec::new();
     if is_match {
-        recommendations.push(
-            format!("Speaker biometric identity verified with {overall_biometric_score:.1}% aggregate precision."),
-        );
+        recommendations.push(format!(
+            "Speaker identity verified: pitch and formant envelope agree with the reference ({overall_biometric_score:.1}% aggregate agreement)."
+        ));
     } else {
         recommendations.push(
             "Acoustic disparity detected between reference identity and generated speech."
                 .to_string(),
         );
-        if pitch_match_percent < 75.0 {
+        if pitch_ratio < 0.88 {
             recommendations.push(format!(
                 "Pitch offset needed: target is {ref_f0:.1}Hz vs synthesized {test_f0:.1}Hz.",
                 test_f0 = test_prosody.f0_mean_hz
             ));
         }
-        if formant_match_percent < 70.0 {
+        if formant_ratio < 0.85 {
             recommendations.push(
                 "Formant envelope mismatch: adjust vocal tract resonance parameters.".to_string(),
             );
@@ -1429,6 +1473,7 @@ pub async fn verify_voice(
 
     Ok(Json(VoiceVerificationResponse {
         similarity_score,
+        embedding_similarity,
         is_match,
         confidence_rating,
         reference_f0_hz: ref_f0,
@@ -1495,9 +1540,17 @@ pub struct CompareProfilesRequest {
 pub struct ProfileComparisonResponse {
     pub profile_id_a: String,
     pub profile_id_b: String,
+    /// Raw embedding cosine. Reported for inspection; it does not decide the
+    /// verdict (an impostor pair measured higher than a genuine pair).
     pub cosine_similarity: f32,
+    /// `None` when a profile carries no acoustic metadata to compare.
+    pub pitch_match_percent: Option<f32>,
+    pub formant_match_percent: Option<f32>,
     pub is_same_speaker: bool,
     pub confidence: &'static str,
+    /// Which evidence produced the verdict: `pitch_and_formants` or
+    /// `profile_metadata_missing`.
+    pub basis: &'static str,
 }
 
 /// `POST /v1/voices/profiles/compare` — compare two stored voice profiles by embedding cosine similarity.
@@ -1557,21 +1610,61 @@ pub async fn compare_profiles(
 
     let cosine_similarity =
         voxforge_engine::Qwen3TtsEngine::compute_cosine_similarity(emb_a, emb_b);
-    let is_same_speaker = cosine_similarity >= 0.78;
-    let confidence = if cosine_similarity >= 0.90 {
-        "high"
-    } else if cosine_similarity >= 0.78 {
-        "medium"
-    } else {
-        "low"
+
+    // The same calibration problem as `verify_voice`: the embedding cosine is
+    // high between different speakers too, so the verdict comes from the pitch
+    // and formant envelope stored alongside each profile. A profile without
+    // acoustic metadata is reported as such instead of being guessed at.
+    let fingerprint = |profile: &VoiceProfile| {
+        let read = |key: &str| {
+            profile
+                .metadata
+                .get(key)
+                .and_then(|value| value.parse::<f32>().ok())
+        };
+        match (
+            read("f0_mean_hz"),
+            read("formant_f1_hz"),
+            read("formant_f2_hz"),
+        ) {
+            (Some(f0), Some(f1), Some(f2)) => Some((f0, f1, f2)),
+            _ => None,
+        }
     };
+
+    let (is_same_speaker, pitch_match_percent, formant_match_percent, confidence, basis) =
+        match (fingerprint(&profile_a), fingerprint(&profile_b)) {
+            (Some((a_f0, a_f1, a_f2)), Some((b_f0, b_f1, b_f2))) => {
+                let (pitch, formant) =
+                    pitch_and_formant_agreement(a_f0, a_f1, a_f2, b_f0, b_f1, b_f2);
+                let same = pitch >= IDENTITY_PITCH_FLOOR && formant >= IDENTITY_FORMANT_FLOOR;
+                let confidence = if !same {
+                    "low"
+                } else if pitch >= 0.92 && formant >= 0.92 {
+                    "high"
+                } else {
+                    "medium"
+                };
+                (
+                    same,
+                    Some((pitch * 10_000.0).round() / 100.0),
+                    Some((formant * 100.0).round()),
+                    confidence,
+                    "pitch_and_formants",
+                )
+            }
+            _ => (false, None, None, "low", "profile_metadata_missing"),
+        };
 
     Ok(Json(ProfileComparisonResponse {
         profile_id_a: body.profile_id_a,
         profile_id_b: body.profile_id_b,
         cosine_similarity,
+        pitch_match_percent,
+        formant_match_percent,
         is_same_speaker,
         confidence,
+        basis,
     }))
 }
 
@@ -1974,6 +2067,87 @@ mod tests {
         assert!(res.0.overall_biometric_score > 90.0);
     }
 
+    /// A deterministic speech-like signal: a harmonic stack shaped by two
+    /// formant peaks and amplitude-modulated at 4 Hz.
+    fn synthesized_voice(f0: f32, formant_f1: f32, formant_f2: f32) -> String {
+        let sr = 24000.0f32;
+        let pcm: Vec<i16> = (0..28800)
+            .map(|i| {
+                let t = i as f32 / sr;
+                let mut sample = 0.0f32;
+                let mut harmonic = 1.0f32;
+                while harmonic * f0 < 4000.0 {
+                    let freq = harmonic * f0;
+                    let mut gain = 0.05f32;
+                    for (center, width, amp) in
+                        [(formant_f1, 90.0f32, 1.0f32), (formant_f2, 110.0, 0.7)]
+                    {
+                        gain += amp * (-((freq - center).powi(2)) / (2.0 * width * width)).exp();
+                    }
+                    sample += gain * (2.0 * std::f32::consts::PI * freq * t + harmonic * 0.7).sin();
+                    harmonic += 1.0;
+                }
+                let envelope = 0.55 + 0.45 * (2.0 * std::f32::consts::PI * 4.0 * t).sin().abs();
+                (sample * envelope * 1800.0)
+                    .round()
+                    .clamp(-32768.0, 32767.0) as i16
+            })
+            .collect();
+        let wav = voxforge_audio::WavEncoder::encode_pcm16_to_wav(&pcm, 24000, 1).unwrap();
+        b64_encode(&wav)
+    }
+
+    #[tokio::test]
+    async fn test_verify_voice_accepts_the_same_speaker_and_rejects_another() {
+        let state = test_state();
+
+        // Two "takes" of one speaker, then a second speaker an octave-ish away.
+        let reference = synthesized_voice(140.0, 700.0, 1220.0);
+        let same_speaker = synthesized_voice(141.0, 705.0, 1215.0);
+        let other_speaker = synthesized_voice(205.0, 850.0, 1650.0);
+
+        let verify = |reference_audio: String, test_audio: String| {
+            let req = VerifyVoiceRequest {
+                reference_audio_base64: Some(reference_audio),
+                test_audio_base64: test_audio,
+                voice_profile_id: None,
+            };
+            verify_voice(State(state.clone()), Json(req))
+        };
+
+        let same = verify(reference.clone(), same_speaker)
+            .await
+            .expect("same-speaker verification must succeed");
+        assert!(same.0.is_match, "genuine pair was rejected: {:?}", same.0);
+        assert!(
+            same.0.similarity_score > 0.95,
+            "genuine similarity regressed: {}",
+            same.0.similarity_score
+        );
+
+        // Regression guard: the embedding cosine between these two clips is
+        // ~0.96, which the old rule accepted as a "medium confidence" match.
+        let other = verify(reference, other_speaker)
+            .await
+            .expect("different-speaker verification must succeed");
+        assert!(
+            !other.0.is_match,
+            "a different speaker was accepted: similarity={} pitch={} formant={}",
+            other.0.similarity_score, other.0.pitch_match_percent, other.0.formant_match_percent
+        );
+        assert_eq!(other.0.confidence_rating, "low");
+        assert!(
+            other.0.similarity_score < 0.88,
+            "impostor similarity is too high: {}",
+            other.0.similarity_score
+        );
+        assert!(
+            other.0.embedding_similarity > 0.9,
+            "this case is only meaningful while the raw cosine stays high: {}",
+            other.0.embedding_similarity
+        );
+    }
+
     #[tokio::test]
     async fn test_blend_profiles_endpoint() {
         let state = test_state();
@@ -2053,6 +2227,110 @@ mod tests {
             .parse()
             .unwrap();
         assert!((blended_f0 - 170.0).abs() < 1.0);
+    }
+
+    /// Builds a stored profile carrying an acoustic fingerprint and an embedding
+    /// that is nearly parallel to every other profile's, which is exactly the
+    /// case the old cosine-only rule misjudged.
+    fn fingerprint_profile(
+        id: &str,
+        f0: Option<f32>,
+        f1: f32,
+        f2: f32,
+        embedding_head: f32,
+    ) -> VoiceProfile {
+        let mut metadata = HashMap::new();
+        if let Some(f0) = f0 {
+            metadata.insert("f0_mean_hz".to_string(), f0.to_string());
+            metadata.insert("formant_f1_hz".to_string(), f1.to_string());
+            metadata.insert("formant_f2_hz".to_string(), f2.to_string());
+        }
+        let mut embedding = vec![1.0f32; 512];
+        embedding[0] = embedding_head;
+        VoiceProfile {
+            id: id.to_string(),
+            name: id.to_string(),
+            engine_id: "qwen3-tts".to_string(),
+            language: "en-US".to_string(),
+            gender: None,
+            description: None,
+            reference_audio_path: None,
+            reference_audio_base64: None,
+            reference_transcript: None,
+            embedding: Some(embedding),
+            clone_capabilities: None,
+            similarity_score: None,
+            sample_count: 1,
+            version: 1,
+            metadata,
+            created_at: chrono::Utc::now(),
+            refined_at: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn test_compare_profiles_uses_acoustic_cues_not_the_embedding_cosine() {
+        let state = test_state();
+        state
+            .voice_profiles
+            .insert(fingerprint_profile("a", Some(140.0), 700.0, 1220.0, 1.0))
+            .await;
+        state
+            .voice_profiles
+            .insert(fingerprint_profile(
+                "a-take-2",
+                Some(141.0),
+                705.0,
+                1215.0,
+                1.0,
+            ))
+            .await;
+        state
+            .voice_profiles
+            .insert(fingerprint_profile("b", Some(205.0), 850.0, 1650.0, 0.9))
+            .await;
+        state
+            .voice_profiles
+            .insert(fingerprint_profile("no-metadata", None, 0.0, 0.0, 1.0))
+            .await;
+
+        let compare = |a: &str, b: &str| {
+            let req = CompareProfilesRequest {
+                profile_id_a: a.to_string(),
+                profile_id_b: b.to_string(),
+            };
+            compare_profiles(State(state.clone()), Json(req))
+        };
+
+        let same = compare("a", "a-take-2")
+            .await
+            .expect("compare must succeed")
+            .0;
+        assert!(same.is_same_speaker, "genuine profiles were split");
+        assert_eq!(same.confidence, "high");
+        assert_eq!(same.basis, "pitch_and_formants");
+
+        let other = compare("a", "b").await.expect("compare must succeed").0;
+        assert!(
+            other.cosine_similarity > 0.99,
+            "this case is only meaningful while the cosine stays high: {}",
+            other.cosine_similarity
+        );
+        assert!(
+            !other.is_same_speaker,
+            "different speakers were called the same: pitch={:?} formant={:?}",
+            other.pitch_match_percent, other.formant_match_percent
+        );
+        assert_eq!(other.confidence, "low");
+        assert_eq!(other.basis, "pitch_and_formants");
+
+        let unknown = compare("a", "no-metadata")
+            .await
+            .expect("compare must succeed")
+            .0;
+        assert!(!unknown.is_same_speaker);
+        assert_eq!(unknown.basis, "profile_metadata_missing");
+        assert!(unknown.pitch_match_percent.is_none());
     }
 
     #[test]

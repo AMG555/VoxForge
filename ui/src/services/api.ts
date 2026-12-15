@@ -595,6 +595,7 @@ export const api = {
     voice_profile_id?: string;
   }): Promise<{
     similarity_score: number;
+    embedding_similarity: number;
     is_match: boolean;
     confidence_rating: 'high' | 'medium' | 'low';
     reference_f0_hz: number;
