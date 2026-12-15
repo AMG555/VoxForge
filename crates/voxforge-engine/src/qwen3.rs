@@ -1129,14 +1129,19 @@ impl TtsEngine for Qwen3TtsEngine {
             .await
             .insert(profile_id.clone(), profile.clone());
 
-        // Atomically persist to data/voice_profiles on disk so it survives restarts
+        // Persist to data/voice_profiles so it survives restarts. The write is
+        // reported, not swallowed: a profile that exists only in memory would
+        // disappear on the next restart with no trace of why.
         let profiles_dir = std::env::var("VOXFORGE_PROFILES_DIR")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|_| std::path::PathBuf::from("data/voice_profiles"));
-        let _ = std::fs::create_dir_all(&profiles_dir);
-        let file_path = profiles_dir.join(format!("{}.json", profile_id));
-        if let Ok(json_str) = serde_json::to_string_pretty(&profile) {
-            let _ = std::fs::write(file_path, json_str);
+        if let Err(e) = crate::profile_store::persist_profile_json(&profiles_dir, &profile) {
+            tracing::warn!(
+                profile_id = %profile_id,
+                dir = %profiles_dir.display(),
+                error = %e,
+                "Cloned voice profile is live in memory but was not persisted to disk"
+            );
         }
 
         Ok(profile)
@@ -1225,33 +1230,20 @@ impl TtsEngine for Qwen3TtsEngine {
             .metadata
             .insert("version".to_string(), format!("{}", updated.version));
 
-        // Persist updated profile to disk. Sanitize the id first: `updated.id`
-        // comes from the stored profile, and joining it raw let an id containing
-        // `..` or a path separator write an arbitrary `*.json` outside the
-        // profiles directory.
+        // Persist updated profile to disk through the shared atomic writer, which
+        // sanitizes the id: joining a stored id raw used to allow `..` or a path
+        // separator to write an arbitrary `*.json` outside the profiles directory.
+        // The in-memory map is authoritative for this session either way.
         let profiles_dir = std::env::var("VOXFORGE_PROFILES_DIR")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|_| std::path::PathBuf::from("data/voice_profiles"));
-        let _ = std::fs::create_dir_all(&profiles_dir);
-        match crate::profile_store::VoiceProfileStore::sanitize_id(&updated.id) {
-            Some(safe_id) => {
-                let file_path = profiles_dir.join(format!("{}.json", safe_id));
-                if let Ok(json_str) = serde_json::to_string_pretty(&updated) {
-                    if let Err(e) = std::fs::write(&file_path, json_str) {
-                        tracing::warn!(
-                            path = %file_path.display(),
-                            error = %e,
-                            "Failed to persist refined voice profile to disk"
-                        );
-                    }
-                }
-            }
-            None => {
-                tracing::warn!(
-                    id = %updated.id,
-                    "Refined profile id is not a safe file name; skipped disk persistence"
-                );
-            }
+        if let Err(e) = crate::profile_store::persist_profile_json(&profiles_dir, &updated) {
+            tracing::warn!(
+                profile_id = %updated.id,
+                dir = %profiles_dir.display(),
+                error = %e,
+                "Refined voice profile is live in memory but was not persisted to disk"
+            );
         }
 
         // Update in-memory store

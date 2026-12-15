@@ -1,6 +1,6 @@
 use chrono::Utc;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -58,7 +58,13 @@ impl VoiceProfileStore {
     /// Construct store backed by persistent directory on disk.
     /// Loads any existing `.json` profile files on initialization.
     pub fn with_storage_dir(dir: PathBuf) -> Self {
-        let _ = std::fs::create_dir_all(&dir);
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            warn!(
+                dir = %dir.display(),
+                error = %e,
+                "profile directory could not be created; cloned profiles will not survive a restart"
+            );
+        }
         let mut map = HashMap::new();
         Self::seed_default_profiles(&mut map);
 
@@ -171,33 +177,7 @@ impl VoiceProfileStore {
         let Some(dir) = self.storage_dir.as_ref() else {
             return Ok(());
         };
-
-        let file_name = Self::profile_file_name(&profile.id).ok_or_else(|| {
-            format!(
-                "profile id '{}' is not persistable (empty or longer than 128 characters)",
-                profile.id
-            )
-        })?;
-        let file_path = dir.join(&file_name);
-
-        std::fs::create_dir_all(dir)
-            .map_err(|e| format!("failed to create profile directory {dir:?}: {e}"))?;
-        let json_str = serde_json::to_string_pretty(profile)
-            .map_err(|e| format!("failed to serialize profile '{}': {e}", profile.id))?;
-
-        // Unique temp name (pid + monotonic counter) so concurrent writes of the same
-        // id never share a temp path and race each other into a lost update.
-        let seq = NEXT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let tmp_path = dir.join(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
-
-        std::fs::write(&tmp_path, &json_str)
-            .map_err(|e| format!("failed to write temp profile {tmp_path:?}: {e}"))?;
-        if let Err(e) = std::fs::rename(&tmp_path, &file_path) {
-            // Best-effort cleanup; the original short-circuit error is what matters.
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(format!("failed to commit profile {file_path:?}: {e}"));
-        }
-        Ok(())
+        persist_profile_json(dir, profile).map(|_| ())
     }
 
     /// Save a profile (alias for insert that surfaces persistence failures).
@@ -322,6 +302,42 @@ impl VoiceProfileStore {
     }
 }
 
+/// Atomically write one profile as `<sanitized-id>.json` inside `dir`.
+///
+/// Shared by the profile store and the engine so a profile is always persisted
+/// the same way: sanitized file name (lossy ids get a disambiguating hash, so
+/// `a/b` cannot overwrite `a_b`), unique temp file, then an atomic rename. The
+/// result is returned instead of swallowed: a caller that treats "saved" as part
+/// of success must be able to see that the write did not happen.
+pub fn persist_profile_json(dir: &Path, profile: &VoiceProfile) -> Result<PathBuf, String> {
+    let file_name = VoiceProfileStore::profile_file_name(&profile.id).ok_or_else(|| {
+        format!(
+            "profile id '{}' is not persistable (empty or longer than 128 characters)",
+            profile.id
+        )
+    })?;
+    let file_path = dir.join(&file_name);
+
+    std::fs::create_dir_all(dir)
+        .map_err(|e| format!("failed to create profile directory {dir:?}: {e}"))?;
+    let json_str = serde_json::to_string_pretty(profile)
+        .map_err(|e| format!("failed to serialize profile '{}': {e}", profile.id))?;
+
+    // Unique temp name (pid + monotonic counter) so concurrent writes of the same
+    // id never share a temp path and race each other into a lost update.
+    let seq = NEXT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = dir.join(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
+
+    std::fs::write(&tmp_path, &json_str)
+        .map_err(|e| format!("failed to write temp profile {tmp_path:?}: {e}"))?;
+    if let Err(e) = std::fs::rename(&tmp_path, &file_path) {
+        // Best-effort cleanup; the original short-circuit error is what matters.
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("failed to commit profile {file_path:?}: {e}"));
+    }
+    Ok(file_path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,6 +406,62 @@ mod tests {
         assert!(!temp_dir.join("custom-voice-123.json").exists());
 
         let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn test_persist_profile_json_reports_failure_and_round_trips() {
+        let root = std::env::temp_dir().join(format!(
+            "voxforge-persist-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("profiles");
+        std::fs::create_dir_all(&dir).expect("temp dir");
+
+        let mut profile = VoiceProfile {
+            id: "round-trip".to_string(),
+            name: "Round Trip".to_string(),
+            engine_id: "qwen3-tts".to_string(),
+            description: None,
+            language: "en-US".to_string(),
+            gender: Some(Gender::Female),
+            reference_audio_path: None,
+            reference_audio_base64: None,
+            reference_transcript: None,
+            embedding: Some(vec![0.25; 8]),
+            clone_capabilities: Some(vec!["zero-shot".to_string()]),
+            similarity_score: None,
+            sample_count: 1,
+            version: 1,
+            metadata: HashMap::new(),
+            created_at: Utc::now(),
+            refined_at: None,
+        };
+
+        let written = persist_profile_json(&dir, &profile).expect("write must succeed");
+        assert!(written.exists());
+        let reloaded: VoiceProfile =
+            serde_json::from_str(&std::fs::read_to_string(&written).unwrap()).unwrap();
+        assert_eq!(reloaded.id, "round-trip");
+        assert_eq!(reloaded.name, "Round Trip");
+
+        // Lossy ids must not share a file: `a/b` and `a_b` both sanitize to `a_b`.
+        profile.id = "a/b".to_string();
+        let slash = persist_profile_json(&dir, &profile).unwrap();
+        profile.id = "a_b".to_string();
+        let underscore = persist_profile_json(&dir, &profile).unwrap();
+        assert_ne!(slash, underscore, "lossy ids must not overwrite each other");
+        assert!(slash.exists() && underscore.exists());
+
+        // A path that is a file, not a directory: must return Err, not a silent success.
+        let blocker = root.join("blocked");
+        std::fs::write(&blocker, b"x").unwrap();
+        let err = persist_profile_json(&blocker, &profile)
+            .expect_err("writing into a regular file must fail loudly");
+        assert!(err.contains("failed"), "unhelpful error: {err}");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

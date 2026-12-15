@@ -713,7 +713,12 @@ async fn run_transcribe(args: TranscribeArgs) -> Result<()> {
     if let Some(ref out_path) = args.out {
         if let Some(parent) = out_path.parent() {
             if !parent.as_os_str().is_empty() {
-                let _ = std::fs::create_dir_all(parent);
+                std::fs::create_dir_all(parent).map_err(|e| {
+                    anyhow::anyhow!(
+                        "could not create output directory '{}': {e}",
+                        parent.display()
+                    )
+                })?;
             }
         }
         std::fs::write(out_path, &output_str)?;
@@ -768,7 +773,12 @@ async fn run_clone(args: CloneArgs) -> Result<()> {
     let json = serde_json::to_string_pretty(&profile)?;
     if let Some(parent) = args.out.parent() {
         if !parent.as_os_str().is_empty() {
-            let _ = std::fs::create_dir_all(parent);
+            std::fs::create_dir_all(parent).map_err(|e| {
+                anyhow::anyhow!(
+                    "could not create output directory '{}': {e}",
+                    parent.display()
+                )
+            })?;
         }
     }
     std::fs::write(&args.out, json)?;

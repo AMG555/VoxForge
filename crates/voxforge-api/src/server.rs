@@ -83,13 +83,30 @@ impl StartedServer {
     }
 }
 
+/// Create a directory and report a failure instead of swallowing it. A data
+/// directory that cannot be created turns into confusing "profile not found" or
+/// "model missing" errors much later, so say what happened and where.
+fn ensure_dir(path: &Path) -> bool {
+    match std::fs::create_dir_all(path) {
+        Ok(()) => true,
+        Err(err) => {
+            warn!(
+                path = %path.display(),
+                %err,
+                "could not create data directory; writes into it will fail"
+            );
+            false
+        }
+    }
+}
+
 /// Resolve the stable user data directory for VoxForge (`%APPDATA%\VoxForge` on Windows, `~/.voxforge` elsewhere).
 pub fn resolve_default_data_dir() -> PathBuf {
     #[cfg(target_os = "windows")]
     {
         if let Ok(appdata) = std::env::var("APPDATA") {
             let dir = PathBuf::from(appdata).join("VoxForge");
-            let _ = std::fs::create_dir_all(&dir);
+            ensure_dir(&dir);
             return dir;
         }
     }
@@ -98,13 +115,13 @@ pub fn resolve_default_data_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
     let fallback = home.join(".voxforge");
-    let _ = std::fs::create_dir_all(&fallback);
+    ensure_dir(&fallback);
     fallback
 }
 
 /// Populate `VOXFORGE_DATA_DIR`, `VOXFORGE_MODELS_DIR`, and `VOXFORGE_PROFILES_DIR` if unset.
 pub fn configure_data_directories(data_dir: &Path) -> (PathBuf, PathBuf) {
-    let _ = std::fs::create_dir_all(data_dir);
+    ensure_dir(data_dir);
     std::env::set_var("VOXFORGE_DATA_DIR", data_dir);
 
     let profiles_dir = std::env::var("VOXFORGE_PROFILES_DIR")
@@ -114,8 +131,8 @@ pub fn configure_data_directories(data_dir: &Path) -> (PathBuf, PathBuf) {
         .map(PathBuf::from)
         .unwrap_or_else(|_| data_dir.join("models"));
 
-    let _ = std::fs::create_dir_all(&profiles_dir);
-    let _ = std::fs::create_dir_all(&models_dir);
+    ensure_dir(&profiles_dir);
+    ensure_dir(&models_dir);
 
     std::env::set_var("VOXFORGE_PROFILES_DIR", &profiles_dir);
     std::env::set_var("VOXFORGE_MODELS_DIR", &models_dir);
@@ -250,6 +267,31 @@ pub async fn start_embedded_server(config: EmbeddedServerConfig) -> Result<Start
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_ensure_dir_reports_a_failure_instead_of_panicking() {
+        // A regular file where a directory is expected: create_dir_all fails.
+        let root = std::env::temp_dir().join(format!("voxforge-ensure-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("temp dir");
+        let blocker = root.join("not-a-dir");
+        std::fs::write(&blocker, b"x").expect("blocker file");
+
+        assert!(
+            !ensure_dir(&blocker),
+            "a file must not be reported as a directory"
+        );
+        assert!(blocker.is_file(), "the existing file must be untouched");
+
+        let nested = blocker.join("child");
+        assert!(!ensure_dir(&nested));
+
+        let real = root.join("real/nested");
+        assert!(ensure_dir(&real));
+        assert!(real.is_dir());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[tokio::test]
     async fn test_embedded_server_starts_and_shuts_down() {
