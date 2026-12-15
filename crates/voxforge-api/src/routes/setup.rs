@@ -376,7 +376,7 @@ pub fn runtime_profile_specs() -> Vec<RuntimeProfileSpec> {
         RuntimeProfileSpec {
             id: "full_cloning".to_string(),
             title: "Full Cloning Studio".to_string(),
-            subtitle: "Everything in Core Neural plus PyTorch + OmniVoice 646-language zero-shot neural cloning.".to_string(),
+            subtitle: "Everything in Core Neural plus PyTorch + OmniVoice 600+ language zero-shot neural cloning.".to_string(),
             disk_estimate_gb: 4.5,
             requires_python: true,
             packages: resolve_profile_packages("full_cloning")

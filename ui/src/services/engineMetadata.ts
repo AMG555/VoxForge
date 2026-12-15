@@ -117,7 +117,7 @@ export const ENGINE_REFERENCE_MAP: Record<string, EngineReferenceInfo> = {
       'Without PyTorch sidecar, uses acoustic prosody mirroring + Edge-TTS cross-lingual base',
     ],
     bestFor: [
-      'Custom cloned speaker voices & 646-language cross-lingual dubbing',
+      'Custom cloned speaker voices & 600+ language cross-lingual dubbing',
       'Machines with >=4 GB CUDA/MPS GPU (or CPU batch mode via KittenTTS/Canto-TTS)',
     ],
   },

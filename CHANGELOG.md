@@ -6,6 +6,25 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.11.0] — 2026-12-15
+
+### Added
+- **Every curated model now pins an upstream SHA-256**. All 17 catalogue entries carry the exact digest of the weight file VoxForge downloads, plus an upstream licence and licence URL. Downloads already hashed the `.part` file and failed closed on a mismatch; before this release every entry shipped an empty pin, so the check never ran. A new catalogue test rejects empty, malformed, or placeholder digests, missing licence URLs, and download URLs outside the host allow-list. See [Model Provenance, Checksums & Licences](docs/model-provenance.md).
+- **Licence and verification are visible before install**: the Studio catalogue shows a `Verified` badge (with the digest in a tooltip) and a `License` link beside the existing Docs link, both driven by the same catalogue fields the downloader enforces.
+- **Agent distribution**: a VoxForge agent skill (`skills/voxforge/SKILL.md`), an agent-oriented install guide (`docs/install/agent.md`), and a `server.json` MCP registry manifest. The npm package declares `mcpName: io.github.amg555/voxforge` so a published version can be listed in the MCP Registry.
+- **Prebuilt container image**: the release workflow now builds and pushes `ghcr.io/amg555/voxforge` (`latest` + version tag), and `docker-compose.yml` uses it with a local build fallback.
+- **npm release path**: the release workflow publishes `packages/voxforge` when `NPM_TOKEN` is configured; an unset token skips the job with a notice instead of failing the release.
+
+### Changed
+- **README claims match the code**: replaced "646+ language zero-shot cloning" with the actual paths (Qwen3 reference cloning; 130+ Edge-TTS locales; script routing), replaced "100% local" with a local-first statement that names Edge-TTS as a cloud relay and the update check as an outbound call, and downgraded the status badge to Public Beta. Docker instructions no longer imply Postgres is part of the default stack.
+- `SECURITY.md` now lists 0.11.x / 0.10.x as supported instead of 0.6.x / 0.5.x.
+- `CONTRIBUTING.md` now describes the real 15-crate workspace, the CI gates, conventional commits, and the catalogue pinning requirement.
+
+### Added (docs)
+- `docs/model-provenance.md`, `docs/benchmarks.md`, `docs/install/agent.md`, and `skills/voxforge/SKILL.md`.
+
+---
+
 ## [0.10.3] — 2026-12-15
 
 ### Fixed

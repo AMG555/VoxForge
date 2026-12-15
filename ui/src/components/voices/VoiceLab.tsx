@@ -5038,7 +5038,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   {!runtimeStatus?.neural_sidecar.running && (
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-line/60 text-2xs text-content-secondary">
                       <span>
-                        Sidecar offline · standalone covers 130+ languages{runtimeStatus?.python_packages.omnivoice ? '; start sidecar for 646-lang OmniVoice.' : '.'}
+                        Sidecar offline · standalone covers 130+ languages{runtimeStatus?.python_packages.omnivoice ? '; start sidecar for 600+ lang OmniVoice.' : '.'}
                       </span>
                       {runtimeStatus?.python_packages.omnivoice && (
                         <button
