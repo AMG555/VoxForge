@@ -90,6 +90,37 @@ fn raw_pcm16_mono(bytes: &[u8], sample_rate: u32) -> Result<(Vec<i16>, u32), Str
     Ok((samples, sample_rate))
 }
 
+/// Write generated audio (or any bytes) to disk on the blocking pool so a file
+/// write cannot stall the async runtime. Creates parent directories as needed.
+async fn write_file_blocking(path: std::path::PathBuf, bytes: Vec<u8>) -> Result<(), String> {
+    run_blocking(move || {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed creating output directory {parent:?}: {e}"))?;
+            }
+        }
+        std::fs::write(&path, &bytes).map_err(|e| format!("Failed saving audio to {path:?}: {e}"))
+    })
+    .await
+}
+
+/// Serialize a JSON-RPC response.
+///
+/// Serialization of our own value types never fails in practice, but if it ever did
+/// we must not silently drop the reply — the HTTP transport maps `None` to a `202`
+/// with an empty body, which the client cannot distinguish from a notification.
+/// Fall back to a static JSON-RPC internal-error object instead.
+fn encode_response(resp: &JsonRpcResponse) -> Option<String> {
+    match serde_json::to_string(resp) {
+        Ok(s) => Some(s),
+        Err(_) => Some(
+            r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"Internal error: response serialization failed"}}"#
+                .to_string(),
+        ),
+    }
+}
+
 /// Full in-process MCP server dispatching to VoxForge speech runtimes.
 pub struct McpServer {
     pub engine_registry: Arc<EngineRegistry>,
@@ -171,7 +202,7 @@ impl McpServer {
             Ok(v) => v,
             Err(e) => {
                 let err_res = JsonRpcResponse::error(None, -32700, format!("Parse error: {e}"));
-                return serde_json::to_string(&err_res).ok();
+                return encode_response(&err_res);
             }
         };
 
@@ -181,7 +212,7 @@ impl McpServer {
                 -32600,
                 "Batch requests are not supported by this transport",
             );
-            return serde_json::to_string(&err_res).ok();
+            return encode_response(&err_res);
         }
 
         let req: JsonRpcRequest = match serde_json::from_value(parsed.clone()) {
@@ -191,7 +222,7 @@ impl McpServer {
                 // the error even though the request was malformed.
                 let id = parsed.get("id").cloned().filter(|v| !v.is_null());
                 let err_res = JsonRpcResponse::error(id, -32600, format!("Invalid Request: {e}"));
-                return serde_json::to_string(&err_res).ok();
+                return encode_response(&err_res);
             }
         };
 
@@ -223,14 +254,14 @@ impl McpServer {
                     }
                 });
                 let resp = JsonRpcResponse::success(req.id, res_data);
-                serde_json::to_string(&resp).ok()
+                encode_response(&resp)
             }
 
             "notifications/initialized" => None,
 
             "ping" => {
                 let resp = JsonRpcResponse::success(req.id, serde_json::json!({}));
-                serde_json::to_string(&resp).ok()
+                encode_response(&resp)
             }
 
             "tools/list" => {
@@ -239,15 +270,24 @@ impl McpServer {
                     "tools": tools
                 });
                 let resp = JsonRpcResponse::success(req.id, res_data);
-                serde_json::to_string(&resp).ok()
+                encode_response(&resp)
             }
 
             "tools/call" => {
                 let params = req.params.unwrap_or(serde_json::Value::Null);
-                let tool_name = params
-                    .get("name")
-                    .and_then(|n| n.as_str())
-                    .unwrap_or_default();
+                // JSON-RPC 2.0: a call missing the required `name` parameter is an
+                // invalid-params protocol error (-32602), not a success envelope.
+                let tool_name = match params.get("name").and_then(|n| n.as_str()) {
+                    Some(name) if !name.trim().is_empty() => name,
+                    _ => {
+                        let resp = JsonRpcResponse::error(
+                            req.id,
+                            -32602,
+                            "Invalid params: 'name' is required and must be a non-empty string",
+                        );
+                        return encode_response(&resp);
+                    }
+                };
                 let arguments = params
                     .get("arguments")
                     .cloned()
@@ -265,7 +305,7 @@ impl McpServer {
                         format!("Failed to serialize tool result: {e}"),
                     ),
                 };
-                serde_json::to_string(&resp).ok()
+                encode_response(&resp)
             }
 
             "resources/list" => {
@@ -274,7 +314,7 @@ impl McpServer {
                     "resources": resources
                 });
                 let resp = JsonRpcResponse::success(req.id, res_data);
-                serde_json::to_string(&resp).ok()
+                encode_response(&resp)
             }
 
             "resources/read" => {
@@ -293,7 +333,7 @@ impl McpServer {
                                     -32603,
                                     format!("Failed to enumerate voices: {e}"),
                                 );
-                                return serde_json::to_string(&resp).ok();
+                                return encode_response(&resp);
                             }
                         };
                         let mut all_voices = Vec::new();
@@ -371,7 +411,7 @@ impl McpServer {
                                 "contents": [content]
                             }),
                         );
-                        serde_json::to_string(&resp).ok()
+                        encode_response(&resp)
                     }
                     None => {
                         let resp = JsonRpcResponse::error(
@@ -379,7 +419,7 @@ impl McpServer {
                             -32002,
                             format!("Resource not found: '{uri}'"),
                         );
-                        serde_json::to_string(&resp).ok()
+                        encode_response(&resp)
                     }
                 }
             }
@@ -390,7 +430,7 @@ impl McpServer {
                     "prompts": prompts
                 });
                 let resp = JsonRpcResponse::success(req.id, res_data);
-                serde_json::to_string(&resp).ok()
+                encode_response(&resp)
             }
 
             "prompts/get" => {
@@ -413,21 +453,21 @@ impl McpServer {
                             ]
                         }),
                     );
-                    serde_json::to_string(&resp).ok()
+                    encode_response(&resp)
                 } else {
                     let resp = JsonRpcResponse::error(
                         req.id,
                         -32002,
                         format!("Prompt not found: '{prompt_name}'"),
                     );
-                    serde_json::to_string(&resp).ok()
+                    encode_response(&resp)
                 }
             }
 
             other => {
                 let resp =
                     JsonRpcResponse::error(req.id, -32601, format!("Method not found: '{other}'"));
-                serde_json::to_string(&resp).ok()
+                encode_response(&resp)
             }
         }
     }
@@ -533,11 +573,11 @@ impl McpServer {
                                     chunk.pcm_data.len() as f32 / chunk.sample_rate as f32;
 
                                 if let Some(ref out_path) = safe_out_path {
-                                    if let Err(e) = std::fs::write(out_path, &wav_bytes) {
-                                        return ToolCallResult::error(format!(
-                                            "Failed saving audio to {:?}: {e}",
-                                            out_path
-                                        ));
+                                    if let Err(e) =
+                                        write_file_blocking(out_path.clone(), wav_bytes.clone())
+                                            .await
+                                    {
+                                        return ToolCallResult::error(e);
                                     }
                                     return ToolCallResult::json(&serde_json::json!({
                                         "status": "success",
@@ -588,11 +628,11 @@ impl McpServer {
                                     chunk.pcm_data.len() as f32 / chunk.sample_rate as f32;
 
                                 if let Some(ref out_path) = safe_out_path {
-                                    if let Err(e) = std::fs::write(out_path, &wav_bytes) {
-                                        return ToolCallResult::error(format!(
-                                            "Failed saving audio to {:?}: {e}",
-                                            out_path
-                                        ));
+                                    if let Err(e) =
+                                        write_file_blocking(out_path.clone(), wav_bytes.clone())
+                                            .await
+                                    {
+                                        return ToolCallResult::error(e);
                                     }
                                     return ToolCallResult::json(&serde_json::json!({
                                         "status": "success",
@@ -1196,8 +1236,10 @@ impl McpServer {
                 match self.pipeline_executor.execute(&pipeline, input_text).await {
                     Ok(wav_bytes) => {
                         if let Some(ref out_path) = safe_out_path {
-                            if let Err(e) = std::fs::write(out_path, &wav_bytes) {
-                                return ToolCallResult::error(format!("Failed saving audio: {e}"));
+                            if let Err(e) =
+                                write_file_blocking(out_path.clone(), wav_bytes.clone()).await
+                            {
+                                return ToolCallResult::error(e);
                             }
                             return ToolCallResult::json(&serde_json::json!({
                                 "status": "success",
@@ -1678,11 +1720,18 @@ impl McpServer {
                     );
                 };
 
-                let report = voxforge_audio::AudioAnalyzer::check_signal_anomalies(
-                    &pcm,
-                    sample_rate,
-                    channels,
-                );
+                let report = match run_blocking(move || {
+                    Ok(voxforge_audio::AudioAnalyzer::check_signal_anomalies(
+                        &pcm,
+                        sample_rate,
+                        channels,
+                    ))
+                })
+                .await
+                {
+                    Ok(report) => report,
+                    Err(e) => return ToolCallResult::error(e),
+                };
                 ToolCallResult::json(&report)
             }
 
@@ -1765,14 +1814,34 @@ impl McpServer {
                     -32600,
                     format!("Message exceeds maximum size of {MAX_MESSAGE_BYTES} bytes"),
                 );
-                if let Ok(encoded) = serde_json::to_string(&resp) {
+                if let Some(encoded) = encode_response(&resp) {
                     writer.write_all(encoded.as_bytes()).await?;
                     writer.write_all(b"\n").await?;
                     writer.flush().await?;
                 }
-                // The oversized message hit the reader's limit; stop rather than
-                // risk re-parsing the remainder of the same line.
-                break;
+                // The oversized line hit the reader's limit; the rest of that line is
+                // still unread. Drain to the next newline so the session keeps working —
+                // one bad line must not terminate the server. Bounded so a client that
+                // never sends a newline cannot make us read forever.
+                const DRAIN_CHUNK: u64 = 64 * 1024;
+                const MAX_DRAIN: u64 = 64 * 1024 * 1024;
+                let mut sink: Vec<u8> = Vec::new();
+                let mut drained: u64 = 0;
+                loop {
+                    sink.clear();
+                    let n = {
+                        let mut limited = (&mut reader).take(DRAIN_CHUNK);
+                        limited.read_until(b'\n', &mut sink).await?
+                    };
+                    if n == 0 {
+                        return Ok(());
+                    }
+                    drained += n as u64;
+                    if sink.last() == Some(&b'\n') || drained >= MAX_DRAIN {
+                        break;
+                    }
+                }
+                continue;
             }
             let line = String::from_utf8_lossy(&buf);
             let line = line.trim_end_matches(['\n', '\r']);
@@ -2198,6 +2267,20 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn tools_call_without_name_is_invalid_params() {
+        let server = McpServer::with_defaults();
+        let resp: serde_json::Value = serde_json::from_str(
+            &server
+                .handle_message(r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{}}"#)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(resp["error"]["code"], -32602);
+        assert!(resp["result"].is_null());
     }
 
     #[test]
