@@ -120,7 +120,7 @@ pub async fn transcribe_audio(
     }
 
     // 1. Decode audio data
-    let (pcm_samples, sample_rate) = decode_audio_input(&payload).map_err(|detail| {
+    let (pcm_samples, sample_rate) = decode_audio_input(&payload).await.map_err(|detail| {
         (
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
@@ -342,7 +342,12 @@ fn decode_base64_str(input: &str) -> Option<Vec<u8>> {
 }
 
 /// Helper function to parse input audio from base64 string or file path with security checks.
-fn decode_audio_input(payload: &TranscriptionRequestPayload) -> Result<(Vec<i16>, u32), String> {
+///
+/// Async because the file-path branch reads from disk: doing that on the runtime
+/// thread would stall other requests while a large file is read.
+async fn decode_audio_input(
+    payload: &TranscriptionRequestPayload,
+) -> Result<(Vec<i16>, u32), String> {
     if let Some(b64) = &payload.audio_base64 {
         if b64.len() > 35 * 1024 * 1024 {
             return Err("Audio payload exceeds maximum permitted size (35MB)".to_string());
@@ -399,8 +404,9 @@ fn decode_audio_input(payload: &TranscriptionRequestPayload) -> Result<(Vec<i16>
             return Err("Invalid audio file path: directory traversal is strictly forbidden and file must be a .wav".to_string());
         }
 
-        let bytes =
-            std::fs::read(path).map_err(|e| format!("Could not read audio file '{path}': {e}"))?;
+        let bytes = tokio::fs::read(path)
+            .await
+            .map_err(|e| format!("Could not read audio file '{path}': {e}"))?;
         let (samples, sample_rate) = voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(&bytes)
             .map_err(|e| format!("Invalid WAV file at '{path}': {e}"))?;
         if samples.is_empty() {
@@ -476,18 +482,24 @@ mod tests {
         assert_eq!(decode_base64_str("SGVs*bG8="), None);
     }
 
-    #[test]
-    fn test_hex_audio_is_decoded_not_misread_as_base64() {
+    #[tokio::test]
+    async fn test_hex_audio_is_decoded_not_misread_as_base64() {
         // Raw 16-bit PCM samples 512, 1024 hex-encode to "00020004"; the field is
         // documented as base64 *or* hex, and hex is also valid base64, so this must
         // not be silently base64-decoded into garbage.
-        let (samples, _sr) = decode_audio_input(&payload_with_base64("00020004")).unwrap();
+        let (samples, _sr) = decode_audio_input(&payload_with_base64("00020004"))
+            .await
+            .unwrap();
         assert_eq!(samples, vec![512, 1024]);
     }
 
-    #[test]
-    fn test_invalid_audio_payload_errors() {
-        assert!(decode_audio_input(&payload_with_base64("not valid audio!!")).is_err());
+    #[tokio::test]
+    async fn test_invalid_audio_payload_errors() {
+        assert!(
+            decode_audio_input(&payload_with_base64("not valid audio!!"))
+                .await
+                .is_err()
+        );
     }
 
     fn wav_bytes_float32() -> Vec<u8> {
@@ -509,14 +521,15 @@ mod tests {
         buf.into_inner()
     }
 
-    #[test]
-    fn test_decode_converts_non_16_bit_wav_instead_of_garbage_pcm() {
+    #[tokio::test]
+    async fn test_decode_converts_non_16_bit_wav_instead_of_garbage_pcm() {
         // A RIFF/WAVE container holding 32-bit float samples used to fail the direct
         // 16-bit read and fall through to the raw-PCM branch, feeding garbage to the
         // ASR engine. It must now be decoded properly (converted to 16-bit PCM).
         let wav = wav_bytes_float32();
         assert_eq!(&wav[0..4], b"RIFF");
         let (samples, sr) = decode_audio_input(&payload_with_base64(&hex::encode(&wav)))
+            .await
             .expect("float WAV decodes");
         assert_eq!(samples.len(), 160);
         assert_eq!(sr, 16000);
@@ -524,18 +537,19 @@ mod tests {
         assert!(samples.iter().any(|&s| s != 0));
     }
 
-    #[test]
-    fn test_decode_rejects_malformed_wav_container() {
+    #[tokio::test]
+    async fn test_decode_rejects_malformed_wav_container() {
         // A file that claims to be RIFF/WAVE but cannot be parsed must error, not be
         // reinterpreted as raw PCM.
         let bad = b"RIFF____WAVE______________________".to_vec();
         let err = decode_audio_input(&payload_with_base64(&hex::encode(&bad)))
+            .await
             .expect_err("malformed WAV container must be rejected");
         assert!(err.contains("Invalid WAV audio payload"), "got: {err}");
     }
 
-    #[test]
-    fn test_decode_accepts_valid_16_bit_wav() {
+    #[tokio::test]
+    async fn test_decode_accepts_valid_16_bit_wav() {
         use hound::{SampleFormat, WavSpec, WavWriter};
         let spec = WavSpec {
             channels: 1,
@@ -552,7 +566,9 @@ mod tests {
             writer.finalize().unwrap();
         }
         let (samples, sr) =
-            decode_audio_input(&payload_with_base64(&hex::encode(buf.into_inner()))).unwrap();
+            decode_audio_input(&payload_with_base64(&hex::encode(buf.into_inner())))
+                .await
+                .unwrap();
         assert_eq!(samples.len(), 160);
         assert_eq!(sr, 16000);
     }
