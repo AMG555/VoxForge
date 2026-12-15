@@ -2426,7 +2426,12 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
         {/* Paste JSON Modal */}
         {showPasteModal && (
-          <div className="fixed inset-0 z-50 bg-ink-1000/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 z-50 bg-ink-1000/75 backdrop-blur-sm flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Paste pipeline nodes"
+          >
             <div className="bg-surface border border-line rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col font-mono text-xs overflow-hidden animate-in fade-in zoom-in duration-150">
               <div className="flex items-center justify-between border-b border-line p-5 pb-4 shrink-0 bg-ink-900">
                 <div className="flex items-center space-x-2 text-brand font-semibold text-sm">
@@ -2490,7 +2495,12 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
         {/* Keyboard Shortcuts & Gestures Guide Modal */}
         {showShortcutsModal && (
-          <div className="fixed inset-0 z-50 bg-ink-1000/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 z-50 bg-ink-1000/80 backdrop-blur-sm flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Canvas gestures and shortcuts"
+          >
             <div className="bg-surface border border-line rounded-2xl shadow-2xl w-full max-w-xl max-h-[85vh] flex flex-col overflow-hidden animate-in fade-in zoom-in duration-150 text-xs font-mono">
               <div className="p-4 border-b border-line flex items-center justify-between bg-app shrink-0">
                 <div className="flex items-center space-x-2">

@@ -132,6 +132,22 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
     handleApplyAndRestart,
   ]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    // Escape is the standard dismiss for this app's dialogs (API docs, command
+    // palette, pronunciation lexicon). The update manager was the outlier.
+    // Blocked while an update/restart is in flight so a stray key press cannot
+    // hide progress the state machine is still driving.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (isApplying || isRestarting) return;
+      e.stopPropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, isApplying, isRestarting, onClose]);
+
   if (!isOpen) return null;
 
   const handleRestartFallback = async () => {

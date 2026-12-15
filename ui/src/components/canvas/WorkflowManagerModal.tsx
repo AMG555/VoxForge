@@ -157,7 +157,12 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-ink-1000/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-50 bg-ink-1000/80 backdrop-blur-sm flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Workflow manager"
+    >
       <div className="bg-surface border border-line rounded-2xl shadow-2xl w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         {/* Header */}
         <div className="px-6 py-4 border-b border-line bg-app flex items-center justify-between shrink-0">

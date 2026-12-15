@@ -107,7 +107,12 @@ The laboratory smelled of ozone and ancient copper. Doctor Aris adjusted the cal
 Across the glass observation pane, the audio visualizer oscillated with eerie symmetry. The speaker's voice emerged through the monitors—not as a synthesized imitation, but as an absolute acoustic mirror of the original speaker, resonant and full of natural human cadence.`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/80 backdrop-blur-md p-4 sm:p-6 overflow-y-auto">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/80 backdrop-blur-md p-4 sm:p-6 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Manuscript import"
+    >
       <div className="relative w-full max-w-4xl max-h-[90vh] bg-ink-900 border border-line rounded-xl shadow-2xl flex flex-col overflow-hidden text-content-secondary">
         {/* Header */}
         <div className="p-4 sm:p-5 border-b border-line flex items-center justify-between bg-surface-2">

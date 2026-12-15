@@ -456,7 +456,12 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
 
       {/* Import JSON Modal */}
       {showImportModal && (
-        <div className="fixed inset-0 z-50 bg-ink-1000/70 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-ink-1000/70 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Import workflow"
+        >
           <div className="vf-panel w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden shadow-elev2 vf-enter">
             <div className="flex items-center justify-between border-b border-line px-5 h-14 shrink-0 bg-ink-900">
               <div className="flex items-center gap-2 text-content font-semibold text-sm">

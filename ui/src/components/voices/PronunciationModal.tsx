@@ -23,6 +23,7 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
   const [testError, setTestError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+  const [statusError, setStatusError] = useState('');
   const [importText, setImportText] = useState('');
   const [importFormat, setImportFormat] = useState<'pls' | 'json'>('pls');
   const [importReplace, setImportReplace] = useState(false);
@@ -50,6 +51,17 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
     }
   }, [isOpen]);
 
+  // Dismiss with Escape: every other modal in the app closes that way, and a
+  // dialog with no keyboard close traps keyboard-only users.
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!term.trim() || !replacement.trim()) return;
@@ -62,10 +74,13 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
       setTerm('');
       setReplacement('');
       setNote('');
+      setStatusError('');
       setStatusMsg(`Added "${newEntry.term}"`);
       setTimeout(() => setStatusMsg(''), 2500);
     } catch (err: any) {
-      alert(`Failed to save entry: ${err.message}`);
+      // A blocking alert() hid the form and stole focus; report inline instead.
+      setStatusMsg('');
+      setStatusError(`Failed to save entry: ${err.message}`);
     } finally {
       setSaving(false);
     }
@@ -76,7 +91,8 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
       await api.deleteDictionary(targetTerm);
       setEntries((prev) => prev.filter((item) => item.term !== targetTerm));
     } catch (err: any) {
-      alert(`Failed to delete entry: ${err.message}`);
+      setStatusMsg('');
+      setStatusError(`Failed to delete "${targetTerm}": ${err.message}`);
     }
   };
 
@@ -177,7 +193,12 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-ink-1000/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div
+      className="fixed inset-0 z-50 bg-ink-1000/80 backdrop-blur-sm flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="vf-pronunciation-title"
+    >
       <div className="bg-surface border border-line rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col font-mono text-xs overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="px-6 py-4 border-b border-line bg-ink-900 flex items-center justify-between shrink-0">
@@ -186,7 +207,7 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
               <BookA className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-content tracking-tight flex items-center space-x-2">
+              <h2 className="text-base font-bold text-content tracking-tight flex items-center space-x-2" id="vf-pronunciation-title">
                 <span>Pronunciation Lexicon</span>
                   <span className="px-2 py-0.5 rounded-full text-2xs bg-brand/20 text-brand border border-brand/40">
                   {entries.length} Entries
@@ -213,6 +234,7 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
             <div className="text-2xs tracking-wider text-brand font-bold flex items-center justify-between">
               <span>Add Pronunciation Rule</span>
               {statusMsg && <span className="text-success normal-case">{statusMsg}</span>}
+              {statusError && <span className="text-danger normal-case" role="alert">{statusError}</span>}
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>

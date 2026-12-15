@@ -58,7 +58,12 @@ export const VoiceTipsModal: React.FC<VoiceTipsModalProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/85 backdrop-blur-md p-4 sm:p-6 overflow-y-auto animate-in fade-in duration-200">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/85 backdrop-blur-md p-4 sm:p-6 overflow-y-auto animate-in fade-in duration-200"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Voice production tips"
+    >
       <div className="bg-ink-900 border border-line rounded-2xl w-full max-w-3xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden border-info/20">
         {/* Header */}
         <div className="p-4 sm:p-5 border-b border-line bg-elevated flex items-center justify-between shrink-0">

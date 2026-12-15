@@ -4813,7 +4813,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
       {/* Voice Cloning Studio Modal */}
       {showCloneModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/80 backdrop-blur-md p-4 sm:p-6 overflow-y-auto">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/80 backdrop-blur-md p-4 sm:p-6 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Voice Cloning Studio"
+        >
           <div className="bg-surface border border-line rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl animate-in fade-in zoom-in-95 duration-150 overflow-hidden">
             {/* Header: shrink-0 */}
             <div className="p-4 border-b border-line flex items-center justify-between shrink-0 bg-ink-900">
@@ -5789,7 +5794,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
       {/* Voice Design Studio Modal */}
       {showDesignModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/75 backdrop-blur-sm p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/75 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Voice Design Studio"
+        >
           <div className="bg-surface border border-line rounded-xl w-full max-w-xl overflow-hidden shadow-2xl animate-in fade-in zoom-in duration-150 max-h-[90vh] flex flex-col">
             <div className="p-4 border-b border-line flex items-center justify-between shrink-0 bg-ink-900">
               <div className="flex items-center space-x-2">
@@ -6014,7 +6024,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
       {/* Voice Blend Studio Modal */}
       {showBlendModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/75 backdrop-blur-sm p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/75 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Voice Blend Studio"
+        >
           <div className="bg-surface border border-line rounded-xl w-full max-w-xl overflow-hidden shadow-2xl animate-in fade-in zoom-in duration-150 max-h-[90vh] flex flex-col">
             <div className="p-4 border-b border-line flex items-center justify-between shrink-0 bg-ink-900">
               <div className="flex items-center space-x-2">

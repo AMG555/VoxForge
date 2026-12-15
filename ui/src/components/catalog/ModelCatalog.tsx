@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Download,
   CheckCircle2,
@@ -74,7 +74,7 @@ export const ModelCatalog: React.FC = () => {
   const fetchRuntimes = async () => {
     try {
       const data = await api.getRuntimeStatus();
-      setRuntimes(data);
+      if (!unmountedRef.current) setRuntimes(data);
     } catch {
       // Non-fatal in offline dev
     }
@@ -84,22 +84,97 @@ export const ModelCatalog: React.FC = () => {
     setLoading(true);
     try {
       const type = filterType === 'all' ? undefined : filterType;
-      const [payload] = await Promise.all([api.getCatalogDetails(type, installedOnly), fetchRuntimes()]);
+      // Runtime probing spawns `python -c` and can take seconds on hosts with
+      // torch installed. It must not gate the catalog: 40ms of model data was
+      // hidden behind a 6s host probe, so the grid stayed blank on first visit.
+      const payload = await api.getCatalogDetails(type, installedOnly);
+      if (unmountedRef.current) return;
       setModels(payload.models || []);
       if (payload.hardware) {
         setHostHardware(payload.hardware);
       }
     } catch {
       // Offline fallback curated catalog
-      setModels([]);
+      if (!unmountedRef.current) setModels([]);
     } finally {
-      setLoading(false);
+      if (!unmountedRef.current) setLoading(false);
     }
   };
 
   useEffect(() => {
     fetchModels();
   }, [filterType, installedOnly]);
+
+  useEffect(() => {
+    fetchRuntimes();
+  }, []);
+
+  const visibleModels = useMemo(() => {
+    return models
+      .filter((model) => {
+        if (bestFitOnly && model.system_fit?.tier !== 'optimal' && model.system_fit?.tier !== 'good') {
+          return false;
+        }
+        const q = searchQuery.trim().toLowerCase();
+        if (
+          q &&
+          !model.name.toLowerCase().includes(q) &&
+          !model.id.toLowerCase().includes(q) &&
+          !model.description.toLowerCase().includes(q) &&
+          !model.supported_languages.some((l) => l.toLowerCase().includes(q))
+        ) {
+          return false;
+        }
+        if (filterLang !== 'all') {
+          const langs = model.supported_languages.map((l) => l.toLowerCase());
+          const isWildcard = langs.includes('*');
+          if (filterLang === 'multilingual' && !isWildcard) return false;
+          if (filterLang === 'indic') {
+            const hasIndic = isWildcard || langs.some((l) => /^(ml|hi|ta|te|kn|bn|mr|gu|pa|or|as)\b/.test(l));
+            if (!hasIndic) return false;
+          } else if (filterLang === 'european') {
+            const hasEu = isWildcard || langs.some((l) => /^(es|fr|de|en|it|pt)\b/.test(l));
+            if (!hasEu) return false;
+          } else if (filterLang !== 'multilingual') {
+            const hasExact = isWildcard || langs.some((l) => l.startsWith(filterLang));
+            if (!hasExact) return false;
+          }
+        }
+        if (filterQuality === 'studio') {
+          if (model.quality_tier !== 'studio_flagship' && model.quality_tier !== 'high_quality') {
+            return false;
+          }
+        } else if (filterQuality === 'compact') {
+          if (model.quality_tier !== 'compact_edge' && model.quality_tier !== 'standard') {
+            return false;
+          }
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const fitA = a.system_fit?.score ?? 0;
+        const fitB = b.system_fit?.score ?? 0;
+        const rankA = a.quality_rank ?? 70;
+        const rankB = b.quality_rank ?? 70;
+        if (sortBy === 'best_fit') return fitB - fitA || rankB - rankA;
+        if (sortBy === 'quality_rank') return rankB - rankA || fitB - fitA;
+        if (sortBy === 'lightest') return a.size_bytes - b.size_bytes;
+        if (sortBy === 'name_az') return a.name.localeCompare(b.name);
+        // 'max_quality': reward studio flagships compatible with hardware cleanly
+        const compositeA = fitA + rankA * 1.15;
+        const compositeB = fitB + rankB * 1.15;
+        return compositeB - compositeA || rankB - rankA;
+      });
+  }, [models, bestFitOnly, searchQuery, filterLang, filterQuality, sortBy]);
+
+  const resetFilters = () => {
+    setSearchQuery('');
+    setFilterLang('all');
+    setFilterQuality('all');
+    setBestFitOnly(false);
+    setInstalledOnly(false);
+    setSortBy('max_quality');
+  };
 
   const handleInstallRuntime = async (pkg: 'kokoro' | 'piper' | 'whisper' | 'chatterbox' | 'kitten' | 'canto' | 'indicf5' | 'demucs') => {
     setRuntimeBusy(`install-${pkg}`);
@@ -609,12 +684,47 @@ export const ModelCatalog: React.FC = () => {
           </div>
         </div>
 
+          {/* Loading skeleton — before this the grid area stayed blank while the
+              request was in flight, so a first visit looked like an empty catalog. */}
+          {loading && models.length === 0 && (
+            <div
+              className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-start"
+              aria-busy="true"
+              aria-live="polite"
+            >
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="bg-surface rounded-lg border border-line p-5 space-y-3 animate-pulse">
+                  <div className="h-3 w-24 rounded bg-elevated" />
+                  <div className="h-4 w-3/4 rounded bg-elevated" />
+                  <div className="h-3 w-full rounded bg-elevated" />
+                  <div className="h-3 w-5/6 rounded bg-elevated" />
+                  <div className="h-8 w-full rounded bg-elevated" />
+                </div>
+              ))}
+            </div>
+          )}
+
           {/* Empty state (offline / no catalog) */}
           {!loading && models.length === 0 && (
             <div className="vf-panel-flat py-16 px-6 text-center">
               <div className="mx-auto w-12 h-12 rounded-xl bg-elevated border border-line flex items-center justify-center mb-4">
                 <Layers className="w-6 h-6 text-content-muted" />
               </div>
+              {installedOnly ? (
+                <>
+                  <h2 className="text-base font-semibold text-content">No installed models yet</h2>
+                  <p className="text-sm text-content-secondary mt-1 max-w-md mx-auto">
+                    The local model store is empty. Browse the full catalog and install weights, or clear the
+                    “Installed only” filter.
+                  </p>
+                  <div className="flex items-center justify-center gap-2 mt-5">
+                    <button onClick={() => setInstalledOnly(false)} className="vf-btn vf-btn-primary">
+                      <span>Show all models</span>
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
                 <h2 className="text-base font-semibold text-content">No models loaded</h2>
                   <p className="text-sm text-content-secondary mt-1 max-w-md mx-auto">
                     The catalog is served by the local VoxForge backend. Start the server, or open runtime setup to
@@ -626,70 +736,34 @@ export const ModelCatalog: React.FC = () => {
                         <span>Retry</span>
                         </button>
                         </div>
+                </>
+              )}
                         </div>
                         )}
 
+        {/* Filters that match nothing used to leave a blank grid with no hint. */}
+        {!loading && models.length > 0 && visibleModels.length === 0 && (
+          <div className="vf-panel-flat py-16 px-6 text-center">
+            <div className="mx-auto w-12 h-12 rounded-xl bg-elevated border border-line flex items-center justify-center mb-4">
+              <Filter className="w-6 h-6 text-content-muted" />
+            </div>
+            <h2 className="text-base font-semibold text-content">No models match your filters</h2>
+            <p className="text-sm text-content-secondary mt-1 max-w-md mx-auto">
+              {models.length} model{models.length === 1 ? '' : 's'} are available, but none pass the active language,
+              quality, hardware, or search filter.
+            </p>
+            <div className="flex items-center justify-center gap-2 mt-5">
+              <button onClick={resetFilters} className="vf-btn vf-btn-primary">
+                <span>Clear filters</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Models Grid */}
+        {visibleModels.length > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-start">
-          {models
-            .filter((model) => {
-              if (
-                bestFitOnly &&
-                model.system_fit?.tier !== 'optimal' &&
-                model.system_fit?.tier !== 'good'
-              ) {
-                return false;
-              }
-              const q = searchQuery.trim().toLowerCase();
-              if (
-                q &&
-                !model.name.toLowerCase().includes(q) &&
-                !model.id.toLowerCase().includes(q) &&
-                !model.description.toLowerCase().includes(q) &&
-                !model.supported_languages.some((l) => l.toLowerCase().includes(q))
-              ) {
-                return false;
-              }
-              if (filterLang !== 'all') {
-                const langs = model.supported_languages.map((l) => l.toLowerCase());
-                const isWildcard = langs.includes('*');
-                if (filterLang === 'multilingual' && !isWildcard) return false;
-                if (filterLang === 'indic') {
-                  const hasIndic = isWildcard || langs.some((l) => /^(ml|hi|ta|te|kn|bn|mr|gu|pa|or|as)\b/.test(l));
-                  if (!hasIndic) return false;
-                } else if (filterLang === 'european') {
-                  const hasEu = isWildcard || langs.some((l) => /^(es|fr|de|en|it|pt)\b/.test(l));
-                  if (!hasEu) return false;
-                } else if (filterLang !== 'multilingual') {
-                  const hasExact = isWildcard || langs.some((l) => l.startsWith(filterLang));
-                  if (!hasExact) return false;
-                }
-              }
-              if (filterQuality === 'studio') {
-                if (model.quality_tier !== 'studio_flagship' && model.quality_tier !== 'high_quality') {
-                  return false;
-                }
-              } else if (filterQuality === 'compact') {
-                if (model.quality_tier !== 'compact_edge' && model.quality_tier !== 'standard') {
-                  return false;
-                }
-              }
-              return true;
-            })
-            .sort((a, b) => {
-              const fitA = a.system_fit?.score ?? 0;
-              const fitB = b.system_fit?.score ?? 0;
-              const rankA = a.quality_rank ?? 70;
-              const rankB = b.quality_rank ?? 70;
-              if (sortBy === 'best_fit') return fitB - fitA || rankB - rankA;
-              if (sortBy === 'quality_rank') return rankB - rankA || fitB - fitA;
-              if (sortBy === 'lightest') return a.size_bytes - b.size_bytes;
-              if (sortBy === 'name_az') return a.name.localeCompare(b.name);
-              // 'max_quality': reward studio flagships compatible with hardware cleanly
-              const compositeA = fitA + rankA * 1.15;
-              const compositeB = fitB + rankB * 1.15;
-              return compositeB - compositeA || rankB - rankA;
-            })
+          {visibleModels
             .map((model) => {
             const isInstalled = model.status?.toLowerCase() === 'installed';
             const isInstalling = installingId === model.id;
@@ -874,6 +948,7 @@ export const ModelCatalog: React.FC = () => {
             );
           })}
         </div>
+        )}
       </div>
     </div>
   );
