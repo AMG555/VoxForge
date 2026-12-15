@@ -437,6 +437,14 @@ fn looks_like_python_interpreter(path: &Path) -> bool {
     stem == "py" || stem.starts_with("python")
 }
 
+/// True when the runtime directory contains a `..` component, which would let the
+/// install job create/write outside the chosen directory.
+fn runtime_dir_has_traversal(dir: &str) -> bool {
+    Path::new(dir)
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+}
+
 async fn read_python_version(exe: &str) -> Option<String> {
     let mut cmd = tokio::process::Command::new(exe);
     suppress_console_window(&mut cmd);
@@ -574,6 +582,21 @@ pub async fn save_setup_config_handler(
     if let Some(dir) = req.runtime_dir {
         let trimmed = dir.trim();
         if !trimmed.is_empty() {
+            // This path is later created and written into (venv, pip install), so
+            // refuse a traversal component instead of persisting a config that
+            // would let the install job write outside the chosen directory.
+            if runtime_dir_has_traversal(trimmed) {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    Json(ProblemDetails {
+                        problem_type: "https://voxforge.org/errors/invalid-runtime-dir".to_string(),
+                        title: "Invalid Runtime Directory".to_string(),
+                        status: 400,
+                        detail: "The runtime directory must not contain '..' segments.".to_string(),
+                        instance: "/v1/system/setup/config".to_string(),
+                    }),
+                ));
+            }
             cfg.runtime_dir = trimmed.to_string();
         }
     }
@@ -714,22 +737,31 @@ pub async fn test_remote_handler(
     // refuse loopback, link-local (incl. cloud metadata 169.254.169.254) and
     // internal-name targets. RFC1918 LAN hosts are still allowed: probing a
     // remote VoxForge workstation on the local network is the point of the tool.
-    if let Err(detail) = reject_unsafe_remote_target(&parsed).await {
-        return Err((
-            StatusCode::FORBIDDEN,
-            Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/blocked-target".to_string(),
-                title: "Blocked Remote Target".to_string(),
-                status: 403,
-                detail,
-                instance: "/v1/system/setup/test-remote".to_string(),
-            }),
-        ));
-    }
+    let validated_addrs = match validate_remote_target(&parsed).await {
+        Ok(addrs) => addrs,
+        Err(detail) => {
+            return Err((
+                StatusCode::FORBIDDEN,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/blocked-target".to_string(),
+                    title: "Blocked Remote Target".to_string(),
+                    status: 403,
+                    detail,
+                    instance: "/v1/system/setup/test-remote".to_string(),
+                }),
+            ));
+        }
+    };
 
+    let host = parsed.host_str().unwrap_or_default().to_string();
     let health_url = format!("{raw}/health");
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(4))
+        // Pin the connection to the addresses we just validated, and refuse
+        // redirects, so a rebinding name cannot swap in an internal address and
+        // a public host cannot 30x us toward a loopback/metadata target.
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve_to_addrs(&host, &validated_addrs)
         .build()
         .map_err(|e| {
             (
@@ -767,12 +799,18 @@ pub async fn test_remote_handler(
     }
 }
 
-/// Reject server-side request targets that can never be a legitimately
-/// configured remote VoxForge workstation. Loopback, link-local (including the
-/// cloud metadata address 169.254.169.254), unspecified and internal-only
-/// hostnames are refused. RFC1918 LAN addresses are deliberately allowed —
-/// probing another workstation on the same network is the purpose of this tool.
-async fn reject_unsafe_remote_target(url: &reqwest::Url) -> Result<(), String> {
+/// Validate a server-side request target and return the resolved addresses.
+///
+/// Loopback, link-local (including the cloud metadata address 169.254.169.254),
+/// unspecified and internal-only hostnames are refused. RFC1918 LAN addresses are
+/// deliberately allowed — probing another workstation on the same network is the
+/// purpose of this tool.
+///
+/// The resolved addresses are returned so the caller can *pin* the connection to
+/// them (`Client::resolve_to_addrs`). Validating a name and then letting reqwest
+/// resolve it again is a TOCTOU gap: a DNS-rebinding name can answer with a public
+/// address for the check and a loopback/metadata address for the real connection.
+async fn validate_remote_target(url: &reqwest::Url) -> Result<Vec<std::net::SocketAddr>, String> {
     let host = url
         .host_str()
         .ok_or_else(|| "The URL has no host component".to_string())?;
@@ -784,13 +822,16 @@ async fn reject_unsafe_remote_target(url: &reqwest::Url) -> Result<(), String> {
 
     use std::net::ToSocketAddrs;
     let port = url.port_or_known_default().unwrap_or(80);
-    let addrs = (host, port)
+    let addrs: Vec<std::net::SocketAddr> = (host, port)
         .to_socket_addrs()
-        .map_err(|e| format!("Cannot resolve '{host}': {e}"))?;
+        .map_err(|e| format!("Cannot resolve '{host}': {e}"))?
+        .collect();
 
-    let mut any = false;
-    for addr in addrs {
-        any = true;
+    if addrs.is_empty() {
+        return Err(format!("'{host}' did not resolve to any address"));
+    }
+
+    for addr in &addrs {
         let ip = addr.ip();
         let blocked = match ip {
             std::net::IpAddr::V4(v4) => {
@@ -809,11 +850,7 @@ async fn reject_unsafe_remote_target(url: &reqwest::Url) -> Result<(), String> {
         }
     }
 
-    if !any {
-        return Err(format!("'{host}' did not resolve to any address"));
-    }
-
-    Ok(())
+    Ok(addrs)
 }
 
 async fn append_log(line: impl Into<String>) {
@@ -970,6 +1007,30 @@ async fn bootstrap_uv_if_missing() -> Result<String, String> {
         .bytes()
         .await
         .map_err(|e| format!("Failed to read uv installer body: {e}"))?;
+
+    // Integrity: this body is going to be executed. HTTPS plus the pinned origin
+    // check above are the baseline; when the operator pins a digest we verify it
+    // too. A hard-coded hash would be wrong (astral rotates the installer), so
+    // pinning is opt-in via VOXFORGE_UV_INSTALLER_SHA256.
+    let expected_sha = std::env::var("VOXFORGE_UV_INSTALLER_SHA256").unwrap_or_default();
+    let expected_sha = expected_sha.trim().to_ascii_lowercase();
+    if expected_sha.is_empty() {
+        append_log(
+            "uv installer integrity: origin verified over HTTPS; set \
+             VOXFORGE_UV_INSTALLER_SHA256 to also verify its digest.",
+        )
+        .await;
+    } else {
+        use sha2::{Digest, Sha256};
+        let actual_sha = hex::encode(Sha256::digest(&script_bytes));
+        if actual_sha != expected_sha {
+            return Err(format!(
+                "uv installer checksum mismatch: expected {expected_sha}, got {actual_sha}"
+            ));
+        }
+        append_log("uv installer checksum verified (VOXFORGE_UV_INSTALLER_SHA256).").await;
+    }
+
     let script_path =
         std::env::temp_dir().join(format!("{}-{script_name}", uuid::Uuid::new_v4().simple()));
     std::fs::write(&script_path, &script_bytes).map_err(|e| {
@@ -1423,13 +1484,23 @@ mod tests {
     #[tokio::test]
     async fn test_remote_probe_rejects_internal_targets() {
         let localhost = reqwest::Url::parse("http://localhost:8080").unwrap();
-        assert!(reject_unsafe_remote_target(&localhost).await.is_err());
+        assert!(validate_remote_target(&localhost).await.is_err());
 
         let loopback = reqwest::Url::parse("http://127.0.0.1:8080").unwrap();
-        assert!(reject_unsafe_remote_target(&loopback).await.is_err());
+        assert!(validate_remote_target(&loopback).await.is_err());
 
         let metadata = reqwest::Url::parse("http://169.254.169.254/latest/meta-data").unwrap();
-        assert!(reject_unsafe_remote_target(&metadata).await.is_err());
+        assert!(validate_remote_target(&metadata).await.is_err());
+    }
+
+    #[test]
+    fn test_runtime_dir_traversal_rejected() {
+        assert!(runtime_dir_has_traversal("../escape"));
+        assert!(runtime_dir_has_traversal("C:/data/runtime/../../windows"));
+        assert!(runtime_dir_has_traversal("a/.."));
+        assert!(!runtime_dir_has_traversal("C:/data/voxforge/runtime"));
+        assert!(!runtime_dir_has_traversal("./runtime"));
+        assert!(!runtime_dir_has_traversal("runtime"));
     }
 
     #[tokio::test]
