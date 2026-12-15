@@ -13,6 +13,7 @@ import {
   Loader2,
   Terminal,
   ExternalLink,
+  ShieldCheck,
   Sparkles,
   Check,
   AlertTriangle,
@@ -481,7 +482,7 @@ export const ModelCatalog: React.FC = () => {
                     </span>
                   </div>
                   <p className="text-2xs text-content-secondary mt-1.5 leading-relaxed">
-                    646-language cloning, refinement presets, &amp; Whisper auto-transcribe.
+                    600+ language cloning with OmniVoice, refinement presets, &amp; Whisper auto-transcribe.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -923,6 +924,15 @@ export const ModelCatalog: React.FC = () => {
                           {qualityMeta.label}
                         </span>
                       )}
+                      {model.sha256 && (
+                        <span
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-success/30 bg-success/10 text-success font-medium"
+                          title={`Pinned SHA-256: ${model.sha256}`}
+                        >
+                          <ShieldCheck className="w-3 h-3" />
+                          <span>Verified</span>
+                        </span>
+                      )}
                     </div>
                     <span className="font-mono vf-tnum text-content-muted">
                       {sizeMb} MB · {(model.min_ram_mb / 1024).toFixed(0)}GB RAM · {vramRecommended}
@@ -963,22 +973,43 @@ export const ModelCatalog: React.FC = () => {
                         <span className="font-mono text-content-muted truncate">
                           Langs: {model.supported_languages.slice(0, 6).join(', ')}{model.supported_languages.length > 6 ? '…' : ''}
                         </span>
-                        {model.docs_url && (
-                          <a
-                            href={model.docs_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => {
-                              if (isTauriRuntime()) {
-                                e.preventDefault();
-                                void openExternalUrl(model.docs_url!);
-                              }
-                            }}
-                            className="inline-flex items-center gap-1 text-info hover:underline shrink-0"
-                          >
-                            <ExternalLink className="w-3 h-3" />
-                            <span>Docs</span>
-                          </a>
+                        {(model.docs_url || model.license_url) && (
+                          <div className="flex items-center gap-3 shrink-0">
+                            {model.license_url && (
+                              <a
+                                href={model.license_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => {
+                                  if (isTauriRuntime()) {
+                                    e.preventDefault();
+                                    void openExternalUrl(model.license_url!);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 text-info hover:underline"
+                              >
+                                <ShieldCheck className="w-3 h-3" />
+                                <span>License</span>
+                              </a>
+                            )}
+                            {model.docs_url && (
+                              <a
+                                href={model.docs_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => {
+                                  if (isTauriRuntime()) {
+                                    e.preventDefault();
+                                    void openExternalUrl(model.docs_url!);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 text-info hover:underline"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                <span>Docs</span>
+                              </a>
+                            )}
+                          </div>
                         )}
                       </div>
                     </div>

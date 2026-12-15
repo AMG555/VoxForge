@@ -64,7 +64,8 @@ impl ModelCatalogStore {
                                  desc: &str,
                                  lang: &str,
                                  repo_path: &str,
-                                 size_mb: u64| {
+                                 size_mb: u64,
+                                 sha256: &str| {
             let (quality_tier, quality_rank) = if id.contains("x_low") {
                 (QualityTier::CompactEdge, 35)
             } else if id.ends_with("-low") {
@@ -89,12 +90,13 @@ impl ModelCatalogStore {
                 model_type: ModelType::Tts,
                 format: ModelFormat::Onnx,
                 size_bytes: size_mb * 1024 * 1024,
-                sha256: String::new(),
+                sha256: sha256.to_string(),
                 download_url: format!(
                     "https://huggingface.co/rhasspy/piper-voices/resolve/main/{repo_path}"
                 ),
                 docs_url: "https://huggingface.co/rhasspy/piper-voices".to_string(),
-                license: "MIT / Speaker Voice License".to_string(),
+                license: "MIT repository / per-voice terms".to_string(),
+                license_url: "https://huggingface.co/rhasspy/piper-voices".to_string(),
                 pros: vec![
                     "Zero Python required via native Piper C++ CLI".to_string(),
                     "100% offline ONNX inference faster than real-time on CPU".to_string(),
@@ -127,6 +129,7 @@ impl ModelCatalogStore {
                 "en-US",
                 "en/en_US/lessac/medium/en_US-lessac-medium.onnx",
                 60,
+                "5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f",
             ),
             piper_voice_entry(
                 "en_US-amy-medium",
@@ -135,6 +138,7 @@ impl ModelCatalogStore {
                 "en-US",
                 "en/en_US/amy/medium/en_US-amy-medium.onnx",
                 60,
+                "cf9ccdec59f05adee47173f6fb4d89e8b0c5f30c178748d2572fe4efd1d2724c",
             ),
             piper_voice_entry(
                 "en_US-danny-low",
@@ -143,6 +147,7 @@ impl ModelCatalogStore {
                 "en-US",
                 "en/en_US/danny/low/en_US-danny-low.onnx",
                 60,
+                "56a9ae9499e961514f060aac2866cb323a21e5989592fc4f208e56fdc323ab64",
             ),
             piper_voice_entry(
                 "en_GB-alan-medium",
@@ -151,6 +156,7 @@ impl ModelCatalogStore {
                 "en-GB",
                 "en/en_GB/alan/medium/en_GB-alan-medium.onnx",
                 60,
+                "149984ff0aedb53d9d5a0051f5ce5d0532bca5237d7a8f16ec624d4d98904dd1",
             ),
             piper_voice_entry(
                 "es_ES-carlfm-x_low",
@@ -159,6 +165,7 @@ impl ModelCatalogStore {
                 "es-ES",
                 "es/es_ES/carlfm/x_low/es_ES-carlfm-x_low.onnx",
                 27,
+                "d69677323a907cd4963f42b29c20a98b5d6bfa7f3e64df339915e4650c00d125",
             ),
             piper_voice_entry(
                 "fr_FR-siwis-medium",
@@ -167,6 +174,7 @@ impl ModelCatalogStore {
                 "fr-FR",
                 "fr/fr_FR/siwis/medium/fr_FR-siwis-medium.onnx",
                 60,
+                "b1d946fd68d0347155fa59bce0a018924abbef3c1561181db45ca463d83963ef",
             ),
             piper_voice_entry(
                 "de_DE-thorsten-medium",
@@ -175,6 +183,7 @@ impl ModelCatalogStore {
                 "de-DE",
                 "de/de_DE/thorsten/medium/de_DE-thorsten-medium.onnx",
                 60,
+                "fd270eb3d1ebf91d763f8a0f949b1b1bebdfefaea18c3aaf8577dd34536e064f",
             ),
             CatalogItem {
                 id: "kokoro-v0_19".to_string(),
@@ -183,10 +192,11 @@ impl ModelCatalogStore {
                 model_type: ModelType::Tts,
                 format: ModelFormat::Onnx,
                 size_bytes: 310 * 1024 * 1024,
-                sha256: String::new(),
+                sha256: "8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb".to_string(),
                 download_url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model.onnx".to_string(),
                 docs_url: "https://huggingface.co/hexgrad/Kokoro-82M".to_string(),
                 license: "Apache-2.0".to_string(),
+                license_url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX".to_string(),
                 pros: vec![
                     "Exceptional naturalness for an 82M parameter Apache-2.0 model".to_string(),
                     "Fast on both CPU and modest GPUs (~310 MB download)".to_string(),
@@ -219,10 +229,11 @@ impl ModelCatalogStore {
                 model_type: ModelType::Tts,
                 format: ModelFormat::Safetensors,
                 size_bytes: 1745 * 1024 * 1024,
-                sha256: String::new(),
+                sha256: "180b3b10eb1c9f1b4db7806d5475bae3071c0243c299d49926bab1da3b6946f6".to_string(),
                 download_url: "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base/resolve/main/model.safetensors".to_string(),
                 docs_url: "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base".to_string(),
                 license: "Apache-2.0".to_string(),
+                license_url: "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base".to_string(),
                 pros: vec![
                     "Strong 3-second zero-shot timbre fidelity in English & Chinese".to_string(),
                     "Supports prosody & style instruction steering".to_string(),
@@ -254,10 +265,11 @@ impl ModelCatalogStore {
                 model_type: ModelType::Asr,
                 format: ModelFormat::Onnx,
                 size_bytes: 79 * 1024 * 1024,
-                sha256: String::new(),
+                sha256: "a9f3b752833b49e880dec91ee5b6d936112be7c3ea07c221024ba493439f46fe".to_string(),
                 download_url: "https://huggingface.co/onnx-community/whisper-base/resolve/main/onnx/encoder_model.onnx".to_string(),
                 docs_url: "https://huggingface.co/onnx-community/whisper-base".to_string(),
-                license: "Apache-2.0 / MIT".to_string(),
+                license: "MIT (upstream Whisper)".to_string(),
+                license_url: "https://huggingface.co/onnx-community/whisper-base".to_string(),
                 pros: vec![
                     "Compact 79 MB ONNX weights running fast on CPU".to_string(),
                     "Solid multilingual accuracy for short voice-clone clips".to_string(),
@@ -288,10 +300,11 @@ impl ModelCatalogStore {
                 model_type: ModelType::Asr,
                 format: ModelFormat::Onnx,
                 size_bytes: 336 * 1024 * 1024,
-                sha256: String::new(),
+                sha256: "b37cd6625dc36f9178ec7539a1876b9680ea26a910097e092be39dc766320c7b".to_string(),
                 download_url: "https://huggingface.co/onnx-community/whisper-small/resolve/main/onnx/encoder_model.onnx".to_string(),
                 docs_url: "https://huggingface.co/onnx-community/whisper-small".to_string(),
-                license: "Apache-2.0 / MIT".to_string(),
+                license: "MIT (upstream Whisper)".to_string(),
+                license_url: "https://huggingface.co/onnx-community/whisper-small".to_string(),
                 pros: vec![
                     "Significantly fewer word errors than Base on accented speech".to_string(),
                     "Clean punctuation for multi-speaker script alignment".to_string(),
@@ -322,10 +335,11 @@ impl ModelCatalogStore {
                 model_type: ModelType::Vad,
                 format: ModelFormat::Onnx,
                 size_bytes: 2 * 1024 * 1024,
-                sha256: String::new(),
-                download_url: "https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx".to_string(),
+                sha256: "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31".to_string(),
+                download_url: "https://github.com/snakers4/silero-vad/raw/446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4/src/silero_vad/data/silero_vad.onnx".to_string(),
                 docs_url: "https://github.com/snakers4/silero-vad".to_string(),
                 license: "MIT".to_string(),
+                license_url: "https://github.com/snakers4/silero-vad/blob/master/LICENSE".to_string(),
                 pros: vec![
                     "2 MB footprint processes 30ms audio chunks in <1ms on CPU".to_string(),
                     "Dramatically improves cloning reference cleanup".to_string(),
@@ -356,10 +370,11 @@ impl ModelCatalogStore {
                 model_type: ModelType::Tts,
                 format: ModelFormat::Safetensors,
                 size_bytes: 2337 * 1024 * 1024,
-                sha256: String::new(),
+                sha256: "730839316de585f4c8298ec0e1712efc10fb19c6fa4e36eb741cb8d51ebcf6aa".to_string(),
                 download_url: "https://huggingface.co/k2-fsa/OmniVoice/resolve/main/model.safetensors".to_string(),
                 docs_url: "https://huggingface.co/k2-fsa/OmniVoice".to_string(),
-                license: "Apache-2.0".to_string(),
+                license: "CC-BY-NC (weights) / Apache-2.0 (code)".to_string(),
+                license_url: "https://huggingface.co/k2-fsa/OmniVoice#license".to_string(),
                 pros: vec![
                     "Covers 600+ languages & cross-lingual voice preservation".to_string(),
                     "High similarity cloning from short 3–10s samples".to_string(),
@@ -391,10 +406,11 @@ impl ModelCatalogStore {
                 model_type: ModelType::Tts,
                 format: ModelFormat::Safetensors,
                 size_bytes: 1180 * 1024 * 1024,
-                sha256: String::new(),
+                sha256: "ba7f3671180fb7784e24bd1dafc96e729a38ce02e7f6d3877cdef32525a1865c".to_string(),
                 download_url: "https://huggingface.co/Aditya02/IndicF5/resolve/main/model.safetensors".to_string(),
                 docs_url: "https://huggingface.co/Aditya02/IndicF5".to_string(),
-                license: "MIT".to_string(),
+                license: "MIT (mirror)".to_string(),
+                license_url: "https://huggingface.co/Aditya02/IndicF5".to_string(),
                 pros: vec![
                     "Top Indic articulation & cross-lingual cloning (Hindi ref -> Malayalam script) on CPU or GPU".to_string(),
                     "Zero HuggingFace token/gating required (Aditya02/IndicF5 MIT mirror)".to_string(),
@@ -439,10 +455,11 @@ impl ModelCatalogStore {
                 model_type: ModelType::Tts,
                 format: ModelFormat::Safetensors,
                 size_bytes: 225 * 1024 * 1024,
-                sha256: String::new(),
+                sha256: "58aa704a88faad35f22c34ea1cb55c4c5629de8b8e035c6e4936e2673dc07617".to_string(),
                 download_url: "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/main/tts_b6369a24.safetensors".to_string(),
                 docs_url: "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning".to_string(),
                 license: "CC-BY-4.0".to_string(),
+                license_url: "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning".to_string(),
                 pros: vec![
                     "Tiny 225 MB safetensors package runs smoothly on CPU-only hosts".to_string(),
                     "Very fast time-to-first-audio for interactive dictation".to_string(),
@@ -474,10 +491,11 @@ impl ModelCatalogStore {
                 model_type: ModelType::Tts,
                 format: ModelFormat::Onnx,
                 size_bytes: 2 * 1024 * 1024,
-                sha256: String::new(),
+                sha256: "b861580c56a0cba2a2b82aa697ecb3c5a163c3240c60a0ddfac369d21d054092".to_string(),
                 download_url: "https://huggingface.co/Supertone/supertonic/resolve/main/onnx/duration_predictor.onnx".to_string(),
                 docs_url: "https://huggingface.co/Supertone/supertonic".to_string(),
-                license: "OpenRail-M".to_string(),
+                license: "OpenRAIL-M (weights) / MIT (sample code)".to_string(),
+                license_url: "https://huggingface.co/Supertone/supertonic/blob/main/LICENSE".to_string(),
                 pros: vec![
                     "Extremely fast ONNX duration prediction suitable for low-end CPUs".to_string(),
                     "Supports East Asian + European languages cleanly".to_string(),
@@ -509,10 +527,11 @@ impl ModelCatalogStore {
                 model_type: ModelType::Tts,
                 format: ModelFormat::PyTorch,
                 size_bytes: 3323 * 1024 * 1024,
-                sha256: String::new(),
+                sha256: "baaaeb8b56328da81731dc540a85a7dee32eca9da28f174b05757cb651c602a4".to_string(),
                 download_url: "https://huggingface.co/IndexTeam/IndexTTS-2/resolve/main/gpt.pth".to_string(),
                 docs_url: "https://huggingface.co/IndexTeam/IndexTTS-2".to_string(),
-                license: "Apache-2.0 / Check Repo Terms".to_string(),
+                license: "Upstream terms (no licence declared)".to_string(),
+                license_url: "https://huggingface.co/IndexTeam/IndexTTS-2".to_string(),
                 pros: vec![
                     "Top-tier emotional expressiveness and disentangled emotion vectors".to_string(),
                     "Precise duration alignment for video dubbing".to_string(),
@@ -544,10 +563,11 @@ impl ModelCatalogStore {
                 model_type: ModelType::Asr,
                 format: ModelFormat::Onnx,
                 size_bytes: 13 * 1024 * 1024,
-                sha256: String::new(),
+                sha256: "0ce578b827c94a961aacb8fa14b02f096504b337e5c94be37c36238cbe3e8bc6".to_string(),
                 download_url: "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny.en/resolve/main/tiny.en-encoder.int8.onnx".to_string(),
                 docs_url: "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny.en".to_string(),
-                license: "MIT / Apache-2.0".to_string(),
+                license: "Apache-2.0 (sherpa-onnx) / MIT (upstream Whisper)".to_string(),
+                license_url: "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny.en".to_string(),
                 pros: vec![
                     "Microscopic 13 MB download runs effortlessly on any CPU".to_string(),
                     "Int8 quantization cuts RAM below 512 MB".to_string(),
@@ -578,10 +598,11 @@ impl ModelCatalogStore {
                 model_type: ModelType::Tts,
                 format: ModelFormat::Safetensors,
                 size_bytes: 1827 * 1024 * 1024,
-                sha256: String::new(),
+                sha256: "fcf1f8c1d651bb7e3acd69ee5be269b4ac10c02980b7708213d598bc9f7cdf87".to_string(),
                 download_url: "https://huggingface.co/ResembleAI/chatterbox-turbo/resolve/main/t3_turbo_v1.safetensors".to_string(),
                 docs_url: "https://huggingface.co/ResembleAI/chatterbox-turbo".to_string(),
                 license: "MIT".to_string(),
+                license_url: "https://huggingface.co/ResembleAI/chatterbox-turbo".to_string(),
                 pros: vec![
                     "Sub-150ms time-to-first-audio on CUDA GPUs with 1-step mel decoder".to_string(),
                     "Native 5-second zero-shot cloning + realistic [laugh]/[chuckle]/[cough] tags".to_string(),
@@ -614,10 +635,11 @@ impl ModelCatalogStore {
                 model_type: ModelType::Tts,
                 format: ModelFormat::Safetensors,
                 size_bytes: 2044 * 1024 * 1024,
-                sha256: String::new(),
+                sha256: "5b2194350053f9fc01544e614d923f1e5c8cd785ba596acc142d3d1d8614908c".to_string(),
                 download_url: "https://huggingface.co/ResembleAI/chatterbox/resolve/main/t3_23lang.safetensors".to_string(),
                 docs_url: "https://huggingface.co/ResembleAI/chatterbox".to_string(),
                 license: "MIT".to_string(),
+                license_url: "https://huggingface.co/ResembleAI/chatterbox".to_string(),
                 pros: vec![
                     "Covers 23 languages with strong zero-shot speaker similarity".to_string(),
                     "Exaggeration/CFG steering from calm narration to dramatic acting".to_string(),
@@ -649,10 +671,11 @@ impl ModelCatalogStore {
                 model_type: ModelType::Tts,
                 format: ModelFormat::PyTorch,
                 size_bytes: 510 * 1024 * 1024,
-                sha256: String::new(),
+                sha256: "c67c1a700358695c780c64417328b74f4d6a71f7363df7cdbbcda6133d6096ae".to_string(),
                 download_url: "https://huggingface.co/KittenML/kitten-tts-2/resolve/main/cpp/default/decoder.pt".to_string(),
                 docs_url: "https://huggingface.co/KittenML/kitten-tts-2".to_string(),
-                license: "Apache-2.0".to_string(),
+                license: "Stellon Labs Community License".to_string(),
+                license_url: "https://huggingface.co/KittenML/kitten-tts-2/blob/main/LICENSE.md".to_string(),
                 pros: vec![
                     "~510 MB total footprint runs smoothly on 1 GB RAM CPU hosts".to_string(),
                     "Supports in-context voice cloning and expression tags without CUDA".to_string(),
@@ -684,10 +707,11 @@ impl ModelCatalogStore {
                 model_type: ModelType::Tts,
                 format: ModelFormat::Onnx,
                 size_bytes: 421 * 1024 * 1024,
-                sha256: String::new(),
+                sha256: "6cf65e309adf12f837af995a7f81f6b13ded287af21763df9f9421c1c96c5137".to_string(),
                 download_url: "https://huggingface.co/typangaa/canto-tts-nano/resolve/main/MOSS-TTS-Nano-cantophon-ONNX/moss_tts_global_shared.data".to_string(),
                 docs_url: "https://huggingface.co/typangaa/canto-tts-nano".to_string(),
                 license: "Apache-2.0".to_string(),
+                license_url: "https://huggingface.co/typangaa/canto-tts-nano".to_string(),
                 pros: vec![
                     "CPU-first ONNX (~421 MB) with ~84% Cantonese tone accuracy".to_string(),
                     "Handles mixed Hong Kong Cantonese + English sentences cleanly offline".to_string(),
@@ -719,10 +743,11 @@ impl ModelCatalogStore {
                 model_type: ModelType::Tts,
                 format: ModelFormat::Safetensors,
                 size_bytes: 1286 * 1024 * 1024,
-                sha256: String::new(),
+                sha256: "670900fd14e6c458b95da6e9ed317cdb20dbaf7a1c02ac06a05475a9d32b6a38".to_string(),
                 download_url: "https://huggingface.co/SWivid/F5-TTS/resolve/main/F5TTS_v1_Base/model_1250000.safetensors".to_string(),
                 docs_url: "https://huggingface.co/SWivid/F5-TTS".to_string(),
-                license: "CC-BY-NC-4.0 (Check Repo)".to_string(),
+                license: "CC-BY-NC-4.0".to_string(),
+                license_url: "https://huggingface.co/SWivid/F5-TTS".to_string(),
                 pros: vec![
                     "Very natural non-robotic cadence via continuous flow-matching".to_string(),
                     "Strong speaker cloning consistency across medium/long paragraphs".to_string(),
@@ -1632,6 +1657,47 @@ mod tests {
         let uninstalled = store.uninstall("kokoro-v0_19").await.unwrap();
         assert_eq!(uninstalled.status, ModelStatus::Available);
         assert!(uninstalled.local_path.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_curated_catalog_checksums_and_licences_are_pinned() {
+        let store = ModelCatalogStore::with_curated_models();
+        let items = store.list(None, false).await;
+        assert!(!items.is_empty());
+
+        for item in &items {
+            assert_eq!(
+                item.sha256.len(),
+                64,
+                "model '{}' must pin a full SHA-256 digest (got '{}')",
+                item.id,
+                item.sha256
+            );
+            assert!(
+                item.sha256
+                    .chars()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+                "model '{}' SHA-256 must be lowercase hex: {}",
+                item.id,
+                item.sha256
+            );
+            assert!(
+                item.sha256 != "0".repeat(64),
+                "model '{}' still has a placeholder checksum",
+                item.id
+            );
+            assert!(
+                item.license_url.starts_with("https://"),
+                "model '{}' needs an https licence/model-card URL",
+                item.id
+            );
+            assert!(
+                ModelCatalogStore::is_allowed_model_host(&item.download_url),
+                "model '{}' download URL is outside the curated allow-list: {}",
+                item.id,
+                item.download_url
+            );
+        }
     }
 
     #[tokio::test]

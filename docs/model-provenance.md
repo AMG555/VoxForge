@@ -1,0 +1,116 @@
+# Model Provenance, Checksums & Licences
+
+VoxForge ships a small curated catalogue of open-weight speech models
+(`crates/voxforge-catalog/src/store.rs`). This page is the human-readable
+counterpart of that table: where each weight file comes from, which licence the
+upstream model card declares, and the exact SHA-256 digest VoxForge pins.
+
+## How the checksums are enforced
+
+- Every curated download is streamed into a sibling `.part` file, hashed from
+  disk, and renamed into place **only** after the digest matches the pinned
+  value. A mismatch deletes the file and fails the install.
+- The digest for Hugging Face weights is the upstream LFS object id
+  (`lfs.oid`), which is the SHA-256 of the file bytes. GitHub-hosted weights are
+  pinned to an immutable commit and hashed locally.
+- The curated host allow-list (`huggingface.co` / `cdn-lfs*.huggingface.co` /
+  `github.com` / `raw.githubusercontent.com` / `objects.githubusercontent.com`)
+  is checked before any transfer, so a tampered catalogue entry cannot redirect
+  an install to an arbitrary origin.
+- Set `VOXFORGE_REQUIRE_MODEL_CHECKSUMS=1` to fail closed on any entry without a
+  pinned digest. All curated entries are pinned as of `v0.11.0`.
+- A digest pins **bytes, not intent**. If an upstream repository re-uploads a
+  file, the install fails loudly instead of accepting the new bytes; update the
+  pin deliberately and re-run the catalogue tests.
+
+## Catalogue
+
+Approximate sizes are the values shown in the Studio catalogue. Licences below
+are the labels the upstream model cards declare; they are not a legal review.
+
+| Model ID | Upstream | Licence | Notes |
+| --- | --- | --- | --- |
+| `piper-en-lessac-medium` | `rhasspy/piper-voices` | MIT repository / per-voice terms | Piper repo is MIT; individual voice datasets can carry their own terms. |
+| `en_US-amy-medium` | `rhasspy/piper-voices` | MIT repository / per-voice terms | Same as above. |
+| `en_US-danny-low` | `rhasspy/piper-voices` | MIT repository / per-voice terms | Compact edge checkpoint. |
+| `en_GB-alan-medium` | `rhasspy/piper-voices` | MIT repository / per-voice terms | Same as above. |
+| `es_ES-carlfm-x_low` | `rhasspy/piper-voices` | MIT repository / per-voice terms | Compact edge checkpoint. |
+| `fr_FR-siwis-medium` | `rhasspy/piper-voices` | MIT repository / per-voice terms | Same as above. |
+| `de_DE-thorsten-medium` | `rhasspy/piper-voices` | MIT repository / per-voice terms | Same as above. |
+| `kokoro-v0_19` | `onnx-community/Kokoro-82M-v1.0-ONNX` | Apache-2.0 | ONNX conversion of Kokoro-82M. |
+| `qwen3-tts-base` | `Qwen/Qwen3-TTS-12Hz-0.6B-Base` | Apache-2.0 | Reference-cloning path (`model.safetensors`). |
+| `whisper-base` | `onnx-community/whisper-base` | MIT (upstream Whisper) | ONNX encoder conversion. |
+| `whisper-small` | `onnx-community/whisper-small` | MIT (upstream Whisper) | ONNX encoder conversion. |
+| `silero-vad` | `snakers4/silero-vad` | MIT | Pinned to commit `446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4`. |
+| `omnivoice-base` | `k2-fsa/OmniVoice` | CC-BY-NC (weights) / Apache-2.0 (code) | **Non-commercial weights.** |
+| `indicf5-indic` | `Aditya02/IndicF5` | MIT (mirror) | Upstream `AI4Bharat/IndicF5` is MIT and gated. |
+| `pocket-tts` | `kyutai/pocket-tts-without-voice-cloning` | CC-BY-4.0 | No voice cloning in this checkpoint. |
+| `supertonic-3` | `Supertone/supertonic` | OpenRAIL-M (weights) / MIT (sample code) | OpenRAIL use restrictions apply. |
+| `indextts-2_5` | `IndexTeam/IndexTTS-2` | Upstream terms (no licence declared) | No licence tag on the model card; treat as all-rights-reserved until clarified. |
+| `sherpa-onnx-asr` | `csukuangfj/sherpa-onnx-whisper-tiny.en` | Apache-2.0 (sherpa-onnx) / MIT (upstream Whisper) | `tiny.en-encoder.int8.onnx`. |
+| `chatterbox-turbo` | `ResembleAI/chatterbox-turbo` | MIT | |
+| `chatterbox-multilingual` | `ResembleAI/chatterbox` | MIT | 23-language checkpoint. |
+| `kitten-tts-2` | `KittenML/kitten-tts-2` | Stellon Labs Community License | Research / limited commercial terms; read the upstream licence. |
+| `canto-tts-nano` | `typangaa/canto-tts-nano` | Apache-2.0 | Compact Cantonese ONNX weights. |
+| `f5-tts-v1` | `SWivid/F5-TTS` | CC-BY-NC-4.0 | **Non-commercial weights.** |
+
+## Pinned checksums (`v0.11.0`)
+
+```text
+piper-en-lessac-medium  5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f
+en_US-amy-medium        cf9ccdec59f05adee47173f6fb4d89e8b0c5f30c178748d2572fe4efd1d2724c
+en_US-danny-low         56a9ae9499e961514f060aac2866cb323a21e5989592fc4f208e56fdc323ab64
+en_GB-alan-medium       149984ff0aedb53d9d5a0051f5ce5d0532bca5237d7a8f16ec624d4d98904dd1
+es_ES-carlfm-x_low      d69677323a907cd4963f42b29c20a98b5d6bfa7f3e64df339915e4650c00d125
+fr_FR-siwis-medium      b1d946fd68d0347155fa59bce0a018924abbef3c1561181db45ca463d83963ef
+de_DE-thorsten-medium   fd270eb3d1ebf91d763f8a0f949b1b1bebdfefaea18c3aaf8577dd34536e064f
+kokoro-v0_19            8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb
+qwen3-tts-base          180b3b10eb1c9f1b4db7806d5475bae3071c0243c299d49926bab1da3b6946f6
+whisper-base            a9f3b752833b49e880dec91ee5b6d936112be7c3ea07c221024ba493439f46fe
+whisper-small           b37cd6625dc36f9178ec7539a1876b9680ea26a910097e092be39dc766320c7b
+silero-vad              f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31
+omnivoice-base          730839316de585f4c8298ec0e1712efc10fb19c6fa4e36eb741cb8d51ebcf6aa
+indicf5-indic           ba7f3671180fb7784e24bd1dafc96e729a38ce02e7f6d3877cdef32525a1865c
+pocket-tts              58aa704a88faad35f22c34ea1cb55c4c5629de8b8e035c6e4936e2673dc07617
+supertonic-3            b861580c56a0cba2a2b82aa697ecb3c5a163c3240c60a0ddfac369d21d054092
+indextts-2_5            baaaeb8b56328da81731dc540a85a7dee32eca9da28f174b05757cb651c602a4
+sherpa-onnx-asr          0ce578b827c94a961aacb8fa14b02f096504b337e5c94be37c36238cbe3e8bc6
+chatterbox-turbo        fcf1f8c1d651bb7e3acd69ee5be269b4ac10c02980b7708213d598bc9f7cdf87
+chatterbox-multilingual 5b2194350053f9fc01544e614d923f1e5c8cd785ba596acc142d3d1d8614908c
+kitten-tts-2            c67c1a700358695c780c64417328b74f4d6a71f7363df7cdbbcda6133d6096ae
+canto-tts-nano          6cf65e309adf12f837af995a7f81f6b13ded287af21763df9f9421c1c96c5137
+f5-tts-v1               670900fd14e6c458b95da6e9ed317cdb20dbaf7a1c02ac06a05475a9d32b6a38
+```
+
+The Studio catalogue shows a `Verified` badge and a `License` link for each of
+these entries; both fields come from the same table, so a screenshot cannot drift
+from what the downloader enforces.
+
+## Verifying an installed file yourself
+
+The installed file lives under the VoxForge data directory (`models/` by
+default). Compare it against the digest above:
+
+```powershell
+# Windows
+Get-FileHash models\kokoro-v0_19.onnx -Algorithm SHA256
+```
+
+```bash
+# Linux / macOS
+sha256sum models/kokoro-v0_19.onnx
+```
+
+Piper installs also pull the matching `<model>.onnx.json` config next to the
+weights; it is validated as JSON before use, but it is not covered by the
+weight-file pin.
+
+## Adding a model
+
+1. Confirm the upstream licence and whether commercial use is allowed.
+2. Fetch the upstream file digest (Hugging Face `lfs.oid`, or hash a
+   commit-pinned GitHub file).
+3. Add the entry with `sha256`, `license`, and `license_url` populated.
+4. Run `cargo test -p voxforge-catalog`. The catalogue test fails if any entry
+   has an empty, malformed, or placeholder digest, a missing licence URL, or a
+   download URL outside the allow-list.

@@ -169,8 +169,12 @@ export interface CatalogItem {
   model_type: 'tts' | 'asr' | 'vad' | 'diarizer';
   format: string;
   size_bytes: number;
+  /** Pinned SHA-256 of the upstream weight file; empty when not yet pinned. */
+  sha256?: string;
   docs_url?: string;
   license?: string;
+  /** Upstream licence, terms, or model-card page for the weights. */
+  license_url?: string;
   pros?: string[];
   cons?: string[];
   best_for?: string[];

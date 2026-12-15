@@ -81,6 +81,9 @@ pub struct CatalogItem {
     pub docs_url: String,
     #[serde(default)]
     pub license: String,
+    /// Upstream licence, terms, or model-card page for the weights.
+    #[serde(default)]
+    pub license_url: String,
     #[serde(default)]
     pub pros: Vec<String>,
     #[serde(default)]
