@@ -35,6 +35,12 @@ pub enum PersonaBundleError {
     },
     /// The stored reference path contained a `..` component and was refused.
     ReferenceAudioPathRejected { path: String },
+    /// The bundle declared a `format_version` this build does not understand.
+    UnsupportedFormatVersion { version: u32 },
+    /// The bundle's profile has a blank id and cannot be persisted.
+    MissingProfileId,
+    /// The bundle's profile has a blank display name.
+    MissingProfileName,
 }
 
 impl std::fmt::Display for PersonaBundleError {
@@ -51,6 +57,16 @@ impl std::fmt::Display for PersonaBundleError {
                     "reference audio path '{path}' is not a permitted location"
                 )
             }
+            Self::UnsupportedFormatVersion { version } => write!(
+                f,
+                "unsupported persona bundle format_version {version} (this build supports 1)"
+            ),
+            Self::MissingProfileId => {
+                write!(f, "persona bundle profile is missing a voice profile id")
+            }
+            Self::MissingProfileName => {
+                write!(f, "persona bundle profile is missing a display name")
+            }
         }
     }
 }
@@ -59,7 +75,10 @@ impl std::error::Error for PersonaBundleError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::ReferenceAudioUnreadable { source, .. } => Some(source),
-            Self::ReferenceAudioPathRejected { .. } => None,
+            Self::ReferenceAudioPathRejected { .. }
+            | Self::UnsupportedFormatVersion { .. }
+            | Self::MissingProfileId
+            | Self::MissingProfileName => None,
         }
     }
 }
@@ -159,6 +178,43 @@ impl PersonaBundle {
     /// Unpacks bundle directly into a registered VoiceProfile.
     pub fn unpack_profile(self) -> VoiceProfile {
         self.profile
+    }
+
+    /// Validate and unpack a bundle received from an untrusted source (HTTP import,
+    /// MCP import) into a profile that is safe to persist.
+    ///
+    /// Portable bundles are self-contained: reference audio travels inlined as Base64.
+    /// A bundle that carries only a `reference_audio_path` would make the importer's
+    /// server read an arbitrary file from its own disk on the next export (a
+    /// local-file-disclosure vector), so a path-only bundle is refused and any path is
+    /// dropped even when valid inlined audio is present.
+    pub fn unpack_profile_for_import(self) -> Result<VoiceProfile, PersonaBundleError> {
+        if self.format_version != 1 {
+            return Err(PersonaBundleError::UnsupportedFormatVersion {
+                version: self.format_version,
+            });
+        }
+
+        let mut profile = self.profile;
+
+        if profile.id.trim().is_empty() {
+            return Err(PersonaBundleError::MissingProfileId);
+        }
+        if profile.name.trim().is_empty() {
+            return Err(PersonaBundleError::MissingProfileName);
+        }
+
+        let has_inline = non_blank(profile.reference_audio_base64.as_ref()).is_some();
+        let has_path = non_blank(profile.reference_audio_path.as_ref()).is_some();
+        if !has_inline && has_path {
+            return Err(PersonaBundleError::ReferenceAudioPathRejected {
+                path: profile.reference_audio_path.clone().unwrap_or_default(),
+            });
+        }
+
+        // A portable bundle never carries a filesystem path across machines.
+        profile.reference_audio_path = None;
+        Ok(profile)
     }
 }
 
@@ -353,6 +409,73 @@ mod tests {
         assert!(matches!(
             err,
             PersonaBundleError::ReferenceAudioPathRejected { .. }
+        ));
+    }
+
+    #[test]
+    fn import_rejects_path_only_bundle() {
+        // A bundle that carries only a path would make the importer read an
+        // arbitrary file from its own disk on the next export.
+        let mut bundle = PersonaBundle::from_profile(path_profile(
+            "vp_import_path",
+            Some("/etc/passwd".to_string()),
+            None,
+        ));
+        bundle.format_version = 1;
+        let err = bundle
+            .unpack_profile_for_import()
+            .expect_err("path-only bundle must be rejected");
+        assert!(matches!(
+            err,
+            PersonaBundleError::ReferenceAudioPathRejected { .. }
+        ));
+    }
+
+    #[test]
+    fn import_drops_path_even_when_inline_audio_present() {
+        let bundle = PersonaBundle::from_profile(path_profile(
+            "vp_import_both",
+            Some("/tmp/other-machine.wav".to_string()),
+            Some("QUJD".to_string()),
+        ));
+        let profile = bundle.unpack_profile_for_import().expect("valid bundle");
+        assert!(
+            profile.reference_audio_path.is_none(),
+            "import must never retain a filesystem path"
+        );
+        assert_eq!(profile.reference_audio_base64.as_deref(), Some("QUJD"));
+    }
+
+    #[test]
+    fn import_rejects_unsupported_format_version() {
+        let mut bundle = PersonaBundle::from_profile(path_profile("vp_ver", None, None));
+        bundle.format_version = 999;
+        let err = bundle
+            .unpack_profile_for_import()
+            .expect_err("future version must be rejected");
+        assert!(matches!(
+            err,
+            PersonaBundleError::UnsupportedFormatVersion { version: 999 }
+        ));
+    }
+
+    #[test]
+    fn import_rejects_blank_id_and_name() {
+        let mut blank_id = PersonaBundle::from_profile(path_profile("   ", None, None));
+        blank_id.format_version = 1;
+        assert!(matches!(
+            blank_id.unpack_profile_for_import().expect_err("blank id"),
+            PersonaBundleError::MissingProfileId
+        ));
+
+        let mut blank_name = PersonaBundle::from_profile(path_profile("vp_ok", None, None));
+        blank_name.profile.name = "  ".to_string();
+        blank_name.format_version = 1;
+        assert!(matches!(
+            blank_name
+                .unpack_profile_for_import()
+                .expect_err("blank name"),
+            PersonaBundleError::MissingProfileName
         ));
     }
 }

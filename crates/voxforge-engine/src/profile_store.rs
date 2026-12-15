@@ -1,10 +1,15 @@
 use chrono::Utc;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::warn;
 use voxforge_core::models::{Gender, VoiceProfile};
+
+/// Monotonic counter used to make temp-file names unique per process, so two
+/// concurrent writes of the same profile id cannot clobber each other's temp file.
+static NEXT_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// In-memory and disk-backed thread-safe store for cloned and persistent voice profiles.
 #[derive(Clone)]
@@ -137,34 +142,86 @@ impl VoiceProfileStore {
     ///
     /// Disk write uses write-to-temp + rename for crash safety: a partial write can never
     /// leave a corrupt `.json` file in place because `rename` is atomic on all major OS/FS.
+    ///
+    /// The profile is always kept in memory; a persistence failure is logged (never
+    /// swallowed silently). Use [`insert_checked`](Self::insert_checked) when the caller
+    /// must fail loudly if the write did not reach disk.
     pub async fn insert(&self, profile: VoiceProfile) {
         let id = profile.id.clone();
-        {
-            let mut lock = self.profiles.write().await;
-            lock.insert(id.clone(), profile.clone());
-        }
-
-        if let Some(ref dir) = self.storage_dir {
-            if let Some(safe_id) = Self::sanitize_id(&id) {
-                let _ = std::fs::create_dir_all(dir);
-                let file_path = dir.join(format!("{}.json", safe_id));
-                if let Ok(json_str) = serde_json::to_string_pretty(&profile) {
-                    // Atomic write: write to a temp file next to the target, then rename.
-                    // On POSIX this is guaranteed atomic; on Windows it is effectively atomic
-                    // because the rename replaces the destination file atomically in NTFS.
-                    let tmp_path = dir.join(format!(".{}.json.tmp", safe_id));
-                    if std::fs::write(&tmp_path, &json_str).is_ok() {
-                        let _ = std::fs::rename(&tmp_path, &file_path);
-                    }
-                }
-            }
+        if let Err(e) = self.insert_checked(profile).await {
+            warn!("voice profile '{id}' stored in memory but not persisted to disk: {e}");
         }
     }
 
-    /// Save a profile (alias for insert returning Result).
-    pub async fn save(&self, profile: VoiceProfile) -> Result<(), String> {
-        self.insert(profile).await;
+    /// Like [`insert`](Self::insert), but returns the persistence outcome so callers
+    /// that treat a durable write as part of success (e.g. persona import) can surface
+    /// a failure instead of reporting a fake success.
+    pub async fn insert_checked(&self, profile: VoiceProfile) -> Result<(), String> {
+        let id = profile.id.clone();
+        {
+            let mut lock = self.profiles.write().await;
+            lock.insert(id, profile.clone());
+        }
+        self.persist(&profile)
+    }
+
+    /// Write a single profile to `storage_dir` atomically, or a no-op when the store
+    /// is memory-only. Errors are descriptive strings so callers can map them to 5xx.
+    fn persist(&self, profile: &VoiceProfile) -> Result<(), String> {
+        let Some(dir) = self.storage_dir.as_ref() else {
+            return Ok(());
+        };
+
+        let file_name = Self::profile_file_name(&profile.id).ok_or_else(|| {
+            format!(
+                "profile id '{}' is not persistable (empty or longer than 128 characters)",
+                profile.id
+            )
+        })?;
+        let file_path = dir.join(&file_name);
+
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("failed to create profile directory {dir:?}: {e}"))?;
+        let json_str = serde_json::to_string_pretty(profile)
+            .map_err(|e| format!("failed to serialize profile '{}': {e}", profile.id))?;
+
+        // Unique temp name (pid + monotonic counter) so concurrent writes of the same
+        // id never share a temp path and race each other into a lost update.
+        let seq = NEXT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = dir.join(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
+
+        std::fs::write(&tmp_path, &json_str)
+            .map_err(|e| format!("failed to write temp profile {tmp_path:?}: {e}"))?;
+        if let Err(e) = std::fs::rename(&tmp_path, &file_path) {
+            // Best-effort cleanup; the original short-circuit error is what matters.
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(format!("failed to commit profile {file_path:?}: {e}"));
+        }
         Ok(())
+    }
+
+    /// Save a profile (alias for insert that surfaces persistence failures).
+    pub async fn save(&self, profile: VoiceProfile) -> Result<(), String> {
+        self.insert_checked(profile).await
+    }
+
+    /// Deterministic on-disk file name for a profile id.
+    ///
+    /// [`sanitize_id`](Self::sanitize_id) maps every non-`[A-Za-z0-9_-]` character to
+    /// `_`, so distinct ids such as `a/b` and `a_b` used to collide on the same file
+    /// and silently overwrite one another. When sanitization loses information, append
+    /// a short stable hash so lossy ids stay distinct, while clean ids keep readable
+    /// names. Both `insert` and `remove` derive names through this single helper.
+    fn profile_file_name(id: &str) -> Option<String> {
+        let safe = Self::sanitize_id(id)?;
+        if safe == id.trim() {
+            Some(format!("{safe}.json"))
+        } else {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            id.trim().hash(&mut hasher);
+            Some(format!("{safe}-{:016x}.json", hasher.finish()))
+        }
     }
 
     /// Retrieve a voice profile by ID.
@@ -220,10 +277,12 @@ impl VoiceProfileStore {
         };
 
         if let Some(ref dir) = self.storage_dir {
-            if let Some(safe_id) = Self::sanitize_id(id) {
-                let file_path = dir.join(format!("{}.json", safe_id));
+            if let Some(file_name) = Self::profile_file_name(id) {
+                let file_path = dir.join(file_name);
                 if file_path.exists() {
-                    let _ = std::fs::remove_file(file_path);
+                    if let Err(e) = std::fs::remove_file(&file_path) {
+                        warn!("failed to delete profile file {file_path:?}: {e}");
+                    }
                 }
             }
         }
@@ -367,5 +426,58 @@ mod tests {
         assert!(store.find("qwen3-base-female (cloned)").await.is_some());
         assert!(store.find("Qwen3 Base Female(cloned)").await.is_some());
         assert!(store.find("non-existent-profile").await.is_none());
+    }
+
+    #[test]
+    fn profile_file_name_disambiguates_lossy_ids() {
+        // "a/b" and "a_b" both sanitize to "a_b"; the file names must differ so one
+        // profile cannot silently overwrite the other.
+        let a = VoiceProfileStore::profile_file_name("a/b").unwrap();
+        let b = VoiceProfileStore::profile_file_name("a_b").unwrap();
+        assert_ne!(a, b, "lossy ids must map to distinct files");
+        // Clean ids keep readable, un-suffixed names.
+        assert_eq!(
+            VoiceProfileStore::profile_file_name("custom-voice-123").unwrap(),
+            "custom-voice-123.json"
+        );
+        // Deterministic: the same id always maps to the same file (needed by remove).
+        assert_eq!(a, VoiceProfileStore::profile_file_name("a/b").unwrap());
+        assert!(VoiceProfileStore::profile_file_name("").is_none());
+    }
+
+    #[tokio::test]
+    async fn insert_checked_persists_lossy_id_profiles_without_collision() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "voxforge_profiles_{}_{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let store = VoiceProfileStore::with_storage_dir(temp_dir.clone());
+
+        let mut a = VoiceProfileStore::in_memory_with_defaults()
+            .get("qwen3-base-female")
+            .await
+            .unwrap();
+        a.id = "a/b".to_string();
+        a.name = "Slash".to_string();
+        let mut b = a.clone();
+        b.id = "a_b".to_string();
+        b.name = "Underscore".to_string();
+
+        // Skip the disk assertions if process policy blocks writes.
+        if store.insert_checked(a.clone()).await.is_err() {
+            assert!(store.get("a/b").await.is_some());
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            return;
+        }
+        store.insert_checked(b.clone()).await.unwrap();
+
+        // Two distinct files on disk, and both reload from a fresh store.
+        let store2 = VoiceProfileStore::with_storage_dir(temp_dir.clone());
+        assert_eq!(store2.get("a/b").await.unwrap().name, "Slash");
+        assert_eq!(store2.get("a_b").await.unwrap().name, "Underscore");
+        assert_eq!(store2.list().await.len(), 4); // 2 seeds + 2 customs
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

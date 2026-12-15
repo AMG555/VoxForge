@@ -27,7 +27,7 @@ pub use edge_tts::EdgeTtsEngine;
 pub use identity::VoiceIdentityResolver;
 pub use kokoro::{KokoroTtsEngine, KokoroVoiceDef, KOKORO_VOICES};
 pub use mock::MockTtsEngine;
-pub use persona::PersonaBundle;
+pub use persona::{PersonaBundle, PersonaBundleError};
 pub use piper::PiperTtsEngine;
 pub use profile_store::VoiceProfileStore;
 pub use pronunciation::{PronunciationLexicon, PronunciationRule, SsmlLite, SsmlSegment};
