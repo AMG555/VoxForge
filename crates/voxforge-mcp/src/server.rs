@@ -37,6 +37,59 @@ where
     }
 }
 
+/// True when the byte stream begins with a RIFF/WAVE container header.
+fn is_wav_container(bytes: &[u8]) -> bool {
+    bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE"
+}
+
+/// Decode inlined audio bytes as a WAV container, or as headerless 16-bit
+/// little-endian PCM at `raw_sample_rate` when no container is present.
+///
+/// A stream that *is* a WAV container but fails to decode (unsupported sample
+/// format, truncated/corrupt chunks) is an error, not reinterpreted as raw PCM —
+/// otherwise a malformed file would silently yield a fabricated transcript or
+/// signal-anomaly report.
+fn decode_wav_or_raw_pcm_mono(
+    bytes: &[u8],
+    raw_sample_rate: u32,
+) -> Result<(Vec<i16>, u32), String> {
+    match WavEncoder::decode_wav_to_mono_pcm16(bytes) {
+        Ok((samples, sr)) => Ok((samples, sr)),
+        Err(e) if is_wav_container(bytes) => Err(format!("WAV decode error: {e}")),
+        Err(_) => raw_pcm16_mono(bytes, raw_sample_rate),
+    }
+}
+
+/// Stereo/multi-channel variant of [`decode_wav_or_raw_pcm_mono`] used by
+/// signal checks that need the frame count.
+fn decode_wav_or_raw_pcm(
+    bytes: &[u8],
+    raw_sample_rate: u32,
+) -> Result<(Vec<i16>, u32, u16), String> {
+    match WavEncoder::decode_wav_to_pcm16(bytes) {
+        Ok(decoded) => Ok(decoded),
+        Err(e) if is_wav_container(bytes) => Err(format!("WAV decode error: {e}")),
+        Err(_) => raw_pcm16_mono(bytes, raw_sample_rate).map(|(s, sr)| (s, sr, 1)),
+    }
+}
+
+/// Interpret headerless bytes as mono 16-bit little-endian PCM.
+fn raw_pcm16_mono(bytes: &[u8], sample_rate: u32) -> Result<(Vec<i16>, u32), String> {
+    if !bytes.len().is_multiple_of(2) {
+        return Err(
+            "Raw PCM payload byte length must be even (16-bit little-endian samples)".to_string(),
+        );
+    }
+    let samples: Vec<i16> = bytes
+        .chunks_exact(2)
+        .map(|c| i16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    if samples.is_empty() {
+        return Err("Audio payload decoded to zero samples".to_string());
+    }
+    Ok((samples, sample_rate))
+}
+
 /// Full in-process MCP server dispatching to VoxForge speech runtimes.
 pub struct McpServer {
     pub engine_registry: Arc<EngineRegistry>,
@@ -823,16 +876,19 @@ impl McpServer {
                     return ToolCallResult::error("Either 'bundle' or 'bundle_path' is required");
                 };
 
-                let profile = bundle.unpack_profile();
-                if profile.id.trim().is_empty() {
-                    return ToolCallResult::error(
-                        "Imported persona bundle has an empty voice profile id",
-                    );
-                }
-                if profile.name.trim().is_empty() {
-                    return ToolCallResult::error(
-                        "Imported persona bundle has an empty voice profile name",
-                    );
+                // Validate the untrusted bundle: reject blank ids/names, unsupported
+                // versions, and path-only bundles that would read arbitrary local files
+                // on the next export.
+                let profile = match bundle.unpack_profile_for_import() {
+                    Ok(p) => p,
+                    Err(e) => return ToolCallResult::error(format!("Invalid persona bundle: {e}")),
+                };
+                if voxforge_engine::VoiceProfileStore::sanitize_id(&profile.id).is_none() {
+                    return ToolCallResult::error(format!(
+                        "Imported persona bundle id '{}' is not a valid, persistable profile id \
+                         (must be 1-128 characters)",
+                        profile.id
+                    ));
                 }
 
                 let summary = serde_json::json!({
@@ -844,7 +900,11 @@ impl McpServer {
                     "embedding_dim": profile.embedding.as_ref().map(|e| e.len()).unwrap_or(0),
                     "reference_audio_embedded": profile.reference_audio_base64.is_some(),
                 });
-                self.voice_profiles.insert(profile).await;
+                if let Err(e) = self.voice_profiles.insert_checked(profile).await {
+                    return ToolCallResult::error(format!(
+                        "Imported profile could not be persisted: {e}"
+                    ));
+                }
                 ToolCallResult::json(&summary)
             }
 
@@ -894,17 +954,7 @@ impl McpServer {
                             }
                         } else if let Some(raw) = audio_raw_owned {
                             let bytes = safe_decode_audio_bytes(&raw)?;
-                            match WavEncoder::decode_wav_to_mono_pcm16(&bytes) {
-                                Ok((samples, sr)) => Ok((samples, sr)),
-                                Err(_) => {
-                                    // Raw 16-bit PCM fallback
-                                    let mut samples = Vec::with_capacity(bytes.len() / 2);
-                                    for chunk in bytes.chunks_exact(2) {
-                                        samples.push(i16::from_le_bytes([chunk[0], chunk[1]]));
-                                    }
-                                    Ok((samples, 16000))
-                                }
-                            }
+                            decode_wav_or_raw_pcm_mono(&bytes, 16000)
                         } else {
                             Err("Either 'audio_path' or 'audio_base64' is required".to_string())
                         }
@@ -1618,18 +1668,7 @@ impl McpServer {
                         Ok(b) => b,
                         Err(e) => return ToolCallResult::error(e),
                     };
-                    match run_blocking(move || match WavEncoder::decode_wav_to_pcm16(&bytes) {
-                        Ok(r) => Ok(r),
-                        Err(_) => {
-                            let mut samples = Vec::with_capacity(bytes.len() / 2);
-                            for chunk in bytes.chunks_exact(2) {
-                                samples.push(i16::from_le_bytes([chunk[0], chunk[1]]));
-                            }
-                            Ok((samples, 24000, 1))
-                        }
-                    })
-                    .await
-                    {
+                    match run_blocking(move || decode_wav_or_raw_pcm(&bytes, 24000)).await {
                         Ok(v) => v,
                         Err(e) => return ToolCallResult::error(e),
                     }
@@ -2159,5 +2198,27 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn decode_wav_or_raw_pcm_rejects_malformed_wav_but_accepts_raw_pcm() {
+        // A RIFF/WAVE header with an unsupported sample format must error rather
+        // than be reinterpreted as PCM (which would fabricate a transcript).
+        let mut fake_wav = b"RIFF".to_vec();
+        fake_wav.extend_from_slice(&[0, 0, 0, 0]); // size
+        fake_wav.extend_from_slice(b"WAVE");
+        fake_wav.extend_from_slice(&[0u8; 32]); // junk body hound cannot parse
+        let err = decode_wav_or_raw_pcm_mono(&fake_wav, 16000)
+            .expect_err("malformed WAV container must error");
+        assert!(err.contains("WAV decode error"), "unexpected error: {err}");
+
+        // Headerless bytes are still accepted as raw 16-bit little-endian PCM.
+        let raw = [0x10, 0x00, 0x20, 0x00]; // samples 16, 32
+        let (samples, sr) = decode_wav_or_raw_pcm_mono(&raw, 16000).unwrap();
+        assert_eq!(samples, vec![16, 32]);
+        assert_eq!(sr, 16000);
+
+        // Odd-length raw PCM is rejected instead of being silently truncated.
+        assert!(decode_wav_or_raw_pcm_mono(&[0x10, 0x00, 0x20], 16000).is_err());
     }
 }
