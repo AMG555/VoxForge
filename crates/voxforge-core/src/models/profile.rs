@@ -54,6 +54,21 @@ fn default_language() -> String {
     "en-US".to_string()
 }
 
+impl VoiceProfile {
+    /// This profile without the base64 reference audio payload.
+    ///
+    /// The bytes are kept on the stored profile (refinement and re-embedding need
+    /// them) but must not ride along in list or mutation responses: one cloned
+    /// voice carries ~300 KB of base64, so `/v1/voices` grew by a third of a
+    /// megabyte per clone and the browser parsed all of it on every load. Use
+    /// `GET /v1/voices/profiles/{id}/export` when the audio itself is wanted.
+    pub fn without_reference_audio(&self) -> Self {
+        let mut redacted = self.clone();
+        redacted.reference_audio_base64 = None;
+        redacted
+    }
+}
+
 /// Request payload to clone a voice from reference audio.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CloneVoiceRequest {

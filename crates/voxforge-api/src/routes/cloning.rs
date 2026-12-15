@@ -32,7 +32,12 @@ pub async fn list_profiles(State(state): State<AppState>) -> Json<VoiceProfilesL
     let profiles = state.voice_profiles.list().await;
     Json(VoiceProfilesListResponse {
         count: profiles.len(),
-        profiles,
+        // The stored reference audio stays on the profile; only the export bundle
+        // ships the bytes.
+        profiles: profiles
+            .iter()
+            .map(VoiceProfile::without_reference_audio)
+            .collect(),
     })
 }
 
@@ -42,7 +47,7 @@ pub async fn get_profile(
     Path(id): Path<String>,
 ) -> Result<Json<VoiceProfile>, (StatusCode, Json<ProblemDetails>)> {
     match state.voice_profiles.get(&id).await {
-        Some(profile) => Ok(Json(profile)),
+        Some(profile) => Ok(Json(profile.without_reference_audio())),
         None => Err((
             StatusCode::NOT_FOUND,
             Json(ProblemDetails {
@@ -299,7 +304,7 @@ pub async fn clone_voice(
 
     state.voice_profiles.insert(profile.clone()).await;
 
-    Ok((StatusCode::CREATED, Json(profile)))
+    Ok((StatusCode::CREATED, Json(profile.without_reference_audio())))
 }
 
 /// `POST /v1/voices/profiles/{id}/refine` — add a new reference sample to an existing voice profile,
@@ -407,7 +412,7 @@ pub async fn refine_voice_profile(
     // pre-refinement voice.
     state.engine_registry.cache().clear().await;
 
-    Ok(Json(refined))
+    Ok(Json(refined.without_reference_audio()))
 }
 
 /// `DELETE /v1/voices/profiles/{id}` — remove a stored voice profile.
@@ -1900,7 +1905,7 @@ pub async fn blend_profiles(
     state.voice_profiles.insert(blended_profile.clone()).await;
 
     Ok(Json(BlendProfilesResponse {
-        blended_profile,
+        blended_profile: blended_profile.without_reference_audio(),
         interpolation_weight_b: w_b,
         cosine_similarity_to_a,
         cosine_similarity_to_b,
@@ -2006,6 +2011,57 @@ mod tests {
         let store = std::sync::Arc::new(voxforge_core::store::memory::MemoryStore::new());
         let hardware = voxforge_hardware::HardwareProbe::probe();
         AppState::new(registry, store, hardware, None)
+    }
+
+    #[tokio::test]
+    async fn test_profile_responses_omit_reference_audio_but_the_store_keeps_it() {
+        let state = test_state();
+        let mut metadata = HashMap::new();
+        metadata.insert("f0_mean_hz".to_string(), "140.0".to_string());
+        let profile = VoiceProfile {
+            id: "payload-probe".to_string(),
+            name: "Payload Probe".to_string(),
+            engine_id: "qwen3-tts".to_string(),
+            language: "en-US".to_string(),
+            gender: None,
+            description: None,
+            reference_audio_path: None,
+            reference_audio_base64: Some("QUJDREVG".to_string()),
+            reference_transcript: None,
+            embedding: Some(vec![0.1; 512]),
+            clone_capabilities: None,
+            similarity_score: None,
+            sample_count: 1,
+            version: 1,
+            metadata,
+            created_at: chrono::Utc::now(),
+            refined_at: None,
+        };
+        state.voice_profiles.insert(profile.clone()).await;
+
+        let listed = list_profiles(State(state.clone())).await.0;
+        assert!(
+            listed
+                .profiles
+                .iter()
+                .all(|p| p.reference_audio_base64.is_none()),
+            "list response must not ship the reference audio"
+        );
+
+        let single = get_profile(State(state.clone()), Path(profile.id.clone()))
+            .await
+            .expect("profile exists")
+            .0;
+        assert!(single.reference_audio_base64.is_none());
+        assert_eq!(single.id, profile.id);
+
+        // The stored copy still has the bytes: refinement and re-embedding need them.
+        let stored = state
+            .voice_profiles
+            .get(&profile.id)
+            .await
+            .expect("profile still stored");
+        assert_eq!(stored.reference_audio_base64.as_deref(), Some("QUJDREVG"));
     }
 
     #[tokio::test]
