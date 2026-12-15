@@ -9,6 +9,7 @@ pub mod cache;
 pub mod edge_tts;
 pub mod identity;
 pub mod kokoro;
+pub mod lang_detect;
 pub mod mock;
 pub mod persona;
 pub mod piper;

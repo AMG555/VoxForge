@@ -315,18 +315,39 @@ const TANGLISH_KEYWORDS = new Set([
 // Lexicon for European common words
 const SPANISH_KEYWORDS = new Set([
   'hola', 'buenos', 'dias', 'tardes', 'noches', 'gracias', 'por', 'favor', 'amigo', 'como',
-  'estas', 'bien', 'donde', 'esta', 'adios', 'hasta', 'luego', 'senor', 'senora'
+  'estas', 'bien', 'donde', 'esta', 'adios', 'hasta', 'luego', 'senor', 'senora',
+  'el', 'los', 'las', 'que', 'es', 'un', 'una', 'para', 'con', 'muy', 'pero', 'más',
+  'también', 'cuando', 'puede', 'hace', 'todo', 'sin', 'sobre', 'este', 'esta', 'esto'
 ]);
 
 const FRENCH_KEYWORDS = new Set([
   'bonjour', 'salut', 'merci', 'beaucoup', 'comment', 'allez', 'vous', 'bien', 'oui',
-  'non', 's\'il', 'vous', 'plait', 'au', 'revoir', 'monsieur', 'madame'
+  'non', 's\'il', 'vous', 'plait', 'au', 'revoir', 'monsieur', 'madame',
+  'le', 'les', 'et', 'est', 'une', 'des', 'que', 'qui', 'dans', 'pour', 'pas',
+  'sur', 'avec', 'plus', 'nous', 'ils', 'elles', 'aux', 'ce', 'cette', 'sont'
 ]);
 
 const GERMAN_KEYWORDS = new Set([
   'hallo', 'guten', 'tag', 'morgen', 'abend', 'danke', 'bitte', 'wie', 'geht\'s', 'tschuss',
-  'auf', 'wiedersehen', 'ja', 'nein', 'freund', 'schon', 'wunderbar'
+  'auf', 'wiedersehen', 'ja', 'nein', 'freund', 'schon', 'wunderbar',
+  'der', 'die', 'das', 'und', 'ist', 'nicht', 'ein', 'eine', 'mit', 'sich', 'ich',
+  'wir', 'sie', 'auch', 'aber', 'wenn', 'noch', 'nur', 'oder', 'den', 'dem', 'hat',
+  'haben', 'wird', 'werden', 'dass', 'aus', 'bei', 'jeden', 'mein', 'meine'
 ]);
+
+// Accented characters that point at one language when several appear. Single
+// ambiguous marks (é, è, à, ç) are deliberately absent — they do not separate
+// French from Spanish, Portuguese or Italian on their own.
+const DIACRITIC_HINTS: Array<[RegExp, string, number]> = [
+  [/[ß]/g, 'de-DE', 2],
+  [/[ñ¿¡]/g, 'es-ES', 2],
+  [/[ãõ]/g, 'pt-BR', 2],
+  [/[œêëîïûù]/g, 'fr-FR', 2],
+  [/[ășț]/g, 'ro-RO', 2],
+  [/[őű]/g, 'hu-HU', 2],
+  [/[ğış]/g, 'tr-TR', 2],
+  [/[ąćęłńśźż]/g, 'pl-PL', 2],
+];
 
 export function detectLanguage(text: string): DetectedLanguage {
   const trimmed = text.trim();
@@ -812,6 +833,34 @@ export function detectLanguage(text: string): DetectedLanguage {
       suggestedVoiceId: 'de-DE-TanjaNeural',
       confidence: 0.85,
     };
+  }
+
+  // Accent evidence breaks the tie when the word lists do not.
+  for (const [pattern, code, threshold] of DIACRITIC_HINTS) {
+    const hits = (trimmed.match(pattern) || []).length;
+    if (hits >= threshold) {
+      const preset: Record<string, { name: string; flag: string; suggestedVoiceId: string }> = {
+        'de-DE': { name: 'German (Deutsch)', flag: '🇩🇪', suggestedVoiceId: 'de-DE-TanjaNeural' },
+        'es-ES': { name: 'Spanish (Español)', flag: '🇪🇸', suggestedVoiceId: 'es-ES-AlvaroNeural' },
+        'pt-BR': { name: 'Portuguese (Brasil)', flag: '🇧🇷', suggestedVoiceId: 'pt-BR-FranciscaNeural' },
+        'fr-FR': { name: 'French (Français)', flag: '🇫🇷', suggestedVoiceId: 'fr-FR-DeniseNeural' },
+        'ro-RO': { name: 'Romanian (Română)', flag: '🇷🇴', suggestedVoiceId: 'ro-RO-AlinaNeural' },
+        'hu-HU': { name: 'Hungarian (Magyar)', flag: '🇭🇺', suggestedVoiceId: 'hu-HU-NoemiNeural' },
+        'tr-TR': { name: 'Turkish (Türkçe)', flag: '🇹🇷', suggestedVoiceId: 'tr-TR-EmelNeural' },
+        'pl-PL': { name: 'Polish (Polski)', flag: '🇵🇱', suggestedVoiceId: 'pl-PL-ZofiaNeural' },
+      };
+      const meta = preset[code];
+      if (meta) {
+        return {
+          code,
+          name: meta.name,
+          flag: meta.flag,
+          isRomanizedDialect: false,
+          suggestedVoiceId: meta.suggestedVoiceId,
+          confidence: 0.8,
+        };
+      }
+    }
   }
 
   // Default Latin: English

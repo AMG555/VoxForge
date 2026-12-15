@@ -278,6 +278,27 @@ pub async fn clone_voice(
         }
     }
 
+    // Resolve the voice's language. "AUTO" used to reach the profile unchanged,
+    // where it either displayed as a fake language or fell through to en-US, and
+    // the UI filled the gap with the language of an unrelated text box. Decide
+    // here, from the reference transcript, and leave AUTO only when there is no
+    // evidence at all.
+    let requested_language = body.language.trim();
+    let auto_language =
+        requested_language.is_empty() || requested_language.eq_ignore_ascii_case("AUTO");
+    if auto_language {
+        body.language = match body
+            .reference_transcript
+            .as_deref()
+            .and_then(voxforge_engine::lang_detect::detect_language)
+        {
+            Some(detected) => voxforge_engine::qwen3::normalize_language_code(detected.code),
+            None => "AUTO".to_string(),
+        };
+    } else {
+        body.language = voxforge_engine::qwen3::normalize_language_code(requested_language);
+    }
+
     let profile = engine.clone_voice(&body).await.map_err(|e| {
         // Too-short or undecodable reference audio is a client-input problem
         // (engine reports it as Config), not a server fault.

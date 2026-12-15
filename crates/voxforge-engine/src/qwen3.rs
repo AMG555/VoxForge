@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tokio::sync::{mpsc, RwLock};
 use uuid::Uuid;
 use voxforge_core::error::{Result, VoxForgeError};
@@ -498,11 +498,13 @@ fn compute_spectral_timbre_deltas(ref_pcm: &[i16], synth_pcm: &[i16]) -> (f32, f
     (delta_low, delta_mid, delta_high)
 }
 
-/// Returns the empirical fundamental frequency mean F0 (in Hz) for the base voice.
-/// Estimate nominal pitch of an Edge-TTS neural voice (Hz) for accurate F0 shift deltas.
+/// Hand-tuned guess for an Edge-TTS voice's median pitch (Hz).
 ///
-/// Uses explicit overrides for tuned reference voices, then resolves gender directly from
-/// [`EDGE_TTS_LANG_TABLE`] across all 130+ supported locales before falling back cleanly.
+/// Only a fallback: the guesses are not reliable enough to drive a clone. This
+/// voice table says `en-US-GuyNeural` sits at 118 Hz, but it measures ~147 Hz,
+/// and `en-US-JennyNeural` (not in the table, so 215 Hz by the female default)
+/// measures ~176 Hz. Prefer [`measured_base_voice_f0`], which renders one short
+/// phrase and measures the result.
 pub fn nominal_base_voice_f0(voice_id: &str) -> f32 {
     let lower = voice_id.to_lowercase();
     if lower.contains("guy") {
@@ -539,6 +541,63 @@ pub fn nominal_base_voice_f0(voice_id: &str) -> f32 {
     } else {
         210.0
     }
+}
+
+/// Measured base-voice pitch, cached per voice for the process lifetime.
+static BASE_VOICE_F0_CACHE: OnceLock<tokio::sync::Mutex<HashMap<String, f32>>> = OnceLock::new();
+
+/// Median F0 of `voice_id`, measured by rendering one short phrase.
+///
+/// Cloning converts "reference pitch minus base-voice pitch" into an absolute
+/// Hertz offset for Edge-TTS, so the base voice's real pitch is the single most
+/// important number in the pitch match. When it is guessed wrong, every clone
+/// shifts by that error: `en-US-GuyNeural` came out 30 Hz too high and
+/// `en-US-JennyNeural` 40 Hz too low, which is why different speakers collapsed
+/// onto almost the same voice. One cached measurement per base voice fixes it.
+pub async fn measured_base_voice_f0(voice_id: &str) -> f32 {
+    let cache = BASE_VOICE_F0_CACHE.get_or_init(|| tokio::sync::Mutex::new(HashMap::new()));
+    if let Some(cached) = cache.lock().await.get(voice_id).copied() {
+        return cached;
+    }
+
+    let measured = measure_base_voice_f0(voice_id).await;
+    match measured {
+        Some(f0) => {
+            cache.lock().await.insert(voice_id.to_string(), f0);
+            f0
+        }
+        None => {
+            // Do not cache the fallback: a transient Edge-TTS failure would
+            // otherwise pin the guessed pitch for the whole process.
+            let guess = nominal_base_voice_f0(voice_id);
+            tracing::warn!(
+                voice = %voice_id,
+                fallback_hz = guess,
+                "Could not measure base-voice pitch; falling back to the nominal guess"
+            );
+            guess
+        }
+    }
+}
+
+/// Render a short neutral phrase with `voice_id` at zero pitch and measure its F0.
+async fn measure_base_voice_f0(voice_id: &str) -> Option<f32> {
+    const CALIBRATION_TEXT: &str = "The forge is warm and the anvil is ready for the next voice.";
+    let edge = crate::edge_tts::EdgeTtsEngine::new();
+    let request = SynthesisRequest {
+        text: CALIBRATION_TEXT.to_string(),
+        voice_id: voice_id.to_string(),
+        speed: 1.0,
+        pitch: 0.0,
+        format: voxforge_core::models::AudioContainerFormat::Wav,
+    };
+    let chunk = edge.synthesize(&request).await.ok()?;
+    if chunk.pcm_data.len() < 4800 {
+        return None;
+    }
+    let features = voxforge_audio::ProsodyMirror::analyze(&chunk.pcm_data, chunk.sample_rate);
+    let f0 = features.f0_mean_hz;
+    (f0.is_finite() && (60.0..=500.0).contains(&f0)).then_some(f0)
 }
 
 #[async_trait]
@@ -1633,12 +1692,22 @@ impl Qwen3TtsEngine {
         // 5. Calculate pitch delta matching the cloned speaker's exact fundamental pitch + instruct offset
         let mut pitch_offset = request.pitch + instruct_mod.pitch_offset_st * 2.0;
         if let Some(ref f) = ref_features_opt {
-            let nominal_base_f0 = nominal_base_voice_f0(fallback_voice);
+            // Measured, not guessed: the base voice's real pitch is what the
+            // absolute-Hz offset below has to be relative to.
+            let base_f0 = measured_base_voice_f0(fallback_voice).await;
             let target_f0 = f.f0_mean_hz.clamp(65.0, 420.0);
-            let delta_hz = target_f0 - nominal_base_f0;
+            let delta_hz = target_f0 - base_f0;
             // edge_tts multiplies request.pitch by 5.0 to generate pitch_hz in SSML.
             // Setting f0_pitch_delta = delta_hz / 5.0 ensures pitch_hz == delta_hz (exact Hz-for-Hz alignment).
             let f0_pitch_delta = (delta_hz / 5.0).clamp(-10.0, 10.0);
+            if delta_hz.abs() > 50.0 {
+                tracing::warn!(
+                    voice = %fallback_voice,
+                    base_f0_hz = base_f0,
+                    target_f0_hz = target_f0,
+                    "Cloned pitch is more than 50 Hz from the base voice; Edge-TTS cannot shift that far, so this clone will sit off its reference pitch"
+                );
+            }
             pitch_offset += f0_pitch_delta;
         } else if let Some(ref emb) = request.profile.embedding {
             let avg_centroid = emb.iter().take(32).sum::<f32>() / 32.0;
