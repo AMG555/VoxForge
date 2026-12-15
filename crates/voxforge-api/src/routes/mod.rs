@@ -11,6 +11,7 @@ pub mod jobs;
 pub mod mcp_http;
 pub mod metrics;
 pub mod models;
+pub mod openapi;
 pub mod pipeline;
 pub mod pronunciation;
 pub mod qa;

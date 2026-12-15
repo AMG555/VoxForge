@@ -161,6 +161,13 @@ pub async fn scalar_docs_html() -> impl IntoResponse {
 }
 
 pub async fn openapi_spec() -> Json<serde_json::Value> {
+    Json(crate::routes::openapi::complete_spec(curated_spec()))
+}
+
+/// Hand-written descriptions for the operations whose payloads are worth
+/// spelling out in detail. `routes::openapi::complete_spec` adds a summary for
+/// every other operation the router serves, so `/docs` covers the full API.
+pub(crate) fn curated_spec() -> serde_json::Value {
     let spec = json!({
         "openapi": "3.1.0",
         "info": {
@@ -796,5 +803,5 @@ pub async fn openapi_spec() -> Json<serde_json::Value> {
         }
     });
 
-    Json(spec)
+    spec
 }
