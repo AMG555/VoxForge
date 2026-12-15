@@ -134,6 +134,24 @@ pub async fn speech_to_speech(
         }
     }
 
+    // This endpoint always returns a RIFF/WAVE body (the handler sets the
+    // content-type and encodes WAV). A request for mp3/opus/flac/aac/pcm used to
+    // be accepted and answered with WAV bytes, so the caller decoded garbage.
+    // Reject anything that is not WAV instead of silently substituting it.
+    if payload.response_format != AudioContainerFormat::Wav {
+        let err = ProblemDetails {
+            problem_type: "https://voxforge.org/errors/format-not-supported".to_string(),
+            title: "Output Format Not Supported".to_string(),
+            status: StatusCode::NOT_ACCEPTABLE.as_u16(),
+            detail: format!(
+                "Voice conversion always returns WAV; requested '{:?}'. Use response_format 'wav'.",
+                payload.response_format
+            ),
+            instance: "/v1/audio/speech-to-speech".to_string(),
+        };
+        return Err((StatusCode::NOT_ACCEPTABLE, Json(err)));
+    }
+
     let (pcm_samples, sample_rate) = decode_audio(&payload.audio_base64).map_err(|detail| {
         let err = ProblemDetails {
             problem_type: "https://voxforge.org/errors/invalid-audio-input".to_string(),

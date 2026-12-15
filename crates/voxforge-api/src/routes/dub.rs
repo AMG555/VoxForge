@@ -90,6 +90,10 @@ pub struct DubResponse {
     pub lines: Vec<DubLineResult>,
     /// Sample rate of the output audio.
     pub sample_rate: u32,
+    /// Container format actually produced (echoed from the request).
+    pub response_format: AudioContainerFormat,
+    /// MIME type corresponding to `response_format`.
+    pub content_type: String,
 }
 
 /// `POST /v1/audio/dub` — synthesize a multi-speaker script and return mixed audio.
@@ -416,7 +420,7 @@ pub async fn dub_script(
             .iter()
             .flat_map(|s| s.to_le_bytes())
             .collect::<Vec<u8>>(),
-        _ => tokio::task::spawn_blocking(move || {
+        AudioContainerFormat::Wav => tokio::task::spawn_blocking(move || {
             WavEncoder::encode_pcm_to_wav_with_precision(&mixed, sample_rate, 1, precision)
         })
         .await
@@ -444,6 +448,24 @@ pub async fn dub_script(
                 }),
             )
         })?,
+        // MP3/Opus/FLAC/AAC are not implemented locally. The old catch-all
+        // returned WAV bytes for any of them, so a client that asked for mp3 and
+        // decoded the payload as mp3 produced garbage. Reject instead.
+        other => {
+            return Err((
+                StatusCode::NOT_ACCEPTABLE,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/format-not-supported".to_string(),
+                    title: "Output Format Not Supported".to_string(),
+                    status: StatusCode::NOT_ACCEPTABLE.as_u16(),
+                    detail: format!(
+                        "Response format '{:?}' is not supported for dubbing. Use 'wav' or 'pcm'.",
+                        other
+                    ),
+                    instance: "/v1/audio/dub".to_string(),
+                }),
+            ));
+        }
     };
 
     let audio_base64 = crate::routes::cloning::base64_encode(&audio_bytes);
@@ -453,6 +475,8 @@ pub async fn dub_script(
         total_duration_seconds,
         lines,
         sample_rate,
+        response_format: format,
+        content_type: format.mime_type().to_string(),
     }))
 }
 

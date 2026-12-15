@@ -1812,6 +1812,50 @@ mod tests {
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
     }
 
+    /// Integration test: unsupported output formats are rejected, not silently
+    /// answered with WAV bytes.
+    #[tokio::test]
+    async fn test_unsupported_output_format_returns_406() {
+        let state = setup_test_state(None).await;
+        let app = create_app(state);
+
+        // /v1/audio/speech — mp3 has no local encoder.
+        let speech = json_post(
+            "/v1/audio/speech",
+            serde_json::json!({
+                "model": "mock-tts",
+                "voice": "mock-en-female",
+                "input": "hello",
+                "response_format": "mp3"
+            }),
+        );
+        let res = app.clone().oneshot(speech).await.unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_ACCEPTABLE);
+
+        // /v1/audio/speech-to-speech — always WAV; format check happens before decode.
+        let sts = json_post(
+            "/v1/audio/speech-to-speech",
+            serde_json::json!({
+                "audio_base64": "AAAA",
+                "target_voice": "mock-en-female",
+                "response_format": "opus"
+            }),
+        );
+        let res = app.clone().oneshot(sts).await.unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_ACCEPTABLE);
+
+        // /v1/audio/dub — only wav/pcm.
+        let dub = json_post(
+            "/v1/audio/dub",
+            serde_json::json!({
+                "script": [ { "speaker": "mock-en-female", "text": "hi" } ],
+                "response_format": "flac"
+            }),
+        );
+        let res = app.oneshot(dub).await.unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_ACCEPTABLE);
+    }
+
     /// Integration test: POST /v1/audio/dub — multi-speaker script dubbing endpoint.
     #[tokio::test]
     async fn test_dub_script_endpoint() {
