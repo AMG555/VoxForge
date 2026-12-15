@@ -121,6 +121,7 @@ pub fn create_app(state: AppState) -> Router {
             middleware::request_id_and_metrics,
         ))
         .layer(DefaultBodyLimit::max(32 * 1024 * 1024))
+        .layer(from_fn(middleware::problem_details_for_rejections))
         .layer(cors)
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())
@@ -2092,5 +2093,59 @@ mod tests {
             .unwrap();
         let health_res = app.oneshot(health_req).await.unwrap();
         assert_eq!(health_res.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn test_malformed_body_returns_problem_details_not_plain_text() {
+        let state = setup_test_state(None).await;
+        let app = create_app(state);
+
+        // Invalid JSON syntax: the Json extractor rejects before the handler runs.
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/audio/speech")
+            .header("content-type", "application/json")
+            .header("host", "localhost")
+            .body(Body::from(r#"{"model":"mock","input":"#))
+            .unwrap();
+        let res = app.oneshot(req).await.unwrap();
+
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            res.headers().get("content-type").unwrap(),
+            "application/json",
+            "extractor rejections must not be text/plain"
+        );
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).expect("problem-details JSON");
+        assert_eq!(json["status"], 400);
+        assert!(json["title"].is_string());
+        assert!(json["instance"].is_string());
+        assert_eq!(json["instance"], "/v1/audio/speech");
+    }
+
+    #[tokio::test]
+    async fn test_missing_required_field_returns_problem_details() {
+        let state = setup_test_state(None).await;
+        let app = create_app(state);
+
+        // Valid JSON but missing required `input`/`voice`: 422 from the extractor.
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/audio/speech")
+            .header("content-type", "application/json")
+            .header("host", "localhost")
+            .body(Body::from(r#"{"model":"mock"}"#))
+            .unwrap();
+        let res = app.oneshot(req).await.unwrap();
+
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            res.headers().get("content-type").unwrap(),
+            "application/json"
+        );
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["status"], 422);
     }
 }

@@ -380,3 +380,82 @@ pub async fn host_validation(
 
     Ok(next.run(req).await)
 }
+
+/// Rewrite Axum's built-in extractor rejections (`Json`, `Path`, `Query`, body-limit)
+/// into the API-wide RFC 9457 problem-details shape.
+///
+/// Rejections are emitted by the extractors before a handler runs, so they never pass
+/// through the handlers' own error mapping and arrive as `text/plain`. Every other
+/// response on this API is JSON problem-details, so a client that parses that contract
+/// would choke on a malformed body. This converts only `text/plain` 400/413/415/422
+/// responses (the shapes Axum's rejections use); handler-produced responses are JSON
+/// and pass through untouched.
+pub async fn problem_details_for_rejections(req: Request, next: Next) -> Response {
+    let path = req.uri().path().to_string();
+    let res = next.run(req).await;
+
+    let status = res.status();
+    let is_rejection_status = matches!(
+        status,
+        StatusCode::BAD_REQUEST
+            | StatusCode::PAYLOAD_TOO_LARGE
+            | StatusCode::UNSUPPORTED_MEDIA_TYPE
+            | StatusCode::UNPROCESSABLE_ENTITY
+    );
+    if !is_rejection_status {
+        return res;
+    }
+
+    let is_plain_text = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.starts_with("text/plain"))
+        .unwrap_or(false);
+    if !is_plain_text {
+        return res;
+    }
+
+    let (parts, body) = res.into_parts();
+    let bytes = axum::body::to_bytes(body, 64 * 1024)
+        .await
+        .unwrap_or_default();
+    let detail = String::from_utf8_lossy(&bytes).trim().to_string();
+
+    let problem = ProblemDetails {
+        problem_type: format!(
+            "https://voxforge.org/errors/{}",
+            match status {
+                StatusCode::PAYLOAD_TOO_LARGE => "payload-too-large",
+                StatusCode::UNSUPPORTED_MEDIA_TYPE => "unsupported-media-type",
+                StatusCode::UNPROCESSABLE_ENTITY => "unprocessable-entity",
+                _ => "invalid-request",
+            }
+        ),
+        title: match status {
+            StatusCode::PAYLOAD_TOO_LARGE => "Payload Too Large",
+            StatusCode::UNSUPPORTED_MEDIA_TYPE => "Unsupported Media Type",
+            StatusCode::UNPROCESSABLE_ENTITY => "Unprocessable Entity",
+            _ => "Invalid Request",
+        }
+        .to_string(),
+        status: status.as_u16(),
+        detail: if detail.is_empty() {
+            "The request could not be parsed or was rejected before processing.".to_string()
+        } else {
+            detail
+        },
+        instance: path,
+    };
+
+    let mut response = Json(problem).into_response();
+    *response.status_mut() = status;
+    // Preserve request-id / CORS headers emitted by outer layers.
+    for (name, value) in parts.headers.iter() {
+        if name == header::CONTENT_TYPE {
+            continue;
+        }
+        response.headers_mut().append(name, value.clone());
+    }
+    response
+}
