@@ -447,3 +447,116 @@
   transform-origin: bottom;
   animation: vf-eq-pulse 0.65s ease-in-out infinite;
 }
+
+/* Self-update progress animations ------------------------------------------ */
+@keyframes vf-update-sweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(420%);
+  }
+}
+.vf-update-sweep {
+  animation: vf-update-sweep 1.25s cubic-bezier(0.45, 0, 0.2, 1) infinite;
+}
+
+@keyframes vf-update-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+.vf-update-bar {
+  background-image: linear-gradient(
+    90deg,
+    var(--vf-amber) 0%,
+    var(--vf-amber-strong) 42%,
+    #fde68a 50%,
+    var(--vf-amber-strong) 58%,
+    var(--vf-amber) 100%
+  );
+  background-size: 200% 100%;
+  animation: vf-update-shimmer 1.7s linear infinite;
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.45);
+}
+
+@keyframes vf-update-halo {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.6;
+  }
+  70%,
+  100% {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+.vf-update-halo {
+  animation: vf-update-halo 1.5s ease-out infinite;
+}
+
+@keyframes vf-update-dot {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-1px);
+  }
+}
+.vf-update-dots {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+}
+.vf-update-dots i {
+  display: inline-block;
+  width: 3px;
+  height: 3px;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: vf-update-dot 1s ease-in-out infinite;
+}
+.vf-update-dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.vf-update-dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes vf-update-scan {
+  0% {
+    transform: translateY(-100%);
+  }
+  100% {
+    transform: translateY(300%);
+  }
+}
+.vf-update-scan::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 45%;
+  background: linear-gradient(180deg, transparent, rgba(245, 158, 11, 0.08), transparent);
+  animation: vf-update-scan 2.6s linear infinite;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vf-update-sweep,
+  .vf-update-bar,
+  .vf-update-halo,
+  .vf-update-dots i,
+  .vf-update-scan::before {
+    animation: none;
+  }
+  .vf-update-sweep {
+    transform: translateX(100%);
+  }
+}

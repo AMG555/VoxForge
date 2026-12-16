@@ -8,8 +8,13 @@ import {
   AlertTriangle,
   RotateCcw,
   Loader2,
+  Check,
 } from 'lucide-react';
-import { SystemUpdateApplyResult, SystemUpdateInfo } from '../../types';
+import {
+  SystemUpdateApplyResult,
+  SystemUpdateInfo,
+  SystemUpdateProgress,
+} from '../../types';
 import { api, getApiBaseUrl } from '../../services/api';
 
 interface UpdateCenterProps {
@@ -20,6 +25,31 @@ interface UpdateCenterProps {
   isChecking: boolean;
   autoStartUpdate?: boolean;
 }
+
+const UPDATE_STAGES = [
+  { key: 'download', label: 'Download' },
+  { key: 'verify', label: 'Verify' },
+  { key: 'install', label: 'Install' },
+  { key: 'restart', label: 'Restart' },
+] as const;
+
+const UPDATE_STAGE_BY_PHASE: Record<string, number> = {
+  checking: 0,
+  downloading: 0,
+  verifying: 1,
+  installing: 2,
+  restarting: 3,
+};
+
+const UPDATE_PHASE_LABEL: Record<string, string> = {
+  checking: 'Preparing update',
+  downloading: 'Downloading package',
+  verifying: 'Verifying integrity',
+  installing: 'Installing build',
+  restarting: 'Restarting VoxForge',
+};
+
+const UPDATE_PROGRESS_POLL_MS = 300;
 
 export const UpdateCenter: React.FC<UpdateCenterProps> = ({
   isOpen,
@@ -33,9 +63,11 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
   const [isRestarting, setIsRestarting] = useState(false);
   const [restartPhase, setRestartPhase] = useState<string | null>(null);
   const [applyResult, setApplyResult] = useState<SystemUpdateApplyResult | null>(null);
+  const [progress, setProgress] = useState<SystemUpdateProgress | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const pollTimerRef = useRef<number | null>(null);
   const autoTriggeredRef = useRef(false);
+  const progressPollFailedRef = useRef(false);
 
   const startHealthReconnectPoll = useCallback(() => {
     if (pollTimerRef.current !== null) {
@@ -47,6 +79,11 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
     const pollReconnect = async () => {
       if (Date.now() - startedAt > 25000) {
         setIsRestarting(false);
+        setProgress((prev) =>
+          prev
+            ? { ...prev, active: false, phase: 'installed', percent: 100, message: 'Updated build ready.' }
+            : prev
+        );
         setRestartPhase('Updated VoxForge instance launched. Reload window if still open.');
         return;
       }
@@ -79,35 +116,123 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
     }
   }, [isOpen]);
 
+  // Poll the server-side self-update progress state while an apply/restart is
+  // in flight so the UI can animate real phases (download %, verify, install,
+  // restart) instead of only a static spinner.
+  useEffect(() => {
+    if (!isOpen || (!isApplying && !isRestarting)) return;
+    let cancelled = false;
+    let timer: number | null = null;
+    const pollProgress = async () => {
+      try {
+        const snapshot = await api.getSystemUpdateProgress();
+        if (!cancelled) {
+          progressPollFailedRef.current = false;
+          setProgress((prev) => {
+            if (snapshot.active) return snapshot;
+            if (snapshot.phase === 'error') return snapshot;
+            if (snapshot.phase === 'installed' && (!prev || prev.phase !== 'restarting')) {
+              return snapshot;
+            }
+            return prev ?? snapshot;
+          });
+        }
+      } catch (e) {
+        // The server intentionally goes offline during the process swap; keep
+        // the last live snapshot and retry until the reconnect poll reloads.
+        if (!cancelled && !progressPollFailedRef.current) {
+          progressPollFailedRef.current = true;
+          console.warn('Update progress poll failed; server may be restarting', e);
+        }
+      }
+      if (!cancelled) {
+        timer = window.setTimeout(pollProgress, UPDATE_PROGRESS_POLL_MS);
+      }
+    };
+    void pollProgress();
+    return () => {
+      cancelled = true;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
+    };
+  }, [isOpen, isApplying, isRestarting]);
+
   const handleApplyAndRestart = useCallback(async () => {
     if (isApplying || isRestarting) return;
+    const initialMessage = `Downloading, verifying & installing v${
+      updateInfo?.latest_version || 'latest'
+    } — will restart automatically…`;
+    progressPollFailedRef.current = false;
     setErrorMsg(null);
     setApplyResult(null);
     setIsApplying(true);
-    setRestartPhase(
-      `Downloading, verifying & installing v${updateInfo?.latest_version || 'latest'} — will restart automatically…`
-    );
+    setRestartPhase(initialMessage);
+    setProgress({
+      active: true,
+      phase: 'checking',
+      version: updateInfo?.latest_version ?? null,
+      asset_name: updateInfo?.asset_name || 'voxforge',
+      bytes_downloaded: 0,
+      total_bytes: updateInfo?.asset_size_bytes ?? null,
+      percent: null,
+      message: initialMessage,
+      error: null,
+      updated_at: new Date().toISOString(),
+    });
     try {
       const res = await api.applySystemUpdate(true);
       setApplyResult(res);
       if (res.restarting) {
         setIsRestarting(true);
-        setRestartPhase(`Update installed — restarting VoxForge v${res.new_version} automatically…`);
+        const restartMessage = `Update installed — restarting VoxForge v${res.new_version} automatically…`;
+        setRestartPhase(restartMessage);
+        setProgress((prev) => ({
+          active: true,
+          phase: 'restarting',
+          version: res.new_version,
+          asset_name: res.asset_name || prev?.asset_name || 'voxforge',
+          bytes_downloaded: prev?.total_bytes ?? prev?.bytes_downloaded ?? 0,
+          total_bytes: prev?.total_bytes ?? null,
+          percent: 100,
+          message: restartMessage,
+          error: null,
+          updated_at: new Date().toISOString(),
+        }));
         startHealthReconnectPoll();
       } else if (res.restart_required) {
         setIsRestarting(true);
-        setRestartPhase('Launching updated VoxForge build automatically…');
+        const restartMessage = 'Launching updated VoxForge build automatically…';
+        setRestartPhase(restartMessage);
+        setProgress((prev) => ({
+          active: true,
+          phase: 'restarting',
+          version: res.new_version,
+          asset_name: res.asset_name || prev?.asset_name || 'voxforge',
+          bytes_downloaded: prev?.total_bytes ?? prev?.bytes_downloaded ?? 0,
+          total_bytes: prev?.total_bytes ?? null,
+          percent: 100,
+          message: restartMessage,
+          error: null,
+          updated_at: new Date().toISOString(),
+        }));
         await api.restartSystemServer();
         startHealthReconnectPoll();
       }
     } catch (err: any) {
+      const message = err?.message || 'Failed installing software update';
       setRestartPhase(null);
       setIsRestarting(false);
-      setErrorMsg(err?.message || 'Failed installing software update');
+      setProgress((prev) =>
+        prev
+          ? { ...prev, active: false, phase: 'error', error: message, message: 'Update failed.' }
+          : null
+      );
+      setErrorMsg(message);
     } finally {
       setIsApplying(false);
     }
-  }, [isApplying, isRestarting, startHealthReconnectPoll, updateInfo?.latest_version]);
+  }, [isApplying, isRestarting, startHealthReconnectPoll, updateInfo?.asset_size_bytes, updateInfo?.asset_name, updateInfo?.latest_version]);
 
   useEffect(() => {
     if (
@@ -154,13 +279,31 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
     if (isRestarting) return;
     setErrorMsg(null);
     setIsRestarting(true);
-    setRestartPhase('Restarting VoxForge automatically…');
+    const restartMessage = 'Restarting VoxForge automatically…';
+    setRestartPhase(restartMessage);
+    setProgress((prev) => ({
+      active: true,
+      phase: 'restarting',
+      version: updateInfo?.latest_version ?? prev?.version ?? null,
+      asset_name: updateInfo?.asset_name || prev?.asset_name || 'voxforge',
+      bytes_downloaded: prev?.bytes_downloaded ?? 0,
+      total_bytes: prev?.total_bytes ?? null,
+      percent: 100,
+      message: restartMessage,
+      error: null,
+      updated_at: new Date().toISOString(),
+    }));
     try {
       await api.restartSystemServer();
       startHealthReconnectPoll();
     } catch (err: any) {
       setIsRestarting(false);
       setRestartPhase(null);
+      setProgress((prev) =>
+        prev
+          ? { ...prev, active: false, phase: 'error', error: err?.message || null }
+          : prev
+      );
       setErrorMsg(err?.message || 'Automatic restart failed; please reopen VoxForge manually.');
     }
   };
@@ -168,6 +311,20 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
   const installedVersion = updateInfo?.current_version || __APP_VERSION__;
   const latestVersion = updateInfo?.latest_version || installedVersion;
   const hasUpdate = Boolean(updateInfo?.update_available);
+
+  const isUpdatingActive = isApplying || isRestarting;
+  const liveProgress =
+    isUpdatingActive && progress && progress.phase !== 'error' ? progress : null;
+  const currentPhase = liveProgress?.phase || (isRestarting ? 'restarting' : 'checking');
+  const activeStage = UPDATE_STAGE_BY_PHASE[currentPhase] ?? 0;
+  const phaseLabel = UPDATE_PHASE_LABEL[currentPhase] || 'Updating VoxForge';
+  const statusMessage = liveProgress?.message || restartPhase || 'Updating VoxForge…';
+  const rawPercent = liveProgress?.percent;
+  const progressPercent =
+    typeof rawPercent === 'number' && Number.isFinite(rawPercent)
+      ? Math.max(0, Math.min(100, rawPercent))
+      : null;
+  const showSuccessCard = !isUpdatingActive && Boolean(applyResult || restartPhase);
 
   return (
     <div
@@ -254,14 +411,136 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
             </div>
           )}
 
-          {(isApplying || isRestarting || applyResult) && (
+          {liveProgress && (
+            <div
+              className="relative overflow-hidden bg-brand/[0.06] border border-brand/35 rounded-lg p-3.5 space-y-3"
+              role="status"
+              aria-live="polite"
+              aria-busy="true"
+            >
+              <div className="vf-update-scan absolute inset-0" aria-hidden="true" />
+              <div className="relative flex items-start space-x-3">
+                <div className="relative shrink-0">
+                  <span
+                    className="absolute inset-0 rounded-full bg-brand/35 vf-update-halo"
+                    aria-hidden="true"
+                  />
+                  <div className="relative w-9 h-9 rounded-full border border-brand/50 bg-ink-1000/80 flex items-center justify-center text-brand">
+                    {currentPhase === 'restarting' ? (
+                      <RotateCcw className="w-4 h-4 animate-spin" />
+                    ) : currentPhase === 'verifying' ? (
+                      <ShieldCheck className="w-4 h-4 animate-pulse" />
+                    ) : currentPhase === 'downloading' || currentPhase === 'installing' ? (
+                      <Download className="w-4 h-4 animate-pulse" />
+                    ) : (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    )}
+                  </div>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-2xs font-mono uppercase tracking-wider text-brand/90">
+                      {phaseLabel}
+                    </span>
+                    <span className="text-2xs font-mono vf-tnum text-brand">
+                      {progressPercent != null
+                        ? `${Math.round(progressPercent)}%`
+                        : 'In progress'}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 text-xs font-mono font-bold text-content flex items-start gap-1.5">
+                    <span className="min-w-0 break-words">{statusMessage}</span>
+                    <span className="vf-update-dots mt-1.5 shrink-0" aria-hidden="true">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                  </div>
+                  {currentPhase === 'restarting' && (
+                    <div className="mt-1 text-2xs font-mono text-content-secondary">
+                      Waiting for the updated server to answer — this window reloads automatically.
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div
+                className="relative h-2 rounded-full bg-ink-1000/70 border border-line overflow-hidden"
+                role="progressbar"
+                aria-label="Software update progress"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={progressPercent != null ? Math.round(progressPercent) : undefined}
+                aria-valuetext={progressPercent != null ? `${Math.round(progressPercent)}%` : phaseLabel}
+              >
+                {progressPercent != null ? (
+                  <div
+                    className="h-full rounded-full bg-brand vf-update-bar transition-[width] duration-300 ease-out"
+                    style={{ width: `${Math.max(4, progressPercent)}%` }}
+                  />
+                ) : (
+                  <div className="h-full w-1/3 rounded-full bg-brand vf-update-sweep" />
+                )}
+              </div>
+
+              <ol className="relative grid grid-cols-4 gap-1.5" aria-label="Update stages">
+                {UPDATE_STAGES.map((stage, idx) => {
+                  const state =
+                    idx < activeStage ? 'done' : idx === activeStage ? 'active' : 'pending';
+                  return (
+                    <li key={stage.key} className="space-y-1.5">
+                      <div
+                        className={`relative h-1 rounded-full overflow-hidden ${
+                          state === 'done'
+                            ? 'bg-brand'
+                            : state === 'active'
+                            ? 'bg-elevated'
+                            : 'bg-elevated'
+                        }`}
+                      >
+                        {state === 'active' && (
+                          <div className="absolute inset-y-0 left-0 w-1/2 rounded-full bg-brand vf-update-sweep" />
+                        )}
+                      </div>
+                      <div
+                        className={`flex items-center space-x-1 text-2xs font-mono ${
+                          state === 'done'
+                            ? 'text-brand'
+                            : state === 'active'
+                            ? 'text-content'
+                            : 'text-content-muted/70'
+                        }`}
+                      >
+                        {state === 'done' ? (
+                          <Check className="w-2.5 h-2.5 shrink-0" />
+                        ) : state === 'active' ? (
+                          <Loader2 className="w-2.5 h-2.5 shrink-0 animate-spin text-brand" />
+                        ) : (
+                          <span className="w-1.5 h-1.5 rounded-full bg-content-muted/30 shrink-0" />
+                        )}
+                        <span className="truncate">{stage.label}</span>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+
+              {applyResult?.sha256 && (
+                <div
+                  className="relative text-2xs font-mono text-content-secondary truncate"
+                  title={applyResult.sha256}
+                >
+                  SHA-256 Verified:{' '}
+                  <span className="text-content">{applyResult.sha256.slice(0, 16)}…</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {showSuccessCard && (
             <div className="bg-success/10 border border-success/30 rounded-lg p-3.5 space-y-2">
               <div className="flex items-center space-x-2 text-xs font-mono font-bold text-success">
-                {isApplying || isRestarting ? (
-                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                ) : (
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                )}
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
                 <span>{restartPhase || applyResult?.message}</span>
               </div>
               {applyResult?.sha256 && (
@@ -346,7 +625,9 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
                 )}
                 <span>
                   {isApplying || isRestarting
-                    ? 'Updating & Restarting…'
+                    ? progressPercent != null
+                      ? `Updating & Restarting (${Math.round(progressPercent)}%)…`
+                      : 'Updating & Restarting…'
                     : `Update & Restart (v${latestVersion})`}
                 </span>
               </button>

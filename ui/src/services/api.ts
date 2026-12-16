@@ -14,6 +14,7 @@ import {
   RuntimeStatusResponse,
   SystemUpdateApplyResult,
   SystemUpdateInfo,
+  SystemUpdateProgress,
   Voice,
   VoiceProfile,
 } from '../types';
@@ -750,6 +751,18 @@ export const api = {
     if (!res.ok) {
       const err = await res.json().catch(() => ({ detail: 'Failed checking for updates' }));
       throw new Error(err.detail || 'Failed checking for updates');
+    }
+    return parseJson(res);
+  },
+
+  async getSystemUpdateProgress(): Promise<SystemUpdateProgress> {
+    const res = await request(`${BASE_URL}/v1/system/update/progress`, {
+      headers: getHeaders(),
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Failed reading update progress' }));
+      throw new Error(err.detail || 'Failed reading update progress');
     }
     return parseJson(res);
   },

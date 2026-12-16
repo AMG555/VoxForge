@@ -352,6 +352,19 @@ export interface SystemUpdateApplyResult {
   message: string;
 }
 
+export interface SystemUpdateProgress {
+  active: boolean;
+  phase: 'idle' | 'checking' | 'downloading' | 'verifying' | 'installing' | 'restarting' | 'error' | string;
+  version?: string | null;
+  asset_name: string;
+  bytes_downloaded: number;
+  total_bytes?: number | null;
+  percent?: number | null;
+  message: string;
+  error?: string | null;
+  updated_at: string;
+}
+
 export interface RuntimeEndpointStatus {
   running: boolean;
   url?: string;

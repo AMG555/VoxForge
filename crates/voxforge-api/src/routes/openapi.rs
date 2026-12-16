@@ -461,6 +461,12 @@ pub(crate) const ROUTE_OPERATIONS: &[RouteOperation] = &[
         "Download and apply a signed update",
     ),
     op(
+        "/v1/system/update/progress",
+        GET,
+        "System",
+        "Inspect live self-update progress",
+    ),
+    op(
         "/v1/system/restart",
         POST,
         "System",

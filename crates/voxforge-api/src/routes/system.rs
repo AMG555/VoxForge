@@ -26,6 +26,7 @@ static RUNTIME_STATUS_CACHE: OnceLock<RwLock<Option<(Instant, RuntimeStatusRespo
     OnceLock::new();
 static RUNTIME_STATUS_PROBE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static APPLIED_UPDATE: OnceLock<RwLock<Option<UpdateApplyResponse>>> = OnceLock::new();
+static UPDATE_PROGRESS: OnceLock<RwLock<UpdateProgress>> = OnceLock::new();
 static GRACEFUL_EXIT_HANDLER: OnceLock<std::sync::Arc<dyn Fn() + Send + Sync>> = OnceLock::new();
 
 #[derive(Debug, Clone, Deserialize)]
@@ -84,6 +85,40 @@ pub struct UpdateApplyResponse {
     pub message: String,
 }
 
+/// Live progress for the in-flight self-update request. Polled by the UI via
+/// `GET /v1/system/update/progress` while `POST /v1/system/update/apply` is open.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateProgress {
+    pub active: bool,
+    /// One of: `idle`, `checking`, `downloading`, `verifying`, `installing`, `restarting`, `error`.
+    pub phase: String,
+    pub version: Option<String>,
+    pub asset_name: String,
+    pub bytes_downloaded: u64,
+    pub total_bytes: Option<u64>,
+    pub percent: Option<f64>,
+    pub message: String,
+    pub error: Option<String>,
+    pub updated_at: String,
+}
+
+impl Default for UpdateProgress {
+    fn default() -> Self {
+        Self {
+            active: false,
+            phase: "idle".to_string(),
+            version: None,
+            asset_name: String::new(),
+            bytes_downloaded: 0,
+            total_bytes: None,
+            percent: None,
+            message: "No update in progress.".to_string(),
+            error: None,
+            updated_at: Utc::now().to_rfc3339(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 struct GitHubReleaseAsset {
     name: String,
@@ -104,6 +139,37 @@ struct GitHubReleasePayload {
 
 fn cache_store() -> &'static RwLock<Option<(Instant, String, UpdateCheckResponse)>> {
     UPDATE_CACHE.get_or_init(|| RwLock::new(None))
+}
+
+fn update_progress_store() -> &'static RwLock<UpdateProgress> {
+    UPDATE_PROGRESS.get_or_init(|| RwLock::new(UpdateProgress::default()))
+}
+
+fn compute_update_percent(downloaded: u64, total_bytes: Option<u64>) -> Option<f64> {
+    total_bytes
+        .filter(|total| *total > 0)
+        .map(|total| ((downloaded as f64 / total as f64) * 100.0).clamp(0.0, 100.0))
+}
+
+async fn set_update_progress<F>(mutate: F)
+where
+    F: FnOnce(&mut UpdateProgress),
+{
+    let mut guard = update_progress_store().write().await;
+    mutate(&mut guard);
+    guard.updated_at = Utc::now().to_rfc3339();
+}
+
+async fn begin_update_progress(phase: &str, message: impl Into<String>) {
+    set_update_progress(|p| {
+        *p = UpdateProgress {
+            active: true,
+            phase: phase.to_string(),
+            message: message.into(),
+            ..UpdateProgress::default()
+        };
+    })
+    .await;
 }
 
 /// Parse semantic version into `(major, minor, patch, is_prerelease)`.
@@ -619,6 +685,7 @@ async fn download_and_verify_release_bytes(
     api_url: &str,
     asset_name: &str,
     expected_sha: &str,
+    track_progress: bool,
 ) -> Result<(Vec<u8>, String), (StatusCode, String)> {
     if !is_trusted_release_download_url(asset_url, api_url) {
         return Err((
@@ -641,6 +708,24 @@ async fn download_and_verify_release_bytes(
         ));
     }
 
+    let total_bytes = resp.content_length();
+    if track_progress {
+        set_update_progress(|p| {
+            p.asset_name = asset_name.to_string();
+            p.bytes_downloaded = 0;
+            p.total_bytes = total_bytes;
+            p.percent = compute_update_percent(0, total_bytes);
+            p.message = match total_bytes {
+                Some(total) => format!(
+                    "Downloading update package — {:.2} MB",
+                    total as f64 / (1024.0 * 1024.0)
+                ),
+                None => "Downloading update package…".to_string(),
+            };
+        })
+        .await;
+    }
+
     let mut bytes = Vec::new();
     while let Some(chunk) = resp.chunk().await.map_err(|e| {
         (
@@ -655,6 +740,36 @@ async fn download_and_verify_release_bytes(
             ));
         }
         bytes.extend_from_slice(&chunk);
+        if track_progress {
+            let downloaded = bytes.len() as u64;
+            let percent = compute_update_percent(downloaded, total_bytes);
+            set_update_progress(|p| {
+                p.bytes_downloaded = downloaded;
+                p.total_bytes = total_bytes;
+                p.percent = percent;
+                p.message = match total_bytes {
+                    Some(total) => format!(
+                        "Downloading update package — {:.1} / {:.1} MB",
+                        downloaded as f64 / (1024.0 * 1024.0),
+                        total as f64 / (1024.0 * 1024.0)
+                    ),
+                    None => format!(
+                        "Downloading update package — {:.1} MB",
+                        downloaded as f64 / (1024.0 * 1024.0)
+                    ),
+                };
+            })
+            .await;
+        }
+    }
+
+    if track_progress {
+        set_update_progress(|p| {
+            p.phase = "verifying".to_string();
+            p.percent = None;
+            p.message = "Verifying SHA-256 checksum…".to_string();
+        })
+        .await;
     }
 
     let actual_sha = hex::encode(Sha256::digest(&bytes));
@@ -693,6 +808,50 @@ fn resolve_sibling_executable_path(exe_path: &Path) -> Option<PathBuf> {
 
 /// Download the latest verified release binary, verify SHA-256 and execute health check, then swap atomically.
 pub async fn download_verify_and_install_update(
+) -> Result<UpdateApplyResponse, (StatusCode, String)> {
+    begin_update_progress("checking", "Checking release metadata…").await;
+    match download_verify_and_install_update_inner().await {
+        Ok(res) => {
+            if res.status == "applied" {
+                let new_version = res.new_version.clone();
+                let asset_name = res.asset_name.clone();
+                set_update_progress(|p| {
+                    p.active = false;
+                    p.phase = "installed".to_string();
+                    p.version = Some(new_version.clone());
+                    p.asset_name = asset_name;
+                    p.percent = Some(100.0);
+                    p.message = format!("Verified SHA-256 and installed VoxForge v{new_version}.");
+                    p.error = None;
+                })
+                .await;
+            } else {
+                let message = res.message.clone();
+                set_update_progress(|p| {
+                    p.active = false;
+                    p.phase = "idle".to_string();
+                    p.message = message;
+                    p.error = None;
+                })
+                .await;
+            }
+            Ok(res)
+        }
+        Err((status, detail)) => {
+            let detail_for_progress = detail.clone();
+            set_update_progress(|p| {
+                p.active = false;
+                p.phase = "error".to_string();
+                p.message = "Update failed.".to_string();
+                p.error = Some(detail_for_progress);
+            })
+            .await;
+            Err((status, detail))
+        }
+    }
+}
+
+async fn download_verify_and_install_update_inner(
 ) -> Result<UpdateApplyResponse, (StatusCode, String)> {
     if let Some(existing) = applied_update_store().read().await.clone() {
         return Ok(existing);
@@ -785,14 +944,29 @@ pub async fn download_verify_and_install_update(
             )
         })?;
 
+    set_update_progress(|p| {
+        p.version = Some(latest_version.clone());
+        p.asset_name = check.asset_name.clone();
+        p.message = format!("Preparing update package for v{latest_version}…");
+    })
+    .await;
+
     let (bytes, actual_sha) = download_and_verify_release_bytes(
         &client,
         &asset_url,
         &api_url,
         &check.asset_name,
         &expected_sha,
+        true,
     )
     .await?;
+
+    set_update_progress(|p| {
+        p.phase = "installing".to_string();
+        p.percent = Some(100.0);
+        p.message = format!("Installing VoxForge v{latest_version}…");
+    })
+    .await;
 
     let exe_path = std::env::current_exe().map_err(|e| {
         (
@@ -812,7 +986,10 @@ pub async fn download_verify_and_install_update(
         check.sibling_asset_url.as_deref(),
         check.sibling_checksum_sha256.as_deref(),
     ) {
-        match download_and_verify_release_bytes(&client, sib_url, &api_url, sib_name, sib_sha).await
+        match download_and_verify_release_bytes(
+            &client, sib_url, &api_url, sib_name, sib_sha, false,
+        )
+        .await
         {
             Ok((sib_bytes, _)) => {
                 match apply_binary_bytes_atomically(&sib_path, &sib_bytes).await {
@@ -951,6 +1128,11 @@ pub async fn get_update_status(Query(query): Query<UpdateCheckQuery>) -> Json<Up
     Json(check_for_updates(query.force.unwrap_or(false)).await)
 }
 
+/// GET /v1/system/update/progress
+pub async fn get_update_progress() -> Json<UpdateProgress> {
+    Json(update_progress_store().read().await.clone())
+}
+
 /// POST /v1/system/update/apply
 pub async fn apply_update_handler(
     body: axum::body::Bytes,
@@ -998,6 +1180,16 @@ pub async fn apply_update_handler(
             "Updated to VoxForge v{}. Restarting automatically…",
             res.new_version
         );
+        let new_version = res.new_version.clone();
+        set_update_progress(|p| {
+            p.active = true;
+            p.phase = "restarting".to_string();
+            p.version = Some(new_version.clone());
+            p.percent = Some(100.0);
+            p.message = format!("Restarting VoxForge v{new_version}…");
+            p.error = None;
+        })
+        .await;
     }
 
     Ok(Json(res))
@@ -1052,6 +1244,14 @@ pub async fn restart_server_handler() -> Result<Json<Value>, (StatusCode, Json<P
             }),
         )
     })?;
+    set_update_progress(|p| {
+        p.active = true;
+        p.phase = "restarting".to_string();
+        p.percent = Some(100.0);
+        p.message = "Restarting VoxForge…".to_string();
+        p.error = None;
+    })
+    .await;
 
     Ok(Json(json!({
         "status": "restarting",
@@ -2721,6 +2921,46 @@ mod tests {
         assert!(is_newer_version("1.0.0-rc.9", "1.0.0-rc.10"));
         assert!(is_newer_version("1.0.0-alpha", "1.0.0-beta"));
         assert!(is_newer_version("1.0.0-alpha", "1.0.0-alpha.1"));
+    }
+
+    #[test]
+    fn test_update_progress_percent_and_defaults() {
+        assert_eq!(compute_update_percent(0, None), None);
+        assert_eq!(compute_update_percent(10, Some(0)), None);
+        assert_eq!(compute_update_percent(50, Some(100)), Some(50.0));
+        assert_eq!(compute_update_percent(200, Some(100)), Some(100.0));
+
+        let idle = UpdateProgress::default();
+        assert!(!idle.active);
+        assert_eq!(idle.phase, "idle");
+        assert_eq!(idle.bytes_downloaded, 0);
+        assert_eq!(idle.percent, None);
+    }
+
+    #[tokio::test]
+    async fn test_update_progress_handler_returns_live_state() {
+        begin_update_progress("downloading", "Downloading test.bin…").await;
+        set_update_progress(|p| {
+            p.asset_name = "test.bin".to_string();
+            p.bytes_downloaded = 25;
+            p.total_bytes = Some(100);
+            p.percent = compute_update_percent(25, Some(100));
+        })
+        .await;
+
+        let Json(snapshot) = get_update_progress().await;
+        assert!(snapshot.active);
+        assert_eq!(snapshot.phase, "downloading");
+        assert_eq!(snapshot.bytes_downloaded, 25);
+        assert_eq!(snapshot.total_bytes, Some(100));
+        assert_eq!(snapshot.percent, Some(25.0));
+        assert_eq!(snapshot.message, "Downloading test.bin…");
+        assert!(!snapshot.updated_at.is_empty());
+
+        set_update_progress(|p| {
+            *p = UpdateProgress::default();
+        })
+        .await;
     }
 
     #[test]
