@@ -415,7 +415,13 @@ export const api = {
     audioBase64: string,
     model = 'whisper-base',
     language?: string
-  ): Promise<{ text: string; duration_seconds?: number; source?: string }> {
+  ): Promise<{
+    text: string;
+    duration_seconds?: number;
+    source?: string;
+    language?: string;
+    language_probability?: number;
+  }> {
     const res = await longRequest(`${BASE_URL}/v1/audio/transcriptions`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
@@ -431,7 +437,12 @@ export const api = {
       throw new Error(err.detail || 'Audio transcription failed');
     }
     const source = res.headers.get('X-VoxForge-ASR-Source') || undefined;
-    const data = await parseJson<{ text: string; duration_seconds?: number }>(res);
+    const data = await parseJson<{
+      text: string;
+      duration_seconds?: number;
+      language?: string;
+      language_probability?: number;
+    }>(res);
     return { ...data, source };
   },
 

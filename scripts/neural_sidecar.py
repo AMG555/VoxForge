@@ -41,6 +41,7 @@ Environment variables:
 import argparse
 import base64
 import contextlib
+import functools
 import gc
 import hashlib
 import http.server
@@ -108,6 +109,21 @@ _tts_model: Any = None
 _asr_model: Any = None
 _asr_model_size: Optional[str] = None
 _lock = threading.Lock()
+# Whisper's lazy model cache and openai-whisper's per-model detect_language
+# hook are process-wide. Serialize ASR load/transcribe/release so concurrent
+# /transcribe requests cannot load duplicate CUDA copies, release a model mid-
+# inference, or race mutating detect_language. Re-entrant because the detailed
+# transcription helper calls transcribe_reference_audio and release helpers.
+_asr_lock = threading.RLock()
+
+
+def _synchronized_asr(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _asr_lock:
+            return fn(*args, **kwargs)
+
+    return wrapper
 _INDIC_LANG_PREFIXES = ("ml", "hi", "ta", "te", "kn", "bn", "mr", "gu", "pa", "or", "as")
 _CLONING_CAPABLE_BACKENDS = {
     "omnivoice",
@@ -547,22 +563,30 @@ def validate_auto_transcript(
     return cleaned, None
 
 
-def auto_transcribe_reference(
+@_synchronized_asr
+def auto_transcribe_reference_detailed(
     wav_path: str,
     language: Optional[str],
     audio_duration_s: Optional[float],
-) -> Tuple[Optional[str], Optional[str]]:
-    """Transcribe + validate a reference clip, retrying with auto-detected
-    language if the hinted language produces a rejected result (common when
-    the reference is English and the requested synthesis language is Indic)."""
-    hints: List[Optional[str]] = [language]
-    if language:
+) -> Tuple[Optional[str], Optional[str], Optional[str], Optional[float]]:
+    """Transcribe + validate a reference clip and return the language observed
+    by Whisper on the audio, when detection ran (no language hint)."""
+    has_hint = bool(language and str(language).strip().upper() != "AUTO")
+    hints: List[Optional[str]] = [language if has_hint else None]
+    if has_hint:
         hints.append(None)
     last_reason: Optional[str] = "transcription unavailable"
+    last_language: Optional[str] = None
+    last_probability: Optional[float] = None
     for idx, hint in enumerate(hints):
+        _clear_last_asr_detection()
         raw = transcribe_reference_audio(
             wav_path, language=hint, release_after=idx == len(hints) - 1
         )
+        detected_language, detected_probability = _get_last_asr_detection()
+        if detected_language:
+            last_language = detected_language
+            last_probability = detected_probability
         candidate = strip_script_markup(raw)
         if not candidate:
             last_reason = "transcript was empty"
@@ -573,9 +597,23 @@ def auto_transcribe_reference(
                 # transcribe_reference_audio only auto-releases on the final
                 # hint; free the ASR model now that a valid transcript is found.
                 _release_implicit_asr()
-            return validated, None
+            return validated, None, detected_language, detected_probability
         last_reason = reason
-    return None, last_reason
+    return None, last_reason, last_language, last_probability
+
+
+def auto_transcribe_reference(
+    wav_path: str,
+    language: Optional[str],
+    audio_duration_s: Optional[float],
+) -> Tuple[Optional[str], Optional[str]]:
+    """Transcribe + validate a reference clip, retrying with auto-detected
+    language if the hinted language produces a rejected result (common when
+    the reference is English and the requested synthesis language is Indic)."""
+    validated, reason, _, _ = auto_transcribe_reference_detailed(
+        wav_path, language, audio_duration_s
+    )
+    return validated, reason
 
 
 _ML_CHILLU_CARRIER_MAP: Dict[str, str] = {
@@ -819,6 +857,7 @@ def _set_deterministic_seed(seed: Optional[int]) -> None:
         pass
 
 
+@_synchronized_asr
 def _load_whisper_asr(model_size: Optional[str] = None, local_files_only: bool = False):
     """Lazy load faster-whisper or standard whisper for automatic reference audio transcription."""
     global _asr_model, _asr_model_size
@@ -881,6 +920,7 @@ def _load_whisper_asr(model_size: Optional[str] = None, local_files_only: bool =
     return None
 
 
+@_synchronized_asr
 def _release_implicit_asr() -> None:
     """Release lazily loaded ASR model to free GPU/CPU RAM before heavy TTS decoding."""
     global _asr_model, _asr_model_size
@@ -892,12 +932,47 @@ def _release_implicit_asr() -> None:
     _cleanup_vram_if_tight(force=True)
 
 
+# Per-request Whisper language detection metadata. Thread-local because the
+# sidecar serves requests on ThreadingHTTPServer and /transcribe may detect
+# while /synthesize uses the ASR model.
+_ASR_DETECTION_TLS = threading.local()
+
+
+def _clear_last_asr_detection() -> None:
+    _ASR_DETECTION_TLS.detection = (None, None)
+
+
+def _set_last_asr_detection(
+    language: Optional[str], probability: Optional[float]
+) -> None:
+    normalized = None
+    prob = None
+    if isinstance(language, str) and language.strip():
+        normalized = normalize_language_code(language.strip())
+    if probability is not None:
+        try:
+            prob = float(probability)
+        except (TypeError, ValueError):
+            prob = None
+        if prob is not None and not math.isfinite(prob):
+            prob = None
+        elif prob is not None:
+            prob = max(0.0, min(1.0, prob))
+    _ASR_DETECTION_TLS.detection = (normalized, prob)
+
+
+def _get_last_asr_detection() -> Tuple[Optional[str], Optional[float]]:
+    return getattr(_ASR_DETECTION_TLS, "detection", (None, None))
+
+
+@_synchronized_asr
 def transcribe_reference_audio(
     wav_path: str,
     language: Optional[str] = None,
     release_after: bool = False,
 ) -> Optional[str]:
     """Transcribe a reference WAV file so zero-shot diffusion has aligned conditioning text."""
+    _clear_last_asr_detection()
     lang_hint = None
     if language and language.upper() != "AUTO":
         lang_hint = normalize_language_code(language).split("-")[0]
@@ -919,7 +994,12 @@ def transcribe_reference_audio(
             kw: Dict[str, Any] = {"beam_size": 3, "vad_filter": True}
             if lang_hint:
                 kw["language"] = lang_hint
-            segments, _ = model.transcribe(wav_path, **kw)
+            segments, info = model.transcribe(wav_path, **kw)
+            if not lang_hint and info is not None:
+                _set_last_asr_detection(
+                    getattr(info, "language", None),
+                    getattr(info, "language_probability", None),
+                )
             text = " ".join(seg.text.strip() for seg in segments if seg.text).strip()
             return text or None
         except Exception as exc:
@@ -929,17 +1009,47 @@ def transcribe_reference_audio(
             if release_after:
                 _release_implicit_asr()
 
+    detected_probability: Optional[float] = None
+    original_detect_language = None
+    if not lang_hint:
+        detect_language = getattr(model, "detect_language", None)
+        if callable(detect_language):
+            def _capture_detect_language(mel: Any) -> Any:
+                nonlocal detected_probability
+                tokens, probs = detect_language(mel)
+                if isinstance(probs, dict) and probs:
+                    try:
+                        detected_probability = max(
+                            float(v) for v in probs.values() if isinstance(v, (int, float))
+                        )
+                    except (TypeError, ValueError):
+                        detected_probability = None
+                return tokens, probs
+
+            try:
+                original_detect_language = model.detect_language
+                model.detect_language = _capture_detect_language
+            except Exception:
+                original_detect_language = None
+
     try:
         kw = {}
         if lang_hint:
             kw["language"] = lang_hint
         res = model.transcribe(wav_path, **kw)
+        if not lang_hint and isinstance(res, dict):
+            _set_last_asr_detection(res.get("language"), detected_probability)
         text = res.get("text", "").strip()
         return text or None
     except Exception as exc:
         log.warning("Reference transcription failed: %s", exc)
         return None
     finally:
+        if original_detect_language is not None:
+            try:
+                model.detect_language = original_detect_language
+            except Exception:
+                pass
         if release_after:
             _release_implicit_asr()
 
@@ -3138,8 +3248,10 @@ class SidecarHandler(BaseHTTPRequestHandler):
                     )
                     return
                 duration_s = float(samples.size) / float(max(sample_rate, 1))
-                validated, reason = auto_transcribe_reference(
-                    tmp_path, body.get("language"), duration_s
+                validated, reason, detected_language, language_probability = (
+                    auto_transcribe_reference_detailed(
+                        tmp_path, body.get("language"), duration_s
+                    )
                 )
                 self._send_json(
                     200,
@@ -3149,6 +3261,8 @@ class SidecarHandler(BaseHTTPRequestHandler):
                         "warning": reason,
                         "model": _asr_model_size,
                         "duration_seconds": round(duration_s, 3),
+                        "language": detected_language,
+                        "language_probability": language_probability,
                     },
                 )
             finally:

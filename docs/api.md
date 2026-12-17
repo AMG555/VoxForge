@@ -768,13 +768,18 @@ Clones a voice by extracting speaker embeddings from a reference audio clip (3â€
 
 - `reference_transcript` *(optional)*: Ground-truth text spoken in the reference audio clip. When omitted, the running neural sidecar auto-transcribes and validates the clip; supply it for best fidelity, especially on noisy/compressed references.
 - `reference_audio_path` *(optional)*: Local audio file path (`.wav`, `.mp3`, `.ogg`, `.flac`, `.m4a`, max 25 MB). Path-only clones read the file once into the canonical reference payload so auto-transcription, dedupe, and sidecar conditioning behave the same as inline uploads.
-- `language` *(optional)*: BCP-47/ISO code, or `AUTO` to infer from the reference transcript. Defaults to `en-US`.
+- `language` *(optional)*: BCP-47/ISO code, or `AUTO` to detect the language directly from the reference audio clip. With `AUTO`, the Whisper sidecar's audio-language detection wins over transcript text detection even when `reference_transcript` is supplied; if the sidecar is offline or the audio has no confident detection, VoxForge falls back to text detection on the transcript and otherwise leaves `AUTO`. Defaults to `en-US`.
 - `additional_reference_audio_base64` *(optional)*: Extra clips whose acoustic embeddings are averaged with the primary reference for a more stable speaker identity.
 - `reference_audio_url` *(optional)*: HTTP(S) URL of the reference audio (SSRF-validated).
 - `gender` *(optional)*: `male`, `female`, or `neutral`.
 - `metadata` *(optional)*: Free-form string map stored with the profile.
 
 Cloning is deduplicated: retrying the same engine/name/audio (and same or omitted transcript) returns the existing profile instead of creating a duplicate.
+
+The stored profile `metadata` records how resolution happened: `language_source`
+(`explicit`, `audio-detection`, `transcript-detection`, or `unresolved`),
+`reference_transcript_source` (`provided` or `auto`), and
+`detected_language_probability` (when Whisper reported one).
 
 #### Neural cloning options on `POST /v1/audio/speech`
 
@@ -898,11 +903,26 @@ Transcribes speech audio into text or timed subtitles (SRT/VTT). Fully compatibl
 | `audio_base64` | `string` | Conditional | - | Base64 or hex-encoded 16-bit PCM or WAV container. |
 | `audio_path` | `string` | Conditional | - | Path to local WAV file on host disk. |
 | `model` | `string` | No | `whisper-base` | Target ASR model ID or name. |
-| `language` | `string` | No | `en` | ISO-639-1 language code. |
+| `language` | `string` | No | auto-detect | ISO-639-1/BCP-47 language hint. Omit to let the neural sidecar detect the spoken language directly from the audio. |
 | `prompt` | `string` | No | `null` | Contextual guidance prompt. |
 | `response_format` | `string` | No | `json` | Format: `json`, `text`, `srt`, `vtt`, `verbose_json`. |
 | `temperature` | `number` | No | `0.0` | Sampling temperature between 0.0 and 1.0. |
 | `timestamp_granularities` | `array` | No | `["word"]` | List of granularities: `"word"`, `"segment"`. |
+
+#### Response (`response_format: "json"`)
+
+When the neural Whisper sidecar is live, `json` includes the detected audio language
+as a regional BCP-47 tag plus its confidence. The `language`/`language_probability`
+fields are returned even when transcript validation rejects the text, because audio
+language identification is still valid evidence for voice cloning and UI display.
+
+```json
+{
+  "text": "Welcome to VoxForge intelligent voice system.",
+  "language": "en-US",
+  "language_probability": 0.97
+}
+```
 
 #### Response (`response_format: "verbose_json"`)
 ```json

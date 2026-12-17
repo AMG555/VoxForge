@@ -6,6 +6,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 import types
 import wave
 from pathlib import Path
@@ -885,6 +887,120 @@ def test_auto_transcribe_reference_retries_with_auto_detected_language(monkeypat
     assert calls == [("ml-IN", False), (None, True)]
 
 
+def test_faster_whisper_language_detection_is_captured(monkeypatch):
+    class FakeInfo:
+        language = "ml"
+        language_probability = 0.94
+
+    class FakeModel:
+        def transcribe(self, _path, **kwargs):
+            assert "language" not in kwargs
+            return [type("Seg", (), {"text": " നമസ്കാരം സുഖമാണോ "})()], FakeInfo()
+
+    monkeypatch.setattr(sidecar, "_load_whisper_asr", lambda *_a, **_k: ("faster_whisper", FakeModel()))
+    monkeypatch.setattr(sidecar, "_release_implicit_asr", lambda: None)
+    text = sidecar.transcribe_reference_audio("ref.wav", language=None, release_after=True)
+    assert text == "നമസ്കാരം സുഖമാണോ"
+    assert sidecar._get_last_asr_detection() == ("ml", 0.94)
+
+
+def test_transcribe_reference_audio_serializes_concurrent_requests(monkeypatch):
+    active = 0
+    max_active = 0
+    guard = threading.Lock()
+
+    class SlowModel:
+        def transcribe(self, _path, **kwargs):
+            nonlocal active, max_active
+            with guard:
+                active += 1
+                max_active = max(max_active, active)
+            time.sleep(0.05)
+            with guard:
+                active -= 1
+            return [type("Seg", (), {"text": " Hello world "})()], None
+
+    monkeypatch.setattr(sidecar, "_load_whisper_asr", lambda *_a, **_k: ("faster_whisper", SlowModel()))
+    monkeypatch.setattr(sidecar, "_release_implicit_asr", lambda: None)
+    errors = []
+    results = []
+
+    def worker():
+        try:
+            results.append(sidecar.transcribe_reference_audio("ref.wav", language="en-US"))
+        except Exception as exc:  # pragma: no cover - surfaced via assertion
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    assert results == ["Hello world"] * 3
+    assert max_active == 1
+
+
+def test_openai_whisper_language_probability_is_captured(monkeypatch):
+    class FakeWhisperModel:
+        def __init__(self):
+            self.wrapped = False
+
+        def detect_language(self, _mel):
+            return None, {"en": 0.88, "ml": 0.07, "hi": 0.05}
+
+        def transcribe(self, _path, **kwargs):
+            assert "language" not in kwargs
+            # transcribe() calls detect_language internally; emulate that.
+            self.detect_language(None)
+            return {"text": "Hello, this is a clean English studio reference.", "language": "en"}
+
+    model = FakeWhisperModel()
+    monkeypatch.setattr(sidecar, "_load_whisper_asr", lambda *_a, **_k: ("whisper", model))
+    monkeypatch.setattr(sidecar, "_release_implicit_asr", lambda: None)
+    text = sidecar.transcribe_reference_audio("ref.wav", language=None, release_after=True)
+    assert text and "studio reference" in text
+    assert sidecar._get_last_asr_detection() == ("en", 0.88)
+    # Wrapper must be removed after transcription to avoid nested capture.
+    assert model.detect_language.__func__ is FakeWhisperModel.detect_language
+
+
+def test_auto_transcribe_reference_detailed_keeps_language_when_transcript_rejected(monkeypatch):
+    def fake_transcribe(_path, language=None, release_after=False):
+        sidecar._set_last_asr_detection("ml", 0.97)
+        return "UHRI"
+
+    monkeypatch.setattr(sidecar, "transcribe_reference_audio", fake_transcribe)
+    text, reason, language, probability = sidecar.auto_transcribe_reference_detailed(
+        "ref.wav", None, 4.0
+    )
+    assert text is None
+    assert reason and "too short" in reason
+    assert language == "ml"
+    assert probability == 0.97
+
+
+def test_auto_transcribe_reference_detailed_reports_language_from_fallback_detection(monkeypatch):
+    calls = []
+
+    def fake_transcribe(_path, language=None, release_after=False):
+        calls.append((language, release_after))
+        if language is not None:
+            return "UHRI"
+        sidecar._set_last_asr_detection("en", 0.91)
+        return "Hello, this is a clean English studio reference."
+
+    monkeypatch.setattr(sidecar, "transcribe_reference_audio", fake_transcribe)
+    text, reason, language, probability = sidecar.auto_transcribe_reference_detailed(
+        "ref.wav", "ml-IN", 4.0
+    )
+    assert reason is None
+    assert text and "studio reference" in text
+    assert language == "en"
+    assert probability == 0.91
+    assert calls == [("ml-IN", False), (None, True)]
+
+
 def test_synthesize_rejects_bad_auto_transcript_and_forwards_preprocess_prompt(monkeypatch):
     captured = {}
 
@@ -1118,3 +1234,66 @@ def test_faster_whisper_releases_adapter_when_requested(monkeypatch):
     text = sidecar.transcribe_reference_audio("ref.wav", language="en-US", release_after=True)
     assert text == "Hello world"
     assert released == [True]
+
+
+def test_transcribe_endpoint_propagates_audio_language_without_transcript(monkeypatch):
+    payload = json.dumps({"audio_base64": "ZHVtbXk="}).encode("utf-8")
+    fake_wav = sidecar.Path(r"C:\nonexistent-voxforge-test.wav")
+    monkeypatch.setattr(
+        sidecar,
+        "decode_ref_audio",
+        lambda _raw: (sidecar.np.zeros(24000, dtype=sidecar.np.float32), 24000, str(fake_wav)),
+    )
+    monkeypatch.setattr(
+        sidecar,
+        "auto_transcribe_reference_detailed",
+        lambda _path, _lang, _dur: (None, "transcript too short", "ml", 0.91),
+    )
+    monkeypatch.setattr(sidecar.os.path, "exists", lambda _p: False)
+
+    handler = _fake_post_handler(
+        {"Content-Length": str(len(payload))},
+        io.BytesIO(payload),
+    )
+    handler.path = "/transcribe"
+    handler.do_POST()
+    code, body = handler.recorded
+    assert code == 200
+    assert body["text"] == ""
+    assert body["valid"] is False
+    assert body["language"] == "ml"
+    assert body["language_probability"] == 0.91
+
+
+def test_transcribe_endpoint_returns_text_and_confidence(monkeypatch):
+    payload = json.dumps({"audio_base64": "ZHVtbXk=", "language": None}).encode("utf-8")
+    fake_wav = sidecar.Path(r"C:\nonexistent-voxforge-test.wav")
+    monkeypatch.setattr(
+        sidecar,
+        "decode_ref_audio",
+        lambda _raw: (sidecar.np.zeros(24000, dtype=sidecar.np.float32), 24000, str(fake_wav)),
+    )
+    monkeypatch.setattr(
+        sidecar,
+        "auto_transcribe_reference_detailed",
+        lambda _path, _lang, _dur: (
+            "Hello, this is a clean studio reference.",
+            None,
+            "en",
+            0.98,
+        ),
+    )
+    monkeypatch.setattr(sidecar.os.path, "exists", lambda _p: False)
+
+    handler = _fake_post_handler(
+        {"Content-Length": str(len(payload))},
+        io.BytesIO(payload),
+    )
+    handler.path = "/transcribe"
+    handler.do_POST()
+    code, body = handler.recorded
+    assert code == 200
+    assert body["valid"] is True
+    assert body["text"].startswith("Hello")
+    assert body["language"] == "en"
+    assert body["language_probability"] == 0.98

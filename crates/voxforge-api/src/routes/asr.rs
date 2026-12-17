@@ -73,6 +73,12 @@ pub struct TranscriptionRequestPayload {
 #[derive(Debug, Serialize)]
 pub struct SimpleTranscriptionResponse {
     pub text: String,
+    /// Language detected directly from the audio by the neural sidecar, when available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    /// Confidence (0.0–1.0) of the audio language detector, when available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language_probability: Option<f32>,
 }
 
 fn with_asr_source_header(mut res: Response, source: &str) -> Response {
@@ -99,18 +105,34 @@ pub async fn transcribe_audio(
     // Try real neural Whisper sidecar first when available and mock engine isn't explicitly requested.
     if payload.model.as_deref() != Some("mock-asr") {
         if let Some(ref b64) = payload.audio_base64 {
-            if let Some(neural_text) =
-                try_sidecar_transcribe(b64, payload.language.as_deref()).await
+            if let Some(neural) =
+                try_sidecar_transcribe_detailed(b64, payload.language.as_deref()).await
             {
+                let detected_language = neural
+                    .detected_language
+                    .as_deref()
+                    .map(voxforge_engine::qwen3::normalize_detected_language_code);
+                let valid_text = if neural.valid {
+                    neural.text.trim().to_string()
+                } else {
+                    String::new()
+                };
                 if format_str == "text" {
-                    let mut res = Response::new(Body::from(neural_text));
+                    let mut res = Response::new(Body::from(valid_text));
                     res.headers_mut().insert(
                         header::CONTENT_TYPE,
                         HeaderValue::from_static("text/plain; charset=utf-8"),
                     );
                     return Ok(with_asr_source_header(res, "neural-sidecar"));
                 }
-                let simple = SimpleTranscriptionResponse { text: neural_text };
+                // Return Whisper's audio language detection even when transcript
+                // validation rejected the text: language identification is still
+                // valid evidence for cloning and UI display.
+                let simple = SimpleTranscriptionResponse {
+                    text: valid_text,
+                    language: detected_language,
+                    language_probability: neural.language_probability,
+                };
                 return Ok(with_asr_source_header(
                     Json(simple).into_response(),
                     "neural-sidecar",
@@ -225,7 +247,11 @@ pub async fn transcribe_audio(
         "verbose_json" => Json(result).into_response(),
         _ => {
             // Default OpenAI simple json
-            let simple = SimpleTranscriptionResponse { text: result.text };
+            let simple = SimpleTranscriptionResponse {
+                text: result.text,
+                language: None,
+                language_probability: None,
+            };
             Json(simple).into_response()
         }
     };
@@ -424,6 +450,14 @@ pub async fn try_sidecar_transcribe(audio_base64: &str, language: Option<&str>) 
     voxforge_engine::qwen3::transcribe_via_sidecar(audio_base64, language).await
 }
 
+/// Detailed variant that also carries the language Whisper detected from the audio.
+pub async fn try_sidecar_transcribe_detailed(
+    audio_base64: &str,
+    language: Option<&str>,
+) -> Option<voxforge_engine::qwen3::SidecarTranscription> {
+    voxforge_engine::qwen3::transcribe_via_sidecar_detailed(audio_base64, language).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -473,6 +507,28 @@ mod tests {
             temperature: None,
             timestamp_granularities: None,
         }
+    }
+
+    #[test]
+    fn test_simple_transcription_response_serializes_audio_language() {
+        let with_language = SimpleTranscriptionResponse {
+            text: "നമസ്കാരം".to_string(),
+            language: Some("ml-IN".to_string()),
+            language_probability: Some(0.91),
+        };
+        let json = serde_json::to_value(&with_language).expect("serializes");
+        assert_eq!(json["text"], "നമസ്കാരം");
+        assert_eq!(json["language"], "ml-IN");
+        assert!((json["language_probability"].as_f64().unwrap() - 0.91).abs() < 1e-6);
+
+        let without_language = SimpleTranscriptionResponse {
+            text: "hello".to_string(),
+            language: None,
+            language_probability: None,
+        };
+        let json = serde_json::to_value(&without_language).expect("serializes");
+        assert!(json.get("language").is_none());
+        assert!(json.get("language_probability").is_none());
     }
 
     #[test]

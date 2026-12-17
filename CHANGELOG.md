@@ -6,6 +6,18 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Direct audio language detection for cloned reference clips**: Whisper's `/transcribe` language and confidence are now captured by the neural sidecar and returned by `POST /v1/audio/transcriptions` (`language`, `language_probability`) and `POST /v1/voices/clone` profile metadata. With `language: "AUTO"`, cloning detects the spoken language directly from the uploaded clip even when a transcript is supplied, falling back to transcript-text detection only when audio detection is unavailable or low-confidence. CLI and MCP clones share the same resolver.
+- **Voice Lab auto-detects clip language**: uploading, recording, fetching from URL, or loading a demo reference while the language selector is on Auto-detect now runs Whisper automatically once the sidecar is ready, shows the detected language + confidence, selects the matching regional locale, and fills the reference transcript when empty (or still synced to a guided script).
+
+### Fixed
+- **Auto language resolution forced regional codes**: bare Whisper codes (`ml`, `hi`, `en`, …) now map to selectable regional BCP-47 tags (`ml-IN`, `hi-IN`, `en-US`, …) instead of failing to match the UI voice catalog.
+- **Concurrent `/transcribe` requests could race the shared Whisper model**: ASR load/transcribe/release and the openai-whisper `detect_language` capture wrapper are now serialized with a re-entrant lock, preventing duplicate CUDA model loads and mid-inference releases.
+
+---
+
 ## [0.11.1] — 2026-12-17
 
 ### Fixed

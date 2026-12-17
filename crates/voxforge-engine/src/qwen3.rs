@@ -2634,6 +2634,219 @@ pub fn normalize_language_code(lang: &str) -> String {
     base.to_string()
 }
 
+/// Normalize a language code reported by an audio language detector (Whisper
+/// returns bare ISO-639-1 codes such as `en`, `ml`, `zh`) into a regional
+/// BCP-47 tag that the voice catalog and synthesis routing both understand.
+pub fn normalize_detected_language_code(lang: &str) -> String {
+    let normalized = normalize_language_code(lang);
+    if normalized.contains('-') {
+        return normalized;
+    }
+    let regioned = match normalized.as_str() {
+        "en" => "en-US",
+        "ml" => "ml-IN",
+        "hi" => "hi-IN",
+        "ta" => "ta-IN",
+        "te" => "te-IN",
+        "kn" => "kn-IN",
+        "bn" => "bn-IN",
+        "mr" => "mr-IN",
+        "gu" => "gu-IN",
+        "pa" => "pa-IN",
+        "ur" => "ur-IN",
+        "or" => "or-IN",
+        "as" => "as-IN",
+        "ne" => "ne-NP",
+        "si" => "si-LK",
+        "my" => "my-MM",
+        "km" => "km-KH",
+        "lo" => "lo-LA",
+        "ja" => "ja-JP",
+        "zh" => "zh-CN",
+        "ko" => "ko-KR",
+        "mn" => "mn-MN",
+        "ar" => "ar-SA",
+        "fa" => "fa-IR",
+        "de" => "de-DE",
+        "fr" => "fr-FR",
+        "es" => "es-ES",
+        "pt" => "pt-BR",
+        "it" => "it-IT",
+        "ru" => "ru-RU",
+        "nl" => "nl-NL",
+        "tr" => "tr-TR",
+        "vi" => "vi-VN",
+        "id" => "id-ID",
+        "th" => "th-TH",
+        "el" => "el-GR",
+        "he" => "he-IL",
+        "uk" => "uk-UA",
+        "pl" => "pl-PL",
+        "cs" => "cs-CZ",
+        "sv" => "sv-SE",
+        "ro" => "ro-RO",
+        "hu" => "hu-HU",
+        "bg" => "bg-BG",
+        "hr" => "hr-HR",
+        "sr" => "sr-RS",
+        "sk" => "sk-SK",
+        "sl" => "sl-SI",
+        "lt" => "lt-LT",
+        "lv" => "lv-LV",
+        "et" => "et-EE",
+        "is" => "is-IS",
+        "da" => "da-DK",
+        "fi" => "fi-FI",
+        "nb" | "no" => "nb-NO",
+        "ca" => "ca-ES",
+        "gl" => "gl-ES",
+        "eu" => "eu-ES",
+        "cy" => "cy-GB",
+        "ga" => "ga-IE",
+        "af" => "af-ZA",
+        "sw" => "sw-KE",
+        "zu" => "zu-ZA",
+        "ha" => "ha-NG",
+        "yo" => "yo-NG",
+        "ig" => "ig-NG",
+        "so" => "so-SO",
+        "kk" => "kk-KZ",
+        "uz" => "uz-UZ",
+        "az" => "az-AZ",
+        "ka" => "ka-GE",
+        "hy" => "hy-AM",
+        "am" => "am-ET",
+        _ => return normalized,
+    };
+    regioned.to_string()
+}
+
+/// Minimum Whisper language-probability accepted before preferring audio
+/// detection over transcript-text detection.
+pub const MIN_AUDIO_LANGUAGE_PROBABILITY: f32 = 0.5;
+
+fn is_plausible_transcript(text: &str) -> bool {
+    let cleaned = text.trim();
+    cleaned.chars().count() >= 3
+        && !cleaned.contains('\u{FFFD}')
+        && cleaned.chars().any(|c| c.is_alphanumeric())
+}
+
+fn resolve_clone_language(
+    requested_language: &str,
+    audio_detected: Option<(&str, Option<f32>)>,
+    transcript: Option<&str>,
+) -> (String, &'static str, Option<f32>) {
+    let requested = requested_language.trim();
+    if !requested.is_empty() && !requested.eq_ignore_ascii_case("AUTO") {
+        return (normalize_language_code(requested), "explicit", None);
+    }
+    if let Some((lang, probability)) = audio_detected {
+        let confident = probability
+            .map(|p| p >= MIN_AUDIO_LANGUAGE_PROBABILITY)
+            .unwrap_or(true);
+        let lang = lang.trim();
+        if !lang.is_empty() && confident {
+            return (
+                normalize_detected_language_code(lang),
+                "audio-detection",
+                probability,
+            );
+        }
+    }
+    if let Some(detected) = transcript.and_then(crate::lang_detect::detect_language) {
+        return (
+            normalize_detected_language_code(detected.code),
+            "transcript-detection",
+            None,
+        );
+    }
+    ("AUTO".to_string(), "unresolved", None)
+}
+
+/// Resolved reference metadata for a clone request: the transcript to store,
+/// the profile language, and how each was obtained.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CloneReferencePrep {
+    pub language: String,
+    pub language_source: String,
+    pub language_probability: Option<f32>,
+    pub transcript: Option<String>,
+    pub transcript_source: Option<String>,
+}
+
+/// Resolve a clone request's profile language and reference transcript.
+///
+/// For `AUTO` (or empty language), Whisper's direct audio-language detection
+/// from the reference clip wins, even when the caller supplied a transcript.
+/// If the sidecar is offline or the clip had no confident language detection,
+/// fall back to the transcript text detector, then honestly keep `AUTO`.
+pub async fn prepare_clone_reference(
+    requested_language: &str,
+    provided_transcript: Option<&str>,
+    audio_base64: Option<&str>,
+) -> CloneReferencePrep {
+    let requested = requested_language.trim();
+    let auto_language = requested.is_empty() || requested.eq_ignore_ascii_case("AUTO");
+    let provided = provided_transcript
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string);
+    let transcript_was_provided = provided.is_some();
+    let mut transcript = provided;
+    let mut transcript_source = if transcript_was_provided {
+        Some("provided".to_string())
+    } else {
+        None
+    };
+    let mut audio_detected: Option<(String, Option<f32>)> = None;
+
+    if let Some(audio) = audio_base64.map(str::trim).filter(|s| !s.is_empty()) {
+        if transcript.is_none() || auto_language {
+            let hint = if auto_language { None } else { Some(requested) };
+            if let Some(result) = transcribe_via_sidecar_detailed(audio, hint).await {
+                if auto_language {
+                    if let Some(lang) = result
+                        .detected_language
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        audio_detected = Some((lang.to_string(), result.language_probability));
+                    }
+                }
+                if transcript.is_none() && result.valid {
+                    let cleaned = result.text.trim();
+                    if is_plausible_transcript(cleaned) {
+                        transcript = Some(cleaned.to_string());
+                        transcript_source = Some("auto".to_string());
+                    } else if !cleaned.is_empty() {
+                        tracing::warn!(
+                            transcript = %cleaned,
+                            "Discarding implausible auto-transcript for cloned reference audio"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    let (language, language_source, language_probability) = resolve_clone_language(
+        requested,
+        audio_detected
+            .as_ref()
+            .map(|(lang, prob)| (lang.as_str(), *prob)),
+        transcript.as_deref(),
+    );
+    CloneReferencePrep {
+        language,
+        language_source: language_source.to_string(),
+        language_probability,
+        transcript,
+        transcript_source,
+    }
+}
+
 /// Resolve the target synthesis language for a cloned-voice request.
 ///
 /// Explicit request language wins, then a resolved profile language. When both
@@ -2656,14 +2869,7 @@ fn resolve_cloned_target_language(request: &ClonedSynthesisRequest) -> String {
         return normalize_language_code(script);
     }
     if let Some(detected) = crate::lang_detect::detect_language(&request.text) {
-        let normalized = normalize_language_code(detected.code);
-        // English has no region-specific default from the stop-word detector;
-        // keep the long-standing en-US default for AUTO cloned synthesis.
-        return if normalized == "en" {
-            "en-US".to_string()
-        } else {
-            normalized
-        };
+        return normalize_detected_language_code(detected.code);
     }
     "en-US".to_string()
 }
@@ -2847,9 +3053,21 @@ fn auto_detect_local_port(port: u16) -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(15)).is_ok()
 }
 
+/// Structured result from the local neural Whisper sidecar `/transcribe`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SidecarTranscription {
+    pub text: String,
+    pub valid: bool,
+    pub detected_language: Option<String>,
+    pub language_probability: Option<f32>,
+}
+
 /// Probe and invoke the local neural Whisper sidecar `/transcribe` endpoint if live.
 /// Returns `None` without fabricated placeholder text when offline or unavailable.
-pub async fn transcribe_via_sidecar(audio_base64: &str, language: Option<&str>) -> Option<String> {
+pub async fn transcribe_via_sidecar_detailed(
+    audio_base64: &str,
+    language: Option<&str>,
+) -> Option<SidecarTranscription> {
     if audio_base64.trim().is_empty() {
         return None;
     }
@@ -2884,24 +3102,38 @@ pub async fn transcribe_via_sidecar(audio_base64: &str, language: Option<&str>) 
 
     match client.post(&endpoint).json(&payload).send().await {
         Ok(resp) if resp.status().is_success() => {
-            if let Ok(json) = resp.json::<serde_json::Value>().await {
-                if json.get("valid").and_then(|v| v.as_bool()) == Some(false) {
-                    tracing::warn!(
-                        endpoint = %endpoint,
-                        warning = ?json.get("warning").and_then(|w| w.as_str()),
-                        text = ?json.get("text").and_then(|t| t.as_str()),
-                        "Sidecar transcription rejected by validation; not storing as reference transcript"
-                    );
-                    return None;
-                }
-                return json
-                    .get("text")
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(ToString::to_string);
+            let json = resp.json::<serde_json::Value>().await.ok()?;
+            let valid = json.get("valid").and_then(|v| v.as_bool()).unwrap_or(true);
+            let text = json
+                .get("text")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let detected_language = json
+                .get("language")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            let language_probability = json
+                .get("language_probability")
+                .and_then(|v| v.as_f64())
+                .map(|p| p as f32);
+            if !valid {
+                tracing::warn!(
+                    endpoint = %endpoint,
+                    warning = ?json.get("warning").and_then(|w| w.as_str()),
+                    text = ?json.get("text").and_then(|t| t.as_str()),
+                    "Sidecar transcription rejected by validation; not storing as reference transcript"
+                );
             }
-            None
+            Some(SidecarTranscription {
+                text,
+                valid,
+                detected_language,
+                language_probability,
+            })
         }
         Ok(resp) => {
             tracing::debug!(status = %resp.status(), endpoint = %endpoint, "Sidecar /transcribe non-success status");
@@ -2911,6 +3143,21 @@ pub async fn transcribe_via_sidecar(audio_base64: &str, language: Option<&str>) 
             tracing::debug!(error = %err, endpoint = %endpoint, "Sidecar /transcribe request failed");
             None
         }
+    }
+}
+
+/// Probe and invoke the local neural Whisper sidecar `/transcribe` endpoint if live.
+/// Returns `None` without fabricated placeholder text when offline or unavailable.
+pub async fn transcribe_via_sidecar(audio_base64: &str, language: Option<&str>) -> Option<String> {
+    let result = transcribe_via_sidecar_detailed(audio_base64, language).await?;
+    if !result.valid {
+        return None;
+    }
+    let text = result.text.trim();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text.to_string())
     }
 }
 
@@ -3098,6 +3345,48 @@ mod tests {
         assert!((nominal_base_voice_f0("ar-SA-HamedNeural") - 120.0).abs() < 1.0);
         assert!((nominal_base_voice_f0("ru-RU-DmitryNeural") - 120.0).abs() < 1.0);
         assert!((nominal_base_voice_f0("el-GR-NestorasNeural") - 120.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn test_normalize_detected_language_code_maps_bare_whisper_codes() {
+        assert_eq!(normalize_detected_language_code("en"), "en-US");
+        assert_eq!(normalize_detected_language_code("ml"), "ml-IN");
+        assert_eq!(normalize_detected_language_code("hi"), "hi-IN");
+        assert_eq!(normalize_detected_language_code("zh"), "zh-CN");
+        assert_eq!(normalize_detected_language_code("ml-IN"), "ml-IN");
+        assert_eq!(normalize_detected_language_code("en-GB"), "en-GB");
+    }
+
+    #[test]
+    fn test_resolve_clone_language_prefers_confident_audio_detection() {
+        let (lang, source, probability) = resolve_clone_language(
+            "AUTO",
+            Some(("ml", Some(0.94))),
+            Some("This is clearly an English transcript supplied by the caller."),
+        );
+        assert_eq!(lang, "ml-IN");
+        assert_eq!(source, "audio-detection");
+        assert_eq!(probability, Some(0.94));
+
+        // Low-confidence audio guess falls back to the transcript text detector.
+        let (lang, source, probability) = resolve_clone_language(
+            "AUTO",
+            Some(("ml", Some(0.20))),
+            Some("This is clearly an English transcript supplied by the caller."),
+        );
+        assert_eq!(lang, "en-US");
+        assert_eq!(source, "transcript-detection");
+        assert_eq!(probability, None);
+
+        // Explicit user choice always wins over audio detection.
+        let (lang, source, _) = resolve_clone_language("en-GB", Some(("ml", Some(0.99))), None);
+        assert_eq!(lang, "en-GB");
+        assert_eq!(source, "explicit");
+
+        // No evidence at all stays honestly unresolved.
+        let (lang, source, _) = resolve_clone_language("AUTO", None, None);
+        assert_eq!(lang, "AUTO");
+        assert_eq!(source, "unresolved");
     }
 
     #[test]

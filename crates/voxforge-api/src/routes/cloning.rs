@@ -371,58 +371,30 @@ pub async fn clone_voice(
         }
     }
 
-    // Auto-transcribe reference clip via live neural Whisper sidecar when transcript omitted.
-    let needs_transcript = body
-        .reference_transcript
-        .as_deref()
-        .map(|s| s.trim().is_empty())
-        .unwrap_or(true);
-    if needs_transcript {
-        if let Some(ref b64) = body.reference_audio_base64 {
-            let lang_hint =
-                if body.language.trim().is_empty() || body.language.eq_ignore_ascii_case("AUTO") {
-                    None
-                } else {
-                    Some(body.language.as_str())
-                };
-            if let Some(transcript) =
-                crate::routes::asr::try_sidecar_transcribe(b64, lang_hint).await
-            {
-                let cleaned = transcript.trim();
-                let looks_valid = cleaned.chars().count() >= 3
-                    && !cleaned.contains('\u{FFFD}')
-                    && cleaned.chars().any(|c| c.is_alphanumeric());
-                if looks_valid {
-                    body.reference_transcript = Some(cleaned.to_string());
-                } else {
-                    tracing::warn!(
-                        transcript = %cleaned,
-                        "Discarding implausible auto-transcript for cloned reference audio"
-                    );
-                }
-            }
-        }
+    // Resolve the reference transcript and profile language in one pass.
+    // AUTO prefers Whisper's direct audio-language detection from the uploaded
+    // clip (even when a transcript was supplied), then falls back to transcript
+    // text detection, then honestly keeps AUTO. The sidecar also auto-transcribes
+    // a missing transcript when it is live.
+    let prep = voxforge_engine::qwen3::prepare_clone_reference(
+        body.language.as_str(),
+        body.reference_transcript.as_deref(),
+        body.reference_audio_base64.as_deref(),
+    )
+    .await;
+    body.language = prep.language;
+    body.reference_transcript = prep.transcript;
+    body.metadata
+        .insert("language_source".to_string(), prep.language_source);
+    if let Some(transcript_source) = prep.transcript_source {
+        body.metadata
+            .insert("reference_transcript_source".to_string(), transcript_source);
     }
-
-    // Resolve the voice's language. "AUTO" used to reach the profile unchanged,
-    // where it either displayed as a fake language or fell through to en-US, and
-    // the UI filled the gap with the language of an unrelated text box. Decide
-    // here, from the reference transcript, and leave AUTO only when there is no
-    // evidence at all.
-    let requested_language = body.language.trim();
-    let auto_language =
-        requested_language.is_empty() || requested_language.eq_ignore_ascii_case("AUTO");
-    if auto_language {
-        body.language = match body
-            .reference_transcript
-            .as_deref()
-            .and_then(voxforge_engine::lang_detect::detect_language)
-        {
-            Some(detected) => voxforge_engine::qwen3::normalize_language_code(detected.code),
-            None => "AUTO".to_string(),
-        };
-    } else {
-        body.language = voxforge_engine::qwen3::normalize_language_code(requested_language);
+    if let Some(probability) = prep.language_probability {
+        body.metadata.insert(
+            "detected_language_probability".to_string(),
+            format!("{probability:.3}"),
+        );
     }
 
     let profile = engine.clone_voice(&body).await.map_err(|e| {

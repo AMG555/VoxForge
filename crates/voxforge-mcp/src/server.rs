@@ -797,46 +797,14 @@ impl McpServer {
                         "Parameter 'language' ('{requested_language}') must be a valid BCP-47 code (e.g. en-US, ml-IN) or AUTO"
                     ));
                 }
-                let auto_language = requested_language.is_empty()
-                    || requested_language.eq_ignore_ascii_case("AUTO");
-                let mut reference_transcript = args
-                    .get("reference_transcript")
-                    .and_then(|t| t.as_str())
-                    .map(str::trim)
-                    .filter(|t| !t.is_empty())
-                    .map(|t| t.to_string());
-                if reference_transcript.is_none() {
-                    let lang_hint = if auto_language {
-                        None
-                    } else {
-                        Some(requested_language)
-                    };
-                    if let Some(transcript) =
-                        voxforge_engine::qwen3::transcribe_via_sidecar(&audio_hex, lang_hint).await
-                    {
-                        let cleaned = transcript.trim();
-                        if cleaned.chars().count() >= 3
-                            && !cleaned.contains('\u{FFFD}')
-                            && cleaned.chars().any(|c| c.is_alphanumeric())
-                        {
-                            reference_transcript = Some(cleaned.to_string());
-                        } else {
-                            tracing::warn!(
-                                transcript = %cleaned,
-                                "Discarding implausible MCP auto-transcript for cloned reference audio"
-                            );
-                        }
-                    }
-                }
-                let resolved_language = if auto_language {
-                    reference_transcript
-                        .as_deref()
-                        .and_then(voxforge_engine::lang_detect::detect_language)
-                        .map(|d| voxforge_engine::qwen3::normalize_language_code(d.code))
-                        .unwrap_or_else(|| "AUTO".to_string())
-                } else {
-                    voxforge_engine::qwen3::normalize_language_code(requested_language)
-                };
+                let prep = voxforge_engine::qwen3::prepare_clone_reference(
+                    requested_language,
+                    args.get("reference_transcript").and_then(|t| t.as_str()),
+                    Some(audio_hex.as_str()),
+                )
+                .await;
+                let reference_transcript = prep.transcript;
+                let resolved_language = prep.language;
 
                 // Dedupe retried clones with identical engine, name, audio, and transcript.
                 let wanted_name = name.trim().to_ascii_lowercase();
@@ -870,6 +838,17 @@ impl McpServer {
                     }));
                 }
 
+                let mut metadata = std::collections::HashMap::new();
+                metadata.insert("language_source".to_string(), prep.language_source);
+                if let Some(transcript_source) = prep.transcript_source {
+                    metadata.insert("reference_transcript_source".to_string(), transcript_source);
+                }
+                if let Some(probability) = prep.language_probability {
+                    metadata.insert(
+                        "detected_language_probability".to_string(),
+                        format!("{probability:.3}"),
+                    );
+                }
                 let clone_req = CloneVoiceRequest {
                     name: name.to_string(),
                     engine_id: engine_id.to_string(),
@@ -889,7 +868,7 @@ impl McpServer {
                     language: resolved_language,
                     description: desc.map(|d| d.to_string()),
                     gender: None,
-                    metadata: std::collections::HashMap::new(),
+                    metadata,
                 };
 
                 match engine.clone_voice(&clone_req).await {
