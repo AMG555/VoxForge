@@ -58,6 +58,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import wave
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler
@@ -74,6 +75,12 @@ log = logging.getLogger("voxforge-sidecar")
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 _REPO_ROOT = _SCRIPT_DIR.parent
+
+# Transformers 5.x automatically applies Hub "kernels" (e.g. liger-kernels) when
+# loading models on CUDA. Those kernels require triton and may download extra
+# artifacts; OmniVoice runs its native PyTorch path cleanly without them, even
+# offline on Windows. Respect an explicit user override if one is set.
+os.environ.setdefault("USE_HUB_KERNELS", "NO")
 
 CLONE_REF_TEXT_MAX_SECONDS = 20.0
 TARGET_BEST_WINDOW_SECONDS = 15.0
@@ -957,6 +964,56 @@ def _get_offload_dir() -> str:
     return str(_OMNIVOICE_OFFLOAD_DIR)
 
 
+def _pick_omnivoice_cuda_dtype(torch: Any) -> Any:
+    """Pick the fastest half-precision dtype for OmniVoice on this CUDA device.
+
+    Compute capability alone is misleading: a GTX 1650 (sm_75, no Tensor Cores)
+    runs PyTorch cu124 fp16 GEMM at ~0.3 TFLOPS but bf16 emulation at ~1.5 TFLOPS,
+    while Ampere+ runs both natively. Probe a small matmul once and fall back to
+    the capability heuristic when probing is unavailable.
+    """
+    try:
+        major, _ = torch.cuda.get_device_capability(0)
+    except Exception:
+        major = 0
+    bf16_ok = False
+    try:
+        is_bf16 = getattr(torch.cuda, "is_bf16_supported", None)
+        if callable(is_bf16):
+            bf16_ok = bool(is_bf16())
+        elif major >= 8:
+            bf16_ok = True
+    except Exception:
+        bf16_ok = major >= 8
+
+    if not bf16_ok:
+        return torch.float16
+
+    def _throughput(dtype: Any) -> Optional[float]:
+        try:
+            a = torch.randn((512, 512), device="cuda", dtype=dtype)
+            b = torch.randn((512, 512), device="cuda", dtype=dtype)
+            for _ in range(2):
+                a @ b
+            torch.cuda.synchronize()
+            t0 = time.perf_counter()
+            for _ in range(4):
+                a @ b
+            torch.cuda.synchronize()
+            dt = time.perf_counter() - t0
+            return 4.0 / dt if dt > 0 else None
+        except Exception:
+            return None
+
+    fp16_rate = _throughput(torch.float16)
+    bf16_rate = _throughput(torch.bfloat16)
+    if bf16_rate is not None and (fp16_rate is None or bf16_rate >= fp16_rate * 0.9):
+        return torch.bfloat16
+    if fp16_rate is not None:
+        return torch.float16
+    return torch.bfloat16 if major >= 8 else torch.float16
+
+
 def _load_omnivoice(device: str, _allow_cpu_fallback: bool = True) -> bool:
     """Load k2-fsa/OmniVoice with optimal half-precision dtype & CPU fallback."""
     global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE, _LOAD_ERROR, _DEVICE_FALLBACK_REASON
@@ -974,6 +1031,12 @@ def _load_omnivoice(device: str, _allow_cpu_fallback: bool = True) -> bool:
         checkpoint = os.environ.get("OMNIVOICE_CHECKPOINT", "k2-fsa/OmniVoice")
         env_dtype = os.environ.get("VOXFORGE_OMNIVOICE_DTYPE", "").strip().lower()
         vram_mib = 0
+        is_cuda = device == "cuda" and torch.cuda.is_available()
+        major = 0
+        minor = 0
+        if is_cuda:
+            major, minor = torch.cuda.get_device_capability(0)
+            vram_mib = int(torch.cuda.get_device_properties(0).total_memory // (1024 * 1024))
 
         if env_dtype == "float32":
             base_dtype = torch.float32
@@ -981,19 +1044,13 @@ def _load_omnivoice(device: str, _allow_cpu_fallback: bool = True) -> bool:
             base_dtype = torch.float16
         elif env_dtype == "bfloat16":
             base_dtype = torch.bfloat16
-        elif device == "cuda" and torch.cuda.is_available():
-            major, _ = torch.cuda.get_device_capability(0)
-            vram_mib = int(torch.cuda.get_device_properties(0).total_memory // (1024 * 1024))
-            # Prefer bfloat16 on Ampere+ (sm_80+), float16 on Turing/older (e.g. GTX 1650)
-            # so 2.45 GB fp32 checkpoints shrink to ~1.25 GB and run on native FP16 cores.
-            if major >= 8 and torch.cuda.is_bf16_supported():
-                base_dtype = torch.bfloat16
-            else:
-                base_dtype = torch.float16
+        elif is_cuda:
+            base_dtype = _pick_omnivoice_cuda_dtype(torch)
             log.info(
-                "Detected CUDA GPU (%d MiB VRAM, sm_%d); loading OmniVoice in %s",
+                "Detected CUDA GPU (%d MiB VRAM, sm_%d%d); loading OmniVoice in %s",
                 vram_mib,
-                major * 10,
+                major,
+                minor,
                 base_dtype,
             )
         elif device == "cpu":
@@ -1047,6 +1104,26 @@ def _load_omnivoice(device: str, _allow_cpu_fallback: bool = True) -> bool:
                     f"{ACTIVE_DEVICE}"
                 )
                 _LOAD_ERROR = None
+                # On <=4-6 GB GPUs prompt encoding keeps ~2.6 GB of transient
+                # activations on the audio tokenizer; offloading it to CPU frees
+                # ~0.8 GB VRAM and avoids WDDM shared-memory spills (4.6 GB peak
+                # on a 4 GB GTX 1650). Prompt encoding/decoding stays fast on CPU.
+                if ACTIVE_DEVICE == "cuda" and vram_mib and vram_mib < 6144:
+                    tokenizer = getattr(_tts_model, "audio_tokenizer", None)
+                    if tokenizer is not None and hasattr(tokenizer, "to"):
+                        try:
+                            tokenizer.to("cpu")
+                            if torch.cuda.is_available():
+                                torch.cuda.empty_cache()
+                            log.info(
+                                "Offloaded OmniVoice audio tokenizer to CPU on %d MiB VRAM GPU",
+                                vram_mib,
+                            )
+                        except Exception as offload_exc:
+                            log.warning(
+                                "Could not offload OmniVoice audio tokenizer to CPU: %s",
+                                offload_exc,
+                            )
                 log.info(
                     "k2-fsa/OmniVoice loaded successfully (%s, device_map=%s, device=%s, 646 languages supported)",
                     load_kw.get("dtype", "auto"),
@@ -1948,6 +2025,25 @@ def apply_pitch_shift(
         return x
 
 
+def _demucs_device() -> str:
+    """Prefer CUDA only when the loaded sidecar has enough free VRAM, else CPU."""
+    env_dev = os.environ.get("VOXFORGE_DEMUCS_DEVICE", "").strip().lower()
+    if env_dev in {"cpu", "cuda"}:
+        return env_dev
+    torch_mod = sys.modules.get("torch")
+    if torch_mod is None:
+        return "cpu"
+    try:
+        cuda = torch_mod.cuda
+        if cuda.is_available():
+            free_bytes, _ = cuda.mem_get_info()
+            if free_bytes >= 1500 * 1024 * 1024:
+                return "cuda"
+    except Exception as exc:
+        log.debug("Demucs CUDA probe failed (%s); using CPU", exc)
+    return "cpu"
+
+
 def isolate_vocals_demucs(samples: np.ndarray, sample_rate: int) -> np.ndarray:
     """Optional two-stem Demucs (htdemucs) vocal isolation removing background music/noise when installed."""
     if samples.size == 0 or sample_rate <= 0:
@@ -1963,35 +2059,81 @@ def isolate_vocals_demucs(samples: np.ndarray, sample_rate: int) -> np.ndarray:
     try:
         in_wav = tmp_dir / "ref.wav"
         in_wav.write_bytes(encode_wav(samples, sample_rate=sample_rate, bit_depth=16))
-        import subprocess
 
-        out_dir = tmp_dir / "sep"
-        proc = subprocess.run(
-            [sys.executable, "-m", "demucs", "--two-stems=vocals", str(in_wav), "-o", str(out_dir)],
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=False,
-        )
-        vocals_path = out_dir / "htdemucs" / "ref" / "vocals.wav"
-        if proc.returncode == 0 and vocals_path.is_file():
+        devices = [_demucs_device()]
+        if devices[0] != "cpu":
+            devices.append("cpu")
+        last_error = ""
+        for dev in devices:
+            out_dir = tmp_dir / f"sep_{dev}"
+            try:
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "demucs",
+                        "--two-stems=vocals",
+                        "--device",
+                        dev,
+                        str(in_wav),
+                        "-o",
+                        str(out_dir),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=240,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                last_error = f"demucs timed out on {dev}"
+                log.warning("Demucs vocal isolation %s", last_error)
+                continue
+            except Exception as exc:
+                last_error = f"demucs on {dev} failed to start: {exc}"
+                log.warning("Demucs vocal isolation %s", last_error)
+                continue
+            stderr_lines = (proc.stderr or "").strip().splitlines()
+            stderr_tail = stderr_lines[-1] if stderr_lines else ""
+            vocals_path = out_dir / "htdemucs" / "ref" / "vocals.wav"
+            if proc.returncode != 0 or not vocals_path.is_file():
+                last_error = (
+                    f"demucs on {dev} exited {proc.returncode}"
+                    + (f": {stderr_tail}" if stderr_tail else "")
+                )
+                log.warning("Demucs vocal isolation failed (%s)", last_error)
+                continue
             decoded = _decode_wav_bytes(vocals_path.read_bytes())
-            if decoded is not None and decoded[0].size > 0:
-                vocals, voc_sr = decoded
-                if voc_sr != sample_rate and importlib.util.find_spec("scipy") is not None:
+            if decoded is None or decoded[0].size == 0:
+                last_error = f"demucs on {dev} produced an undecodable vocal stem"
+                log.warning("Demucs vocal isolation failed (%s)", last_error)
+                continue
+            vocals, voc_sr = decoded
+            if voc_sr != sample_rate:
+                if importlib.util.find_spec("scipy") is not None:
                     from scipy.signal import resample_poly
 
                     g = math.gcd(int(voc_sr), int(sample_rate))
                     vocals = sanitize_audio(
                         resample_poly(vocals, int(sample_rate) // g, int(voc_sr) // g)
                     )
-                log.info("Demucs isolated vocal stem cleanly (%d samples)", vocals.size)
-                return vocals
+                else:
+                    n_out = max(1, int(round(vocals.size * float(sample_rate) / float(voc_sr))))
+                    x_old = np.linspace(0.0, 1.0, num=vocals.size, endpoint=False)
+                    x_new = np.linspace(0.0, 1.0, num=n_out, endpoint=False)
+                    vocals = sanitize_audio(np.interp(x_new, x_old, vocals).astype(np.float32))
+            log.info("Demucs isolated vocal stem cleanly on %s (%d samples)", dev, vocals.size)
+            _LAST_SYNTH_META["demucs_device"] = dev
+            return vocals
+        _meta_warn(
+            f"Vocal isolation failed ({last_error or 'Demucs produced no vocal stem'}); "
+            "using the original reference audio unchanged."
+        )
     except Exception as exc:
         log.warning("Demucs vocal isolation skipped (%s)", exc)
+        _meta_warn(
+            f"Vocal isolation failed ({exc}); using the original reference audio unchanged."
+        )
     finally:
-        import shutil
-
         shutil.rmtree(tmp_dir, ignore_errors=True)
     return samples
 

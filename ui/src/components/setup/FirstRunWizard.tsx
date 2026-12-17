@@ -450,7 +450,7 @@ export const FirstRunWizard: React.FC = () => {
                     id: 'full_cloning' as const,
                     title: 'Full PyTorch Sidecar',
                     badge: '~4.5 GB · PyTorch',
-                    desc: 'Optional PyTorch stack for OmniVoice 600+ Lang, Chatterbox-Turbo, and heavy GPU cloning.',
+                    desc: 'Optional PyTorch stack for OmniVoice 600+ Lang, Demucs vocal isolation, and heavy GPU cloning.',
                     icon: Cpu,
                     accent: 'text-info',
                   },

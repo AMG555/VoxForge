@@ -308,6 +308,7 @@ pub fn resolve_profile_packages(profile: &str) -> Result<Vec<&'static str>, Stri
             "torch",
             "torchaudio",
             "omnivoice",
+            "demucs",
             "kokoro>=0.9.4",
             "soundfile",
             "misaki[en]",
@@ -1439,9 +1440,11 @@ mod tests {
         let full = resolve_profile_packages("full_cloning").unwrap();
         assert!(full.contains(&"torch"));
         assert!(full.contains(&"omnivoice"));
+        assert!(full.contains(&"demucs"));
         let (torch_pkgs, std_pkgs) = split_torch_and_standard_packages(&full);
         assert_eq!(torch_pkgs, vec!["torch", "torchaudio"]);
         assert!(std_pkgs.contains(&"omnivoice"));
+        assert!(std_pkgs.contains(&"demucs"));
         assert!(!std_pkgs.contains(&"torch"));
         assert!(resolve_profile_packages("rm -rf /").is_err());
     }

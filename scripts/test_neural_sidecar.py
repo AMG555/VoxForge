@@ -3,6 +3,8 @@
 import base64
 import io
 import json
+import os
+import subprocess
 import sys
 import types
 import wave
@@ -672,6 +674,173 @@ def test_omnivoice_cuda_load_failure_falls_back_to_cpu(monkeypatch):
     assert sidecar.ACTIVE_DEVICE == "cpu"
     assert sidecar._LOAD_ERROR is None
     assert "triton" in (sidecar._DEVICE_FALLBACK_REASON or "")
+
+
+def test_sidecar_disables_transformers_hub_kernels_unless_overridden():
+    script_dir = str(Path(__file__).resolve().parent)
+    probe = (
+        "import os, sys; "
+        f"sys.path.insert(0, {script_dir!r}); "
+        "import neural_sidecar; "
+        "print(os.environ.get('USE_HUB_KERNELS'))"
+    )
+    base_env = dict(os.environ)
+    base_env.pop("USE_HUB_KERNELS", None)
+    out = subprocess.check_output(
+        [sys.executable, "-c", probe], env=base_env, text=True, timeout=30
+    ).strip()
+    assert out == "NO"
+
+    override_env = dict(base_env, USE_HUB_KERNELS="YES")
+    out2 = subprocess.check_output(
+        [sys.executable, "-c", probe], env=override_env, text=True, timeout=30
+    ).strip()
+    assert out2 == "YES"
+
+
+def test_omnivoice_cuda_load_prefers_fast_dtype_and_offloads_tokenizer_on_small_vram(monkeypatch):
+    import types
+
+    tokenizer_moves = []
+
+    class FakeTokenizer:
+        def to(self, device):
+            tokenizer_moves.append(device)
+            return self
+
+    class FakeModel:
+        audio_tokenizer = FakeTokenizer()
+
+    loaded_kwargs = {}
+
+    class FakeOmniVoice:
+        @classmethod
+        def from_pretrained(cls, checkpoint, **kwargs):
+            loaded_kwargs.update(kwargs)
+            return FakeModel()
+
+    fake_torch = types.SimpleNamespace(
+        float32="f32",
+        float16="f16",
+        bfloat16="bf16",
+        cuda=types.SimpleNamespace(
+            is_available=lambda: True,
+            get_device_capability=lambda _i: (7, 5),
+            get_device_properties=lambda _i: types.SimpleNamespace(total_memory=4 * 1024**3),
+            is_bf16_supported=lambda: True,
+            empty_cache=lambda: None,
+        ),
+    )
+    fake_ov = types.SimpleNamespace(OmniVoice=FakeOmniVoice)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "omnivoice", fake_ov)
+    monkeypatch.setattr(sidecar, "_pick_omnivoice_cuda_dtype", lambda _torch: "bf16")
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", None)
+    monkeypatch.setattr(sidecar, "ACTIVE_DEVICE", None)
+    monkeypatch.setattr(sidecar, "_LOAD_ERROR", None)
+    monkeypatch.setattr(sidecar, "_DEVICE_FALLBACK_REASON", None)
+    monkeypatch.setattr(sidecar, "_tts_model", None)
+    monkeypatch.delenv("VOXFORGE_OMNIVOICE_DTYPE", raising=False)
+
+    assert sidecar._load_omnivoice("cuda") is True
+    assert sidecar.ACTIVE_DEVICE == "cuda"
+    assert loaded_kwargs.get("device_map") == "cuda"
+    assert loaded_kwargs.get("dtype") == "bf16"
+    assert tokenizer_moves == ["cpu"]
+    assert sidecar._DEVICE_FALLBACK_REASON is None
+
+
+def test_pick_omnivoice_cuda_dtype_uses_throughput_probe_and_capability_fallback(monkeypatch):
+    import types
+
+    def make_torch(bf16_supported, capability=(7, 5), fail_probe=False):
+        class Matrix:
+            def __matmul__(self, other):
+                return None
+
+        if fail_probe:
+            def randn(*args, **kwargs):
+                raise RuntimeError("probe unavailable")
+        else:
+            def randn(*args, **kwargs):
+                return Matrix()
+
+        return types.SimpleNamespace(
+            float16="f16",
+            bfloat16="bf16",
+            randn=randn,
+            cuda=types.SimpleNamespace(
+                get_device_capability=lambda _i: capability,
+                is_bf16_supported=lambda: bf16_supported,
+                synchronize=lambda: None,
+            ),
+        )
+
+    # bf16 probe substantially faster than fp16 -> choose bf16.
+    ticks = iter([0.0, 1.0, 0.0, 0.2])
+    monkeypatch.setattr(sidecar.time, "perf_counter", lambda: next(ticks))
+    assert sidecar._pick_omnivoice_cuda_dtype(make_torch(True)) == "bf16"
+
+    # fp16 probe faster -> choose fp16.
+    ticks = iter([0.0, 0.2, 0.0, 1.0])
+    monkeypatch.setattr(sidecar.time, "perf_counter", lambda: next(ticks))
+    assert sidecar._pick_omnivoice_cuda_dtype(make_torch(True)) == "f16"
+
+    # No bf16 support -> fp16 without probing.
+    assert sidecar._pick_omnivoice_cuda_dtype(make_torch(False)) == "f16"
+
+    # Probe fails -> capability fallback.
+    assert (
+        sidecar._pick_omnivoice_cuda_dtype(make_torch(True, capability=(8, 0), fail_probe=True))
+        == "bf16"
+    )
+    assert (
+        sidecar._pick_omnivoice_cuda_dtype(make_torch(True, capability=(7, 5), fail_probe=True))
+        == "f16"
+    )
+
+
+def test_demucs_device_respects_env_override(monkeypatch):
+    monkeypatch.setenv("VOXFORGE_DEMUCS_DEVICE", "cpu")
+    assert sidecar._demucs_device() == "cpu"
+    monkeypatch.setenv("VOXFORGE_DEMUCS_DEVICE", "cuda")
+    assert sidecar._demucs_device() == "cuda"
+
+
+def test_demucs_missing_warns_and_returns_original(monkeypatch):
+    original_find_spec = sidecar.importlib.util.find_spec
+    monkeypatch.setattr(
+        sidecar.importlib.util,
+        "find_spec",
+        lambda name, *a, **k: None if name == "demucs" else original_find_spec(name, *a, **k),
+    )
+    monkeypatch.setattr(sidecar, "_LAST_SYNTH_META", {})
+    samples = _make_tone(220.0, 0.3, 24000, amp=0.3)
+    out = sidecar.isolate_vocals_demucs(samples, 24000)
+    assert out is samples
+    warnings = sidecar._LAST_SYNTH_META.get("warnings", [])
+    assert any("Demucs is not installed" in w for w in warnings)
+
+
+def test_demucs_failure_emits_warning_instead_of_silent_fallback(monkeypatch):
+    original_find_spec = sidecar.importlib.util.find_spec
+    monkeypatch.setattr(
+        sidecar.importlib.util,
+        "find_spec",
+        lambda name, *a, **k: object() if name == "demucs" else original_find_spec(name, *a, **k),
+    )
+    monkeypatch.setenv("VOXFORGE_DEMUCS_DEVICE", "cpu")
+    monkeypatch.setattr(sidecar, "_LAST_SYNTH_META", {})
+
+    def fake_run(*args, **kwargs):
+        return types.SimpleNamespace(returncode=1, stderr="simulated demucs failure")
+
+    monkeypatch.setattr(sidecar.subprocess, "run", fake_run)
+    samples = _make_tone(240.0, 0.3, 24000, amp=0.3)
+    out = sidecar.isolate_vocals_demucs(samples, 24000)
+    assert np.array_equal(out, samples)
+    warnings = sidecar._LAST_SYNTH_META.get("warnings", [])
+    assert any("Vocal isolation failed" in w for w in warnings)
 
 
 def test_synthesize_bad_reference_audio_raises_clear_error(monkeypatch):
