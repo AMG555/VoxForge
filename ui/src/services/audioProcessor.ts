@@ -384,12 +384,20 @@ export class AudioProcessor {
   static blobToBase64(blob: Blob): Promise<string> {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.onloadend = () => {
-        const res = reader.result as string;
-        const b64 = res.includes(',') ? res.split(',')[1] : res;
+      reader.onload = () => {
+        if (typeof reader.result !== 'string') {
+          reject(new Error('Audio blob did not decode as a base64 data URL.'));
+          return;
+        }
+        const b64 = reader.result.includes(',') ? reader.result.split(',')[1] : reader.result;
+        if (!b64) {
+          reject(new Error('Audio blob produced an empty base64 payload.'));
+          return;
+        }
         resolve(b64);
       };
-      reader.onerror = reject;
+      reader.onerror = () => reject(reader.error || new Error('Failed to read audio blob.'));
+      reader.onabort = () => reject(new DOMException('Audio blob read aborted', 'AbortError'));
       reader.readAsDataURL(blob);
     });
   }

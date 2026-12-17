@@ -13,7 +13,9 @@ use axum::{
     Json,
 };
 use serde::{Deserialize, Serialize};
-use voxforge_asr::{AsrEngineInfo, TranscriptionOptions};
+use voxforge_asr::{
+    AsrEngineInfo, TranscriptionOptions, TranscriptionResult, TranscriptionSegment,
+};
 use voxforge_core::error::ProblemDetails;
 
 use crate::state::AppState;
@@ -91,6 +93,161 @@ fn with_asr_source_header(mut res: Response, source: &str) -> Response {
     res
 }
 
+/// The neural sidecar serves Whisper transcription. Only absent model selection
+/// or a Whisper-compatible id may be routed to it: an explicitly requested
+/// unknown engine must still surface the registry's 404 instead of being
+/// silently handled by a live sidecar.
+pub(crate) fn sidecar_should_handle_model(model: Option<&str>) -> bool {
+    match model.map(str::trim).filter(|m| !m.is_empty()) {
+        None => true,
+        Some(m) => matches!(
+            m.to_ascii_lowercase().as_str(),
+            "whisper-base" | "whisper-small" | "neural-sidecar"
+        ),
+    }
+}
+
+/// Produce the base64 payload for a sidecar `/transcribe` call from either the
+/// inline base64 body or a validated local WAV path.
+async fn sidecar_input_audio(payload: &TranscriptionRequestPayload) -> Option<String> {
+    if let Some(b64) = payload.audio_base64.as_deref() {
+        if !b64.trim().is_empty() && b64.len() <= 35 * 1024 * 1024 {
+            return Some(b64.to_string());
+        }
+        return None;
+    }
+    let path = payload.audio_path.as_deref()?;
+    if !is_safe_audio_path(path) {
+        return None;
+    }
+    let meta = tokio::fs::metadata(path).await.ok()?;
+    if meta.len() > 35 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = tokio::fs::read(path).await.ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    Some(crate::routes::cloning::base64_encode(&bytes))
+}
+
+fn transcription_result_from_sidecar(
+    neural: &voxforge_engine::qwen3::SidecarTranscription,
+    requested_language: Option<&str>,
+    text: String,
+) -> TranscriptionResult {
+    let language = neural
+        .detected_language
+        .as_deref()
+        .map(voxforge_engine::qwen3::normalize_detected_language_code)
+        .or_else(|| {
+            requested_language
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("AUTO"))
+                .map(voxforge_engine::qwen3::normalize_language_code)
+        })
+        .unwrap_or_else(|| "und".to_string());
+    let duration_seconds = neural.duration_seconds.unwrap_or(0.0);
+    let source_segments = if neural.valid && !text.is_empty() {
+        neural.segments.as_slice()
+    } else {
+        &[]
+    };
+    let mut segments: Vec<TranscriptionSegment> = source_segments
+        .iter()
+        .enumerate()
+        .map(|(i, seg)| {
+            let start_ms = (seg.start_seconds.max(0.0) * 1000.0).round() as u64;
+            let end_ms = (seg.end_seconds.max(seg.start_seconds) * 1000.0).round() as u64;
+            TranscriptionSegment {
+                id: i as u32,
+                seek: start_ms as u32,
+                start_ms,
+                end_ms,
+                text: seg.text.clone(),
+                tokens: Vec::new(),
+                temperature: 0.0,
+                avg_logprob: 0.0,
+                compression_ratio: 1.0,
+                no_speech_prob: 0.0,
+                speaker: None,
+                words: Vec::new(),
+            }
+        })
+        .collect();
+    if segments.is_empty() && !text.is_empty() {
+        segments.push(TranscriptionSegment {
+            id: 0,
+            seek: 0,
+            start_ms: 0,
+            end_ms: (duration_seconds.max(0.0) * 1000.0).round().max(50.0) as u64,
+            text: text.clone(),
+            tokens: Vec::new(),
+            temperature: 0.0,
+            avg_logprob: 0.0,
+            compression_ratio: 1.0,
+            no_speech_prob: 0.0,
+            speaker: None,
+            words: Vec::new(),
+        });
+    }
+    TranscriptionResult {
+        text,
+        task: "transcribe".to_string(),
+        language,
+        duration_seconds,
+        segments,
+        words: Vec::new(),
+    }
+}
+
+fn serialize_transcription_result(result: TranscriptionResult, format_str: &str) -> Response {
+    match format_str {
+        "text" => {
+            let mut res = Response::new(Body::from(result.text));
+            res.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/plain; charset=utf-8"),
+            );
+            res
+        }
+        "srt" => {
+            let srt = result.to_srt();
+            let mut res = Response::new(Body::from(srt));
+            res.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/plain; charset=utf-8"),
+            );
+            res
+        }
+        "vtt" => {
+            let vtt = result.to_vtt();
+            let mut res = Response::new(Body::from(vtt));
+            res.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/vtt; charset=utf-8"),
+            );
+            res
+        }
+        "verbose_json" => Json(result).into_response(),
+        _ => {
+            let language = result.language.trim();
+            let simple = SimpleTranscriptionResponse {
+                text: result.text,
+                language: if language.is_empty() {
+                    None
+                } else {
+                    Some(voxforge_engine::qwen3::normalize_detected_language_code(
+                        language,
+                    ))
+                },
+                language_probability: None,
+            };
+            Json(simple).into_response()
+        }
+    }
+}
+
 /// `POST /v1/audio/transcriptions` — OpenAI-compatible transcription endpoint.
 pub async fn transcribe_audio(
     State(state): State<AppState>,
@@ -102,11 +259,30 @@ pub async fn transcribe_audio(
         .unwrap_or_else(|| "json".to_string())
         .to_lowercase();
 
-    // Try real neural Whisper sidecar first when available and mock engine isn't explicitly requested.
-    if payload.model.as_deref() != Some("mock-asr") {
-        if let Some(ref b64) = payload.audio_base64 {
+    if let Some(ref language) = payload.language {
+        if !voxforge_engine::qwen3::is_valid_language_code(language) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                    title: "Invalid language Parameter".to_string(),
+                    status: StatusCode::BAD_REQUEST.as_u16(),
+                    detail: format!(
+                        "The 'language' parameter '{}' is not a valid BCP-47 language code (e.g. en-US, ml-IN) or AUTO",
+                        language.trim()
+                    ),
+                    instance: "/v1/audio/transcriptions".to_string(),
+                }),
+            ));
+        }
+    }
+
+    // Try real neural Whisper sidecar first when available and a compatible
+    // model was requested (or none was specified).
+    if sidecar_should_handle_model(payload.model.as_deref()) {
+        if let Some(sidecar_audio) = sidecar_input_audio(&payload).await {
             if let Some(neural) =
-                try_sidecar_transcribe_detailed(b64, payload.language.as_deref()).await
+                try_sidecar_transcribe_detailed(&sidecar_audio, payload.language.as_deref()).await
             {
                 let detected_language = neural
                     .detected_language
@@ -124,6 +300,15 @@ pub async fn transcribe_audio(
                         HeaderValue::from_static("text/plain; charset=utf-8"),
                     );
                     return Ok(with_asr_source_header(res, "neural-sidecar"));
+                }
+                if matches!(format_str.as_str(), "srt" | "vtt" | "verbose_json") {
+                    let result = transcription_result_from_sidecar(
+                        &neural,
+                        payload.language.as_deref(),
+                        valid_text,
+                    );
+                    let response = serialize_transcription_result(result, &format_str);
+                    return Ok(with_asr_source_header(response, "neural-sidecar"));
                 }
                 // Return Whisper's audio language detection even when transcript
                 // validation rejected the text: language identification is still
@@ -217,44 +402,7 @@ pub async fn transcribe_audio(
         })?;
 
     // 5. Serialize output according to response_format (mark fallback source honestly via header)
-    let response = match format_str.as_str() {
-        "text" => {
-            let mut res = Response::new(Body::from(result.text));
-            res.headers_mut().insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/plain; charset=utf-8"),
-            );
-            res
-        }
-        "srt" => {
-            let srt = result.to_srt();
-            let mut res = Response::new(Body::from(srt));
-            res.headers_mut().insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/plain; charset=utf-8"),
-            );
-            res
-        }
-        "vtt" => {
-            let vtt = result.to_vtt();
-            let mut res = Response::new(Body::from(vtt));
-            res.headers_mut().insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/vtt; charset=utf-8"),
-            );
-            res
-        }
-        "verbose_json" => Json(result).into_response(),
-        _ => {
-            // Default OpenAI simple json
-            let simple = SimpleTranscriptionResponse {
-                text: result.text,
-                language: None,
-                language_probability: None,
-            };
-            Json(simple).into_response()
-        }
-    };
+    let response = serialize_transcription_result(result, format_str.as_str());
     let source = engine.id();
     Ok(with_asr_source_header(response, &source))
 }
@@ -627,5 +775,131 @@ mod tests {
                 .unwrap();
         assert_eq!(samples.len(), 160);
         assert_eq!(sr, 16000);
+    }
+
+    #[test]
+    fn test_sidecar_should_handle_model_gates_whisper_only() {
+        assert!(sidecar_should_handle_model(None));
+        assert!(sidecar_should_handle_model(Some("  ")));
+        assert!(sidecar_should_handle_model(Some("whisper-base")));
+        assert!(sidecar_should_handle_model(Some("WHISPER-SMALL")));
+        assert!(sidecar_should_handle_model(Some("neural-sidecar")));
+        // Explicit non-Whisper engines must bypass the sidecar.
+        assert!(!sidecar_should_handle_model(Some("mock-asr")));
+        assert!(!sidecar_should_handle_model(Some("unknown-engine")));
+    }
+
+    #[test]
+    fn test_transcription_result_from_sidecar_valid_and_invalid() {
+        let valid = voxforge_engine::qwen3::SidecarTranscription {
+            text: "നമസ്കാരം".to_string(),
+            valid: true,
+            detected_language: Some("ml".to_string()),
+            language_probability: Some(0.9),
+            duration_seconds: Some(2.0),
+            segments: vec![voxforge_engine::qwen3::SidecarSegment {
+                start_seconds: 0.5,
+                end_seconds: 1.5,
+                text: "നമസ്കാരം".to_string(),
+            }],
+        };
+        let res = transcription_result_from_sidecar(&valid, None, valid.text.clone());
+        assert_eq!(res.language, "ml-IN");
+        assert_eq!(res.segments.len(), 1);
+        assert_eq!(res.segments[0].start_ms, 500);
+        assert_eq!(res.segments[0].end_ms, 1500);
+
+        // Invalid transcript: segments suppressed, but detected language is kept.
+        let invalid = voxforge_engine::qwen3::SidecarTranscription {
+            text: String::new(),
+            valid: false,
+            detected_language: Some("en".to_string()),
+            language_probability: Some(0.3),
+            duration_seconds: Some(1.0),
+            segments: vec![voxforge_engine::qwen3::SidecarSegment {
+                start_seconds: 0.0,
+                end_seconds: 0.8,
+                text: "bogus".to_string(),
+            }],
+        };
+        let res = transcription_result_from_sidecar(&invalid, Some("ml-IN"), String::new());
+        assert_eq!(res.language, "en-US");
+        assert!(res.text.is_empty());
+        assert!(res.segments.is_empty());
+    }
+
+    #[test]
+    fn test_transcription_result_from_sidecar_falls_back_to_requested_language_and_segment() {
+        let valid = voxforge_engine::qwen3::SidecarTranscription {
+            text: "hello".to_string(),
+            valid: true,
+            detected_language: None,
+            language_probability: None,
+            duration_seconds: Some(1.2),
+            segments: Vec::new(),
+        };
+        let res = transcription_result_from_sidecar(&valid, Some("en-GB"), valid.text.clone());
+        assert_eq!(res.language, "en-GB");
+        assert_eq!(res.segments.len(), 1);
+        assert_eq!(res.segments[0].end_ms, 1200);
+
+        let res = transcription_result_from_sidecar(&valid, Some("AUTO"), valid.text.clone());
+        assert_eq!(res.language, "und");
+    }
+
+    #[tokio::test]
+    async fn test_sidecar_input_audio_validates_base64_and_paths() {
+        let mut payload = payload_with_base64("SGVsbG8=");
+        assert_eq!(
+            sidecar_input_audio(&payload).await.as_deref(),
+            Some("SGVsbG8=")
+        );
+        payload.audio_base64 = Some("   ".to_string());
+        assert!(sidecar_input_audio(&payload).await.is_none());
+
+        // Unsafe paths must never be read for sidecar transcription.
+        let mut path_payload = payload_with_base64("");
+        path_payload.audio_base64 = None;
+        path_payload.audio_path = Some("../secret.wav".to_string());
+        assert!(sidecar_input_audio(&path_payload).await.is_none());
+        path_payload.audio_path = Some("C:\\Windows\\System32\\secret.wav".to_string());
+        assert!(sidecar_input_audio(&path_payload).await.is_none());
+        path_payload.audio_path = Some("does-not-exist-12345.wav".to_string());
+        assert!(sidecar_input_audio(&path_payload).await.is_none());
+
+        // A real local WAV is base64-encoded for the sidecar. Keep the fixture
+        // out of the OS temp dir, which on some Windows hosts lives under a
+        // blocked system prefix like C:\Windows\Temp.
+        let tmp_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("asr-sidecar-test");
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let tmp = tmp_dir.join(format!(
+            "voxforge-asr-sidecar-test-{}.wav",
+            std::process::id()
+        ));
+        std::fs::write(&tmp, b"RIFFdata").unwrap();
+        path_payload.audio_path = Some(tmp.to_string_lossy().to_string());
+        let encoded = sidecar_input_audio(&path_payload).await;
+        let _ = std::fs::remove_file(&tmp);
+        assert_eq!(
+            encoded.as_deref(),
+            Some(crate::routes::cloning::base64_encode(b"RIFFdata").as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn test_transcribe_rejects_invalid_language_parameter() {
+        let registry = std::sync::Arc::new(voxforge_engine::EngineRegistry::new());
+        let store = std::sync::Arc::new(voxforge_core::store::memory::MemoryStore::new());
+        let hardware = voxforge_hardware::HardwareProbe::probe();
+        let state = AppState::new(registry, store, hardware, None);
+        let mut payload = payload_with_base64("SGVsbG8=");
+        payload.language = Some("not a language!!".to_string());
+        let err = transcribe_audio(State(state), Json(payload))
+            .await
+            .expect_err("invalid language must fail with 400");
+        assert_eq!(err.0, StatusCode::BAD_REQUEST);
+        assert!(err.1.detail.contains("not a valid BCP-47"));
     }
 }

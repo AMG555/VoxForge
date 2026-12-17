@@ -165,6 +165,24 @@ pub async fn speech_to_speech(
         return Err((StatusCode::NOT_ACCEPTABLE, Json(err)));
     }
 
+    // Reject malformed language tags up front instead of letting them reach
+    // ASR or pronunciation logic and silently collapse to English.
+    if let Some(ref language) = payload.language {
+        if !voxforge_engine::qwen3::is_valid_language_code(language) {
+            let err = ProblemDetails {
+                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                title: "Invalid language Parameter".to_string(),
+                status: StatusCode::BAD_REQUEST.as_u16(),
+                detail: format!(
+                    "The 'language' parameter '{}' is not a valid BCP-47 language code (e.g. en-US, ml-IN) or AUTO",
+                    language.trim()
+                ),
+                instance: "/v1/audio/speech-to-speech".to_string(),
+            };
+            return Err((StatusCode::BAD_REQUEST, Json(err)));
+        }
+    }
+
     let (pcm_samples, sample_rate) = decode_audio(&payload.audio_base64).map_err(|detail| {
         let err = ProblemDetails {
             problem_type: "https://voxforge.org/errors/invalid-audio-input".to_string(),
@@ -176,16 +194,35 @@ pub async fn speech_to_speech(
         (StatusCode::BAD_REQUEST, Json(err))
     })?;
 
-    // 1. Transcribe source speech (live Whisper sidecar first, registry ASR fallback)
+    // 1. Transcribe source speech and capture the language actually detected
+    // from the audio. The neural sidecar is only used when no explicit
+    // non-Whisper ASR engine was requested, so `asr_model` is honored.
     let source_duration_sec = pcm_samples.len() as f64 / sample_rate.max(1) as f64;
-    let (raw_text, measured_duration) = if let Some(neural_text) =
-        crate::routes::asr::try_sidecar_transcribe(
+    let mut detected_language: Option<String> = None;
+    let mut detected_probability: Option<f32> = None;
+    let sidecar_eligible =
+        crate::routes::asr::sidecar_should_handle_model(payload.asr_model.as_deref());
+    let mut sidecar_transcription: Option<(String, f64)> = None;
+    if sidecar_eligible {
+        if let Some(neural) = crate::routes::asr::try_sidecar_transcribe_detailed(
             &payload.audio_base64,
             payload.language.as_deref(),
         )
         .await
-    {
-        (neural_text, source_duration_sec)
+        {
+            detected_language = neural
+                .detected_language
+                .as_deref()
+                .map(voxforge_engine::qwen3::normalize_detected_language_code)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("und"));
+            detected_probability = neural.language_probability;
+            if neural.valid && !neural.text.trim().is_empty() {
+                sidecar_transcription = Some((neural.text, source_duration_sec));
+            }
+        }
+    }
+    let (raw_text, measured_duration) = if let Some(found) = sidecar_transcription {
+        found
     } else {
         let asr_engine = if let Some(model_id) = payload.asr_model.as_deref() {
             // An explicitly requested ASR engine that is not registered is an
@@ -214,7 +251,12 @@ pub async fn speech_to_speech(
         };
 
         let opts = TranscriptionOptions {
-            language: payload.language.clone(),
+            language: payload
+                .language
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("AUTO"))
+                .map(str::to_string),
             ..TranscriptionOptions::default()
         };
         let transcription = asr_engine
@@ -230,6 +272,14 @@ pub async fn speech_to_speech(
                 };
                 (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
             })?;
+        if detected_language.is_none() {
+            let from_engine = transcription.language.trim();
+            if !from_engine.is_empty() && !from_engine.eq_ignore_ascii_case("und") {
+                detected_language = Some(voxforge_engine::qwen3::normalize_detected_language_code(
+                    from_engine,
+                ));
+            }
+        }
         (transcription.text, transcription.duration_seconds as f64)
     };
 
@@ -252,20 +302,23 @@ pub async fn speech_to_speech(
         1.0
     };
     let target_speed = if payload.preserve_tempo && measured_duration > 0.5 {
-        let word_count = text.split_whitespace().count().max(1);
-        let estimated_normal_dur = word_count as f64 / 2.8;
+        let unit_count = spoken_unit_count(text).max(1);
+        let estimated_normal_dur = unit_count as f64 / 2.8;
         let tempo_ratio = estimated_normal_dur / measured_duration;
         (tempo_ratio as f32 * requested_speed).clamp(0.6, 2.2)
     } else {
         requested_speed
     };
 
+    // Requested language wins when explicit; otherwise use the language
+    // detected from the source audio. `AUTO` is never forwarded.
     let eff_lang_opt = payload
         .language
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("AUTO"))
-        .map(voxforge_engine::qwen3::normalize_language_code);
+        .map(voxforge_engine::qwen3::normalize_language_code)
+        .or_else(|| detected_language.clone());
     let prec = payload.precision.unwrap_or(16);
 
     // 3. Target cloned profile path OR standard registry voice
@@ -284,9 +337,19 @@ pub async fn speech_to_speech(
             }
         };
         if let Some(eng) = engine.filter(|e| e.supports_cloning()) {
-            let norm_lang = eff_lang_opt.as_deref().or(Some(profile.language.as_str()));
+            let profile_lang = profile.language.trim();
+            let profile_lang_opt = (!profile_lang.is_empty()
+                && !profile_lang.eq_ignore_ascii_case("AUTO"))
+            .then_some(profile_lang);
+            let pron_lang = eff_lang_opt
+                .as_deref()
+                .or(profile_lang_opt)
+                .map(str::to_string)
+                .or_else(|| voxforge_engine::qwen3::resolve_pronunciation_language(None, text));
             let cloned_req = ClonedSynthesisRequest {
-                text: state.pronunciation.process_with_language(text, norm_lang),
+                text: state
+                    .pronunciation
+                    .process_with_language(text, pron_lang.as_deref()),
                 profile: profile.clone(),
                 speed: target_speed,
                 pitch: 0.0,
@@ -387,8 +450,54 @@ pub async fn speech_to_speech(
         HeaderValue::from_str(&target_voice_id)
             .unwrap_or_else(|_| HeaderValue::from_static("unknown")),
     );
+    if let Some(ref lang) = eff_lang_opt {
+        if let Ok(value) = HeaderValue::from_str(lang) {
+            response.headers_mut().insert(
+                header::HeaderName::from_static("x-voxforge-language"),
+                value,
+            );
+        }
+    }
+    if let Some(prob) = detected_probability {
+        if let Ok(value) = HeaderValue::from_str(&format!("{:.3}", prob.clamp(0.0, 1.0))) {
+            response.headers_mut().insert(
+                header::HeaderName::from_static("x-voxforge-detected-language-probability"),
+                value,
+            );
+        }
+    }
 
     Ok(response)
+}
+
+/// Estimate spoken syllable/word units for tempo matching. Whitespace word
+/// counts collapse CJK/Thai/Lao/Khmer/Myanmar lines to `1`, which clamped the
+/// speed calculation; count characters for scripts that do not separate words
+/// with spaces.
+fn spoken_unit_count(text: &str) -> usize {
+    fn is_unspaced_script(c: char) -> bool {
+        matches!(
+            c as u32,
+            0x0E00..=0x0E7F | 0x0E80..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF
+                | 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF
+                | 0xF900..=0xFAFF | 0x20000..=0x2FA1F
+        )
+    }
+    let mut units = 0usize;
+    for word in text.split_whitespace() {
+        let unspaced_chars = word.chars().filter(|&c| is_unspaced_script(c)).count();
+        if unspaced_chars > 0 {
+            // Count script characters plus any remaining Latin/digit tokens.
+            let other_chars = word
+                .chars()
+                .filter(|c| !is_unspaced_script(*c) && c.is_alphanumeric())
+                .count();
+            units += unspaced_chars + (other_chars / 4);
+        } else {
+            units += 1;
+        }
+    }
+    units
 }
 
 async fn synthesize_standard_sts(
@@ -531,6 +640,18 @@ mod tests {
     fn test_decode_audio_empty_err() {
         assert!(decode_audio("").is_err());
         assert!(decode_audio("   ").is_err());
+    }
+
+    #[test]
+    fn test_spoken_unit_count_handles_unspaced_scripts() {
+        // Whitespace tokenization would collapse Chinese/Japanese to one token.
+        assert_eq!(spoken_unit_count("hello world"), 2);
+        assert_eq!(spoken_unit_count("你好世界"), 4);
+        assert_eq!(spoken_unit_count("こんにちは"), 5);
+        assert_eq!(spoken_unit_count("สวัสดี"), 6);
+        assert_eq!(spoken_unit_count(""), 0);
+        // Mixed Latin + CJK: script chars plus Latin quarter-units.
+        assert_eq!(spoken_unit_count("你好ab"), 2);
     }
 
     fn hex_sim_or_b64(bytes: &[u8]) -> String {

@@ -164,6 +164,24 @@ pub async fn dub_script(
                 }),
             ));
         }
+        if let Some(ref lang) = line.language {
+            if !voxforge_engine::qwen3::is_valid_language_code(lang) {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    Json(ProblemDetails {
+                        problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                        title: "Invalid Language Code".to_string(),
+                        status: 400,
+                        detail: format!(
+                            "Script line {} has invalid 'language' '{}' (expected BCP-47 e.g. en-US, ml-IN, or AUTO)",
+                            i,
+                            lang.trim()
+                        ),
+                        instance: "/v1/audio/dub".to_string(),
+                    }),
+                ));
+            }
+        }
         // `start_seconds` drives the size of the mixed output buffer, so an
         // unbounded value would allocate an arbitrarily large `Vec` (OOM /
         // process abort). Cap each cue to a sane offset.
@@ -226,23 +244,49 @@ pub async fn dub_script(
         let pitch = line.pitch.unwrap_or(0.0).clamp(-50.0, 50.0);
 
         // Try cloned profile first, then fall back to standard engine resolution.
-        let (pcm_raw, src_rate) = if let Some(profile) =
-            state.voice_profiles.find(&line.speaker).await
-        {
-            let engine = state.engine_registry.get(&profile.engine_id).await;
+        let (pcm_raw, src_rate) =
+            if let Some(profile) = state.voice_profiles.find(&line.speaker).await {
+                // Prefer the profile's own engine when it supports cloning, else
+                // fall back to qwen3-tts. Falling through to registry lookup with
+                // the profile id as speaker produced a confusing 404.
+                let target_engine = match state.engine_registry.get(&profile.engine_id).await {
+                    Some(e) if e.supports_cloning() => Some(e),
+                    Some(_) | None => {
+                        tracing::warn!(
+                            profile_id = %profile.id,
+                            engine_id = %profile.engine_id,
+                            "Profile engine cannot clone; falling back to qwen3-tts for dubbing"
+                        );
+                        state
+                            .engine_registry
+                            .get("qwen3-tts")
+                            .await
+                            .filter(|e| e.supports_cloning())
+                    }
+                };
 
-            if let Some(eng) = engine {
-                if eng.supports_cloning() {
+                if let Some(eng) = target_engine {
                     let eff_lang = line
                         .language
                         .as_deref()
-                        .filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("AUTO"))
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("AUTO"))
                         .map(voxforge_engine::qwen3::normalize_language_code);
-                    let norm_lang = eff_lang.as_deref().or(Some(profile.language.as_str()));
+                    let profile_lang = profile.language.trim();
+                    let profile_lang_opt = (!profile_lang.is_empty()
+                        && !profile_lang.eq_ignore_ascii_case("AUTO"))
+                    .then_some(profile_lang);
+                    let pron_lang = eff_lang
+                        .as_deref()
+                        .or(profile_lang_opt)
+                        .map(str::to_string)
+                        .or_else(|| {
+                            voxforge_engine::qwen3::resolve_pronunciation_language(None, &line.text)
+                        });
                     let req = voxforge_core::models::ClonedSynthesisRequest {
                         text: state
                             .pronunciation
-                            .process_with_language(&line.text, norm_lang),
+                            .process_with_language(&line.text, pron_lang.as_deref()),
                         profile: profile.clone(),
                         speed,
                         pitch,
@@ -304,19 +348,7 @@ pub async fn dub_script(
                     format,
                 )
                 .await?
-            }
-        } else {
-            synthesize_via_registry(
-                &state,
-                &line.speaker,
-                &line.text,
-                line.language.as_deref(),
-                speed,
-                pitch,
-                format,
-            )
-            .await?
-        };
+            };
 
         // Engines do not share one sample rate (Piper renders 22.05 kHz), and a dub
         // can mix speakers from different engines into a single buffer. Resample each
@@ -536,9 +568,17 @@ async fn synthesize_via_registry(
     let eff_lang = language
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("AUTO"))
-        .or(Some(voice.language.as_str()));
+        .map(str::to_string)
+        .or_else(|| {
+            let voice_lang = voice.language.trim();
+            (!voice_lang.is_empty() && !voice_lang.eq_ignore_ascii_case("AUTO"))
+                .then(|| voice_lang.to_string())
+        })
+        .or_else(|| voxforge_engine::qwen3::resolve_pronunciation_language(None, text));
     let req = SynthesisRequest {
-        text: state.pronunciation.process_with_language(text, eff_lang),
+        text: state
+            .pronunciation
+            .process_with_language(text, eff_lang.as_deref()),
         voice_id: voice.id,
         speed,
         pitch,

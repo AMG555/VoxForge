@@ -261,24 +261,143 @@ export const REGIONAL_DIALECTS: Record<string, Array<{ code: string; label: stri
 };
 
 const MACRO_ISO_MAP: Record<string, string> = {
-  arb: 'ar', arz: 'ar', acm: 'ar', apc: 'ar', ary: 'ar', ajp: 'ar',
-  cmn: 'zh', zho: 'zh', yue: 'zh',
+  arb: 'ar', arz: 'ar', acm: 'ar', apc: 'ar', ary: 'ar', ajp: 'ar', aeb: 'ar', apd: 'ar',
+  cmn: 'zh', zho: 'zh', yue: 'zh', wuu: 'zh',
   mal: 'ml', hin: 'hi', tam: 'ta', tel: 'te', kan: 'kn', ben: 'bn',
-  urd: 'ur', npi: 'ne', jpn: 'ja', kor: 'ko', fra: 'fr', deu: 'de',
-  spa: 'es', por: 'pt', rus: 'ru', ita: 'it', nld: 'nl', tur: 'tr',
-  vie: 'vi', tha: 'th', ell: 'el', heb: 'he', amh: 'am', kat: 'ka', hye: 'hy',
+  urd: 'ur', npi: 'ne', nep: 'ne', jpn: 'ja', kor: 'ko', fra: 'fr', fre: 'fr',
+  deu: 'de', ger: 'de', spa: 'es', por: 'pt', rus: 'ru', ita: 'it', nld: 'nl', dut: 'nl',
+  tur: 'tr', vie: 'vi', ind: 'id', tha: 'th', ell: 'el', gre: 'el', heb: 'he',
+  ukr: 'uk', pol: 'pl', ces: 'cs', cze: 'cs', swe: 'sv', ron: 'ro', rum: 'ro',
+  hun: 'hu', fas: 'fa', per: 'fa', mar: 'mr', guj: 'gu', pan: 'pa',
+  sin: 'si', khm: 'km', lao: 'lo', mya: 'my', bur: 'my',
+  amh: 'am', kat: 'ka', geo: 'ka', hye: 'hy', arm: 'hy',
+};
+
+/**
+ * Regional default for a bare language code reported by an audio language
+ * detector (e.g. Whisper's "ml" -> "ml-IN"). Mirrors the backend's
+ * normalize_detected_language_code so the UI selects the same locale the
+ * server would store on the profile.
+ */
+export const DETECTED_LANGUAGE_REGIONS: Record<string, string> = {
+  en: 'en-US',
+  ml: 'ml-IN',
+  hi: 'hi-IN',
+  ta: 'ta-IN',
+  te: 'te-IN',
+  kn: 'kn-IN',
+  bn: 'bn-IN',
+  mr: 'mr-IN',
+  gu: 'gu-IN',
+  pa: 'pa-IN',
+  ur: 'ur-IN',
+  or: 'or-IN',
+  as: 'as-IN',
+  ne: 'ne-NP',
+  si: 'si-LK',
+  my: 'my-MM',
+  km: 'km-KH',
+  lo: 'lo-LA',
+  ja: 'ja-JP',
+  zh: 'zh-CN',
+  ko: 'ko-KR',
+  mn: 'mn-MN',
+  ar: 'ar-SA',
+  fa: 'fa-IR',
+  de: 'de-DE',
+  fr: 'fr-FR',
+  es: 'es-ES',
+  pt: 'pt-BR',
+  it: 'it-IT',
+  ru: 'ru-RU',
+  nl: 'nl-NL',
+  tr: 'tr-TR',
+  vi: 'vi-VN',
+  id: 'id-ID',
+  th: 'th-TH',
+  el: 'el-GR',
+  he: 'he-IL',
+  uk: 'uk-UA',
+  pl: 'pl-PL',
+  cs: 'cs-CZ',
+  sv: 'sv-SE',
+  ro: 'ro-RO',
+  hu: 'hu-HU',
+  bg: 'bg-BG',
+  hr: 'hr-HR',
+  sr: 'sr-RS',
+  sk: 'sk-SK',
+  sl: 'sl-SI',
+  lt: 'lt-LT',
+  lv: 'lv-LV',
+  et: 'et-EE',
+  is: 'is-IS',
+  da: 'da-DK',
+  fi: 'fi-FI',
+  nb: 'nb-NO',
+  no: 'nb-NO',
+  ca: 'ca-ES',
+  gl: 'gl-ES',
+  eu: 'eu-ES',
+  cy: 'cy-GB',
+  ga: 'ga-IE',
+  af: 'af-ZA',
+  sw: 'sw-KE',
+  zu: 'zu-ZA',
+  ha: 'ha-NG',
+  yo: 'yo-NG',
+  ig: 'ig-NG',
+  so: 'so-SO',
+  kk: 'kk-KZ',
+  uz: 'uz-UZ',
+  az: 'az-AZ',
+  ka: 'ka-GE',
+  hy: 'hy-AM',
+  am: 'am-ET',
+};
+
+const DISPLAY_LANGUAGE_ALIASES: Record<string, string> = {
+  'portuguese (brazil)': 'pt-BR',
+  'brazilian portuguese': 'pt-BR',
+  'portuguese (portugal)': 'pt-PT',
+  'european portuguese': 'pt-PT',
+  'chinese (simplified)': 'zh-CN',
+  'chinese (traditional)': 'zh-TW',
 };
 
 export function normalizeLanguageCode(code?: string): string {
-  if (!code || code === 'AUTO') return 'AUTO';
-  const parts = code.trim().replaceAll('_', '-').split('-').filter(Boolean);
+  if (!code) return 'AUTO';
+  const trimmed = code.trim();
+  if (!trimmed || trimmed.toUpperCase() === 'AUTO') return 'AUTO';
+  const lower = trimmed.toLowerCase().replaceAll('_', '-');
+  if (DISPLAY_LANGUAGE_ALIASES[lower]) return DISPLAY_LANGUAGE_ALIASES[lower];
+  if (lower === 'ml-latn') return 'ml';
+  if (lower === 'hi-latn') return 'hi';
+  if (lower === 'ta-latn') return 'ta';
+  const parts = lower.split('-').filter(Boolean);
   if (parts.length === 0) return 'AUTO';
-  const base = MACRO_ISO_MAP[parts[0].toLowerCase()] || parts[0].toLowerCase();
+  const base = MACRO_ISO_MAP[parts[0]] || parts[0];
   if (parts.length >= 2) {
-    if (parts[1].toLowerCase() === 'latn') return base;
-    return `${base}-${parts[1].toUpperCase()}`;
+    const region = parts[1];
+    if (region === 'latn') return base;
+    if (base === 'zh' && (region === 'hans' || region === 'cn' || region === 'sg')) {
+      return `${base}-CN`;
+    }
+    if (base === 'zh' && (region === 'hant' || region === 'tw' || region === 'hk')) {
+      return `${base}-TW`;
+    }
+    if (region.length === 2) return `${base}-${region.toUpperCase()}`;
+    return `${base}-${region}`;
   }
   return base;
+}
+
+/** Normalize a detected language code and fill in a regional default when bare. */
+export function normalizeDetectedLanguageCode(code?: string | null): string {
+  if (!code) return '';
+  const normalized = normalizeLanguageCode(code);
+  if (normalized === 'AUTO' || normalized.includes('-')) return normalized;
+  return DETECTED_LANGUAGE_REGIONS[normalized] || normalized;
 }
 
 // Lexicon for Romanized Manglish (Malayalam written in Latin script)

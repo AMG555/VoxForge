@@ -112,7 +112,7 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
     if (!file) return;
 
     if (file.size > 10 * 1024 * 1024) {
-      alert('Workflow file exceeds 10MB limit');
+      setModalNotice('Workflow file exceeds 10MB limit.');
       if (e.target) e.target.value = '';
       return;
     }
@@ -120,15 +120,19 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
-        const text = event.target?.result as string;
+        const text = event.target?.result;
+        if (typeof text !== 'string') {
+          setModalNotice('Could not read the workflow file as text.');
+          return;
+        }
         const parsed = JSON.parse(text);
         if (Array.isArray(parsed.nodes) && Array.isArray(parsed.edges)) {
           if (parsed.nodes.length > 500) {
-            alert('Workflow exceeds maximum allowed 500 nodes limit');
+            setModalNotice('Workflow exceeds maximum allowed 500 nodes limit.');
             return;
           }
           if (parsed.edges.length > 2000) {
-            alert('Workflow exceeds maximum allowed 2000 edges limit');
+            setModalNotice('Workflow exceeds maximum allowed 2000 edges limit.');
             return;
           }
           const freshId = `wf-${Date.now()}`;
@@ -146,12 +150,14 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
           onSelectWorkflow(freshId);
           onClose();
         } else {
-          alert('Invalid pipeline JSON: Missing nodes or edges array');
+          setModalNotice('Invalid pipeline JSON: missing nodes or edges array.');
         }
       } catch (err: any) {
-        alert(`Failed to import workflow: ${err.message}`);
+        setModalNotice(`Failed to import workflow: ${err?.message || 'invalid JSON'}`);
       }
     };
+    reader.onerror = () => setModalNotice('Could not read the selected workflow file.');
+    reader.onabort = () => setModalNotice('Workflow file import was cancelled.');
     reader.readAsText(file);
     if (e.target) e.target.value = '';
   };

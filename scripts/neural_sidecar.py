@@ -940,6 +940,35 @@ _ASR_DETECTION_TLS = threading.local()
 
 def _clear_last_asr_detection() -> None:
     _ASR_DETECTION_TLS.detection = (None, None)
+    _ASR_DETECTION_TLS.segments = []
+
+
+def _set_last_asr_segments(segments: Any) -> None:
+    cleaned: List[Dict[str, Any]] = []
+    if isinstance(segments, list):
+        for seg in segments:
+            if not isinstance(seg, dict):
+                continue
+            text = str(seg.get("text") or "").strip()
+            if not text:
+                continue
+            try:
+                start = float(seg.get("start", 0.0))
+                end = float(seg.get("end", start))
+            except (TypeError, ValueError):
+                start = 0.0
+                end = 0.0
+            if not math.isfinite(start):
+                start = 0.0
+            if not math.isfinite(end):
+                end = start
+            start = max(0.0, start)
+            cleaned.append({"start": start, "end": max(start, end), "text": text})
+    _ASR_DETECTION_TLS.segments = cleaned
+
+
+def _get_last_asr_segments() -> List[Dict[str, Any]]:
+    return list(getattr(_ASR_DETECTION_TLS, "segments", []))
 
 
 def _set_last_asr_detection(
@@ -1000,7 +1029,22 @@ def transcribe_reference_audio(
                     getattr(info, "language", None),
                     getattr(info, "language_probability", None),
                 )
-            text = " ".join(seg.text.strip() for seg in segments if seg.text).strip()
+            text_parts: List[str] = []
+            collected: List[Dict[str, Any]] = []
+            for seg in segments:
+                seg_text = str(getattr(seg, "text", "") or "").strip()
+                if not seg_text:
+                    continue
+                text_parts.append(seg_text)
+                collected.append(
+                    {
+                        "start": getattr(seg, "start", 0.0),
+                        "end": getattr(seg, "end", getattr(seg, "start", 0.0)),
+                        "text": seg_text,
+                    }
+                )
+            _set_last_asr_segments(collected)
+            text = " ".join(text_parts).strip()
             return text or None
         except Exception as exc:
             log.warning("Reference transcription failed: %s", exc)
@@ -1039,6 +1083,8 @@ def transcribe_reference_audio(
         res = model.transcribe(wav_path, **kw)
         if not lang_hint and isinstance(res, dict):
             _set_last_asr_detection(res.get("language"), detected_probability)
+        if isinstance(res, dict):
+            _set_last_asr_segments(res.get("segments"))
         text = res.get("text", "").strip()
         return text or None
     except Exception as exc:
@@ -3248,6 +3294,7 @@ class SidecarHandler(BaseHTTPRequestHandler):
                     )
                     return
                 duration_s = float(samples.size) / float(max(sample_rate, 1))
+                _clear_last_asr_detection()
                 validated, reason, detected_language, language_probability = (
                     auto_transcribe_reference_detailed(
                         tmp_path, body.get("language"), duration_s
@@ -3263,6 +3310,7 @@ class SidecarHandler(BaseHTTPRequestHandler):
                         "duration_seconds": round(duration_s, 3),
                         "language": detected_language,
                         "language_probability": language_probability,
+                        "segments": _get_last_asr_segments(),
                     },
                 )
             finally:

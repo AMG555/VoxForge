@@ -623,44 +623,45 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     showToast(`Duplicated ${duplicatedNodes.length} nodes & connections`);
   }, [selectedNodeIds, pipeline.nodes, pipeline.edges, handleDuplicateNode, pushHistory, showToast]);
 
-  const copyToClipboard = (text: string) => {
+  const copyToClipboard = async (text: string): Promise<boolean> => {
     if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(text).catch(() => {
-        const el = document.createElement('textarea');
-        el.value = text;
-        el.style.position = 'fixed';
-        el.style.left = '-9999px';
-        document.body.appendChild(el);
-        el.select();
-        try {
-          document.execCommand('copy');
-        } catch (e) {
-          console.warn('Clipboard fallback copy failed', e);
-        }
-        document.body.removeChild(el);
-      });
-    } else {
-      const el = document.createElement('textarea');
-      el.value = text;
-      el.style.position = 'fixed';
-      el.style.left = '-9999px';
-      document.body.appendChild(el);
-      el.select();
       try {
-        document.execCommand('copy');
-      } catch (e) {
-        console.warn('Clipboard fallback copy failed', e);
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (err) {
+        console.warn('Clipboard API copy failed; trying legacy fallback', err);
       }
+    }
+    const el = document.createElement('textarea');
+    el.value = text;
+    el.style.position = 'fixed';
+    el.style.left = '-9999px';
+    document.body.appendChild(el);
+    el.select();
+    let copied = false;
+    try {
+      copied = document.execCommand('copy');
+      if (!copied) {
+        console.warn('Legacy clipboard copy returned false');
+      }
+    } catch (e) {
+      console.warn('Clipboard fallback copy failed', e);
+    } finally {
       document.body.removeChild(el);
     }
+    return copied;
   };
 
-  const handleCopyNodeJson = useCallback((node: PipelineNode) => {
-    copyToClipboard(JSON.stringify(node, null, 2));
-    showToast(`Node "${node.name}" JSON copied to clipboard!`);
+  const handleCopyNodeJson = useCallback(async (node: PipelineNode) => {
+    const copied = await copyToClipboard(JSON.stringify(node, null, 2));
+    if (copied) {
+      showToast(`Node "${node.name}" JSON copied to clipboard!`);
+    } else {
+      showToast('Clipboard unavailable — could not copy node JSON.', 'error');
+    }
   }, [showToast]);
 
-  const handleCopySelected = useCallback(() => {
+  const handleCopySelected = useCallback(async () => {
     if (selectedNodeIds.size === 0) return;
     const subNodes = pipeline.nodes.filter((n) => selectedNodeIds.has(n.id));
     const subEdges = pipeline.edges.filter(
@@ -674,8 +675,12 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       created_at: new Date().toISOString(),
     };
     const jsonStr = JSON.stringify(payload, null, 2);
-    copyToClipboard(jsonStr);
-    showToast(`Copied ${subNodes.length} selected nodes as workflow JSON! (Ctrl+C)`, 'info');
+    const copied = await copyToClipboard(jsonStr);
+    if (copied) {
+      showToast(`Copied ${subNodes.length} selected nodes as workflow JSON! (Ctrl+C)`, 'info');
+    } else {
+      showToast('Clipboard unavailable — could not copy selected nodes.', 'error');
+    }
   }, [selectedNodeIds, pipeline, showToast]);
 
   const handlePaste = useCallback(async () => {
@@ -729,7 +734,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
       setSelectedNodeIds(new Set(pastedNodes.map((n) => n.id)));
       showToast(`Pasted ${pastedNodes.length} nodes from clipboard`);
-    } catch {
+    } catch (err) {
+      console.warn('Clipboard paste failed; opening manual paste dialog', err);
       setShowPasteModal(true);
     }
   }, [pushHistory, showToast]);
@@ -1665,9 +1671,11 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
           showToast('Invalid workflow JSON file format', 'error');
         }
       } catch (err: any) {
-        showToast(`Failed to parse file: ${err.message}`, 'error');
+        showToast(`Failed to parse file: ${err?.message || 'invalid JSON'}`, 'error');
       }
     };
+    reader.onerror = () => showToast('Could not read the selected workflow file', 'error');
+    reader.onabort = () => showToast('Workflow file import was cancelled', 'error');
     reader.readAsText(file);
     e.target.value = '';
   };

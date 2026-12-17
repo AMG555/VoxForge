@@ -28,6 +28,11 @@ pub struct RefineTextRequest {
     pub strip_hallucinations: bool,
     #[serde(default)]
     pub persona_prompt: Option<String>,
+    /// Optional BCP-47 language of the text. English filler rules are only
+    /// applied for English (or when omitted), because words like German "er"
+    /// or "um" are lexical, not fillers.
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -71,8 +76,17 @@ pub async fn refine_text(
     let mut fillers_count = 0;
     let mut loop_count = 0;
 
-    // 1. Strip conversational filler words if requested
-    if payload.strip_fillers {
+    // 1. Strip conversational filler words if requested. The filler list is
+    // English-specific; skip it for other languages so lexical words (German
+    // "er"/"um", etc.) are not deleted.
+    let english_or_unspecified = payload
+        .language
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.eq_ignore_ascii_case("AUTO"))
+        .map(|l| l.to_ascii_lowercase().starts_with("en"))
+        .unwrap_or(true);
+    if payload.strip_fillers && english_or_unspecified {
         fillers_count = FILLER_REGEX.find_iter(&refined).count();
         refined = FILLER_REGEX.replace_all(&refined, "").to_string();
     }
@@ -137,6 +151,7 @@ mod tests {
             fix_punctuation: true,
             strip_hallucinations: true,
             persona_prompt: None,
+            language: None,
         };
 
         let Json(res) = refine_text(State(state), Json(req)).await.unwrap();
@@ -154,6 +169,7 @@ mod tests {
             fix_punctuation: true,
             strip_hallucinations: true,
             persona_prompt: None,
+            language: None,
         };
 
         let Json(res) = refine_text(State(state), Json(req)).await.unwrap();
@@ -170,11 +186,57 @@ mod tests {
             fix_punctuation: true,
             strip_hallucinations: true,
             persona_prompt: None,
+            language: None,
         };
 
         let Json(res) = refine_text(State(state), Json(req)).await.unwrap();
         assert_eq!(res.fillers_removed, 0);
         assert_eq!(res.hallucination_loops_removed, 0);
         assert_eq!(res.refined_text, res.original_text);
+    }
+
+    #[tokio::test]
+    async fn test_refine_text_skips_english_filler_rules_for_non_english() {
+        let state = test_state();
+        let req = RefineTextRequest {
+            text: "Er um geht es um die Sache.".to_string(),
+            strip_fillers: true,
+            fix_punctuation: true,
+            strip_hallucinations: true,
+            persona_prompt: None,
+            language: Some("de-DE".to_string()),
+        };
+
+        let Json(res) = refine_text(State(state), Json(req)).await.unwrap();
+        assert_eq!(res.fillers_removed, 0);
+        assert!(res.refined_text.contains("Er um geht es um die Sache."));
+    }
+
+    #[tokio::test]
+    async fn test_refine_text_treats_auto_and_english_as_english_fillers() {
+        let state = test_state();
+        let auto_req = RefineTextRequest {
+            text: "Um, we should ship it.".to_string(),
+            strip_fillers: true,
+            fix_punctuation: true,
+            strip_hallucinations: true,
+            persona_prompt: None,
+            language: Some("AUTO".to_string()),
+        };
+        let Json(auto_res) = refine_text(State(state), Json(auto_req)).await.unwrap();
+        assert!(auto_res.fillers_removed >= 1);
+        assert!(!auto_res.refined_text.to_lowercase().contains("um,"));
+
+        let state = test_state();
+        let en_req = RefineTextRequest {
+            text: "Ah, like this works.".to_string(),
+            strip_fillers: true,
+            fix_punctuation: true,
+            strip_hallucinations: true,
+            persona_prompt: None,
+            language: Some("en-GB".to_string()),
+        };
+        let Json(en_res) = refine_text(State(state), Json(en_req)).await.unwrap();
+        assert!(en_res.fillers_removed >= 2);
     }
 }

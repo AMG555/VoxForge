@@ -35,7 +35,12 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
     try {
       const res = await api.getDictionary();
       setEntries(res.entries || []);
-    } catch {
+    } catch (err: any) {
+      console.warn('Failed to load pronunciation lexicon from server; showing built-in defaults.', err);
+      setIoStatus({
+        text: `Could not load saved lexicon (${err?.message || 'server unavailable'}) — showing built-in defaults.`,
+        error: true,
+      });
       // Fallback local defaults
       setEntries([
         { term: 'SQL', replacement: 'Sequel', note: 'Standard database query language' },
@@ -121,14 +126,29 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
   const handleImportFile = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
+    if (file.size === 0) {
+      setIoStatus({ text: `${file.name} is empty`, error: true });
+      event.target.value = '';
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setIoStatus({ text: `${file.name} exceeds the 5MB lexicon limit`, error: true });
+      event.target.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
-      const text = String(reader.result ?? '');
+      const text = typeof reader.result === 'string' ? reader.result : '';
+      if (!text.trim()) {
+        setIoStatus({ text: `${file.name} contains no lexicon content`, error: true });
+        return;
+      }
       setImportText(text);
       setImportFormat(/\.json$/i.test(file.name) ? 'json' : 'pls');
       setIoStatus({ text: `Loaded ${file.name}`, error: false });
     };
     reader.onerror = () => setIoStatus({ text: `Could not read ${file.name}`, error: true });
+    reader.onabort = () => setIoStatus({ text: `Reading ${file.name} was cancelled`, error: true });
     reader.readAsText(file);
     event.target.value = '';
   };
@@ -183,10 +203,17 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
   const handleCopy = async () => {
     try {
       const content = await api.exportLexicon('pls');
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard API unavailable in this context');
+      }
       await navigator.clipboard.writeText(content);
       setIoStatus({ text: 'Lexicon PLS copied to clipboard', error: false });
-    } catch {
-      setIoStatus({ text: 'Clipboard unavailable in this context', error: true });
+    } catch (err: any) {
+      console.warn('Failed to copy lexicon to clipboard:', err);
+      setIoStatus({
+        text: `Copy failed: ${err?.message || 'Clipboard unavailable in this context'}. Use Export instead.`,
+        error: true,
+      });
     }
   };
 

@@ -9,9 +9,13 @@ import {
   X,
   Keyboard,
   Activity,
+  AlertTriangle,
+  CheckCircle2,
+  Loader2,
   ArrowRight,
 } from 'lucide-react';
-import { api } from '../../services/api';
+import { api, isAbortError } from '../../services/api';
+import { normalizeDetectedLanguageCode } from '../../services/languageDetector';
 import { AudioProcessor } from '../../services/audioProcessor';
 
 interface DictationBarProps {
@@ -34,6 +38,7 @@ export const DictationBar: React.FC<DictationBarProps> = ({
   const [refinedTranscript, setRefinedTranscript] = useState<string>('');
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
+  const [statusTone, setStatusTone] = useState<'idle' | 'info' | 'busy' | 'success' | 'error'>('idle');
   const [copied, setCopied] = useState<boolean>(false);
 
   // Refinement settings
@@ -51,8 +56,19 @@ export const DictationBar: React.FC<DictationBarProps> = ({
   const animFrameRef = useRef<number | null>(null);
   const recognitionRef = useRef<any>(null);
   const liveSpeechTextRef = useRef<string>('');
+  const transcriptLanguageRef = useRef<string | undefined>(undefined);
+  const requestAbortRef = useRef<AbortController | null>(null);
 
   const isMountedRef = useRef<boolean>(true);
+
+  const updateStatus = (
+    message: string,
+    tone: 'idle' | 'info' | 'busy' | 'success' | 'error' = 'info'
+  ) => {
+    if (!isMountedRef.current) return;
+    setStatusMessage(message);
+    setStatusTone(message ? tone : 'idle');
+  };
 
   // Latest state/handlers for the global hotkey listener, which is registered once.
   const isOpenRef = useRef(isOpen);
@@ -62,10 +78,14 @@ export const DictationBar: React.FC<DictationBarProps> = ({
   const startRecordingRef = useRef<() => void>(() => {});
   const stopRecordingRef = useRef<() => void>(() => {});
 
-  // Stop recording if modal closes
+  // Stop recording and cancel in-flight work if the bar closes.
   useEffect(() => {
-    if (!isOpen && isRecording) {
-      stopRecording();
+    if (!isOpen) {
+      requestAbortRef.current?.abort();
+      requestAbortRef.current = null;
+      if (isRecording) {
+        stopRecording();
+      }
     }
   }, [isOpen, isRecording]);
 
@@ -103,8 +123,19 @@ export const DictationBar: React.FC<DictationBarProps> = ({
   // Tear down the recorder, timer, animation frame and audio context only on unmount.
   // Running this cleanup on ordinary state changes would abort an in-flight recording.
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      requestAbortRef.current?.abort();
+      requestAbortRef.current = null;
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.abort?.();
+        } catch (err) {
+          console.warn('Failed to abort dictation recognition during teardown', err);
+        }
+        recognitionRef.current = null;
+      }
       if (timerIntervalRef.current) {
         clearInterval(timerIntervalRef.current);
         timerIntervalRef.current = null;
@@ -129,12 +160,15 @@ export const DictationBar: React.FC<DictationBarProps> = ({
 
   const startRecording = async () => {
     try {
-      setStatusMessage('Accessing studio microphone...');
+      requestAbortRef.current?.abort();
+      requestAbortRef.current = null;
+      transcriptLanguageRef.current = undefined;
+      updateStatus('Accessing studio microphone...', 'busy');
       audioChunksRef.current = [];
       liveSpeechTextRef.current = '';
 
       if (!navigator.mediaDevices?.getUserMedia) {
-        setStatusMessage('Microphone API unavailable in this environment.');
+        updateStatus('Microphone API unavailable in this environment.', 'error');
         return;
       }
 
@@ -154,7 +188,8 @@ export const DictationBar: React.FC<DictationBarProps> = ({
           const rec = new SpeechRec();
           rec.continuous = true;
           rec.interimResults = true;
-          rec.lang = 'en-US';
+          rec.lang =
+            (typeof navigator !== 'undefined' && navigator.language) || 'en-US';
           let finalized = '';
           rec.onresult = (evt: any) => {
             let interim = '';
@@ -172,10 +207,14 @@ export const DictationBar: React.FC<DictationBarProps> = ({
               setRefinedTranscript(combined);
             }
           };
-          rec.onerror = () => {};
+          rec.onerror = (evt: any) => {
+            console.warn('Dictation browser speech recognition error:', evt?.error || evt);
+            updateStatus('Browser live speech hit an error — server transcription will be used.', 'info');
+          };
           rec.start();
           recognitionRef.current = rec;
-        } catch {
+        } catch (err) {
+          console.warn('Dictation browser speech recognition could not start:', err);
           recognitionRef.current = null;
         }
       }
@@ -216,7 +255,9 @@ export const DictationBar: React.FC<DictationBarProps> = ({
         if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
         stream.getTracks().forEach((t) => t.stop());
         if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
-          audioContextRef.current.close().catch(() => {});
+          audioContextRef.current
+            .close()
+            .catch((err) => console.warn('Failed to close dictation audio context', err));
         }
         setRmsLevel(0);
         await processRecordedAudio();
@@ -225,14 +266,14 @@ export const DictationBar: React.FC<DictationBarProps> = ({
       mediaRecorder.start(250);
       setIsRecording(true);
       setRecordingDurationSec(0);
-      setStatusMessage('Listening & recording speech...');
+      updateStatus('Listening & recording speech...', 'busy');
 
       timerIntervalRef.current = setInterval(() => {
         setRecordingDurationSec((prev) => prev + 0.1);
       }, 100);
     } catch (err: any) {
       console.error('Microphone error:', err);
-      setStatusMessage(`Microphone error: ${err.message || 'Permission denied'}`);
+      updateStatus(`Microphone error: ${err.message || 'Permission denied'}`, 'error');
       setIsRecording(false);
     }
   };
@@ -260,32 +301,41 @@ export const DictationBar: React.FC<DictationBarProps> = ({
   startRecordingRef.current = startRecording;
   stopRecordingRef.current = stopRecording;
 
-  const applyRefinement = async (draftText: string) => {
+  const applyRefinement = async (draftText: string, signal?: AbortSignal) => {
     const trimmed = draftText.trim();
     if (!trimmed) return;
-    setStatusMessage('Cleaning verbal fillers & loops...');
+    updateStatus('Cleaning verbal fillers & loops...', 'busy');
+    const detectedLanguage = transcriptLanguageRef.current;
     const refinement = await api.refineText(trimmed, {
       remove_fillers: removeFillers,
       fix_repetitions: fixRepetitions,
       punctuation_pass: true,
+      language:
+        detectedLanguage && detectedLanguage !== 'AUTO' ? detectedLanguage : undefined,
+      signal,
     });
-    if (!isMountedRef.current) return;
+    if (signal?.aborted || !isMountedRef.current) return;
     setRefinedTranscript(refinement.refined_text);
     setRemovedCount((refinement.removed_fillers || 0) + (refinement.cleaned_repetitions || 0));
-    setStatusMessage('Refinement complete! Copy or click "Send to Voice Lab".');
+    updateStatus('Refinement complete! Copy or click "Send to Voice Lab".', 'success');
   };
 
   const handleManualRefine = async () => {
     const current = refinedTranscript || rawTranscript;
     if (!current.trim() || isProcessing) return;
+    requestAbortRef.current?.abort();
+    const controller = new AbortController();
+    requestAbortRef.current = controller;
     try {
       setIsProcessing(true);
-      await applyRefinement(current);
+      await applyRefinement(current, controller.signal);
     } catch (err: any) {
-      if (isMountedRef.current) {
-        setStatusMessage(`Refinement error: ${err?.message || 'Failed to clean text'}`);
-      }
+      if (isAbortError(err) || controller.signal.aborted || !isMountedRef.current) return;
+      updateStatus(`Refinement error: ${err?.message || 'Failed to clean text'}`, 'error');
     } finally {
+      if (requestAbortRef.current === controller) {
+        requestAbortRef.current = null;
+      }
       if (isMountedRef.current) {
         setIsProcessing(false);
       }
@@ -294,23 +344,47 @@ export const DictationBar: React.FC<DictationBarProps> = ({
 
   const processRecordedAudio = async () => {
     if (audioChunksRef.current.length === 0) return;
+    if (!isOpenRef.current) return;
+
+    const controller = new AbortController();
+    requestAbortRef.current?.abort();
+    requestAbortRef.current = controller;
 
     try {
       setIsProcessing(true);
-      setStatusMessage('Transcribing speech...');
+      updateStatus('Transcribing speech...', 'busy');
       const rawBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
 
       let text = '';
+      let serverError: string | null = null;
       try {
         const preprocessed = await AudioProcessor.preprocessForCloning(rawBlob);
-        const transcription = await api.transcribeAudio(preprocessed.wavBase64);
-        if (!isMountedRef.current) return;
-        if (transcription.source === 'neural-sidecar' && transcription.text.trim()) {
+        if (controller.signal.aborted) return;
+        const transcription = await api.transcribeAudio(
+          preprocessed.wavBase64,
+          'whisper-base',
+          undefined,
+          { signal: controller.signal }
+        );
+        if (controller.signal.aborted || !isMountedRef.current) return;
+        const source = transcription.source;
+        if (source === 'local-mock-fallback') {
+          console.warn('Dictation server transcription fell back to local mock (sidecar offline).');
+          serverError = 'Neural Whisper sidecar is offline';
+        } else if (transcription.text?.trim()) {
           text = transcription.text.trim();
+          const normalizedLanguage = normalizeDetectedLanguageCode(transcription.language);
+          if (normalizedLanguage && normalizedLanguage !== 'AUTO') {
+            transcriptLanguageRef.current = normalizedLanguage;
+          }
         }
-      } catch {
-        // Ignore preprocessing/server error if live Web Speech captured transcript
+      } catch (err: any) {
+        if (isAbortError(err) || controller.signal.aborted) return;
+        console.warn('Dictation server transcription failed:', err);
+        serverError = err?.message || 'server transcription failed';
       }
+
+      if (controller.signal.aborted || !isMountedRef.current) return;
 
       if (!text) {
         text = liveSpeechTextRef.current.trim();
@@ -319,38 +393,77 @@ export const DictationBar: React.FC<DictationBarProps> = ({
       setRawTranscript(text);
 
       if (!text) {
-        setStatusMessage(
-          'Whisper sidecar (:9000) is offline and browser Web Speech did not detect words. Start Whisper Sidecar in Model Catalog for offline speech-to-text, or type directly below.'
+        updateStatus(
+          serverError
+            ? `Transcription failed (${serverError}). Browser live speech captured no words — type below or start the neural sidecar.`
+            : 'No speech detected. Try again or type your draft below.',
+          'error'
         );
-        setIsProcessing(false);
         return;
       }
 
-      await applyRefinement(text);
+      await applyRefinement(text, controller.signal);
+      if (controller.signal.aborted || !isMountedRef.current) return;
+      if (serverError) {
+        updateStatus(
+          `Refined from browser live draft — server transcription failed: ${serverError}.`,
+          'info'
+        );
+      }
     } catch (err: any) {
-      if (!isMountedRef.current) return;
+      if (isAbortError(err) || controller.signal.aborted || !isMountedRef.current) return;
       console.error('Dictation processing error:', err);
-      setStatusMessage(`Error: ${err.message || 'Processing failed'}`);
+      updateStatus(`Error: ${err.message || 'Processing failed'}`, 'error');
     } finally {
+      if (requestAbortRef.current === controller) {
+        requestAbortRef.current = null;
+      }
       if (isMountedRef.current) {
         setIsProcessing(false);
       }
     }
   };
 
-  const handleCopy = () => {
+  const handleCopy = async () => {
     const textToCopy = refinedTranscript || rawTranscript;
     if (!textToCopy) return;
-    navigator.clipboard.writeText(textToCopy);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard API unavailable');
+      }
+      await navigator.clipboard.writeText(textToCopy);
+      if (!isMountedRef.current) return;
+      setCopied(true);
+      setTimeout(() => {
+        if (isMountedRef.current) setCopied(false);
+      }, 2000);
+    } catch (err: any) {
+      console.warn('Dictation copy failed:', err);
+      updateStatus(
+        `Copy failed: ${err?.message || 'clipboard unavailable'}. Select the text and copy manually.`,
+        'error'
+      );
+    }
   };
 
   const handleClear = () => {
+    requestAbortRef.current?.abort();
+    requestAbortRef.current = null;
     setRawTranscript('');
     setRefinedTranscript('');
-    setStatusMessage('');
     setRemovedCount(0);
+    transcriptLanguageRef.current = undefined;
+    setIsProcessing(false);
+    updateStatus('', 'idle');
+  };
+
+  const handleClose = () => {
+    requestAbortRef.current?.abort();
+    requestAbortRef.current = null;
+    if (isRecording) {
+      stopRecording();
+    }
+    onClose();
   };
 
   if (!isOpen) return null;
@@ -381,7 +494,9 @@ export const DictationBar: React.FC<DictationBarProps> = ({
           </div>
 
           <button
-            onClick={onClose}
+            type="button"
+            onClick={handleClose}
+            aria-label="Close dictation"
             className="text-content-secondary hover:text-content p-1 rounded-lg hover:bg-elevated transition-colors"
           >
             <X className="w-4 h-4" />
@@ -467,8 +582,28 @@ export const DictationBar: React.FC<DictationBarProps> = ({
 
         {/* Status Message */}
         {statusMessage && (
-          <div className="mt-2 text-2xs font-mono text-brand flex items-center space-x-1.5">
-            <Activity className="w-3 h-3 animate-spin" />
+          <div
+            className={`mt-2 text-2xs font-mono flex items-start space-x-1.5 ${
+              statusTone === 'error'
+                ? 'text-danger'
+                : statusTone === 'success'
+                ? 'text-success'
+                : statusTone === 'info'
+                ? 'text-content-secondary'
+                : 'text-brand'
+            }`}
+            role={statusTone === 'error' ? 'alert' : 'status'}
+            aria-live={statusTone === 'error' ? 'assertive' : 'polite'}
+          >
+            {statusTone === 'error' ? (
+              <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" />
+            ) : statusTone === 'success' ? (
+              <CheckCircle2 className="w-3 h-3 shrink-0 mt-0.5" />
+            ) : statusTone === 'busy' ? (
+              <Loader2 className="w-3 h-3 shrink-0 mt-0.5 animate-spin" />
+            ) : (
+              <Activity className="w-3 h-3 shrink-0 mt-0.5" />
+            )}
             <span>{statusMessage}</span>
           </div>
         )}
@@ -537,6 +672,7 @@ export const DictationBar: React.FC<DictationBarProps> = ({
               onClick={handleClear}
               className="text-content-secondary hover:text-danger p-1.5 rounded-lg hover:bg-elevated transition-colors"
               title="Clear transcript"
+              aria-label="Clear transcript"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>

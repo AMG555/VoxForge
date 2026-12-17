@@ -134,6 +134,62 @@ export async function parseJson<T = unknown>(res: Response): Promise<T> {
   }
 }
 
+function detailToText(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed || undefined;
+  }
+  if (Array.isArray(value)) {
+    const parts = value
+      .map((item) => {
+        if (typeof item === 'string') return item.trim();
+        if (item && typeof item === 'object') {
+          const record = item as Record<string, unknown>;
+          return detailToText(record.msg ?? record.message ?? record.detail);
+        }
+        return undefined;
+      })
+      .filter((part): part is string => Boolean(part));
+    return parts.length > 0 ? parts.join('; ') : undefined;
+  }
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return (
+      detailToText(record.message) ??
+      detailToText(record.msg) ??
+      detailToText(record.detail)
+    );
+  }
+  return undefined;
+}
+
+/**
+ * Extract a human-readable error from an error response body. Handles plain
+ * strings, ProblemDetails `detail`/`title`, nested validation arrays and empty
+ * bodies so every API failure surfaces a concrete reason instead of "[object Object]".
+ */
+export function extractApiError(payload: unknown, fallback: string): string {
+  if (typeof payload === 'string') return payload.trim() || fallback;
+  if (!payload || typeof payload !== 'object') return fallback;
+  const record = payload as Record<string, unknown>;
+  return (
+    detailToText(record.detail) ??
+    detailToText(record.title) ??
+    detailToText(record.error) ??
+    detailToText(record.message) ??
+    fallback
+  );
+}
+
+async function apiError(res: Response, fallback: string): Promise<string> {
+  try {
+    const payload: unknown = await res.json();
+    return extractApiError(payload, fallback);
+  } catch {
+    return fallback;
+  }
+}
+
 /** Narrows an untrusted value to an array, so UI code never iterates undefined. */
 export function asArray<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : [];
@@ -229,8 +285,7 @@ export const api = {
     });
 
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Synthesis failed' }));
-      throw new Error(err.detail || err.title || err.error || 'Synthesis failed');
+      throw new Error(await apiError(res, 'Synthesis failed'));
     }
 
     return res.blob();
@@ -252,8 +307,7 @@ export const api = {
     });
 
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Pipeline execution failed' }));
-      throw new Error(err.detail || 'Pipeline execution failed');
+      throw new Error(await apiError(res, 'Pipeline execution failed'));
     }
 
     return res.blob();
@@ -288,8 +342,7 @@ export const api = {
     });
 
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'A/B Test failed' }));
-      throw new Error(err.detail || 'A/B Test failed');
+      throw new Error(await apiError(res, 'A/B Test failed'));
     }
 
     return parseJson(res);
@@ -317,8 +370,7 @@ export const api = {
       }
     );
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Model install failed' }));
-      throw new Error(err.detail || 'Model install failed');
+      throw new Error(await apiError(res, 'Model install failed'));
     }
     return parseJson(res);
   },
@@ -348,8 +400,7 @@ export const api = {
       headers: getHeaders(),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Model uninstall failed' }));
-      throw new Error(err.detail || 'Model uninstall failed');
+      throw new Error(await apiError(res, 'Model uninstall failed'));
     }
     return parseJson(res);
   },
@@ -361,8 +412,7 @@ export const api = {
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Voice cloning failed' }));
-      throw new Error(err.detail || err.title || 'Voice cloning failed');
+      throw new Error(await apiError(res, 'Voice cloning failed'));
     }
     return parseJson(res);
   },
@@ -392,8 +442,7 @@ export const api = {
       body: JSON.stringify({ url }),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Remote audio fetch failed' }));
-      throw new Error(err.detail || err.title || 'Remote audio fetch failed');
+      throw new Error(await apiError(res, 'Remote audio fetch failed'));
     }
     return parseJson(res);
   },
@@ -405,8 +454,7 @@ export const api = {
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Voice refinement failed' }));
-      throw new Error(err.detail || 'Voice refinement failed');
+      throw new Error(await apiError(res, 'Voice refinement failed'));
     }
     return parseJson(res);
   },
@@ -414,7 +462,8 @@ export const api = {
   async transcribeAudio(
     audioBase64: string,
     model = 'whisper-base',
-    language?: string
+    language?: string,
+    options: { signal?: AbortSignal } = {}
   ): Promise<{
     text: string;
     duration_seconds?: number;
@@ -424,6 +473,7 @@ export const api = {
   }> {
     const res = await longRequest(`${BASE_URL}/v1/audio/transcriptions`, {
       method: 'POST',
+      signal: options.signal,
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         audio_base64: audioBase64,
@@ -433,8 +483,7 @@ export const api = {
       }),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Audio transcription failed' }));
-      throw new Error(err.detail || 'Audio transcription failed');
+      throw new Error(await apiError(res, 'Audio transcription failed'));
     }
     const source = res.headers.get('X-VoxForge-ASR-Source') || undefined;
     const data = await parseJson<{
@@ -448,21 +497,28 @@ export const api = {
 
   async refineText(
     text: string,
-    options: { remove_fillers?: boolean; fix_repetitions?: boolean; punctuation_pass?: boolean } = {}
+    options: {
+      remove_fillers?: boolean;
+      fix_repetitions?: boolean;
+      punctuation_pass?: boolean;
+      language?: string;
+      signal?: AbortSignal;
+    } = {}
   ): Promise<{ refined_text: string; removed_fillers: number; cleaned_repetitions: number }> {
     const res = await longRequest(`${BASE_URL}/v1/audio/refine`, {
       method: 'POST',
+      signal: options.signal,
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         text,
         strip_fillers: options.remove_fillers ?? true,
         strip_hallucinations: options.fix_repetitions ?? true,
         fix_punctuation: options.punctuation_pass ?? true,
+        language: options.language && options.language !== 'AUTO' ? options.language : undefined,
       }),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Text refinement failed' }));
-      throw new Error(err.detail || 'Text refinement failed');
+      throw new Error(await apiError(res, 'Text refinement failed'));
     }
     const data = await parseJson<{
       refined_text?: string;
@@ -506,8 +562,7 @@ export const api = {
       }),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Speech-to-Speech conversion failed' }));
-      throw new Error(err.detail || err.title || 'Speech-to-Speech conversion failed');
+      throw new Error(await apiError(res, 'Speech-to-Speech conversion failed'));
     }
     return res.blob();
   },
@@ -530,8 +585,7 @@ export const api = {
       body: JSON.stringify({ audio_base64 }),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Audio assessment failed' }));
-      throw new Error(err.detail || 'Audio assessment failed');
+      throw new Error(await apiError(res, 'Audio assessment failed'));
     }
     return parseJson(res);
   },
@@ -555,8 +609,7 @@ export const api = {
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Voice design failed' }));
-      throw new Error(err.detail || 'Voice design failed');
+      throw new Error(await apiError(res, 'Voice design failed'));
     }
     return parseJson(res);
   },
@@ -566,8 +619,7 @@ export const api = {
       headers: getHeaders(),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Failed to export persona bundle' }));
-      throw new Error(err.detail || 'Failed to export persona bundle');
+      throw new Error(await apiError(res, 'Failed to export persona bundle'));
     }
     return parseJson(res);
   },
@@ -579,8 +631,7 @@ export const api = {
       body: JSON.stringify(bundle),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Failed to import persona bundle' }));
-      throw new Error(err.detail || 'Failed to import persona bundle');
+      throw new Error(await apiError(res, 'Failed to import persona bundle'));
     }
     return parseJson(res);
   },
@@ -592,8 +643,7 @@ export const api = {
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Failed to blend voice profiles' }));
-      throw new Error(err.detail || 'Failed to blend voice profiles');
+      throw new Error(await apiError(res, 'Failed to blend voice profiles'));
     }
     return parseJson(res);
   },
@@ -641,8 +691,7 @@ export const api = {
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Failed to import lexicon' }));
-      throw new Error(err.detail || 'Failed to import lexicon');
+      throw new Error(await apiError(res, 'Failed to import lexicon'));
     }
     return parseJson(res);
   },
@@ -691,8 +740,7 @@ export const api = {
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Voice verification failed' }));
-      throw new Error(err.detail || 'Voice verification failed');
+      throw new Error(await apiError(res, 'Voice verification failed'));
     }
     return parseJson(res);
   },
@@ -729,8 +777,7 @@ export const api = {
       body: JSON.stringify({ audio_base64: audioBase64 }),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Audio signal check failed' }));
-      throw new Error(err.detail || 'Audio signal check failed');
+      throw new Error(await apiError(res, 'Audio signal check failed'));
     }
     return parseJson(res);
   },
@@ -738,6 +785,7 @@ export const api = {
   async parseManuscript(options: {
     manuscript_text: string;
     max_words_per_chapter?: number;
+    signal?: AbortSignal;
   }): Promise<{
     title: string;
     total_chapters: number;
@@ -757,12 +805,12 @@ export const api = {
   }> {
     const res = await longRequest(`${BASE_URL}/v1/jobs/parse-manuscript`, {
       method: 'POST',
+      signal: options.signal,
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(options),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Manuscript parse failed' }));
-      throw new Error(err.detail || 'Manuscript parse failed');
+      throw new Error(await apiError(res, 'Manuscript parse failed'));
     }
     return parseJson(res);
   },
@@ -773,8 +821,7 @@ export const api = {
       headers: getHeaders(),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Failed checking for updates' }));
-      throw new Error(err.detail || 'Failed checking for updates');
+      throw new Error(await apiError(res, 'Failed checking for updates'));
     }
     return parseJson(res);
   },
@@ -785,8 +832,7 @@ export const api = {
       cache: 'no-store',
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Failed reading update progress' }));
-      throw new Error(err.detail || 'Failed reading update progress');
+      throw new Error(await apiError(res, 'Failed reading update progress'));
     }
     return parseJson(res);
   },
@@ -798,8 +844,7 @@ export const api = {
       body: JSON.stringify({ auto_restart: autoRestart }),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Update installation failed' }));
-      throw new Error(err.detail || 'Update installation failed');
+      throw new Error(await apiError(res, 'Update installation failed'));
     }
     return parseJson(res);
   },
@@ -811,8 +856,7 @@ export const api = {
       body: JSON.stringify({}),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Server restart failed' }));
-      throw new Error(err.detail || 'Server restart failed');
+      throw new Error(await apiError(res, 'Server restart failed'));
     }
     return parseJson(res);
   },
@@ -821,8 +865,7 @@ export const api = {
     // Host inspection may spawn Python (`import torch`) on a cold cache.
     const res = await request(`${BASE_URL}/v1/system/runtimes`, { headers: getHeaders() }, 30000);
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Failed querying host runtimes' }));
-      throw new Error(err.detail || 'Failed querying host runtimes');
+      throw new Error(await apiError(res, 'Failed querying host runtimes'));
     }
     return parseJson(res);
   },
@@ -837,8 +880,7 @@ export const api = {
       body: JSON.stringify({ backend, port }),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Failed starting neural sidecar' }));
-      throw new Error(err.detail || 'Failed starting neural sidecar');
+      throw new Error(await apiError(res, 'Failed starting neural sidecar'));
     }
     return parseJson(res);
   },
@@ -852,8 +894,7 @@ export const api = {
       body: JSON.stringify({ target }),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: `Failed installing native ${target} binary` }));
-      throw new Error(err.detail || `Failed installing native ${target} binary`);
+      throw new Error(await apiError(res, `Failed installing native ${target} binary`));
     }
     return parseJson(res);
   },
@@ -867,8 +908,7 @@ export const api = {
       body: JSON.stringify({ package: pkg }),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: `Failed installing ${pkg} runtime` }));
-      throw new Error(err.detail || `Failed installing ${pkg} runtime`);
+      throw new Error(await apiError(res, `Failed installing ${pkg} runtime`));
     }
     return parseJson(res);
   },

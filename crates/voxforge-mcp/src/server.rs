@@ -594,12 +594,26 @@ impl McpServer {
                     None
                 };
 
-                // Check cloned profiles first
+                // Check cloned profiles first (only when the profile's engine can clone)
                 if let Some(profile) = self.voice_profiles.get(voice).await {
-                    if let Some(engine) = self.engine_registry.get(&profile.engine_id).await {
-                        let norm_lang = language.as_deref().or(Some(profile.language.as_str()));
+                    if let Some(engine) = self
+                        .engine_registry
+                        .get(&profile.engine_id)
+                        .await
+                        .filter(|e| e.supports_cloning())
+                    {
+                        let profile_lang = profile.language.trim();
+                        let profile_lang_opt = (!profile_lang.is_empty()
+                            && !profile_lang.eq_ignore_ascii_case("AUTO"))
+                        .then_some(profile_lang);
+                        let norm_lang = voxforge_engine::qwen3::resolve_pronunciation_language(
+                            language.as_deref().or(profile_lang_opt),
+                            text,
+                        );
                         let synth_req = ClonedSynthesisRequest {
-                            text: self.pronunciation.process_with_language(text, norm_lang),
+                            text: self
+                                .pronunciation
+                                .process_with_language(text, norm_lang.as_deref()),
                             profile: profile.clone(),
                             speed,
                             pitch,
@@ -675,9 +689,18 @@ impl McpServer {
                 // Direct voice resolution
                 match self.engine_registry.resolve_voice(voice).await {
                     Ok((engine, voice_info)) => {
-                        let eff_lang = language.as_deref().or(Some(voice_info.language.as_str()));
+                        let voice_lang = voice_info.language.trim();
+                        let voice_lang_opt = (!voice_lang.is_empty()
+                            && !voice_lang.eq_ignore_ascii_case("AUTO"))
+                        .then_some(voice_lang);
+                        let eff_lang = voxforge_engine::qwen3::resolve_pronunciation_language(
+                            language.as_deref().or(voice_lang_opt),
+                            text,
+                        );
                         let req = SynthesisRequest {
-                            text: self.pronunciation.process_with_language(text, eff_lang),
+                            text: self
+                                .pronunciation
+                                .process_with_language(text, eff_lang.as_deref()),
                             voice_id: voice_info.id.clone(),
                             speed,
                             pitch,
@@ -742,7 +765,9 @@ impl McpServer {
                 let lang = args
                     .get("language")
                     .and_then(|l| l.as_str())
-                    .unwrap_or("en-US");
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("AUTO");
                 let desc = args.get("description").and_then(|d| d.as_str());
 
                 if name.trim().is_empty() {
@@ -826,6 +851,10 @@ impl McpServer {
                     if !existing_transcript.eq_ignore_ascii_case(incoming_transcript)
                         && !incoming_transcript.is_empty()
                     {
+                        continue;
+                    }
+                    let existing_language = existing.language.trim();
+                    if !existing_language.eq_ignore_ascii_case(resolved_language.trim()) {
                         continue;
                     }
                     return ToolCallResult::json(&serde_json::json!({
@@ -1091,11 +1120,171 @@ impl McpServer {
                 let lang = args
                     .get("language")
                     .and_then(|l| l.as_str())
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let prompt = args
+                    .get("prompt")
+                    .and_then(|p| p.as_str())
                     .map(|s| s.to_string());
+                let temperature = args
+                    .get("temperature")
+                    .and_then(|t| t.as_f64())
+                    .map(|t| t as f32);
                 let resp_format = args
                     .get("response_format")
                     .and_then(|f| f.as_str())
                     .unwrap_or("json");
+
+                if let Some(ref language) = lang {
+                    if !voxforge_engine::qwen3::is_valid_language_code(language) {
+                        return ToolCallResult::error(format!(
+                            "Parameter 'language' ('{language}') must be a valid BCP-47 code (e.g. en-US, ml-IN) or AUTO"
+                        ));
+                    }
+                }
+
+                // Neural Whisper sidecar parity with the REST endpoint. Explicit
+                // non-Whisper engine ids bypass the sidecar so `model` is honored.
+                let sidecar_eligible = match model.map(str::trim).filter(|m| !m.is_empty()) {
+                    None => true,
+                    Some(m) => matches!(
+                        m.to_ascii_lowercase().as_str(),
+                        "whisper-base" | "whisper-small" | "neural-sidecar"
+                    ),
+                };
+                if sidecar_eligible {
+                    let sidecar_audio: Option<String> = if let Some(raw) = audio_raw {
+                        (raw.len() <= 35 * 1024 * 1024).then(|| raw.to_string())
+                    } else if let Some(path_str) = audio_path {
+                        match validate_safe_input_path(path_str) {
+                            Ok(safe_path) => run_blocking(move || {
+                                let meta = std::fs::metadata(&safe_path)
+                                    .map_err(|e| format!("Read error: {e}"))?;
+                                if meta.len() > 35 * 1024 * 1024 {
+                                    return Err("Audio file exceeds the 35MB limit".to_string());
+                                }
+                                std::fs::read(&safe_path)
+                                    .map(|bytes| voxforge_engine::base64::encode(&bytes))
+                                    .map_err(|e| format!("Read error: {e}"))
+                            })
+                            .await
+                            .ok(),
+                            Err(_) => None,
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(encoded) = sidecar_audio {
+                        if let Some(neural) =
+                            voxforge_engine::qwen3::transcribe_via_sidecar_detailed(
+                                &encoded,
+                                lang.as_deref(),
+                            )
+                            .await
+                        {
+                            let valid_text = if neural.valid {
+                                neural.text.trim().to_string()
+                            } else {
+                                String::new()
+                            };
+                            let detected_language = neural
+                                .detected_language
+                                .as_deref()
+                                .map(voxforge_engine::qwen3::normalize_detected_language_code);
+                            if resp_format == "text" {
+                                return ToolCallResult::text(valid_text);
+                            }
+                            if resp_format == "srt" || resp_format == "vtt" {
+                                // Build timed segments so subtitle output from
+                                // the sidecar carries real timestamps.
+                                let mut result = voxforge_asr::TranscriptionResult {
+                                    text: valid_text.clone(),
+                                    task: "transcribe".to_string(),
+                                    language: detected_language
+                                        .clone()
+                                        .unwrap_or_else(|| "und".to_string()),
+                                    duration_seconds: neural.duration_seconds.unwrap_or(0.0),
+                                    segments: Vec::new(),
+                                    words: Vec::new(),
+                                };
+                                for (i, seg) in (if neural.valid {
+                                    neural.segments.as_slice()
+                                } else {
+                                    &[]
+                                })
+                                .iter()
+                                .enumerate()
+                                {
+                                    let start_ms =
+                                        (seg.start_seconds.max(0.0) * 1000.0).round() as u64;
+                                    let end_ms = (seg.end_seconds.max(seg.start_seconds) * 1000.0)
+                                        .round()
+                                        as u64;
+                                    result.segments.push(voxforge_asr::TranscriptionSegment {
+                                        id: i as u32,
+                                        seek: start_ms as u32,
+                                        start_ms,
+                                        end_ms,
+                                        text: seg.text.clone(),
+                                        tokens: Vec::new(),
+                                        temperature: 0.0,
+                                        avg_logprob: 0.0,
+                                        compression_ratio: 1.0,
+                                        no_speech_prob: 0.0,
+                                        speaker: None,
+                                        words: Vec::new(),
+                                    });
+                                }
+                                if result.segments.is_empty() && !result.text.is_empty() {
+                                    result.segments.push(voxforge_asr::TranscriptionSegment {
+                                        id: 0,
+                                        seek: 0,
+                                        start_ms: 0,
+                                        end_ms: (result.duration_seconds.max(0.0) * 1000.0)
+                                            .round()
+                                            .max(50.0)
+                                            as u64,
+                                        text: result.text.clone(),
+                                        tokens: Vec::new(),
+                                        temperature: 0.0,
+                                        avg_logprob: 0.0,
+                                        compression_ratio: 1.0,
+                                        no_speech_prob: 0.0,
+                                        speaker: None,
+                                        words: Vec::new(),
+                                    });
+                                }
+                                let body = if resp_format == "srt" {
+                                    result.to_srt()
+                                } else {
+                                    result.to_vtt()
+                                };
+                                return ToolCallResult::text(body);
+                            }
+                            if resp_format == "verbose_json" {
+                                return ToolCallResult::json(&serde_json::json!({
+                                    "text": valid_text,
+                                    "task": "transcribe",
+                                    "language": detected_language,
+                                    "duration": neural.duration_seconds.unwrap_or(0.0),
+                                    "segments": (if neural.valid { neural.segments.as_slice() } else { &[] }).iter().enumerate().map(|(i, s)| serde_json::json!({
+                                        "id": i,
+                                        "start": s.start_seconds,
+                                        "end": s.end_seconds,
+                                        "text": s.text,
+                                    })).collect::<Vec<_>>(),
+                                    "source": "neural-sidecar",
+                                }));
+                            }
+                            return ToolCallResult::json(&serde_json::json!({
+                                "text": valid_text,
+                                "language": detected_language,
+                                "language_probability": neural.language_probability,
+                                "source": "neural-sidecar",
+                            }));
+                        }
+                    }
+                }
 
                 let audio_raw_owned = audio_raw.map(|s| s.to_string());
                 let audio_path_owned = audio_path.map(|s| s.to_string());
@@ -1160,8 +1349,8 @@ impl McpServer {
 
                 let opts = TranscriptionOptions {
                     language: lang,
-                    temperature: None,
-                    prompt: None,
+                    temperature,
+                    prompt,
                     word_timestamps: resp_format == "srt"
                         || resp_format == "vtt"
                         || resp_format == "json",
@@ -1195,9 +1384,47 @@ impl McpServer {
                 let output_file = args.get("output_file").and_then(|f| f.as_str());
                 let output_mode = args.get("output_mode").and_then(|m| m.as_str());
 
+                let requested_language = args
+                    .get("language")
+                    .and_then(|l| l.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("AUTO"))
+                    .map(str::to_string);
+                if let Some(ref lang) = requested_language {
+                    if !voxforge_engine::qwen3::is_valid_language_code(lang) {
+                        return ToolCallResult::error(format!(
+                            "Parameter 'language' ('{lang}') must be a valid BCP-47 code (e.g. en-US, ml-IN) or AUTO"
+                        ));
+                    }
+                }
+
                 if target_voice.trim().is_empty() {
                     return ToolCallResult::error("Parameter 'target_voice' is required");
                 }
+
+                // Prepare raw audio bytes for the neural sidecar before the
+                // blocking WAV decode consumes the owned copies.
+                let sidecar_audio: Option<String> = if let Some(raw) = source_b64 {
+                    (raw.len() <= 35 * 1024 * 1024).then(|| raw.to_string())
+                } else if let Some(path_str) = source_path {
+                    match validate_safe_input_path(path_str) {
+                        Ok(safe_path) => run_blocking(move || {
+                            let meta = std::fs::metadata(&safe_path)
+                                .map_err(|e| format!("Read error: {e}"))?;
+                            if meta.len() > 35 * 1024 * 1024 {
+                                return Err("Audio file exceeds the 35MB limit".to_string());
+                            }
+                            std::fs::read(&safe_path)
+                                .map(|bytes| voxforge_engine::base64::encode(&bytes))
+                                .map_err(|e| format!("Read error: {e}"))
+                        })
+                        .await
+                        .ok(),
+                        Err(_) => None,
+                    }
+                } else {
+                    None
+                };
 
                 let is_file_mode = output_mode == Some("file")
                     || std::env::var("VOXFORGE_MCP_OUTPUT_MODE")
@@ -1253,55 +1480,189 @@ impl McpServer {
                     );
                 };
 
-                // Step 1: Transcribe source audio
-                let asr_engine = match self.asr_registry.default_engine().await {
-                    Some(e) => e,
-                    None => return ToolCallResult::error("No default ASR engine available"),
+                // Step 1: Transcribe source audio (neural sidecar first, registry
+                // fallback) and keep the language detected from the source.
+                let asr_model = args.get("asr_model").and_then(|m| m.as_str());
+                let sidecar_eligible = match asr_model.map(str::trim).filter(|m| !m.is_empty()) {
+                    None => true,
+                    Some(m) => matches!(
+                        m.to_ascii_lowercase().as_str(),
+                        "whisper-base" | "whisper-small" | "neural-sidecar"
+                    ),
                 };
-                let asr_opts = TranscriptionOptions::default();
-                let transcription = match asr_engine.transcribe(&pcm, sample_rate, &asr_opts).await
-                {
-                    Ok(t) => t,
-                    Err(e) => {
-                        return ToolCallResult::error(format!("ASR transcription failed: {e}"))
+                let mut text: Option<String> = None;
+                let mut detected_language: Option<String> = None;
+                if sidecar_eligible {
+                    if let Some(ref encoded) = sidecar_audio {
+                        if let Some(neural) =
+                            voxforge_engine::qwen3::transcribe_via_sidecar_detailed(
+                                encoded,
+                                requested_language.as_deref(),
+                            )
+                            .await
+                        {
+                            detected_language = neural
+                                .detected_language
+                                .as_deref()
+                                .map(voxforge_engine::qwen3::normalize_detected_language_code);
+                            if neural.valid && !neural.text.trim().is_empty() {
+                                text = Some(neural.text.trim().to_string());
+                            }
+                        }
                     }
-                };
-
-                if transcription.text.trim().is_empty() {
+                }
+                if text.is_none() {
+                    let asr_engine = if let Some(model_id) = asr_model {
+                        match self.asr_registry.get(model_id).await {
+                            Some(e) => e,
+                            None => {
+                                return ToolCallResult::error(format!(
+                                    "ASR engine '{model_id}' not found in registry"
+                                ))
+                            }
+                        }
+                    } else {
+                        match self.asr_registry.default_engine().await {
+                            Some(e) => e,
+                            None => {
+                                return ToolCallResult::error("No default ASR engine available")
+                            }
+                        }
+                    };
+                    let asr_opts = TranscriptionOptions {
+                        language: requested_language.clone(),
+                        ..TranscriptionOptions::default()
+                    };
+                    let transcription = match asr_engine
+                        .transcribe(&pcm, sample_rate, &asr_opts)
+                        .await
+                    {
+                        Ok(t) => t,
+                        Err(e) => {
+                            return ToolCallResult::error(format!("ASR transcription failed: {e}"))
+                        }
+                    };
+                    if detected_language.is_none() {
+                        let engine_lang = transcription.language.trim();
+                        if !engine_lang.is_empty() && !engine_lang.eq_ignore_ascii_case("und") {
+                            detected_language =
+                                Some(voxforge_engine::qwen3::normalize_detected_language_code(
+                                    engine_lang,
+                                ));
+                        }
+                    }
+                    text = Some(transcription.text);
+                }
+                let source_text = text.unwrap_or_default();
+                if source_text.trim().is_empty() {
                     return ToolCallResult::error(
                         "Source audio contains no discernible speech to convert",
                     );
                 }
 
-                // Step 2: Synthesize transcribed speech in target voice
-                let (engine, voice_info) =
-                    match self.engine_registry.resolve_voice(target_voice).await {
-                        Ok(res) => res,
-                        Err(e) => return ToolCallResult::error(format!("Target voice error: {e}")),
-                    };
-
-                let synth_req = SynthesisRequest {
-                    text: transcription.text.clone(),
-                    voice_id: voice_info.id.clone(),
-                    speed,
-                    pitch: 0.0,
-                    format: AudioContainerFormat::Wav,
-                };
-
-                let chunk = match engine.synthesize(&synth_req).await {
-                    Ok(c) => c,
-                    Err(e) => {
-                        return ToolCallResult::error(format!("Target synthesis failed: {e}"))
+                // Step 2: Synthesize transcribed speech in target voice (cloned
+                // profile first when its engine supports cloning, else registry).
+                let mut target_name = String::new();
+                let mut synth_pcm: Vec<i16> = Vec::new();
+                let mut synth_rate = 24000u32;
+                if let Some(profile) = self.voice_profiles.get(target_voice).await {
+                    if let Some(engine) = self
+                        .engine_registry
+                        .get(&profile.engine_id)
+                        .await
+                        .filter(|e| e.supports_cloning())
+                    {
+                        let profile_lang = profile.language.trim();
+                        let profile_lang_opt = (!profile_lang.is_empty()
+                            && !profile_lang.eq_ignore_ascii_case("AUTO"))
+                        .then_some(profile_lang);
+                        let target_lang = requested_language
+                            .as_deref()
+                            .or(detected_language.as_deref())
+                            .or(profile_lang_opt);
+                        let pron_lang = voxforge_engine::qwen3::resolve_pronunciation_language(
+                            target_lang,
+                            &source_text,
+                        );
+                        let cloned_req = ClonedSynthesisRequest {
+                            text: self
+                                .pronunciation
+                                .process_with_language(&source_text, pron_lang.as_deref()),
+                            profile: profile.clone(),
+                            speed,
+                            pitch: 0.0,
+                            format: AudioContainerFormat::Wav,
+                            language: requested_language.clone().or(detected_language.clone()),
+                            instruct: None,
+                            num_step: None,
+                            seed: None,
+                            precision: None,
+                            preprocess_prompt: None,
+                            split_sentences: None,
+                            sentence_pause_ms: None,
+                            isolate_vocals: None,
+                            mastering: None,
+                            mastering_profile: None,
+                        };
+                        match engine.synthesize_cloned_hq(&cloned_req).await {
+                            Ok((chunk, _)) => {
+                                target_name = profile.name.clone();
+                                synth_pcm = chunk.pcm_data;
+                                synth_rate = chunk.sample_rate;
+                            }
+                            Err(e) => {
+                                return ToolCallResult::error(format!(
+                                    "Target synthesis failed: {e}"
+                                ))
+                            }
+                        }
                     }
+                }
+                if synth_pcm.is_empty() {
+                    let (engine, voice_info) =
+                        match self.engine_registry.resolve_voice(target_voice).await {
+                            Ok(res) => res,
+                            Err(e) => {
+                                return ToolCallResult::error(format!("Target voice error: {e}"))
+                            }
+                        };
+                    let voice_lang = voice_info.language.trim();
+                    let voice_lang_opt = (!voice_lang.is_empty()
+                        && !voice_lang.eq_ignore_ascii_case("AUTO"))
+                    .then_some(voice_lang);
+                    let eff_lang = voxforge_engine::qwen3::resolve_pronunciation_language(
+                        requested_language
+                            .as_deref()
+                            .or(detected_language.as_deref())
+                            .or(voice_lang_opt),
+                        &source_text,
+                    );
+                    let synth_req = SynthesisRequest {
+                        text: self
+                            .pronunciation
+                            .process_with_language(&source_text, eff_lang.as_deref()),
+                        voice_id: voice_info.id.clone(),
+                        speed,
+                        pitch: 0.0,
+                        format: AudioContainerFormat::Wav,
+                    };
+                    let chunk = match engine.synthesize(&synth_req).await {
+                        Ok(c) => c,
+                        Err(e) => {
+                            return ToolCallResult::error(format!("Target synthesis failed: {e}"))
+                        }
+                    };
+                    target_name = voice_info.name.clone();
+                    synth_pcm = chunk.pcm_data;
+                    synth_rate = chunk.sample_rate;
+                }
+
+                let wav_bytes = match WavEncoder::encode_pcm16_to_wav(&synth_pcm, synth_rate, 1) {
+                    Ok(b) => b,
+                    Err(e) => return ToolCallResult::error(e.to_string()),
                 };
 
-                let wav_bytes =
-                    match WavEncoder::encode_pcm16_to_wav(&chunk.pcm_data, chunk.sample_rate, 1) {
-                        Ok(b) => b,
-                        Err(e) => return ToolCallResult::error(e.to_string()),
-                    };
-
-                let duration = chunk.pcm_data.len() as f32 / chunk.sample_rate as f32;
+                let duration = synth_pcm.len() as f32 / synth_rate.max(1) as f32;
 
                 if let Some(ref out_path) = safe_out_path {
                     if let Err(e) = std::fs::write(out_path, &wav_bytes) {
@@ -1309,8 +1670,9 @@ impl McpServer {
                     }
                     return ToolCallResult::json(&serde_json::json!({
                         "status": "success",
-                        "transcribed_text": transcription.text,
-                        "target_voice": voice_info.name,
+                        "transcribed_text": source_text,
+                        "detected_language": detected_language,
+                        "target_voice": target_name,
                         "duration_seconds": duration,
                         "output_file": out_path.to_string_lossy(),
                         "size_bytes": wav_bytes.len()
@@ -1319,8 +1681,9 @@ impl McpServer {
 
                 ToolCallResult::json(&serde_json::json!({
                     "status": "success",
-                    "transcribed_text": transcription.text,
-                    "target_voice": voice_info.name,
+                    "transcribed_text": source_text,
+                    "detected_language": detected_language,
+                    "target_voice": target_name,
                     "duration_seconds": duration,
                     "audio_wav_hex": hex::encode(&wav_bytes)
                 }))
@@ -1464,6 +1827,14 @@ impl McpServer {
                     .get("strip_hallucinations")
                     .and_then(|b| b.as_bool())
                     .unwrap_or(true);
+                let language = args
+                    .get("language")
+                    .and_then(|l| l.as_str())
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty() && !l.eq_ignore_ascii_case("AUTO"));
+                let english_or_unspecified = language
+                    .map(|l| l.to_ascii_lowercase().starts_with("en"))
+                    .unwrap_or(true);
 
                 if text.trim().is_empty() {
                     return ToolCallResult::error("Parameter 'text' cannot be empty");
@@ -1473,7 +1844,7 @@ impl McpServer {
                 let mut fillers_count = 0;
                 let mut loops_count = 0;
 
-                if strip_fillers {
+                if strip_fillers && english_or_unspecified {
                     if let Ok(re) = regex::Regex::new(
                         r"(?i)\b(um|uh|er|ah|like|you know|sort of|kind of|i mean|basically|actually)\b[,.]?",
                     ) {

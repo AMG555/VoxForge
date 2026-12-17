@@ -219,8 +219,8 @@ struct CloneArgs {
     #[arg(short, long)]
     transcript: Option<String>,
 
-    /// Language code (e.g. en-US)
-    #[arg(short, long, default_value = "en-US")]
+    /// Language code (e.g. en, ml-IN, AUTO)
+    #[arg(short, long, default_value = "AUTO")]
     language: String,
 
     /// Speaker gender: male, female, neutral
@@ -649,58 +649,180 @@ async fn run_mcp() -> Result<()> {
     Ok(())
 }
 
+/// Convert a detailed neural-sidecar transcript into the CLI/ASR result shape.
+/// Invalid sidecar transcripts never leak partial segments or text.
+fn sidecar_transcription_to_result(
+    neural: &voxforge_engine::qwen3::SidecarTranscription,
+    requested_language: Option<&str>,
+    fallback_duration_seconds: f32,
+) -> voxforge_asr::TranscriptionResult {
+    let text = if neural.valid {
+        neural.text.trim().to_string()
+    } else {
+        String::new()
+    };
+    let language = neural
+        .detected_language
+        .as_deref()
+        .map(voxforge_engine::qwen3::normalize_detected_language_code)
+        .or_else(|| {
+            requested_language
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("AUTO"))
+                .map(ToString::to_string)
+        })
+        .unwrap_or_else(|| "und".to_string());
+    let duration_seconds = neural.duration_seconds.unwrap_or(fallback_duration_seconds);
+    let mut segments = Vec::new();
+    if !text.is_empty() {
+        for (i, seg) in neural.segments.iter().enumerate() {
+            let start_ms = (seg.start_seconds.max(0.0) * 1000.0).round() as u64;
+            let end_ms = (seg.end_seconds.max(seg.start_seconds) * 1000.0).round() as u64;
+            segments.push(voxforge_asr::TranscriptionSegment {
+                id: i as u32,
+                seek: start_ms as u32,
+                start_ms,
+                end_ms,
+                text: seg.text.clone(),
+                tokens: Vec::new(),
+                temperature: 0.0,
+                avg_logprob: 0.0,
+                compression_ratio: 1.0,
+                no_speech_prob: 0.0,
+                speaker: None,
+                words: Vec::new(),
+            });
+        }
+        if segments.is_empty() {
+            segments.push(voxforge_asr::TranscriptionSegment {
+                id: 0,
+                seek: 0,
+                start_ms: 0,
+                end_ms: (duration_seconds.max(0.0) * 1000.0).round().max(50.0) as u64,
+                text: text.clone(),
+                tokens: Vec::new(),
+                temperature: 0.0,
+                avg_logprob: 0.0,
+                compression_ratio: 1.0,
+                no_speech_prob: 0.0,
+                speaker: None,
+                words: Vec::new(),
+            });
+        }
+    }
+    voxforge_asr::TranscriptionResult {
+        text,
+        task: "transcribe".to_string(),
+        language,
+        duration_seconds,
+        segments,
+        words: Vec::new(),
+    }
+}
+
 async fn run_transcribe(args: TranscribeArgs) -> Result<()> {
     if !args.input.exists() {
         anyhow::bail!("Input file '{}' does not exist", args.input.display());
     }
 
-    let pcm = if let Some(ext) = args.input.extension().and_then(|s| s.to_str()) {
+    let requested_language = args
+        .language
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("AUTO");
+    if !voxforge_engine::qwen3::is_valid_language_code(requested_language) {
+        anyhow::bail!(
+            "Invalid language '{}': expected a BCP-47 code (e.g. en-US, ml-IN) or AUTO",
+            requested_language
+        );
+    }
+    let language_opt = (!requested_language.is_empty()
+        && !requested_language.eq_ignore_ascii_case("AUTO"))
+    .then(|| requested_language.to_string());
+
+    let raw_bytes = std::fs::read(&args.input)?;
+    let (pcm, sample_rate) = if let Some(ext) = args.input.extension().and_then(|s| s.to_str()) {
         let ext_lower = ext.to_lowercase();
         if ext_lower == "mp4" || ext_lower == "mkv" || ext_lower == "mov" || ext_lower == "webm" {
             let (pcm, _, _) =
                 voxforge_audio::MediaProcessor::extract_audio_to_pcm(&args.input, 16000)
                     .map_err(|e| anyhow::anyhow!("Failed extracting audio from video: {e}"))?;
-            pcm
+            (pcm, 16000u32)
         } else {
-            let bytes = std::fs::read(&args.input)?;
-            let (pcm, _, _) = WavEncoder::decode_wav_to_pcm16(&bytes)?;
-            pcm
+            let (pcm, sr, _) = WavEncoder::decode_wav_to_pcm16(&raw_bytes)?;
+            (pcm, sr)
         }
     } else {
-        let bytes = std::fs::read(&args.input)?;
-        let (pcm, _, _) = WavEncoder::decode_wav_to_pcm16(&bytes)?;
-        pcm
-    };
-
-    let registry = voxforge_asr::AsrRegistry::with_defaults();
-    let engine = if let Some(ref m) = args.model {
-        registry
-            .get(m)
-            .await
-            .ok_or_else(|| anyhow::anyhow!("ASR engine '{m}' not found in registry"))?
-    } else {
-        registry
-            .default_engine()
-            .await
-            .ok_or_else(|| anyhow::anyhow!("No default ASR engine available"))?
-    };
-
-    info!(
-        "Transcribing '{}' using engine '{}'",
-        args.input.display(),
-        engine.info().name
-    );
-    let opts = voxforge_asr::TranscriptionOptions {
-        language: args.language,
-        word_timestamps: args.format == "srt" || args.format == "vtt" || args.format == "json",
-        ..Default::default()
+        let (pcm, sr, _) = WavEncoder::decode_wav_to_pcm16(&raw_bytes)?;
+        (pcm, sr)
     };
 
     let start = Instant::now();
-    let result = engine
-        .transcribe(&pcm, 16000, &opts)
+    let format_lower = args.format.to_lowercase();
+    let sidecar_eligible = match args.model.as_deref() {
+        None => true,
+        Some(m) => matches!(
+            m.to_ascii_lowercase().as_str(),
+            "whisper-base" | "whisper-small" | "neural-sidecar"
+        ),
+    };
+    let mut result: Option<voxforge_asr::TranscriptionResult> = None;
+    if sidecar_eligible {
+        let encoded = voxforge_engine::base64::encode(&raw_bytes);
+        if let Some(neural) = voxforge_engine::qwen3::transcribe_via_sidecar_detailed(
+            &encoded,
+            language_opt.as_deref(),
+        )
         .await
-        .map_err(|e| anyhow::anyhow!("Transcription failed: {e}"))?;
+        {
+            let fallback_duration = pcm.len() as f32 / sample_rate.max(1) as f32;
+            result = Some(sidecar_transcription_to_result(
+                &neural,
+                language_opt.as_deref(),
+                fallback_duration,
+            ));
+            info!(
+                "Transcribing '{}' using neural sidecar",
+                args.input.display()
+            );
+        }
+    }
+
+    let result = if let Some(r) = result {
+        r
+    } else {
+        let registry = voxforge_asr::AsrRegistry::with_defaults();
+        let engine = if let Some(ref m) = args.model {
+            registry
+                .get(m)
+                .await
+                .ok_or_else(|| anyhow::anyhow!("ASR engine '{m}' not found in registry"))?
+        } else {
+            registry
+                .default_engine()
+                .await
+                .ok_or_else(|| anyhow::anyhow!("No default ASR engine available"))?
+        };
+
+        info!(
+            "Transcribing '{}' using engine '{}'",
+            args.input.display(),
+            engine.info().name
+        );
+        let opts = voxforge_asr::TranscriptionOptions {
+            language: language_opt,
+            word_timestamps: format_lower == "srt"
+                || format_lower == "vtt"
+                || format_lower == "json",
+            response_format: format_lower.clone(),
+            ..Default::default()
+        };
+        engine
+            .transcribe(&pcm, sample_rate, &opts)
+            .await
+            .map_err(|e| anyhow::anyhow!("Transcription failed: {e}"))?
+    };
     let elapsed = start.elapsed();
 
     let output_str = match args.format.to_lowercase().as_str() {
@@ -1068,5 +1190,68 @@ mod tests {
     fn test_cli_parse_invalid_flag_fails() {
         let res = Cli::try_parse_from(["voxforge", "--non-existent-flag"]);
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn test_sidecar_transcription_to_result_valid_preserves_segments_and_language() {
+        let neural = voxforge_engine::qwen3::SidecarTranscription {
+            text: "  നമസ്കാരം  ".to_string(),
+            valid: true,
+            detected_language: Some("ml".to_string()),
+            language_probability: Some(0.93),
+            duration_seconds: Some(2.5),
+            segments: vec![voxforge_engine::qwen3::SidecarSegment {
+                start_seconds: 0.25,
+                end_seconds: 1.5,
+                text: "നമസ്കാരം".to_string(),
+            }],
+        };
+        let result = sidecar_transcription_to_result(&neural, None, 9.0);
+        assert_eq!(result.text, "നമസ്കാരം");
+        assert_eq!(result.language, "ml-IN");
+        assert!((result.duration_seconds - 2.5).abs() < 1e-6);
+        assert_eq!(result.segments.len(), 1);
+        assert_eq!(result.segments[0].start_ms, 250);
+        assert_eq!(result.segments[0].end_ms, 1500);
+    }
+
+    #[test]
+    fn test_sidecar_transcription_to_result_invalid_drops_text_and_segments() {
+        let neural = voxforge_engine::qwen3::SidecarTranscription {
+            text: "bogus loop".to_string(),
+            valid: false,
+            detected_language: Some("en".to_string()),
+            language_probability: Some(0.4),
+            duration_seconds: None,
+            segments: vec![voxforge_engine::qwen3::SidecarSegment {
+                start_seconds: 0.0,
+                end_seconds: 1.0,
+                text: "bogus loop".to_string(),
+            }],
+        };
+        let result = sidecar_transcription_to_result(&neural, Some("ml-IN"), 3.0);
+        assert!(result.text.is_empty());
+        assert!(result.segments.is_empty());
+        assert_eq!(result.language, "en-US");
+        assert!((result.duration_seconds - 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_sidecar_transcription_to_result_falls_back_to_requested_language() {
+        let neural = voxforge_engine::qwen3::SidecarTranscription {
+            text: "hello".to_string(),
+            valid: true,
+            detected_language: None,
+            language_probability: None,
+            duration_seconds: Some(1.0),
+            segments: Vec::new(),
+        };
+        let result = sidecar_transcription_to_result(&neural, Some("en-GB"), 2.0);
+        assert_eq!(result.language, "en-GB");
+        assert_eq!(result.segments.len(), 1);
+        assert_eq!(result.segments[0].end_ms, 1000);
+
+        let auto_result = sidecar_transcription_to_result(&neural, Some("AUTO"), 2.0);
+        assert_eq!(auto_result.language, "und");
     }
 }

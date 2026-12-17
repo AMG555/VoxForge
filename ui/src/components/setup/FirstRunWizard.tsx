@@ -16,7 +16,7 @@ import {
   XCircle,
   Zap,
 } from 'lucide-react';
-import { setApiBaseUrl } from '../../services/api';
+import { extractApiError, setApiBaseUrl } from '../../services/api';
 import {
   isTauriRuntime,
   pickPythonExecutableDialog,
@@ -157,7 +157,12 @@ export const FirstRunWizard: React.FC = () => {
     const picked = await pickPythonExecutableDialog();
     if (picked) {
       dispatch(setCustomPythonDraft(picked));
-      const res = await probePython({ path: picked }).unwrap().catch(() => null);
+      const res = await probePython({ path: picked })
+        .unwrap()
+        .catch((err) => {
+          setPythonProbeMsg(extractApiError(err?.data, err?.message || 'Interpreter probe failed.'));
+          return null;
+        });
       if (res) {
         setPythonProbeMsg(
           res.valid
@@ -170,7 +175,12 @@ export const FirstRunWizard: React.FC = () => {
 
   const handleSelectQuickPython = async (path: string) => {
     dispatch(setCustomPythonDraft(path));
-    const res = await probePython({ path }).unwrap().catch(() => null);
+    const res = await probePython({ path })
+      .unwrap()
+      .catch((err) => {
+        setPythonProbeMsg(extractApiError(err?.data, err?.message || 'Interpreter probe failed.'));
+        return null;
+      });
     if (res) {
       setPythonProbeMsg(
         res.valid
@@ -191,7 +201,7 @@ export const FirstRunWizard: React.FC = () => {
       }).unwrap();
       dispatch(setWizardOpen(false));
     } catch (err: any) {
-      setInstallError(err?.data?.detail || err?.message || 'Failed saving configuration');
+      setInstallError(extractApiError(err?.data, err?.message || 'Failed saving configuration'));
     }
   };
 
@@ -211,7 +221,7 @@ export const FirstRunWizard: React.FC = () => {
         telemetry_opt_in: telemetryOptIn,
       }).unwrap();
     } catch (err: any) {
-      setInstallError(err?.data?.detail || err?.message || 'Failed starting runtime installer');
+      setInstallError(extractApiError(err?.data, err?.message || 'Failed starting runtime installer'));
     }
   };
 
@@ -229,7 +239,7 @@ export const FirstRunWizard: React.FC = () => {
     } catch (err: any) {
       setRemoteTestResult({
         reachable: false,
-        message: err?.data?.detail || err?.message || 'Invalid remote URL',
+        message: extractApiError(err?.data, err?.message || 'Invalid remote URL'),
       });
     }
   };
@@ -251,7 +261,7 @@ export const FirstRunWizard: React.FC = () => {
       // (setup never marked complete) and the remote would look configured when it
       // is not. Surface the failure so the user can retry or correct the URL.
       console.error('Failed to persist remote-server setup', err);
-      setInstallError(err?.data?.detail || err?.message || 'Failed saving configuration');
+      setInstallError(extractApiError(err?.data, err?.message || 'Failed saving configuration'));
       return;
     }
     dispatch(setWizardOpen(false));
@@ -312,7 +322,7 @@ export const FirstRunWizard: React.FC = () => {
       }).unwrap();
       dispatch(setWizardOpen(false));
     } catch (err: any) {
-      setInstallError(err?.data?.detail || err?.message || 'Failed saving configuration');
+      setInstallError(extractApiError(err?.data, err?.message || 'Failed saving configuration'));
     }
   };
 
@@ -418,7 +428,7 @@ export const FirstRunWizard: React.FC = () => {
                       const res = await installNativePiper().unwrap();
                       setNativePiperMsg(res.message);
                     } catch (err: any) {
-                      setInstallError(err?.data?.detail || err?.message || 'Native Piper install failed');
+                      setInstallError(extractApiError(err?.data, err?.message || 'Native Piper install failed'));
                     }
                   }}
                   className="px-3 py-1.5 rounded-lg bg-success hover:bg-success text-app text-xs font-semibold shrink-0 disabled:opacity-50"

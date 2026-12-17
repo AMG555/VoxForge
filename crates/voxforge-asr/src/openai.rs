@@ -145,7 +145,13 @@ impl AsrEngine for OpenAiAsrEngine {
         let mut form = Form::new()
             .part("file", file_part)
             .text("model", model)
-            .text("response_format", "verbose_json");
+            .text(
+                "response_format",
+                match options.response_format.as_str() {
+                    "text" => "text",
+                    _ => "verbose_json",
+                },
+            );
 
         if let Some(ref lang) = options.language {
             form = form.text("language", lang.clone());
@@ -166,6 +172,20 @@ impl AsrEngine for OpenAiAsrEngine {
         match req.send().await {
             Ok(resp) => {
                 if resp.status().is_success() {
+                    if options.response_format.eq_ignore_ascii_case("text") {
+                        let text = resp.text().await.unwrap_or_default().trim().to_string();
+                        return Ok(TranscriptionResult {
+                            text,
+                            task: "transcribe".to_string(),
+                            language: options
+                                .language
+                                .clone()
+                                .unwrap_or_else(|| "und".to_string()),
+                            duration_seconds: audio_pcm.len() as f32 / sample_rate as f32,
+                            segments: Vec::new(),
+                            words: Vec::new(),
+                        });
+                    }
                     let json_val: serde_json::Value =
                         resp.json()
                             .await
@@ -174,111 +194,21 @@ impl AsrEngine for OpenAiAsrEngine {
                                 reason: format!("Failed to parse ASR JSON response: {e}"),
                             })?;
 
-                    let text = json_val
-                        .get("text")
-                        .and_then(|t| t.as_str())
-                        .unwrap_or_default()
-                        .to_string();
-                    let lang = json_val
-                        .get("language")
-                        .and_then(|l| l.as_str())
-                        .unwrap_or("en")
-                        .to_string();
-                    let duration_sec = json_val
-                        .get("duration")
-                        .and_then(|d| d.as_f64())
-                        .unwrap_or(audio_pcm.len() as f64 / sample_rate as f64)
-                        as f32;
-
-                    let mut segments = Vec::new();
-                    if let Some(segs_arr) = json_val.get("segments").and_then(|s| s.as_array()) {
-                        for (i, s) in segs_arr.iter().enumerate() {
-                            let start_s = s.get("start").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                            let end_s = s
-                                .get("end")
-                                .and_then(|v| v.as_f64())
-                                .unwrap_or(duration_sec as f64);
-                            let seg_text = s
-                                .get("text")
-                                .and_then(|t| t.as_str())
-                                .unwrap_or_default()
-                                .trim()
-                                .to_string();
-                            let speaker = s
-                                .get("speaker")
-                                .and_then(|spk| spk.as_str())
-                                .map(|spk| spk.to_string());
-
-                            segments.push(TranscriptionSegment {
-                                id: i as u32,
-                                seek: (start_s * 100.0) as u32,
-                                start_ms: (start_s * 1000.0) as u64,
-                                end_ms: (end_s * 1000.0) as u64,
-                                text: seg_text,
-                                tokens: Vec::new(),
-                                temperature: options.temperature.unwrap_or(0.0),
-                                avg_logprob: -0.2,
-                                compression_ratio: 1.0,
-                                no_speech_prob: 0.01,
-                                speaker,
-                                words: Vec::new(),
-                            });
-                        }
-                    }
-
-                    let mut words = Vec::new();
-                    if let Some(words_arr) = json_val.get("words").and_then(|w| w.as_array()) {
-                        for w in words_arr {
-                            let word_str =
-                                w.get("word").and_then(|v| v.as_str()).unwrap_or_default();
-                            let start_s = w.get("start").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                            let end_s = w.get("end").and_then(|v| v.as_f64()).unwrap_or(start_s);
-                            let conf = w
-                                .get("score")
-                                .or_else(|| w.get("probability"))
-                                .and_then(|v| v.as_f64())
-                                .unwrap_or(0.95) as f32;
-                            words.push(WordTimestamp {
-                                word: word_str.to_string(),
-                                start_ms: (start_s * 1000.0) as u64,
-                                end_ms: (end_s * 1000.0) as u64,
-                                probability: conf,
-                            });
-                        }
-                    }
-
-                    if segments.is_empty() && !text.is_empty() {
-                        segments.push(TranscriptionSegment {
-                            id: 0,
-                            seek: 0,
-                            start_ms: 0,
-                            end_ms: (duration_sec * 1000.0) as u64,
-                            text: text.clone(),
-                            tokens: Vec::new(),
-                            temperature: 0.0,
-                            avg_logprob: -0.1,
-                            compression_ratio: 1.0,
-                            no_speech_prob: 0.01,
-                            speaker: None,
-                            words: Vec::new(),
-                        });
-                    }
+                    let result = parse_verbose_json_asr_response(
+                        &json_val,
+                        audio_pcm.len() as f32 / sample_rate as f32,
+                        &self.id,
+                        options.temperature.unwrap_or(0.0),
+                    )?;
 
                     info!(
                         engine = %self.id,
-                        segments = segments.len(),
-                        words = words.len(),
+                        segments = result.segments.len(),
+                        words = result.words.len(),
                         "Successfully received remote ASR transcription"
                     );
 
-                    Ok(TranscriptionResult {
-                        text,
-                        task: "transcribe".to_string(),
-                        language: lang,
-                        duration_seconds: duration_sec,
-                        segments,
-                        words,
-                    })
+                    Ok(result)
                 } else {
                     let status = resp.status();
                     let err_body = resp.text().await.unwrap_or_default();
@@ -309,9 +239,166 @@ impl AsrEngine for OpenAiAsrEngine {
     }
 }
 
+/// Parse an OpenAI-compatible `verbose_json` transcription response.
+///
+/// A missing `text` field is an upstream contract violation and errors instead
+/// of silently succeeding with an empty transcript; a missing `language` is
+/// reported honestly as `und` rather than guessing English.
+fn parse_verbose_json_asr_response(
+    json_val: &serde_json::Value,
+    fallback_duration: f32,
+    node_id: &str,
+    temperature: f32,
+) -> Result<TranscriptionResult, VoxForgeError> {
+    let text = json_val
+        .get("text")
+        .and_then(|t| t.as_str())
+        .ok_or_else(|| VoxForgeError::PipelineExecution {
+            node_id: node_id.to_string(),
+            reason: "ASR response is missing required string field 'text'".to_string(),
+        })?
+        .to_string();
+    let lang = json_val
+        .get("language")
+        .and_then(|l| l.as_str())
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.to_string())
+        .unwrap_or_else(|| "und".to_string());
+    let duration_sec = json_val
+        .get("duration")
+        .and_then(|d| d.as_f64())
+        .unwrap_or(fallback_duration as f64) as f32;
+
+    let mut segments = Vec::new();
+    if let Some(segs_arr) = json_val.get("segments").and_then(|s| s.as_array()) {
+        for (i, s) in segs_arr.iter().enumerate() {
+            let start_s = s.get("start").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let end_s = s
+                .get("end")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(duration_sec as f64);
+            let seg_text = s
+                .get("text")
+                .and_then(|t| t.as_str())
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            let speaker = s
+                .get("speaker")
+                .and_then(|spk| spk.as_str())
+                .map(|spk| spk.to_string());
+
+            segments.push(TranscriptionSegment {
+                id: i as u32,
+                seek: (start_s * 100.0) as u32,
+                start_ms: (start_s * 1000.0) as u64,
+                end_ms: (end_s * 1000.0) as u64,
+                text: seg_text,
+                tokens: Vec::new(),
+                temperature,
+                avg_logprob: -0.2,
+                compression_ratio: 1.0,
+                no_speech_prob: 0.01,
+                speaker,
+                words: Vec::new(),
+            });
+        }
+    }
+
+    let mut words = Vec::new();
+    if let Some(words_arr) = json_val.get("words").and_then(|w| w.as_array()) {
+        for w in words_arr {
+            let word_str = w.get("word").and_then(|v| v.as_str()).unwrap_or_default();
+            let start_s = w.get("start").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let end_s = w.get("end").and_then(|v| v.as_f64()).unwrap_or(start_s);
+            let conf = w
+                .get("score")
+                .or_else(|| w.get("probability"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.95) as f32;
+            words.push(WordTimestamp {
+                word: word_str.to_string(),
+                start_ms: (start_s * 1000.0) as u64,
+                end_ms: (end_s * 1000.0) as u64,
+                probability: conf,
+            });
+        }
+    }
+
+    if segments.is_empty() && !text.is_empty() {
+        segments.push(TranscriptionSegment {
+            id: 0,
+            seek: 0,
+            start_ms: 0,
+            end_ms: (duration_sec * 1000.0) as u64,
+            text: text.clone(),
+            tokens: Vec::new(),
+            temperature: 0.0,
+            avg_logprob: -0.1,
+            compression_ratio: 1.0,
+            no_speech_prob: 0.01,
+            speaker: None,
+            words: Vec::new(),
+        });
+    }
+
+    Ok(TranscriptionResult {
+        text,
+        task: "transcribe".to_string(),
+        language: lang,
+        duration_seconds: duration_sec,
+        segments,
+        words,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_parse_verbose_json_asr_response_parses_segments_and_words() {
+        let payload = serde_json::json!({
+            "text": "Hello world",
+            "language": "ml",
+            "duration": 2.5,
+            "segments": [
+                { "start": 0.1, "end": 2.0, "text": "Hello world", "speaker": "SPEAKER_00" }
+            ],
+            "words": [
+                { "word": "Hello", "start": 0.1, "end": 0.5, "probability": 0.97 },
+                { "word": "world", "start": 0.6, "end": 1.0 }
+            ]
+        });
+        let result = parse_verbose_json_asr_response(&payload, 9.0, "openai", 0.2).unwrap();
+        assert_eq!(result.text, "Hello world");
+        assert_eq!(result.language, "ml");
+        assert!((result.duration_seconds - 2.5).abs() < 1e-6);
+        assert_eq!(result.segments.len(), 1);
+        assert_eq!(result.segments[0].speaker.as_deref(), Some("SPEAKER_00"));
+        assert_eq!(result.segments[0].temperature, 0.2);
+        assert_eq!(result.words.len(), 2);
+        assert!((result.words[0].probability - 0.97).abs() < 1e-6);
+        assert!((result.words[1].probability - 0.95).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_parse_verbose_json_asr_response_rejects_missing_text_and_defaults_language() {
+        let missing = serde_json::json!({ "language": "en" });
+        let err = parse_verbose_json_asr_response(&missing, 1.0, "openai", 0.0)
+            .expect_err("missing text must error");
+        assert!(err
+            .to_string()
+            .contains("missing required string field 'text'"));
+
+        let minimal = serde_json::json!({ "text": "Hi", "language": "" });
+        let result = parse_verbose_json_asr_response(&minimal, 4.0, "openai", 0.0).unwrap();
+        assert_eq!(result.language, "und");
+        assert!((result.duration_seconds - 4.0).abs() < 1e-6);
+        // No upstream segments -> one honest fallback segment spanning the clip.
+        assert_eq!(result.segments.len(), 1);
+        assert_eq!(result.segments[0].end_ms, 4000);
+    }
 
     #[tokio::test]
     async fn test_openai_asr_unreachable_endpoint_errors() {

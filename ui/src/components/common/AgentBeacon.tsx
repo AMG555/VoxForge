@@ -15,6 +15,7 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
   const [mcpHealth, setMcpHealth] = useState<'connected' | 'idle' | 'offline'>('idle');
   const [snippetMode, setSnippetMode] = useState<McpSnippetMode>('npx');
   const [copiedConfig, setCopiedConfig] = useState<boolean>(false);
+  const [copyError, setCopyError] = useState<string>('');
 
   const effectiveBase = serverUrl || getApiBaseUrl();
   const origin =
@@ -61,13 +62,19 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
 
   const handleCopyConfig = async () => {
     const snippet = configSnippets[snippetMode];
+    setCopyError('');
     try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard API unavailable');
+      }
       await navigator.clipboard.writeText(snippet);
-    } catch (err) {
+    } catch (err: any) {
       // Do not claim success when the write failed: the button shows a "copied"
       // state, so a silent failure would tell the user the snippet is on the
       // clipboard when it is not.
       console.warn('Failed to copy MCP config to clipboard', err);
+      setCopiedConfig(false);
+      setCopyError(err?.message || 'Clipboard unavailable. Select the snippet and copy manually.');
       return;
     }
     setCopiedConfig(true);
@@ -244,6 +251,11 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
                 <pre className="text-2xs font-mono text-info bg-surface p-2 rounded border border-line overflow-x-auto select-all">
                 {configSnippets[snippetMode]}
               </pre>
+              {copyError && (
+                <p role="alert" className="text-2xs font-mono text-danger">
+                  Copy failed: {copyError}
+                </p>
+              )}
             </div>
 
               <div className="space-y-1 font-mono text-2xs">

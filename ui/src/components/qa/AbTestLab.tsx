@@ -44,10 +44,25 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
     duration_seconds: number;
   } | null>(null);
   const [watermarkFileName, setWatermarkFileName] = useState<string>('');
+  const [watermarkError, setWatermarkError] = useState<string>('');
+  const [abError, setAbError] = useState<string>('');
 
   const handleVerifyWatermarkFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    if (file.size === 0) {
+      setWatermarkError('The selected audio file is empty.');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 50 * 1024 * 1024) {
+      setWatermarkError('Audio file exceeds the 50MB verification limit.');
+      e.target.value = '';
+      return;
+    }
+    setWatermarkError('');
+    setWatermarkResult(null);
 
     try {
       setVerifyingWatermark(true);
@@ -64,9 +79,13 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
       const res = await api.verifyWatermark(base64);
       setWatermarkResult(res);
     } catch (err: any) {
-      alert(`Watermark detection failed: ${err.message}`);
+      console.error('Watermark verification failed:', err);
+      setWatermarkError(
+        err?.message || 'Watermark detection failed. Check that the file is a valid WAV or MP3.'
+      );
     } finally {
       setVerifyingWatermark(false);
+      if (e.target) e.target.value = '';
     }
   };
 
@@ -97,6 +116,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
     abAbortRef.current = controller;
     try {
       setIsRunning(true);
+      setAbError('');
       setIsUnblinded(false);
       setRatingAlpha(0);
       setRatingBeta(0);
@@ -133,8 +153,9 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
       setAudioUrlA(URL.createObjectURL(blobA));
       setAudioUrlB(URL.createObjectURL(blobB));
     } catch (err: any) {
-      if (!isAbortError(err)) {
-        alert(`QA A/B Test Failed: ${err.message}`);
+      if (!isAbortError(err) && !controller.signal.aborted) {
+        console.error('A/B evaluation failed:', err);
+        setAbError(err?.message || 'A/B evaluation failed. Check engine status and try again.');
       }
     } finally {
       if (abAbortRef.current === controller) {
@@ -332,6 +353,22 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
         </div>
 
         {/* Action Button */}
+        {abError && (
+          <div
+            role="alert"
+            className="mx-auto max-w-2xl w-full p-3 rounded-lg bg-danger/10 border border-danger/30 text-danger text-xs font-mono flex items-start justify-between gap-3"
+          >
+            <span>{abError}</span>
+            <button
+              type="button"
+              onClick={() => setAbError('')}
+              aria-label="Dismiss A/B evaluation error"
+              className="text-danger hover:text-content shrink-0"
+            >
+              ×
+            </button>
+          </div>
+        )}
         <div className="flex justify-center items-center space-x-3">
           <button
             onClick={handleRunEvaluation}
@@ -553,12 +590,30 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
               <span>Verify Audio File</span>
               <input
                 type="file"
-                accept=".wav,.mp3"
+                accept=".wav,.mp3,audio/wav,audio/mpeg"
+                aria-label="Choose audio file to verify watermark"
                 onChange={handleVerifyWatermarkFile}
                 className="hidden"
               />
             </label>
           </div>
+
+          {watermarkError && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-danger/10 border border-danger/30 text-danger text-xs flex items-start justify-between gap-3"
+            >
+              <span>{watermarkError}</span>
+              <button
+                type="button"
+                onClick={() => setWatermarkError('')}
+                aria-label="Dismiss watermark error"
+                className="text-danger hover:text-content shrink-0"
+              >
+                ×
+              </button>
+            </div>
+          )}
 
           {verifyingWatermark && (
             <div className="p-4 rounded-xl bg-app border border-line flex items-center justify-center space-x-2 text-xs text-brand">

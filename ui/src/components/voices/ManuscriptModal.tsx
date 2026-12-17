@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, BookOpen, FileText, Upload, Sparkles, Clock, Hash, CheckCircle2, ArrowRight, Copy } from 'lucide-react';
-import { api } from '../../services/api';
+import { api, isAbortError } from '../../services/api';
 
 interface ManuscriptModalProps {
   isOpen: boolean;
@@ -35,20 +35,134 @@ export const ManuscriptModal: React.FC<ManuscriptModalProps> = ({ isOpen, onClos
   const [result, setResult] = useState<ManuscriptResult | null>(null);
   const [error, setError] = useState<string>('');
   const [copiedHash, setCopiedHash] = useState<string>('');
+  const [isReadingFile, setIsReadingFile] = useState<boolean>(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const parseAbortRef = useRef<AbortController | null>(null);
+  const parseSeqRef = useRef<number>(0);
+  const uploadSeqRef = useRef<number>(0);
+  const fileReaderRef = useRef<FileReader | null>(null);
+  const mountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      parseAbortRef.current?.abort();
+      parseAbortRef.current = null;
+      fileReaderRef.current?.abort();
+      fileReaderRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isOpen) return;
+    parseAbortRef.current?.abort();
+    parseAbortRef.current = null;
+    parseSeqRef.current += 1;
+    uploadSeqRef.current += 1;
+    fileReaderRef.current?.abort();
+    fileReaderRef.current = null;
+    setParsing(false);
+    setIsReadingFile(false);
+  }, [isOpen]);
+
+  const closeModal = () => {
+    parseAbortRef.current?.abort();
+    parseAbortRef.current = null;
+    parseSeqRef.current += 1;
+    uploadSeqRef.current += 1;
+    fileReaderRef.current?.abort();
+    fileReaderRef.current = null;
+    setParsing(false);
+    setIsReadingFile(false);
+    onClose();
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const dialog = dialogRef.current;
+    const previousActive = document.activeElement as HTMLElement | null;
+    dialog?.focus({ preventScroll: true });
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeModal();
+        return;
+      }
+      if (e.key !== 'Tab' || !dialog) return;
+      const focusable = dialog.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || active === dialog)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      previousActive?.focus?.();
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const allowedExts = ['.md', '.markdown', '.txt'];
+    const lowerName = file.name.toLowerCase();
+    const ext = lowerName.slice(lowerName.lastIndexOf('.'));
+    if (!allowedExts.includes(ext)) {
+      setError('Unsupported file type. Upload a .md, .markdown or .txt file.');
+      return;
+    }
+    if (file.size === 0) {
+      setError('The selected file is empty.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Manuscript file exceeds the 5MB limit.');
+      return;
+    }
+    setError('');
+    const token = uploadSeqRef.current + 1;
+    uploadSeqRef.current = token;
+    fileReaderRef.current?.abort();
+    setIsReadingFile(true);
     const reader = new FileReader();
-    reader.onload = (event) => {
-      const content = event.target?.result as string;
-      if (content) {
-        setText(content);
+    fileReaderRef.current = reader;
+    try {
+      const content = await new Promise<string>((resolve, reject) => {
+        reader.onload = () => {
+          if (typeof reader.result === 'string') resolve(reader.result);
+          else reject(new Error('File did not decode as text.'));
+        };
+        reader.onerror = () => reject(reader.error || new Error('Failed to read the selected file.'));
+        reader.onabort = () => reject(new DOMException('File read aborted', 'AbortError'));
+        reader.readAsText(file);
+      });
+      if (!mountedRef.current || uploadSeqRef.current !== token) return;
+      if (!content.trim()) {
+        setError('The selected file contains no manuscript text.');
+        return;
       }
-    };
-    reader.readAsText(file);
+      setText(content);
+      setResult(null);
+    } catch (err: any) {
+      if (isAbortError(err) || !mountedRef.current || uploadSeqRef.current !== token) return;
+      setError(err?.message || 'Failed to read the selected file.');
+    } finally {
+      if (fileReaderRef.current === reader) fileReaderRef.current = null;
+      if (mountedRef.current && uploadSeqRef.current === token) setIsReadingFile(false);
+    }
   };
 
   const handleParse = async () => {
@@ -56,13 +170,21 @@ export const ManuscriptModal: React.FC<ManuscriptModalProps> = ({ isOpen, onClos
       setError('Please provide manuscript text or upload a markdown file.');
       return;
     }
+    if (parsing || isReadingFile) return;
+    parseAbortRef.current?.abort();
+    const controller = new AbortController();
+    parseAbortRef.current = controller;
+    const seq = parseSeqRef.current + 1;
+    parseSeqRef.current = seq;
     setError('');
     setParsing(true);
     try {
       const res = await api.parseManuscript({
         manuscript_text: text,
         max_words_per_chapter: maxWords > 0 ? maxWords : 1000,
+        signal: controller.signal,
       });
+      if (controller.signal.aborted || !mountedRef.current || parseSeqRef.current !== seq) return;
       const chapters: ParsedChapter[] = (res.chapters || []).map((ch: any) => {
         const words = ch.word_count ?? (ch.text ? ch.text.split(/\s+/).filter(Boolean).length : 0);
         const duration = ch.estimated_duration_minutes ?? (words / 150.0);
@@ -81,22 +203,35 @@ export const ManuscriptModal: React.FC<ManuscriptModalProps> = ({ isOpen, onClos
         chapters,
       });
     } catch (err: any) {
-      setError(err.message || 'Failed to parse manuscript');
+      if (isAbortError(err) || controller.signal.aborted || !mountedRef.current || parseSeqRef.current !== seq) return;
+      setError(err?.message || 'Failed to parse manuscript');
     } finally {
-      setParsing(false);
+      if (parseAbortRef.current === controller) parseAbortRef.current = null;
+      if (mountedRef.current && parseSeqRef.current === seq) setParsing(false);
     }
   };
 
   const handleLoadChapter = (chapter: ParsedChapter) => {
     onLoadChapter(chapter.text, chapter.title);
-    onClose();
+    closeModal();
   };
 
-  const handleCopyJson = () => {
+  const handleCopyJson = async () => {
     if (!result) return;
-    navigator.clipboard.writeText(JSON.stringify(result, null, 2));
-    setCopiedHash('manifest');
-    setTimeout(() => setCopiedHash(''), 2000);
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard API unavailable');
+      }
+      await navigator.clipboard.writeText(JSON.stringify(result, null, 2));
+      if (!mountedRef.current) return;
+      setCopiedHash('manifest');
+      setTimeout(() => {
+        if (mountedRef.current) setCopiedHash('');
+      }, 2000);
+    } catch (err: any) {
+      if (!mountedRef.current) return;
+      setError(`Copy failed: ${err?.message || 'clipboard unavailable'}. Select and copy manually.`);
+    }
   };
 
   const sampleMarkdown = `# The Chrono Engine
@@ -108,7 +243,9 @@ Across the glass observation pane, the audio visualizer oscillated with eerie sy
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/80 backdrop-blur-md p-4 sm:p-6 overflow-y-auto"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/80 backdrop-blur-md p-4 sm:p-6 overflow-y-auto focus:outline-none"
       role="dialog"
       aria-modal="true"
       aria-label="Manuscript import"
@@ -133,7 +270,9 @@ Across the glass observation pane, the audio visualizer oscillated with eerie sy
             </div>
           </div>
           <button
-            onClick={onClose}
+            type="button"
+            onClick={closeModal}
+            aria-label="Close manuscript import"
             className="p-1.5 rounded-lg text-content-muted hover:text-content hover:bg-raised transition-colors"
           >
             <X className="w-5 h-5" />
@@ -169,8 +308,12 @@ Across the glass observation pane, the audio visualizer oscillated with eerie sy
                   <input
                     type="file"
                     accept=".md,.txt,.markdown"
+                    aria-label="Choose manuscript file"
                     className="hidden"
-                    onChange={handleFileUpload}
+                    onChange={(e) => {
+                      void handleFileUpload(e);
+                      if (e.target) e.target.value = '';
+                    }}
                   />
                 </label>
               </div>
@@ -201,11 +344,17 @@ Across the glass observation pane, the audio visualizer oscillated with eerie sy
               <button
                 type="button"
                 onClick={handleParse}
-                disabled={parsing || !text.trim()}
+                disabled={parsing || isReadingFile || !text.trim()}
                 className="flex items-center space-x-1.5 px-4 py-2 rounded-lg bg-success hover:bg-success disabled:opacity-50 text-content text-xs font-semibold shadow-md transition-all"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>{parsing ? 'Parsing Manuscript...' : 'Parse & Analyze Chapters'}</span>
+                <span>
+                  {parsing
+                    ? 'Parsing Manuscript...'
+                    : isReadingFile
+                    ? 'Reading File...'
+                    : 'Parse & Analyze Chapters'}
+                </span>
               </button>
             </div>
           </div>
@@ -310,7 +459,8 @@ Across the glass observation pane, the audio visualizer oscillated with eerie sy
         {/* Footer */}
         <div className="p-4 border-t border-line bg-ink-900 flex justify-end">
           <button
-            onClick={onClose}
+            type="button"
+            onClick={closeModal}
             className="px-4 py-1.5 rounded-lg bg-raised hover:bg-line text-content-secondary text-xs font-medium transition-colors"
           >
             Close

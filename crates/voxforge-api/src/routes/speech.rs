@@ -254,6 +254,22 @@ fn validate_speech_request(
         }
     }
 
+    if let Some(policy_lang) = payload.policy.as_ref().and_then(|p| p.language.as_ref()) {
+        if !voxforge_engine::qwen3::is_valid_language_code(policy_lang) {
+            let err = ProblemDetails {
+                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                title: "Invalid Policy language Parameter".to_string(),
+                status: StatusCode::BAD_REQUEST.as_u16(),
+                detail: format!(
+                    "The 'policy.language' parameter '{}' is not a valid BCP-47 language code (e.g. en-US, ml-IN) or AUTO",
+                    policy_lang.trim()
+                ),
+                instance: "/v1/audio/speech".to_string(),
+            };
+            return Err((StatusCode::BAD_REQUEST, Json(err)));
+        }
+    }
+
     Ok(())
 }
 
@@ -261,11 +277,13 @@ fn validate_speech_request(
 /// When no policy is present the legacy `resolve_voice` → `model` fallback path
 /// is used unchanged, so all existing callers continue to work.
 /// Prevent Malayalam number-to-word expansion when synthesizing pure Latin/English sentences.
-fn effective_pronunciation_language<'a>(
-    text: &str,
-    requested_lang: Option<&'a str>,
-) -> Option<&'a str> {
-    if let Some(lang) = requested_lang {
+/// Also resolves `AUTO`/blank requests from the text script instead of letting
+/// the pronunciation normalizer fall into its generic English branch.
+fn effective_pronunciation_language(text: &str, requested_lang: Option<&str>) -> Option<String> {
+    if let Some(lang) = requested_lang
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.eq_ignore_ascii_case("AUTO"))
+    {
         let is_ml = lang.eq_ignore_ascii_case("ml")
             || lang.to_ascii_lowercase().starts_with("ml-")
             || lang.eq_ignore_ascii_case("mal");
@@ -273,11 +291,12 @@ fn effective_pronunciation_language<'a>(
             let has_ml = text.chars().any(|c| ('\u{0D00}'..='\u{0D7F}').contains(&c));
             let has_latin = text.chars().any(|c| c.is_ascii_alphabetic());
             if !has_ml && has_latin {
-                return Some("en-IN");
+                return Some("en-IN".to_string());
             }
         }
+        return Some(lang.to_string());
     }
-    requested_lang
+    voxforge_engine::qwen3::resolve_pronunciation_language(None, text)
 }
 
 async fn ensure_engine_runtime_ready(
@@ -668,7 +687,7 @@ pub async fn synthesize_speech(
                     let cloned_req = voxforge_core::models::ClonedSynthesisRequest {
                         text: state
                             .pronunciation
-                            .process_neural_narration(&chunk_text, norm_lang),
+                            .process_neural_narration(&chunk_text, norm_lang.as_deref()),
                         profile: profile.clone(),
                         speed: payload.speed,
                         pitch: payload.pitch.unwrap_or(0.0),
@@ -814,7 +833,7 @@ pub async fn synthesize_speech(
                 let synth_req = SynthesisRequest {
                     text: state
                         .pronunciation
-                        .process_with_language(&chunk_text, synth_lang),
+                        .process_with_language(&chunk_text, synth_lang.as_deref()),
                     voice_id: voice.id.clone(),
                     speed: payload.speed,
                     pitch: payload.pitch.unwrap_or(0.0),
@@ -862,7 +881,7 @@ pub async fn synthesize_speech(
             let synth_req = SynthesisRequest {
                 text: state
                     .pronunciation
-                    .process_with_language(&chunk_text, synth_lang),
+                    .process_with_language(&chunk_text, synth_lang.as_deref()),
                 voice_id: voice.id.clone(),
                 speed: payload.speed,
                 pitch: payload.pitch.unwrap_or(0.0),
@@ -947,7 +966,7 @@ pub async fn synthesize_speech_stream(
     let synth_req = SynthesisRequest {
         text: state
             .pronunciation
-            .process_with_language(&payload.input, synth_lang),
+            .process_with_language(&payload.input, synth_lang.as_deref()),
         voice_id: voice.id.clone(),
         speed: payload.speed,
         pitch: payload.pitch.unwrap_or(0.0),
@@ -1076,7 +1095,7 @@ async fn stream_tagged_segments(
             let synth_req = SynthesisRequest {
                 text: state
                     .pronunciation
-                    .process_with_language(&chunk_text, synth_lang),
+                    .process_with_language(&chunk_text, synth_lang.as_deref()),
                 voice_id: voice.id.clone(),
                 speed: payload.speed,
                 pitch: payload.pitch.unwrap_or(0.0),
@@ -1187,7 +1206,7 @@ async fn handle_speech_socket(mut socket: WebSocket, state: AppState) {
                         let synth_req = SynthesisRequest {
                             text: state
                                 .pronunciation
-                                .process_with_language(&req.input, synth_lang),
+                                .process_with_language(&req.input, synth_lang.as_deref()),
                             voice_id: voice.id,
                             speed: req.speed.clamp(0.25, 4.0),
                             pitch: req.pitch.unwrap_or(0.0).clamp(-50.0, 50.0),

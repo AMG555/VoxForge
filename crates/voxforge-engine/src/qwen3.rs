@@ -269,25 +269,49 @@ impl Default for Qwen3TtsEngine {
 
 impl Qwen3TtsEngine {
     pub fn new(sample_rate: u32) -> Self {
-        let endpoint_url = std::env::var("VOXFORGE_QWEN3_URL")
-            .ok()
-            .or_else(|| std::env::var("VOXFORGE_SIDECAR_URL").ok())
-            .or_else(auto_detected_sidecar_url);
+        let endpoint_url = match explicit_sidecar_config() {
+            Some(url) => url,
+            None => auto_detected_sidecar_url(),
+        };
 
         let mut profiles_map = HashMap::new();
         if let Ok(dir_str) = std::env::var("VOXFORGE_PROFILES_DIR") {
             let dir = std::path::PathBuf::from(dir_str.trim());
-            if let Ok(entries) = std::fs::read_dir(&dir) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("json") {
-                        if let Ok(content) = std::fs::read_to_string(&path) {
-                            if let Ok(profile) = serde_json::from_str::<VoiceProfile>(&content) {
-                                profiles_map.insert(profile.id.clone(), profile);
+            match std::fs::read_dir(&dir) {
+                Ok(entries) => {
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        if path.is_file()
+                            && path.extension().and_then(|s| s.to_str()) == Some("json")
+                        {
+                            match std::fs::read_to_string(&path) {
+                                Ok(content) => {
+                                    match serde_json::from_str::<VoiceProfile>(&content) {
+                                        Ok(profile) => {
+                                            profiles_map.insert(profile.id.clone(), profile);
+                                        }
+                                        Err(e) => tracing::warn!(
+                                            path = %path.display(),
+                                            error = %e,
+                                            "Skipping unreadable voice profile JSON"
+                                        ),
+                                    }
+                                }
+                                Err(e) => tracing::warn!(
+                                    path = %path.display(),
+                                    error = %e,
+                                    "Could not read voice profile file"
+                                ),
                             }
                         }
                     }
                 }
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => tracing::warn!(
+                    dir = %dir.display(),
+                    error = %e,
+                    "Could not scan voice profile directory"
+                ),
+                Err(_) => {}
             }
         }
 
@@ -326,22 +350,8 @@ impl Qwen3TtsEngine {
         if let Some(ref url) = self.endpoint_url {
             return Some(url.clone());
         }
-        if let Ok(url) = std::env::var("VOXFORGE_SIDECAR_URL") {
-            let trimmed = url.trim();
-            if !trimmed.is_empty() {
-                if matches!(
-                    trimmed.to_ascii_lowercase().as_str(),
-                    "off" | "none" | "disabled"
-                ) {
-                    return None;
-                }
-                return Some(trimmed.to_string());
-            }
-        }
-        if let Ok(url) = std::env::var("VOXFORGE_QWEN3_URL") {
-            if !url.trim().is_empty() {
-                return Some(url.trim().to_string());
-            }
+        if let Some(configured) = explicit_sidecar_config() {
+            return configured;
         }
 
         let now = std::time::Instant::now();
@@ -2620,10 +2630,10 @@ pub fn normalize_language_code(lang: &str) -> String {
         if region == "latn" {
             return base.to_string();
         }
-        if matches!(region, "hans" | "cn" | "sg") {
+        if base == "zh" && matches!(region, "hans" | "cn" | "sg") {
             return format!("{base}-CN");
         }
-        if matches!(region, "hant" | "tw" | "hk") {
+        if base == "zh" && matches!(region, "hant" | "tw" | "hk") {
             return format!("{base}-TW");
         }
         if region.len() == 2 {
@@ -2632,6 +2642,28 @@ pub fn normalize_language_code(lang: &str) -> String {
         return format!("{base}-{region}");
     }
     base.to_string()
+}
+
+/// Resolve a language for pronunciation/normalization without ever returning
+/// `AUTO` or forcing a generic English branch when the text is non-Latin.
+///
+/// `explicit` wins when it is a real language. Otherwise the script of `text`
+/// is used; `None` means "unknown" so callers can fall back to the voice
+/// profile default or leave normalization neutral.
+pub fn resolve_pronunciation_language(explicit: Option<&str>, text: &str) -> Option<String> {
+    if let Some(lang) = explicit
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("AUTO"))
+    {
+        // Legacy profile strings may be display names or aliases;
+        // `normalize_language_code` stays lenient and never returns AUTO here.
+        return Some(normalize_language_code(lang));
+    }
+    let script = detect_script_lang(text);
+    if !script.is_empty() {
+        return Some(normalize_detected_language_code(script));
+    }
+    None
 }
 
 /// Normalize a language code reported by an audio language detector (Whisper
@@ -2866,7 +2898,7 @@ fn resolve_cloned_target_language(request: &ClonedSynthesisRequest) -> String {
     }
     let script = detect_script_lang(&request.text);
     if !script.is_empty() {
-        return normalize_language_code(script);
+        return normalize_detected_language_code(script);
     }
     if let Some(detected) = crate::lang_detect::detect_language(&request.text) {
         return normalize_detected_language_code(detected.code);
@@ -3046,11 +3078,65 @@ fn auto_detected_sidecar_url() -> Option<String> {
     None
 }
 
+#[cfg(not(test))]
 fn auto_detect_local_port(port: u16) -> bool {
     use std::net::{SocketAddr, TcpStream};
     use std::time::Duration;
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     TcpStream::connect_timeout(&addr, Duration::from_millis(15)).is_ok()
+}
+
+/// Parse a configured sidecar base URL. Blank values and explicit disable
+/// sentinels (`off`, `none`, `disabled`) resolve to `None` instead of being
+/// used as literal endpoints.
+fn parse_sidecar_endpoint(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty()
+        || matches!(
+            trimmed.to_ascii_lowercase().as_str(),
+            "off" | "none" | "disabled"
+        )
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+/// Read the explicit sidecar environment configuration.
+///
+/// Returns `Some(None)` when the operator explicitly disabled the sidecar,
+/// `Some(Some(url))` when an endpoint is configured, and `None` when neither
+/// variable is set (auto-discovery may then run).
+fn explicit_sidecar_config() -> Option<Option<String>> {
+    if let Ok(raw) = std::env::var("VOXFORGE_SIDECAR_URL") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return Some(parse_sidecar_endpoint(trimmed));
+        }
+    }
+    if let Ok(raw) = std::env::var("VOXFORGE_QWEN3_URL") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return Some(parse_sidecar_endpoint(trimmed));
+        }
+    }
+    None
+}
+
+/// Resolve the sidecar base URL used by standalone transcription calls.
+fn transcription_sidecar_base_url() -> Option<String> {
+    if let Some(configured) = explicit_sidecar_config() {
+        return configured;
+    }
+    auto_detected_sidecar_url()
+}
+
+/// One timed segment returned by the sidecar `/transcribe` endpoint.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SidecarSegment {
+    pub start_seconds: f64,
+    pub end_seconds: f64,
+    pub text: String,
 }
 
 /// Structured result from the local neural Whisper sidecar `/transcribe`.
@@ -3060,6 +3146,93 @@ pub struct SidecarTranscription {
     pub valid: bool,
     pub detected_language: Option<String>,
     pub language_probability: Option<f32>,
+    pub duration_seconds: Option<f32>,
+    pub segments: Vec<SidecarSegment>,
+}
+
+/// Parse and validate a sidecar `/transcribe` JSON payload.
+///
+/// A transcript is only valid when the sidecar explicitly says `valid: true`
+/// and supplies non-empty text; malformed payloads return `None` so callers
+/// never surface an empty 200 transcript as success.
+pub fn parse_sidecar_transcription_payload(
+    json: &serde_json::Value,
+) -> Option<SidecarTranscription> {
+    if !json.is_object()
+        || (json.get("text").is_none()
+            && json.get("valid").is_none()
+            && json.get("language").is_none())
+    {
+        return None;
+    }
+    let text = json
+        .get("text")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let explicit_valid = json.get("valid").and_then(|v| v.as_bool());
+    let valid = explicit_valid.unwrap_or(false) && !text.is_empty();
+    let detected_language = json
+        .get("language")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+    let language_probability = json
+        .get("language_probability")
+        .and_then(|v| v.as_f64())
+        .map(|p| p as f32);
+    let duration_seconds = json
+        .get("duration_seconds")
+        .and_then(|v| v.as_f64())
+        .filter(|d| d.is_finite() && *d >= 0.0)
+        .map(|d| d as f32);
+    let segments = if valid {
+        json.get("segments")
+            .and_then(|v| v.as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|seg| {
+                        let text = seg
+                            .get("text")
+                            .and_then(|t| t.as_str())
+                            .map(str::trim)
+                            .filter(|t| !t.is_empty())?
+                            .to_string();
+                        let start = seg
+                            .get("start")
+                            .and_then(|s| s.as_f64())
+                            .filter(|s| s.is_finite())
+                            .unwrap_or(0.0)
+                            .max(0.0);
+                        let end = seg
+                            .get("end")
+                            .and_then(|e| e.as_f64())
+                            .filter(|e| e.is_finite())
+                            .unwrap_or(start)
+                            .max(start);
+                        Some(SidecarSegment {
+                            start_seconds: start,
+                            end_seconds: end,
+                            text,
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    Some(SidecarTranscription {
+        text,
+        valid,
+        detected_language,
+        language_probability,
+        duration_seconds,
+        segments,
+    })
 }
 
 /// Probe and invoke the local neural Whisper sidecar `/transcribe` endpoint if live.
@@ -3072,17 +3245,7 @@ pub async fn transcribe_via_sidecar_detailed(
         return None;
     }
 
-    let base_url = if let Ok(url) = std::env::var("VOXFORGE_SIDECAR_URL") {
-        let trimmed = url.trim().trim_end_matches('/').to_string();
-        if trimmed.is_empty() {
-            return None;
-        }
-        trimmed
-    } else if auto_detect_local_port(9000) {
-        "http://127.0.0.1:9000".to_string()
-    } else {
-        return None;
-    };
+    let base_url = transcription_sidecar_base_url()?;
 
     let endpoint = if base_url.ends_with("/synthesize") {
         format!("{}/transcribe", base_url.trim_end_matches("/synthesize"))
@@ -3103,24 +3266,13 @@ pub async fn transcribe_via_sidecar_detailed(
     match client.post(&endpoint).json(&payload).send().await {
         Ok(resp) if resp.status().is_success() => {
             let json = resp.json::<serde_json::Value>().await.ok()?;
-            let valid = json.get("valid").and_then(|v| v.as_bool()).unwrap_or(true);
-            let text = json
-                .get("text")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            let detected_language = json
-                .get("language")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToString::to_string);
-            let language_probability = json
-                .get("language_probability")
-                .and_then(|v| v.as_f64())
-                .map(|p| p as f32);
-            if !valid {
+            let parsed = parse_sidecar_transcription_payload(&json);
+            if parsed.is_none() {
+                tracing::warn!(endpoint = %endpoint, "Sidecar /transcribe returned a malformed payload");
+                return None;
+            }
+            let parsed = parsed?;
+            if !parsed.valid {
                 tracing::warn!(
                     endpoint = %endpoint,
                     warning = ?json.get("warning").and_then(|w| w.as_str()),
@@ -3128,12 +3280,7 @@ pub async fn transcribe_via_sidecar_detailed(
                     "Sidecar transcription rejected by validation; not storing as reference transcript"
                 );
             }
-            Some(SidecarTranscription {
-                text,
-                valid,
-                detected_language,
-                language_probability,
-            })
+            Some(parsed)
         }
         Ok(resp) => {
             tracing::debug!(status = %resp.status(), endpoint = %endpoint, "Sidecar /transcribe non-success status");
@@ -3355,6 +3502,107 @@ mod tests {
         assert_eq!(normalize_detected_language_code("zh"), "zh-CN");
         assert_eq!(normalize_detected_language_code("ml-IN"), "ml-IN");
         assert_eq!(normalize_detected_language_code("en-GB"), "en-GB");
+        assert_eq!(normalize_detected_language_code("ind"), "id-ID");
+        assert_eq!(normalize_detected_language_code("aeb"), "ar-SA");
+        assert_eq!(normalize_detected_language_code("wuu"), "zh-CN");
+    }
+
+    #[test]
+    fn test_normalize_language_code_aliases_and_macros() {
+        assert_eq!(normalize_language_code("Portuguese (Brazil)"), "pt-BR");
+        assert_eq!(normalize_language_code("Chinese (Simplified)"), "zh-CN");
+        assert_eq!(normalize_language_code("Chinese (Traditional)"), "zh-TW");
+        assert_eq!(normalize_language_code("ml-Latn"), "ml");
+        assert_eq!(normalize_language_code("hi_Latn"), "hi");
+        assert_eq!(normalize_language_code("zh-Hans"), "zh-CN");
+        assert_eq!(normalize_language_code("zh-Hant"), "zh-TW");
+        assert_eq!(normalize_language_code("ces"), "cs");
+        assert_eq!(normalize_language_code("deu"), "de");
+        assert_eq!(normalize_language_code("en_gb"), "en-GB");
+        assert_eq!(normalize_language_code("en-HK"), "en-HK");
+        assert_eq!(normalize_language_code("de-CH"), "de-CH");
+        assert_eq!(normalize_language_code("AUTO"), "en-US");
+        assert_eq!(normalize_language_code("  "), "en-US");
+    }
+
+    #[test]
+    fn test_resolve_pronunciation_language_never_returns_auto() {
+        assert_eq!(
+            resolve_pronunciation_language(Some("AUTO"), "നമസ്കാരം"),
+            Some("ml-IN".to_string())
+        );
+        assert_eq!(
+            resolve_pronunciation_language(Some("en-US"), "നമസ്കാരം"),
+            Some("en-US".to_string())
+        );
+        assert_eq!(
+            resolve_pronunciation_language(None, "नमस्ते दुनिया"),
+            Some("hi-IN".to_string())
+        );
+        assert_eq!(resolve_pronunciation_language(None, "hello world"), None);
+        assert_eq!(
+            resolve_pronunciation_language(Some("  "), "hello world"),
+            None
+        );
+    }
+
+    #[test]
+    fn test_parse_sidecar_endpoint_handles_sentinels_and_trailing_slashes() {
+        for sentinel in ["off", " OFF ", "none", "disabled", "  "] {
+            assert_eq!(parse_sidecar_endpoint(sentinel), None, "{sentinel}");
+        }
+        assert_eq!(
+            parse_sidecar_endpoint(" http://127.0.0.1:9000/ "),
+            Some("http://127.0.0.1:9000".to_string())
+        );
+    }
+
+    #[test]
+    fn test_parse_sidecar_transcription_payload_validation() {
+        // Malformed / empty objects are rejected outright.
+        assert!(parse_sidecar_transcription_payload(&serde_json::json!({})).is_none());
+        assert!(parse_sidecar_transcription_payload(&serde_json::json!("not-an-object")).is_none());
+
+        // Missing explicit `valid` is treated as invalid, never as an empty success.
+        let unvalidated = parse_sidecar_transcription_payload(&serde_json::json!({
+            "text": "hello",
+            "language": "en",
+        }))
+        .expect("has text field");
+        assert!(!unvalidated.valid);
+        assert!(unvalidated.segments.is_empty());
+
+        // Valid transcript preserves language metadata and timed segments.
+        let valid = parse_sidecar_transcription_payload(&serde_json::json!({
+            "text": "  നമസ്കാരം  ",
+            "valid": true,
+            "language": "ml",
+            "language_probability": 0.91,
+            "duration_seconds": 2.4,
+            "segments": [
+                { "start": 0.2, "end": 1.4, "text": "നമസ്കാരം" },
+                { "start": 1.5, "end": 0.1, "text": "  " },
+            ],
+        }))
+        .expect("valid payload parses");
+        assert!(valid.valid);
+        assert_eq!(valid.text, "നമസ്കാരം");
+        assert_eq!(valid.detected_language.as_deref(), Some("ml"));
+        assert_eq!(valid.segments.len(), 1);
+        assert_eq!(valid.segments[0].start_seconds, 0.2);
+        assert_eq!(valid.segments[0].end_seconds, 1.4);
+
+        // Valid=false suppresses any segments even if the sidecar included them.
+        let invalid = parse_sidecar_transcription_payload(&serde_json::json!({
+            "text": "loop loop loop",
+            "valid": false,
+            "language": "en",
+            "segments": [{ "start": 0.0, "end": 1.0, "text": "loop loop loop" }],
+        }))
+        .expect("invalid payload still returns metadata");
+        assert!(!invalid.valid);
+        assert!(invalid.segments.is_empty());
+        assert_eq!(invalid.detected_language.as_deref(), Some("en"));
     }
 
     #[test]
@@ -3507,7 +3755,7 @@ mod tests {
         // AUTO profile + Malayalam text must target Malayalam, not en-US.
         assert_eq!(
             resolve_cloned_target_language(&make_req("AUTO", None, "നമസ്കാരം, സുഖമാണോ?")),
-            "ml"
+            "ml-IN"
         );
         // Explicit request language wins.
         assert_eq!(

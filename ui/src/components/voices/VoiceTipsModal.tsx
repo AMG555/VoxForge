@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   Sparkles,
@@ -30,13 +30,33 @@ export const VoiceTipsModal: React.FC<VoiceTipsModalProps> = ({
     'audio' | 'modulation' | 'tags' | 'mastering' | 'sidecar'
   >('audio');
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
-  const handleCopy = (text: string, index: number) => {
-    navigator.clipboard.writeText(text);
-    setCopiedIndex(index);
-    setTimeout(() => setCopiedIndex(null), 2000);
+  const handleCopy = async (text: string, index: number) => {
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard API unavailable');
+      }
+      await navigator.clipboard.writeText(text);
+      setCopyError(null);
+      setCopiedIndex(index);
+      setTimeout(() => setCopiedIndex(null), 2000);
+    } catch (err: any) {
+      console.warn('Voice tips copy failed:', err);
+      setCopiedIndex(null);
+      setCopyError(`Copy failed: ${err?.message || 'clipboard unavailable'}. Select the text manually.`);
+    }
   };
 
   const samplePrompts = [
@@ -88,6 +108,7 @@ export const VoiceTipsModal: React.FC<VoiceTipsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close Voice production tips"
             className="p-1.5 rounded-lg text-content-muted hover:text-content hover:bg-elevated transition-colors"
             title="Close Guide"
           >
@@ -161,6 +182,14 @@ export const VoiceTipsModal: React.FC<VoiceTipsModalProps> = ({
 
         {/* Scrollable Content Body */}
         <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-5 text-sm">
+          {copyError && (
+            <div
+              role="alert"
+              className="p-2.5 rounded-lg bg-danger/10 border border-danger/30 text-danger text-xs font-mono"
+            >
+              {copyError}
+            </div>
+          )}
           {/* TAB 1: Reference Audio Secrets */}
           {activeTab === 'audio' && (
             <div className="space-y-4 animate-in fade-in duration-150">

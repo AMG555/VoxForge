@@ -390,7 +390,7 @@ voxforge_cache_misses_total 18
 
 ### Request Body & Payload Limits
 - Maximum Request Body Size: `32 MB` (`DefaultBodyLimit::max(32 * 1024 * 1024)`).
-- Maximum Text Input Length: `50,000` characters per request on the text-bearing routes (`/v1/audio/speech`, `/v1/pipeline/execute`, `/v1/text/refine`, pronunciation). Requests exceeding 50k characters receive HTTP 422 Unprocessable Entity.
+- Maximum Text Input Length: `50,000` characters per request on the text-bearing routes (`/v1/audio/speech`, `/v1/pipeline/execute`, `/v1/audio/refine`, pronunciation). Requests exceeding 50k characters receive HTTP 422 Unprocessable Entity.
 
 All non-2xx responses conform to RFC 7807 Problem Details:
 
@@ -768,13 +768,13 @@ Clones a voice by extracting speaker embeddings from a reference audio clip (3�
 
 - `reference_transcript` *(optional)*: Ground-truth text spoken in the reference audio clip. When omitted, the running neural sidecar auto-transcribes and validates the clip; supply it for best fidelity, especially on noisy/compressed references.
 - `reference_audio_path` *(optional)*: Local audio file path (`.wav`, `.mp3`, `.ogg`, `.flac`, `.m4a`, max 25 MB). Path-only clones read the file once into the canonical reference payload so auto-transcription, dedupe, and sidecar conditioning behave the same as inline uploads.
-- `language` *(optional)*: BCP-47/ISO code, or `AUTO` to detect the language directly from the reference audio clip. With `AUTO`, the Whisper sidecar's audio-language detection wins over transcript text detection even when `reference_transcript` is supplied; if the sidecar is offline or the audio has no confident detection, VoxForge falls back to text detection on the transcript and otherwise leaves `AUTO`. Defaults to `en-US`.
+- `language` *(optional)*: BCP-47/ISO code, or `AUTO` to detect the language directly from the reference audio clip. With `AUTO`, the Whisper sidecar's audio-language detection (confidence ≥ 0.5) wins over transcript text detection even when `reference_transcript` is supplied; if the sidecar is offline or the audio has no confident detection, VoxForge falls back to text detection on the transcript and otherwise leaves `AUTO`. Defaults to `en-US`.
 - `additional_reference_audio_base64` *(optional)*: Extra clips whose acoustic embeddings are averaged with the primary reference for a more stable speaker identity.
 - `reference_audio_url` *(optional)*: HTTP(S) URL of the reference audio (SSRF-validated).
 - `gender` *(optional)*: `male`, `female`, or `neutral`.
 - `metadata` *(optional)*: Free-form string map stored with the profile.
 
-Cloning is deduplicated: retrying the same engine/name/audio (and same or omitted transcript) returns the existing profile instead of creating a duplicate.
+Cloning is deduplicated: retrying the same engine/name/audio (and same or omitted transcript) with the same resolved language returns the existing profile instead of creating a duplicate. Changing the resolved language creates a distinct profile; exact retries still dedupe.
 
 The stored profile `metadata` records how resolution happened: `language_source`
 (`explicit`, `audio-detection`, `transcript-detection`, or `unresolved`),
@@ -909,6 +909,8 @@ Transcribes speech audio into text or timed subtitles (SRT/VTT). Fully compatibl
 | `temperature` | `number` | No | `0.0` | Sampling temperature between 0.0 and 1.0. |
 | `timestamp_granularities` | `array` | No | `["word"]` | List of granularities: `"word"`, `"segment"`. |
 
+A malformed or invalid `language` value is rejected with `400 Bad Request` instead of being forwarded. When a neural Whisper sidecar is live it handles an omitted `model` or a Whisper-compatible id (`whisper-*`, `neural-sidecar`) for `json`, `text`, `srt`, `vtt`, and `verbose_json`, returning real segment timings. Explicit local models such as `mock-asr` stay on the registry, and unknown model ids return `404` rather than being silently answered by the sidecar. Invalid sidecar transcripts are rejected and expose no segments.
+
 #### Response (`response_format: "json"`)
 
 When the neural Whisper sidecar is live, `json` includes the detected audio language
@@ -954,6 +956,40 @@ language identification is still valid evidence for voice cloning and UI display
 }
 ```
 
+### `POST /v1/audio/refine`
+
+Cleans dictated or transcribed text by stripping English verbal fillers, collapsing Whisper repetition loops, and normalizing punctuation/whitespace.
+
+#### Request Body
+```json
+{
+  "text": "Um, basically we really actually need this.",
+  "language": "en-US",
+  "strip_fillers": true,
+  "fix_punctuation": true,
+  "strip_hallucinations": true
+}
+```
+
+| Field | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `text` | `string` | Yes | - | Text to refine (max 50,000 characters; `422` when exceeded). |
+| `language` | `string` | No | omitted | BCP-47 language tag of the text. English filler rules (`um`, `uh`, `er`, `like`, …) apply only when the language is English or omitted, so lexical words in other languages are preserved. |
+| `strip_fillers` | `boolean` | No | `true` | Alias: `remove_fillers`. |
+| `fix_punctuation` | `boolean` | No | `true` | Alias: `punctuation_pass`. |
+| `strip_hallucinations` | `boolean` | No | `true` | Alias: `fix_repetitions`. |
+
+#### Response
+```json
+{
+  "original_text": "Um, basically we really actually need this.",
+  "refined_text": "We really need this.",
+  "fillers_removed": 3,
+  "hallucination_loops_removed": 0
+}
+```
+
+The MCP `refine_text` tool applies the same language gate, and the Studio UI forwards the detected/target language so non-English dictation is not altered.
 
 ---
 
@@ -1235,6 +1271,7 @@ Authorization: Bearer <api_key>
 | POST | `/v1/audio/speech/stream` | Streaming speech synthesis (chunked) |
 | GET  | `/v1/audio/speech/ws` | WebSocket real-time streaming |
 | POST | `/v1/audio/transcriptions` | Transcribe speech audio into text or subtitles (OpenAI-compatible) |
+| POST | `/v1/audio/refine` | Strip English fillers and Whisper loops from a transcript |
 | GET  | `/v1/asr/engines` | List registered ASR inference engines |
 | GET  | `/v1/catalog/models` | Browse model weights catalog (supports `?type=` and `?installed_only=`) |
 | GET  | `/v1/catalog/models/{id}` | Get model package details and install status |

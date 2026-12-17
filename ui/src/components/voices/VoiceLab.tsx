@@ -75,7 +75,7 @@ import {
   DetectedLanguage,
   SUPPORTED_LANGUAGES,
   ALL_646_LANGUAGES,
-  normalizeLanguageCode,
+  normalizeDetectedLanguageCode,
   getSamplePromptForLanguage,
   isBuiltInSamplePrompt,
 } from '../../services/languageDetector';
@@ -109,95 +109,6 @@ export interface VoiceTake {
 /** A profile may legitimately have no resolved language ("AUTO"); render that as a choice, not a code. */
 const languageLabel = (language?: string | null): string =>
   !language || language.trim().toUpperCase() === 'AUTO' ? 'Auto-detect' : language;
-
-/**
- * Whisper reports bare ISO-639-1 codes (en, ml, hi) while the clone selector
- * lists regional BCP-47 tags. Mirror the backend default map so a detected
- * code always resolves to a selectable option instead of a blank <select>.
- */
-const DETECTED_LANGUAGE_DEFAULTS: Record<string, string> = {
-  en: 'en-US',
-  ml: 'ml-IN',
-  hi: 'hi-IN',
-  ta: 'ta-IN',
-  te: 'te-IN',
-  kn: 'kn-IN',
-  bn: 'bn-IN',
-  mr: 'mr-IN',
-  gu: 'gu-IN',
-  pa: 'pa-IN',
-  ur: 'ur-IN',
-  or: 'or-IN',
-  as: 'as-IN',
-  ne: 'ne-NP',
-  si: 'si-LK',
-  my: 'my-MM',
-  km: 'km-KH',
-  lo: 'lo-LA',
-  ja: 'ja-JP',
-  zh: 'zh-CN',
-  ko: 'ko-KR',
-  mn: 'mn-MN',
-  ar: 'ar-SA',
-  fa: 'fa-IR',
-  de: 'de-DE',
-  fr: 'fr-FR',
-  es: 'es-ES',
-  pt: 'pt-BR',
-  it: 'it-IT',
-  ru: 'ru-RU',
-  nl: 'nl-NL',
-  tr: 'tr-TR',
-  vi: 'vi-VN',
-  id: 'id-ID',
-  th: 'th-TH',
-  el: 'el-GR',
-  he: 'he-IL',
-  uk: 'uk-UA',
-  pl: 'pl-PL',
-  cs: 'cs-CZ',
-  sv: 'sv-SE',
-  ro: 'ro-RO',
-  hu: 'hu-HU',
-  bg: 'bg-BG',
-  hr: 'hr-HR',
-  sr: 'sr-RS',
-  sk: 'sk-SK',
-  sl: 'sl-SI',
-  lt: 'lt-LT',
-  lv: 'lv-LV',
-  et: 'et-EE',
-  is: 'is-IS',
-  da: 'da-DK',
-  fi: 'fi-FI',
-  nb: 'nb-NO',
-  no: 'nb-NO',
-  ca: 'ca-ES',
-  gl: 'gl-ES',
-  eu: 'eu-ES',
-  cy: 'cy-GB',
-  ga: 'ga-IE',
-  af: 'af-ZA',
-  sw: 'sw-KE',
-  zu: 'zu-ZA',
-  ha: 'ha-NG',
-  yo: 'yo-NG',
-  ig: 'ig-NG',
-  so: 'so-SO',
-  kk: 'kk-KZ',
-  uz: 'uz-UZ',
-  az: 'az-AZ',
-  ka: 'ka-GE',
-  hy: 'hy-AM',
-  am: 'am-ET',
-};
-
-const normalizeDetectedCloneLanguage = (code?: string | null): string => {
-  if (!code) return '';
-  const normalized = normalizeLanguageCode(code);
-  if (normalized === 'AUTO' || normalized.includes('-')) return normalized;
-  return DETECTED_LANGUAGE_DEFAULTS[normalized] || normalized;
-};
 
 const detectedLanguageOption = (code: string) =>
   ALL_646_LANGUAGES.find((lang) => lang.code.toLowerCase() === code.toLowerCase());
@@ -277,6 +188,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [synthNotice, setSynthNotice] = useState<string | null>(null);
   const synthAbortRef = useRef<AbortController | null>(null);
   const stsAbortRef = useRef<AbortController | null>(null);
+  const cloneDetectionAbortRef = useRef<AbortController | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [sidecarStatus, setSidecarStatus] = useState<RuntimeEndpointStatus | null>(null);
   const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatusResponse | null>(null);
@@ -345,6 +257,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     return () => {
       synthAbortRef.current?.abort();
       stsAbortRef.current?.abort();
+      cloneDetectionAbortRef.current?.abort();
     };
   }, []);
 
@@ -985,6 +898,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [isServerTranscribing, setIsServerTranscribing] = useState<boolean>(false);
   const [isDetectingCloneLanguage, setIsDetectingCloneLanguage] = useState<boolean>(false);
   const [detectedCloneLanguage, setDetectedCloneLanguage] = useState<{ code: string; probability?: number } | null>(null);
+  const [cloneDetectNotice, setCloneDetectNotice] = useState<string | null>(null);
+  const cloneModalRef = useRef<HTMLDivElement | null>(null);
   const [audioQuality, setAudioQuality] = useState<AudioQualityAssessment | null>(null);
   const [isAutoTranscribing, setIsAutoTranscribing] = useState<boolean>(false);
   const cloneLanguageRef = useRef<string>(cloneLanguage);
@@ -1013,6 +928,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [activeSeed, setActiveSeed] = useState<number>(() => Math.floor(Math.random() * 899999) + 100000);
   // Audio diagnostic signal report
   const [signalReport, setSignalReport] = useState<any | null>(null);
+  const [signalError, setSignalError] = useState<string | null>(null);
   const [isScanningSignal, setIsScanningSignal] = useState<boolean>(false);
   const [activeSignalTakeId, setActiveSignalTakeId] = useState<string | null>(null);
   // Adaptive slow render heuristic suggestion
@@ -1024,22 +940,30 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
   const handleCheckAudio = async (blob: Blob, takeId?: string) => {
     setIsScanningSignal(true);
+    setSignalError(null);
     setActiveSignalTakeId(takeId || 'active');
     try {
       const reader = new FileReader();
       const base64Promise = new Promise<string>((resolve, reject) => {
-        reader.onloadend = () => {
-          const res = reader.result as string;
-          resolve(res);
+        reader.onload = () => {
+          const res = reader.result;
+          if (typeof res !== 'string' || !res.includes(',') || !res.split(',')[1]) {
+            reject(new Error('Audio take could not be encoded for diagnostics.'));
+            return;
+          }
+          resolve(res.split(',')[1]);
         };
-        reader.onerror = reject;
+        reader.onerror = () => reject(reader.error || new Error('Failed to read audio take.'));
+        reader.onabort = () => reject(new Error('Audio read was cancelled.'));
       });
       reader.readAsDataURL(blob);
       const b64 = await base64Promise;
       const report = await api.checkAudioSignal(b64);
       setSignalReport(report);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Audio signal check failed:', err);
+      setSignalReport(null);
+      setSignalError(err?.message || 'Audio diagnostics failed. Try generating the take again.');
     } finally {
       setIsScanningSignal(false);
     }
@@ -1112,10 +1036,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
   const runCloneTranscription = async (audioBase64: string, auto: boolean) => {
     if (!audioBase64) return;
+    cloneDetectionAbortRef.current?.abort();
+    const controller = new AbortController();
+    cloneDetectionAbortRef.current = controller;
     const seq = cloneDetectionSeqRef.current + 1;
     cloneDetectionSeqRef.current = seq;
     const requested = cloneLanguageRef.current;
     const explicitLanguage = requested && requested !== 'AUTO' ? requested : undefined;
+    setCloneDetectNotice(null);
     if (auto) {
       setIsDetectingCloneLanguage(true);
     } else {
@@ -1123,11 +1051,16 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       setCloneError(null);
     }
     try {
-      const res = await api.transcribeAudio(audioBase64, 'whisper-base', explicitLanguage);
-      if (cloneDetectionSeqRef.current !== seq) return;
+      const res = await api.transcribeAudio(audioBase64, 'whisper-base', explicitLanguage, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted || cloneDetectionSeqRef.current !== seq) return;
       if (res?.source === 'local-mock-fallback') {
         if (auto) {
           console.warn('[VoiceLab] Auto language detection skipped: neural Whisper sidecar is offline.');
+          setCloneDetectNotice(
+            'Language auto-detect needs the neural Whisper sidecar. Choose the language manually or start the sidecar.'
+          );
         } else {
           setCloneError(
             'Neural Whisper sidecar is offline — automatic speech-to-text requires the Neural Sidecar (scripts/start-sidecar.bat). Start the sidecar or type your reference transcript manually.'
@@ -1135,7 +1068,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         }
         return;
       }
-      const detectedCode = normalizeDetectedCloneLanguage(res?.language);
+      const detectedCode = normalizeDetectedLanguageCode(res?.language);
       if (detectedCode && detectedCode !== 'AUTO') {
         const option = detectedLanguageOption(detectedCode);
         const resolvedCode = option?.code || detectedCode;
@@ -1152,6 +1085,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           setCloneLanguage(resolvedCode);
           setCalibrationScriptIdx(0);
         }
+      } else if (auto) {
+        setCloneDetectNotice(
+          'Could not detect a language from this clip. Choose the language manually or type a reference transcript.'
+        );
       }
       const nextText = res?.text?.trim() || '';
       if (nextText) {
@@ -1170,13 +1107,19 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         setCloneError('No speech detected in the uploaded reference clip.');
       }
     } catch (err: any) {
-      if (cloneDetectionSeqRef.current !== seq) return;
+      if (isAbortError(err) || controller.signal.aborted || cloneDetectionSeqRef.current !== seq) return;
       if (auto) {
         console.warn('[VoiceLab] Auto language detection failed:', err?.message || err);
+        setCloneDetectNotice(
+          `Language auto-detect failed (${err?.message || 'request failed'}). Choose the language manually.`
+        );
       } else {
         setCloneError(err?.message || 'Automatic transcription failed.');
       }
     } finally {
+      if (cloneDetectionAbortRef.current === controller) {
+        cloneDetectionAbortRef.current = null;
+      }
       if (cloneDetectionSeqRef.current === seq) {
         if (auto) {
           setIsDetectingCloneLanguage(false);
@@ -1188,6 +1131,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   };
 
   const armCloneReferenceDetection = () => {
+    cloneDetectionAbortRef.current?.abort();
+    cloneDetectionAbortRef.current = null;
     cloneDetectionSeqRef.current += 1;
     const previousAuto = autoDetectedLanguageRef.current;
     if (previousAuto && cloneLanguageRef.current === previousAuto) {
@@ -1197,6 +1142,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     autoDetectedLanguageRef.current = null;
     autoDetectionAttemptRef.current = null;
     setDetectedCloneLanguage(null);
+    setCloneDetectNotice(null);
     setIsDetectingCloneLanguage(false);
     setIsServerTranscribing(false);
   };
@@ -1205,8 +1151,16 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   // user left the selector on AUTO and the Whisper sidecar is online. The
   // server repeats this during cloning for direct API/MCP/CLI callers.
   useEffect(() => {
-    if (!showCloneModal || !cloneAudioBase64 || !neuralReady) return;
+    if (!showCloneModal || !cloneAudioBase64) return;
     if (cloneLanguage !== 'AUTO' || cloneLanguageRef.current !== 'AUTO') return;
+    if (!neuralReady) {
+      if (!isDetectingCloneLanguage && !detectedCloneLanguage) {
+        setCloneDetectNotice(
+          'Language auto-detect needs the neural Whisper sidecar. Choose a language manually or start the sidecar.'
+        );
+      }
+      return;
+    }
     if (autoDetectionAttemptRef.current === cloneAudioBase64) return;
     if (isDetectingCloneLanguage || isServerTranscribing || detectedCloneLanguage) return;
     autoDetectionAttemptRef.current = cloneAudioBase64;
@@ -1633,10 +1587,19 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
         const reader = new FileReader();
         reader.onloadend = () => {
-          const res = reader.result as string;
+          const res = reader.result;
+          if (typeof res !== 'string') {
+            setStsError('Failed to read recorded audio. Try recording again.');
+            return;
+          }
           const b64 = res.includes(',') ? res.split(',')[1] : res;
+          if (!b64) {
+            setStsError('No audio captured from microphone. Try recording again.');
+            return;
+          }
           setStsInputBase64(b64);
         };
+        reader.onerror = () => setStsError('Failed to read recorded audio. Try recording again.');
         reader.readAsDataURL(blob);
 
         stream.getTracks().forEach((t) => t.stop());
@@ -1677,10 +1640,19 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
     const reader = new FileReader();
     reader.onloadend = () => {
-      const res = reader.result as string;
+      const res = reader.result;
+      if (typeof res !== 'string') {
+        setStsError('Failed to read the selected audio file. Try another file.');
+        return;
+      }
       const b64 = res.includes(',') ? res.split(',')[1] : res;
+      if (!b64) {
+        setStsError('The selected audio file is empty. Choose a file with speech.');
+        return;
+      }
       setStsInputBase64(b64);
     };
+    reader.onerror = () => setStsError('Failed to read the selected audio file. Try another file.');
     reader.readAsDataURL(file);
   };
 
@@ -1850,7 +1822,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             const recognizer = new SpeechRec();
             recognizer.continuous = true;
             recognizer.interimResults = true;
-            recognizer.lang = cloneLanguage !== 'AUTO' ? cloneLanguage : 'en-US';
+            recognizer.lang =
+              cloneLanguage !== 'AUTO' ? normalizeDetectedLanguageCode(cloneLanguage) || 'en-US' : 'en-US';
             recognizer.onresult = (event: any) => {
               let transcript = '';
               for (let i = 0; i < event.results.length; i++) {
@@ -1915,13 +1888,22 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           setPreviewDuration(recordingSecondsRef.current);
           const reader = new FileReader();
           reader.onloadend = () => {
-            const base64data = reader.result as string;
+            const base64data = reader.result;
+            if (typeof base64data !== 'string') {
+              setCloneError('Failed to read the recorded audio. Try recording again.');
+              return;
+            }
             const base64 = base64data.includes(',') ? base64data.split(',')[1] : base64data;
+            if (!base64) {
+              setCloneError('No audio data captured. Try recording again.');
+              return;
+            }
             armCloneReferenceDetection();
             setCloneAudioBase64(base64);
             assessReferenceClip(base64);
             setCloneFileName(`Microphone Sample (${recordingSecondsRef.current}s)`);
           };
+          reader.onerror = () => setCloneError('Failed to read the recorded audio. Try recording again.');
           reader.readAsDataURL(rawBlob);
         }
       };
@@ -1998,6 +1980,59 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     setIsAutoTranscribing(false);
   };
 
+  const closeCloneModal = (clearSamples = false) => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      stopRecording();
+    }
+    cloneDetectionAbortRef.current?.abort();
+    cloneDetectionAbortRef.current = null;
+    cloneDetectionSeqRef.current += 1;
+    setIsDetectingCloneLanguage(false);
+    setIsServerTranscribing(false);
+    setCloneDetectNotice(null);
+    setCloneError(null);
+    if (clearSamples) setAdditionalSamples([]);
+    setShowCloneModal(false);
+  };
+
+  // Modal keyboard accessibility: focus the dialog on open, Escape closes,
+  // Tab stays inside the dialog, and focus returns to the opener on close.
+  useEffect(() => {
+    if (!showCloneModal) return;
+    const modal = cloneModalRef.current;
+    const previousActive = document.activeElement as HTMLElement | null;
+    modal?.focus({ preventScroll: true });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeCloneModal(false);
+        return;
+      }
+      if (e.key !== 'Tab' || !modal) return;
+      const focusable = modal.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || active === modal)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      previousActive?.focus?.();
+    };
+  }, [showCloneModal]);
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
@@ -2033,12 +2068,21 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         setRecordedAudioUrl(URL.createObjectURL(file));
         const reader = new FileReader();
         reader.onload = () => {
-          const result = reader.result as string;
+          const result = reader.result;
+          if (typeof result !== 'string') {
+            setCloneError('Failed to read the selected audio file. Try another file.');
+            return;
+          }
           const base64 = result.includes(',') ? result.split(',')[1] : result;
+          if (!base64) {
+            setCloneError('The selected audio file is empty. Choose a file with speech.');
+            return;
+          }
           armCloneReferenceDetection();
           setCloneAudioBase64(base64);
           assessReferenceClip(base64);
         };
+        reader.onerror = () => setCloneError('Failed to read the selected audio file. Try another file.');
         reader.readAsDataURL(file);
       }
     }
@@ -2138,6 +2182,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       manualVoiceOverrideRef.current = true;
       setSelectedVoiceId(newVoice.id);
       setShowCloneModal(false);
+      setCloneDetectNotice(null);
       setCloneName('');
       setCloneTranscript('');
       setCloneAudioBase64('');
@@ -2375,10 +2420,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       selectedLanguageCode && selectedLanguageCode !== 'AUTO'
         ? selectedLanguageCode
         : selectedVoice?.language || 'AUTO';
+    cloneDetectionAbortRef.current?.abort();
+    cloneDetectionAbortRef.current = null;
     cloneDetectionSeqRef.current += 1;
     autoDetectedLanguageRef.current = null;
     autoDetectionAttemptRef.current = null;
     setDetectedCloneLanguage(null);
+    setCloneDetectNotice(null);
     setIsDetectingCloneLanguage(false);
     setCloneLanguage(preferredLang);
     cloneLanguageRef.current = preferredLang;
@@ -4591,6 +4639,23 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 isPlaying={isPlaying}
               />
 
+              {signalError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-danger/10 border border-danger/30 text-danger text-xs flex items-start justify-between gap-3"
+                >
+                  <span>{signalError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setSignalError(null)}
+                    aria-label="Dismiss audio diagnostics error"
+                    className="text-danger hover:text-content shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               {signalReport && activeSignalTakeId === (activeTakeId || 'active') && (
                 <div className="p-3.5 rounded-xl bg-app border border-line space-y-2.5 animate-in fade-in duration-150">
                   <div className="flex items-center justify-between">
@@ -5406,7 +5471,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       {/* Voice Cloning Studio Modal */}
       {showCloneModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/80 backdrop-blur-md p-4 sm:p-6 overflow-y-auto"
+          ref={cloneModalRef}
+          tabIndex={-1}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/80 backdrop-blur-md p-4 sm:p-6 overflow-y-auto focus:outline-none"
           role="dialog"
           aria-modal="true"
           aria-label="Voice Cloning Studio"
@@ -5437,11 +5504,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (isRecording) stopRecording();
-                    setCloneError(null);
-                    setShowCloneModal(false);
-                  }}
+                  onClick={() => closeCloneModal(false)}
+                  aria-label="Close Voice Cloning Studio"
                   className="p-1.5 rounded-lg text-content-muted hover:text-content hover:bg-elevated transition-colors"
                 >
                   <X className="w-4 h-4" />
@@ -5515,6 +5579,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         value={cloneLanguage}
                         onChange={(e) => {
                           const nextLanguage = e.target.value;
+                          cloneDetectionAbortRef.current?.abort();
+                          cloneDetectionAbortRef.current = null;
                           cloneDetectionSeqRef.current += 1;
                           setIsDetectingCloneLanguage(false);
                           setIsServerTranscribing(false);
@@ -5522,6 +5588,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                           autoDetectionAttemptRef.current = null;
                           cloneLanguageRef.current = nextLanguage;
                           setDetectedCloneLanguage(null);
+                          setCloneDetectNotice(null);
                           setCloneLanguage(nextLanguage);
                           setCalibrationScriptIdx(0);
                         }}
@@ -5558,6 +5625,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     <div className="flex items-center gap-1.5 text-2xs font-mono text-brand" role="status">
                       <Loader2 className="w-3 h-3 animate-spin shrink-0" />
                       <span>Detecting language from reference clip…</span>
+                    </div>
+                  )}
+
+                  {cloneDetectNotice && !isDetectingCloneLanguage && !detectedCloneLanguage && (
+                    <div className="flex items-start gap-1.5 text-2xs font-mono text-content-secondary" role="status">
+                      <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5 text-brand" />
+                      <span>{cloneDetectNotice}</span>
                     </div>
                   )}
 
@@ -6368,13 +6442,22 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       } catch {
                         const reader = new FileReader();
                         reader.onloadend = () => {
-                          const r = reader.result as string;
+                          const r = reader.result;
+                          if (typeof r !== 'string') {
+                            flashToast(`Could not read ${file.name}. Try another clip.`, true);
+                            return;
+                          }
                           const b64 = r.includes(',') ? r.split(',')[1] : r;
+                          if (!b64) {
+                            flashToast(`${file.name} is empty. Choose a clip with speech.`, true);
+                            return;
+                          }
                           setAdditionalSamples((prev) => [
                             ...prev,
                             { id: crypto.randomUUID(), name: file.name, base64: b64 },
                           ]);
                         };
+                        reader.onerror = () => flashToast(`Could not read ${file.name}. Try another clip.`, true);
                         reader.readAsDataURL(file);
                       }
                       if (e.target) e.target.value = '';
@@ -6402,11 +6485,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 <div className="flex items-center justify-end space-x-3">
                 <button
                   type="button"
-                  onClick={() => {
-                    if (isRecording) stopRecording();
-                    setShowCloneModal(false);
-                    setAdditionalSamples([]);
-                  }}
+                  onClick={() => closeCloneModal(true)}
                   className="px-4 py-2 rounded-lg bg-elevated hover:bg-line text-content-secondary hover:text-content text-xs font-semibold transition-colors"
                 >
                   Cancel

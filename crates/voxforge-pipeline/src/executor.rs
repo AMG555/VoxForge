@@ -741,16 +741,6 @@ impl PipelineExecutor {
                 }
 
                 let model_id = node.params.get("model").and_then(|m| m.as_str());
-                let engine = if let Some(id) = model_id {
-                    self.asr_registry.get(id).await
-                } else {
-                    self.asr_registry.default_engine().await
-                }
-                .ok_or_else(|| VoxForgeError::PipelineExecution {
-                    node_id: node.id.clone(),
-                    reason: "No ASR engine found in registry".to_string(),
-                })?;
-
                 let sample_rate = if ctx.sample_rate == 0 {
                     16000
                 } else {
@@ -770,33 +760,130 @@ impl PipelineExecutor {
                     });
                 };
 
-                let opts = voxforge_asr::TranscriptionOptions {
-                    language: node
-                        .params
-                        .get("language")
-                        .and_then(|l| l.as_str())
-                        .map(|s| s.to_string()),
-                    temperature: node
-                        .params
-                        .get("temperature")
-                        .and_then(|t| t.as_f64())
-                        .map(|f| f as f32),
-                    prompt: ctx.raw_text.clone(),
-                    word_timestamps: node
-                        .params
-                        .get("word_timestamps")
-                        .and_then(|w| w.as_bool())
-                        .unwrap_or(true),
-                    response_format: "verbose_json".to_string(),
+                let requested_language = node
+                    .params
+                    .get("language")
+                    .and_then(|l| l.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("AUTO"));
+                if let Some(lang) = requested_language {
+                    if !voxforge_engine::qwen3::is_valid_language_code(lang) {
+                        return Err(VoxForgeError::PipelineExecution {
+                            node_id: node.id.clone(),
+                            reason: format!(
+                                "AsrTranscriber 'language' ('{lang}') must be a valid BCP-47 code or AUTO"
+                            ),
+                        });
+                    }
+                }
+
+                // Try the local neural Whisper sidecar first when a compatible
+                // model is selected (or none is). Explicit non-Whisper models
+                // bypass the sidecar so `model` is honored.
+                let sidecar_eligible = match model_id.map(str::trim).filter(|m| !m.is_empty()) {
+                    None => true,
+                    Some(m) => matches!(
+                        m.to_ascii_lowercase().as_str(),
+                        "whisper-base" | "whisper-small" | "neural-sidecar"
+                    ),
+                };
+                let mut sidecar_result: Option<voxforge_asr::TranscriptionResult> = None;
+                if sidecar_eligible {
+                    match voxforge_audio::WavEncoder::encode_pcm16_to_wav(&pcm, sample_rate, 1) {
+                        Ok(wav_bytes) => {
+                            let encoded = voxforge_engine::base64::encode(&wav_bytes);
+                            if let Some(neural) =
+                                voxforge_engine::qwen3::transcribe_via_sidecar_detailed(
+                                    &encoded,
+                                    requested_language,
+                                )
+                                .await
+                            {
+                                if let Some(converted) = sidecar_transcription_to_pipeline_result(
+                                    &neural,
+                                    requested_language,
+                                    pcm.len() as f32 / sample_rate.max(1) as f32,
+                                ) {
+                                    sidecar_result = Some(converted);
+                                }
+                            }
+                        }
+                        Err(e) => tracing::warn!(
+                            node_id = %node.id,
+                            error = %e,
+                            "Could not encode pipeline audio for neural sidecar; falling back to registry ASR"
+                        ),
+                    }
+                }
+
+                let res = if let Some(result) = sidecar_result {
+                    tracing::info!(node_id = %node.id, "Pipeline ASR used neural sidecar");
+                    result
+                } else {
+                    let engine = if let Some(id) = model_id {
+                        self.asr_registry.get(id).await
+                    } else {
+                        self.asr_registry.default_engine().await
+                    }
+                    .ok_or_else(|| VoxForgeError::PipelineExecution {
+                        node_id: node.id.clone(),
+                        reason: "No ASR engine found in registry".to_string(),
+                    })?;
+
+                    let opts = voxforge_asr::TranscriptionOptions {
+                        language: requested_language.map(|s| s.to_string()),
+                        temperature: node
+                            .params
+                            .get("temperature")
+                            .and_then(|t| t.as_f64())
+                            .map(|f| f as f32),
+                        prompt: ctx.raw_text.clone(),
+                        word_timestamps: node
+                            .params
+                            .get("word_timestamps")
+                            .and_then(|w| w.as_bool())
+                            .unwrap_or(true),
+                        response_format: "verbose_json".to_string(),
+                    };
+
+                    engine
+                        .transcribe(&pcm, sample_rate, &opts)
+                        .await
+                        .map_err(|e| VoxForgeError::PipelineExecution {
+                            node_id: node.id.clone(),
+                            reason: format!("ASR transcription failed: {e}"),
+                        })?
                 };
 
-                let res = engine
-                    .transcribe(&pcm, sample_rate, &opts)
-                    .await
-                    .map_err(|e| VoxForgeError::PipelineExecution {
+                // Persist the language actually returned by the engine so
+                // downstream nodes can see what was detected from the audio.
+                let detected_language = res.language.trim();
+                if !detected_language.is_empty() && !detected_language.eq_ignore_ascii_case("und") {
+                    if let Some(obj) = ctx
+                        .node_outputs
+                        .entry(node.id.clone())
+                        .or_insert_with(|| serde_json::json!({}))
+                        .as_object_mut()
+                    {
+                        obj.insert(
+                            "language".to_string(),
+                            serde_json::json!(
+                                voxforge_engine::qwen3::normalize_detected_language_code(
+                                    detected_language
+                                )
+                            ),
+                        );
+                    }
+                }
+                if res.text.trim().is_empty() && res.segments.is_empty() {
+                    return Err(VoxForgeError::PipelineExecution {
                         node_id: node.id.clone(),
-                        reason: format!("ASR transcription failed: {e}"),
-                    })?;
+                        reason: "ASR returned an empty transcript".to_string(),
+                    });
+                }
+                if ctx.raw_text.is_none() && !res.text.trim().is_empty() {
+                    ctx.raw_text = Some(res.text.clone());
+                }
 
                 let mut segments = Vec::new();
                 for seg in res.segments {
@@ -808,6 +895,18 @@ impl PipelineExecutor {
                         speed: None,
                         pitch: None,
                         target_duration_ms: Some(duration_ms),
+                    });
+                }
+                if segments.is_empty() && !res.text.trim().is_empty() {
+                    segments.push(ScriptSegment {
+                        speaker: "Narrator".to_string(),
+                        text: res.text.trim().to_string(),
+                        voice_id: None,
+                        speed: None,
+                        pitch: None,
+                        target_duration_ms: Some(
+                            (res.duration_seconds.max(0.0) * 1000.0).round() as u64
+                        ),
                     });
                 }
 
@@ -1200,6 +1299,78 @@ fn time_stretch_linear(input: &[i16], target_len: usize) -> Vec<i16> {
     output
 }
 
+/// Convert a validated sidecar transcript into a pipeline ASR result.
+/// Invalid sidecar transcripts are ignored so the pipeline falls back to the
+/// registry engine instead of propagating partial/bogus segments.
+fn sidecar_transcription_to_pipeline_result(
+    neural: &voxforge_engine::qwen3::SidecarTranscription,
+    requested_language: Option<&str>,
+    fallback_duration_seconds: f32,
+) -> Option<voxforge_asr::TranscriptionResult> {
+    let text = if neural.valid {
+        neural.text.trim().to_string()
+    } else {
+        String::new()
+    };
+    if text.is_empty() {
+        return None;
+    }
+    let language = neural
+        .detected_language
+        .as_deref()
+        .map(voxforge_engine::qwen3::normalize_detected_language_code)
+        .or_else(|| requested_language.map(voxforge_engine::qwen3::normalize_language_code))
+        .unwrap_or_else(|| "und".to_string());
+    let duration_seconds = neural.duration_seconds.unwrap_or(fallback_duration_seconds);
+    let mut segments = neural
+        .segments
+        .iter()
+        .enumerate()
+        .map(|(i, seg)| {
+            let start_ms = (seg.start_seconds.max(0.0) * 1000.0).round() as u64;
+            let end_ms = (seg.end_seconds.max(seg.start_seconds) * 1000.0).round() as u64;
+            voxforge_asr::TranscriptionSegment {
+                id: i as u32,
+                seek: start_ms as u32,
+                start_ms,
+                end_ms,
+                text: seg.text.clone(),
+                tokens: Vec::new(),
+                temperature: 0.0,
+                avg_logprob: 0.0,
+                compression_ratio: 1.0,
+                no_speech_prob: 0.0,
+                speaker: None,
+                words: Vec::new(),
+            }
+        })
+        .collect::<Vec<_>>();
+    if segments.is_empty() {
+        segments.push(voxforge_asr::TranscriptionSegment {
+            id: 0,
+            seek: 0,
+            start_ms: 0,
+            end_ms: (duration_seconds.max(0.0) * 1000.0).round().max(50.0) as u64,
+            text: text.clone(),
+            tokens: Vec::new(),
+            temperature: 0.0,
+            avg_logprob: 0.0,
+            compression_ratio: 1.0,
+            no_speech_prob: 0.0,
+            speaker: None,
+            words: Vec::new(),
+        });
+    }
+    Some(voxforge_asr::TranscriptionResult {
+        text,
+        task: "transcribe".to_string(),
+        language,
+        duration_seconds,
+        segments,
+        words: Vec::new(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1225,5 +1396,41 @@ mod tests {
             resample_to_pipeline_rate(vec![9i16, 9], 0, 24000),
             vec![9i16, 9]
         );
+    }
+
+    #[test]
+    fn test_sidecar_transcription_to_pipeline_result_requires_valid_text() {
+        let invalid = voxforge_engine::qwen3::SidecarTranscription {
+            text: "bogus".to_string(),
+            valid: false,
+            detected_language: Some("en".to_string()),
+            language_probability: Some(0.2),
+            duration_seconds: Some(1.0),
+            segments: vec![voxforge_engine::qwen3::SidecarSegment {
+                start_seconds: 0.0,
+                end_seconds: 1.0,
+                text: "bogus".to_string(),
+            }],
+        };
+        assert!(sidecar_transcription_to_pipeline_result(&invalid, None, 1.0).is_none());
+
+        let valid = voxforge_engine::qwen3::SidecarTranscription {
+            text: "  നമസ്കാരം ".to_string(),
+            valid: true,
+            detected_language: Some("ml".to_string()),
+            language_probability: Some(0.9),
+            duration_seconds: Some(2.0),
+            segments: vec![voxforge_engine::qwen3::SidecarSegment {
+                start_seconds: 0.5,
+                end_seconds: 1.25,
+                text: "നമസ്കാരം".to_string(),
+            }],
+        };
+        let result = sidecar_transcription_to_pipeline_result(&valid, None, 9.0).unwrap();
+        assert_eq!(result.text, "നമസ്കാരം");
+        assert_eq!(result.language, "ml-IN");
+        assert_eq!(result.segments.len(), 1);
+        assert_eq!(result.segments[0].start_ms, 500);
+        assert_eq!(result.segments[0].end_ms, 1250);
     }
 }

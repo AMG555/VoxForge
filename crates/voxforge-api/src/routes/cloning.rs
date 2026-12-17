@@ -329,8 +329,35 @@ pub async fn clone_voice(
         ));
     }
 
+    // Resolve the reference transcript and profile language in one pass.
+    // AUTO prefers Whisper's direct audio-language detection from the uploaded
+    // clip (even when a transcript was supplied), then falls back to transcript
+    // text detection, then honestly keeps AUTO. The sidecar also auto-transcribes
+    // a missing transcript when it is live.
+    let prep = voxforge_engine::qwen3::prepare_clone_reference(
+        body.language.as_str(),
+        body.reference_transcript.as_deref(),
+        body.reference_audio_base64.as_deref(),
+    )
+    .await;
+    body.language = prep.language;
+    body.reference_transcript = prep.transcript;
+    body.metadata
+        .insert("language_source".to_string(), prep.language_source);
+    if let Some(transcript_source) = prep.transcript_source {
+        body.metadata
+            .insert("reference_transcript_source".to_string(), transcript_source);
+    }
+    if let Some(probability) = prep.language_probability {
+        body.metadata.insert(
+            "detected_language_probability".to_string(),
+            format!("{probability:.3}"),
+        );
+    }
+
     // Avoid piling up identical profiles when a clone request is retried with
-    // the same name and reference audio.
+    // the same name and reference audio. This runs after language resolution so
+    // an explicit language change is honored instead of replaying the old profile.
     if let Some(ref incoming_audio) = body.reference_audio_base64 {
         let wanted_name = body.name.trim().to_ascii_lowercase();
         for existing in state.voice_profiles.list().await {
@@ -358,10 +385,15 @@ pub async fn clone_voice(
                     // clip — let it through so the profile can be improved.
                     continue;
                 }
+                let existing_language = existing.language.trim();
+                if !existing_language.eq_ignore_ascii_case(body.language.trim()) {
+                    // Explicit/detected language changed for the same clip.
+                    continue;
+                }
                 tracing::info!(
                     profile_id = %existing.id,
                     name = %existing.name,
-                    "Returning existing cloned profile for identical name, reference audio, and transcript"
+                    "Returning existing cloned profile for identical name, reference audio, transcript, and language"
                 );
                 return Ok((
                     StatusCode::CREATED,
@@ -369,32 +401,6 @@ pub async fn clone_voice(
                 ));
             }
         }
-    }
-
-    // Resolve the reference transcript and profile language in one pass.
-    // AUTO prefers Whisper's direct audio-language detection from the uploaded
-    // clip (even when a transcript was supplied), then falls back to transcript
-    // text detection, then honestly keeps AUTO. The sidecar also auto-transcribes
-    // a missing transcript when it is live.
-    let prep = voxforge_engine::qwen3::prepare_clone_reference(
-        body.language.as_str(),
-        body.reference_transcript.as_deref(),
-        body.reference_audio_base64.as_deref(),
-    )
-    .await;
-    body.language = prep.language;
-    body.reference_transcript = prep.transcript;
-    body.metadata
-        .insert("language_source".to_string(), prep.language_source);
-    if let Some(transcript_source) = prep.transcript_source {
-        body.metadata
-            .insert("reference_transcript_source".to_string(), transcript_source);
-    }
-    if let Some(probability) = prep.language_probability {
-        body.metadata.insert(
-            "detected_language_probability".to_string(),
-            format!("{probability:.3}"),
-        );
     }
 
     let profile = engine.clone_voice(&body).await.map_err(|e| {
@@ -498,7 +504,7 @@ pub async fn refine_voice_profile(
             )
         })?;
 
-    let refined = engine
+    let mut refined = engine
         .refine_voice_embedding(&profile, &body.audio_base64)
         .await
         .map_err(|e| {
@@ -524,6 +530,32 @@ pub async fn refine_voice_profile(
                 }),
             )
         })?;
+
+    // The engine clears `reference_transcript` because merged reference audio
+    // no longer matches the old transcript. Keep the caller-supplied refinement
+    // transcript as provenance metadata instead of silently discarding it.
+    if let Some(transcript) = body
+        .transcript
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
+        if transcript.len() <= 10_000 {
+            refined
+                .metadata
+                .insert("refinement_transcript".to_string(), transcript.to_string());
+            refined.metadata.insert(
+                "refinement_transcript_source".to_string(),
+                "request".to_string(),
+            );
+        } else {
+            tracing::warn!(
+                profile_id = %id,
+                transcript_len = transcript.len(),
+                "Ignoring refinement transcript longer than 10,000 characters"
+            );
+        }
+    }
 
     state.voice_profiles.insert(refined.clone()).await;
     // The refined voice has a new embedding but the same id/version-keyed cache

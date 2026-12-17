@@ -904,6 +904,54 @@ def test_faster_whisper_language_detection_is_captured(monkeypatch):
     assert sidecar._get_last_asr_detection() == ("ml", 0.94)
 
 
+def test_faster_whisper_captures_timed_segments(monkeypatch):
+    class FakeInfo:
+        language = "en"
+        language_probability = 0.97
+
+    class FakeSegment:
+        def __init__(self, start, end, text):
+            self.start = start
+            self.end = end
+            self.text = text
+
+    class FakeModel:
+        def transcribe(self, _path, **kwargs):
+            return [
+                FakeSegment(0.0, 1.25, " Hello there. "),
+                FakeSegment(1.25, 2.5, " General Kenobi. "),
+            ], FakeInfo()
+
+    monkeypatch.setattr(sidecar, "_load_whisper_asr", lambda *_a, **_k: ("faster_whisper", FakeModel()))
+    monkeypatch.setattr(sidecar, "_release_implicit_asr", lambda: None)
+    text = sidecar.transcribe_reference_audio("ref.wav", language=None, release_after=True)
+    assert text == "Hello there. General Kenobi."
+    assert sidecar._get_last_asr_segments() == [
+        {"start": 0.0, "end": 1.25, "text": "Hello there."},
+        {"start": 1.25, "end": 2.5, "text": "General Kenobi."},
+    ]
+
+
+def test_openai_whisper_captures_segments(monkeypatch):
+    class FakeWhisperModel:
+        def transcribe(self, _path, **kwargs):
+            return {
+                "text": "Hello there.",
+                "language": "en",
+                "segments": [
+                    {"start": 0.0, "end": 0.8, "text": " Hello there. "},
+                    {"start": 0.8, "end": 1.2, "text": "   "},
+                ],
+            }
+
+    monkeypatch.setattr(sidecar, "_load_whisper_asr", lambda *_a, **_k: ("whisper", FakeWhisperModel()))
+    monkeypatch.setattr(sidecar, "_release_implicit_asr", lambda: None)
+    assert sidecar.transcribe_reference_audio("ref.wav", language=None, release_after=True) == "Hello there."
+    assert sidecar._get_last_asr_segments() == [
+        {"start": 0.0, "end": 0.8, "text": "Hello there."}
+    ]
+
+
 def test_transcribe_reference_audio_serializes_concurrent_requests(monkeypatch):
     active = 0
     max_active = 0
@@ -1297,3 +1345,40 @@ def test_transcribe_endpoint_returns_text_and_confidence(monkeypatch):
     assert body["text"].startswith("Hello")
     assert body["language"] == "en"
     assert body["language_probability"] == 0.98
+    assert body["segments"] == []
+
+
+def test_transcribe_endpoint_forwards_timed_segments(monkeypatch):
+    payload = json.dumps({"audio_base64": "ZHVtbXk=", "language": None}).encode("utf-8")
+    fake_wav = sidecar.Path(r"C:\nonexistent-voxforge-test.wav")
+    monkeypatch.setattr(
+        sidecar,
+        "decode_ref_audio",
+        lambda _raw: (sidecar.np.zeros(24000, dtype=sidecar.np.float32), 24000, str(fake_wav)),
+    )
+
+    def fake_detailed(_path, _lang, _dur):
+        sidecar._set_last_asr_segments(
+            [
+                {"start": 0.0, "end": 1.5, "text": "First line."},
+                {"start": 1.5, "end": 3.0, "text": "Second line."},
+            ]
+        )
+        return "First line. Second line.", None, "en", 0.96
+
+    monkeypatch.setattr(sidecar, "auto_transcribe_reference_detailed", fake_detailed)
+    monkeypatch.setattr(sidecar.os.path, "exists", lambda _p: False)
+
+    handler = _fake_post_handler(
+        {"Content-Length": str(len(payload))},
+        io.BytesIO(payload),
+    )
+    handler.path = "/transcribe"
+    handler.do_POST()
+    code, body = handler.recorded
+    assert code == 200
+    assert body["duration_seconds"] == 1.0
+    assert body["segments"] == [
+        {"start": 0.0, "end": 1.5, "text": "First line."},
+        {"start": 1.5, "end": 3.0, "text": "Second line."},
+    ]
