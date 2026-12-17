@@ -6,7 +6,7 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [Unreleased]
+## [0.12.0] — 2026-12-18
 
 ### Added
 - **Direct audio language detection for cloned reference clips**: Whisper's `/transcribe` language and confidence are now captured by the neural sidecar and returned by `POST /v1/audio/transcriptions` (`language`, `language_probability`) and `POST /v1/voices/clone` profile metadata. With `language: "AUTO"`, cloning detects the spoken language directly from the uploaded clip even when a transcript is supplied, falling back to transcript-text detection only when audio detection is unavailable or low-confidence. CLI and MCP clones share the same resolver.
@@ -20,6 +20,9 @@ Versioning: [Semantic Versioning](https://semver.org/).
 - **Non-English text refinement was stripping lexical words**: `POST /v1/audio/refine`, MCP `refine_text`, and Studio dictation now respect the language (English filler rules apply only to English or omitted), so German “er/um” or other lexical tokens are preserved. Docs now cover `/v1/audio/refine` and the corrected path.
 - **Language-code normalization narrowed**: Chinese script/region mapping (`Hans`/`Hant`/`CN`/`TW`) now applies only when the base language is `zh`, preserving tags such as `en-HK` and `de-CH`.
 - **Studio UI error handling and validation sweep**: API failures share one robust RFC 7807/OpenAI/validation error extractor; native `alert()` dialogs were replaced with inline notices/toasts; clone detection, dictation, manuscript parsing, transcription, and text refinement abort cleanly with stale-response guards; file inputs validate type/size/empty/read errors; clipboard failures are surfaced; modals support Escape/focus trap/restore; workflow JSON import is bounded; watermark verification rejects empty/oversized files; First-Run Wizard surfaces Python probe failures instead of hiding them.
+
+### Changed
+- Embedded Studio UI rebuilt to ship `0.12.0` version labels and the audited UX fixes.
 
 ---
 
