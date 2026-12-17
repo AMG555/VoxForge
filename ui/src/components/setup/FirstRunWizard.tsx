@@ -510,7 +510,11 @@ export const FirstRunWizard: React.FC = () => {
                       <span className="inline-flex items-center space-x-1">
                         <HardDrive className="w-3 h-3 text-success" />
                         <span>
-                          {status ? `${formatGb(status.disk_available_bytes)} free on drive` : 'Checking disk...'}
+                          {status
+                            ? status.disk_available_bytes > 0
+                              ? `${formatGb(status.disk_available_bytes)} free on drive`
+                              : 'Disk space unavailable'
+                            : 'Checking disk...'}
                         </span>
                       </span>
                       <span className="inline-flex items-center space-x-1">

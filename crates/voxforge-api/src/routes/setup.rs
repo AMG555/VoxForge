@@ -390,6 +390,21 @@ pub fn runtime_profile_specs() -> Vec<RuntimeProfileSpec> {
     ]
 }
 
+fn strip_windows_verbatim_prefix(path: &str) -> String {
+    if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        path.to_string()
+    }
+}
+
+fn normalize_path_for_mount_match(target: &Path) -> String {
+    let resolved = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+    strip_windows_verbatim_prefix(&resolved.to_string_lossy())
+}
+
 fn query_disk_space_for_path(target: &Path) -> (u64, u64) {
     let disks = match Disks::new_with_refreshed_list() {
         Ok(d) => d,
@@ -398,10 +413,7 @@ fn query_disk_space_for_path(target: &Path) -> (u64, u64) {
             return (0, 0);
         }
     };
-    let normalized = std::fs::canonicalize(target)
-        .unwrap_or_else(|_| target.to_path_buf())
-        .to_string_lossy()
-        .to_string();
+    let normalized = normalize_path_for_mount_match(target);
 
     let mut best_match_len = 0usize;
     let mut best_avail = 0u64;
@@ -1482,6 +1494,33 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_verbatim_windows_path_is_normalized_for_mount_matching() {
+        assert_eq!(
+            strip_windows_verbatim_prefix(r"\\?\C:\Users\AMAL GEORGE\AppData\Roaming\VoxForge"),
+            r"C:\Users\AMAL GEORGE\AppData\Roaming\VoxForge"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(r"\\?\UNC\server\share\runtime"),
+            r"\\server\share\runtime"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(r"C:\Users\AMAL GEORGE"),
+            r"C:\Users\AMAL GEORGE"
+        );
+    }
+
+    #[test]
+    fn test_query_disk_space_for_existing_dir_returns_space() {
+        let tmp = std::env::temp_dir();
+        let (available, total) = query_disk_space_for_path(&tmp);
+        assert!(
+            available > 0,
+            "expected nonzero free space for {tmp:?}, got {available}"
+        );
+        assert!(total >= available);
     }
 
     #[test]
