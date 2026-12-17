@@ -222,6 +222,63 @@ pub async fn clone_voice(
         }
     }
 
+    // Path-only clone requests used to skip auto-transcription, dedupe, neural
+    // sidecar conditioning, and profile audio embedding because the engine and
+    // sidecar only saw `reference_audio_path`. Read the validated file once and
+    // populate the canonical base64 payload while keeping the path for reference.
+    if body.reference_audio_base64.is_none() {
+        if let Some(ref path) = body.reference_audio_path {
+            const MAX_REFERENCE_FILE_BYTES: u64 = 25 * 1024 * 1024;
+            let p = std::path::Path::new(path.trim());
+            let meta = std::fs::metadata(p).map_err(|e| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(ProblemDetails {
+                        problem_type: "https://voxforge.org/errors/invalid-path".to_string(),
+                        title: "Reference Audio Unreadable".to_string(),
+                        status: 400,
+                        detail: format!(
+                            "Reference audio path '{}' could not be read: {e}",
+                            path.trim()
+                        ),
+                        instance: "/v1/voices/clone".to_string(),
+                    }),
+                )
+            })?;
+            if meta.len() > MAX_REFERENCE_FILE_BYTES {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    Json(ProblemDetails {
+                        problem_type: "https://voxforge.org/errors/payload-too-large".to_string(),
+                        title: "Audio Payload Too Large".to_string(),
+                        status: 400,
+                        detail: format!(
+                            "Reference audio file exceeds the 25MB limit ({} bytes)",
+                            meta.len()
+                        ),
+                        instance: "/v1/voices/clone".to_string(),
+                    }),
+                ));
+            }
+            let bytes = std::fs::read(p).map_err(|e| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(ProblemDetails {
+                        problem_type: "https://voxforge.org/errors/invalid-path".to_string(),
+                        title: "Reference Audio Unreadable".to_string(),
+                        status: 400,
+                        detail: format!(
+                            "Reference audio path '{}' could not be read: {e}",
+                            path.trim()
+                        ),
+                        instance: "/v1/voices/clone".to_string(),
+                    }),
+                )
+            })?;
+            body.reference_audio_base64 = Some(base64_encode(&bytes));
+        }
+    }
+
     // Resolve the target cloning engine
     let engine = state
         .engine_registry
@@ -250,6 +307,22 @@ pub async fn clone_voice(
                 detail: format!(
                     "Engine '{}' does not support zero-shot voice cloning",
                     body.engine_id
+                ),
+                instance: "/v1/voices/clone".to_string(),
+            }),
+        ));
+    }
+
+    let requested_language = body.language.trim();
+    if !voxforge_engine::qwen3::is_valid_language_code(requested_language) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                title: "Invalid Language Code".to_string(),
+                status: StatusCode::BAD_REQUEST.as_u16(),
+                detail: format!(
+                    "The 'language' parameter '{requested_language}' is not a valid BCP-47 language code (e.g. en-US, ml-IN) or AUTO"
                 ),
                 instance: "/v1/voices/clone".to_string(),
             }),

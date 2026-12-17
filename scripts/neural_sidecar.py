@@ -52,7 +52,9 @@ import math
 import os
 import random
 import re
+import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -83,12 +85,14 @@ MAX_PROMPT_CACHE_ENTRIES = 8
 # base64, so payloads can be sizeable, but the server must never trust the client's
 # `Content-Length` and read an unbounded amount into memory.
 MAX_REQUEST_BYTES = 64 * 1024 * 1024
-PROMPT_CACHE_SCHEMA = "v2"
+PROMPT_CACHE_SCHEMA = "v3"
 DEFAULT_OMNIVOICE_STEPS = 32
+MAX_PITCH_SEMITONES = 24.0
 MIN_REFERENCE_SECONDS = 0.25
 
 ACTIVE_BACKEND: Optional[str] = None
 ACTIVE_DEVICE: Optional[str] = None
+_ACTIVE_MODEL_TAG: Optional[str] = None
 _DEVICE_FALLBACK_REASON: Optional[str] = None
 _LOAD_ERROR: Optional[str] = None
 _LAST_DECODE_ERROR: Optional[str] = None
@@ -170,6 +174,7 @@ class VoiceClonePromptCache:
         audio_bytes: bytes,
         ref_text: Optional[str],
         preprocess_tag: str = PROMPT_CACHE_SCHEMA,
+        context: str = "",
     ) -> str:
         hasher = hashlib.sha256()
         hasher.update(backend.encode("utf-8"))
@@ -179,6 +184,8 @@ class VoiceClonePromptCache:
         hasher.update((ref_text or "").encode("utf-8"))
         hasher.update(b":")
         hasher.update(preprocess_tag.encode("utf-8"))
+        hasher.update(b":")
+        hasher.update(context.encode("utf-8"))
         return hasher.hexdigest()
 
     def get(self, key: str) -> Any:
@@ -953,6 +960,7 @@ def _get_offload_dir() -> str:
 def _load_omnivoice(device: str, _allow_cpu_fallback: bool = True) -> bool:
     """Load k2-fsa/OmniVoice with optimal half-precision dtype & CPU fallback."""
     global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE, _LOAD_ERROR, _DEVICE_FALLBACK_REASON
+    global _ACTIVE_MODEL_TAG
     try:
         log.info("Attempting to load k2-fsa/OmniVoice on %s...", device)
         import torch
@@ -1033,6 +1041,11 @@ def _load_omnivoice(device: str, _allow_cpu_fallback: bool = True) -> bool:
                 _tts_model = OmniVoice.from_pretrained(checkpoint, **load_kw)
                 ACTIVE_BACKEND = "omnivoice"
                 ACTIVE_DEVICE = "cpu" if load_kw.get("device_map") == "cpu" else device
+                _ACTIVE_MODEL_TAG = (
+                    f"omnivoice:{checkpoint}:"
+                    f"{getattr(load_kw.get('dtype', 'auto'), '__name__', load_kw.get('dtype', 'auto'))}:"
+                    f"{ACTIVE_DEVICE}"
+                )
                 _LOAD_ERROR = None
                 log.info(
                     "k2-fsa/OmniVoice loaded successfully (%s, device_map=%s, device=%s, 646 languages supported)",
@@ -1239,9 +1252,11 @@ def _load_canto(_device: str) -> bool:
 
 def load_backend(preferred: Optional[str] = None) -> bool:
     global ACTIVE_BACKEND, ACTIVE_DEVICE, _DEVICE_FALLBACK_REASON, _LOAD_ERROR, _tts_model
+    global _ACTIVE_MODEL_TAG
     _configure_runtime_resources()
     ACTIVE_BACKEND = None
     ACTIVE_DEVICE = None
+    _ACTIVE_MODEL_TAG = None
     _tts_model = None
     _DEVICE_FALLBACK_REASON = None
     _LOAD_ERROR = None
@@ -1518,7 +1533,17 @@ def _sliding_window_min(values: np.ndarray, width: int) -> np.ndarray:
         starts = np.arange(n)
         blk_idx = starts // k
         offset = starts % k
-        res = np.where(offset == 0, prefix[blk_idx, k - 1], np.minimum(suffix[blk_idx, offset], prefix[blk_idx + 1, offset - 1]))
+        # `np.where` evaluates both branches eagerly, so the +1 block index
+        # must be clamped: when n % k == 1 the last output sits at offset 0 of
+        # the final block and `blk_idx + 1` would read one block past the array.
+        last_block = blocks.shape[0] - 1
+        next_idx = np.minimum(blk_idx + 1, last_block)
+        prev_offset = np.maximum(offset - 1, 0)
+        res = np.where(
+            offset == 0,
+            prefix[blk_idx, k - 1],
+            np.minimum(suffix[blk_idx, offset], prefix[next_idx, prev_offset]),
+        )
         return res.astype(np.float32)
     return flat_out[:n].astype(np.float32)
 
@@ -1830,16 +1855,80 @@ def normalize_omnivoice_instruct(raw_instruct: Any) -> Optional[str]:
     return joined
 
 
+def _ffmpeg_rubberband_pitch_shift(
+    samples: np.ndarray, sample_rate: int, semitones: float
+) -> Optional[np.ndarray]:
+    """Shift pitch with ffmpeg's Rubber Band filter (formants preserved, duration locked).
+
+    Rubber Band's phase-vocoder implementation keeps substantially more speaker
+    timbre than librosa's smeared STFT pitch shift, so it is preferred whenever a
+    local ffmpeg with the rubberband filter is available.
+    """
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+    ratio = 2.0 ** (float(semitones) / 12.0)
+    try:
+        proc = subprocess.run(
+            [
+                ffmpeg,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "wav",
+                "-i",
+                "pipe:0",
+                "-af",
+                f"rubberband=pitch={ratio:.8f}:formant=preserved",
+                "-f",
+                "wav",
+                "-acodec",
+                "pcm_s16le",
+                "pipe:1",
+            ],
+            input=encode_wav(samples, sample_rate=sample_rate, bit_depth=16),
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+        if proc.returncode != 0 or not proc.stdout:
+            log.debug(
+                "ffmpeg rubberband pitch shift failed (rc=%s): %s",
+                proc.returncode,
+                proc.stderr.decode("utf-8", errors="replace")[:300],
+            )
+            return None
+        decoded = _decode_wav_bytes(proc.stdout)
+        if decoded is None:
+            return None
+        shifted, _out_sr = decoded
+        out = sanitize_audio(shifted)
+        return out if out.size > 0 else None
+    except Exception as exc:  # noqa: BLE001 - optional external dependency
+        log.debug("ffmpeg rubberband pitch shift unavailable: %s", exc)
+        return None
+
+
 def apply_pitch_shift(
     samples: np.ndarray, sample_rate: int, semitones: float
 ) -> np.ndarray:
-    """Shift pitch by semitones while preserving duration (librosa time-stretch + resample)."""
+    """Shift pitch by semitones while preserving duration.
+
+    Prefers ffmpeg Rubber Band (formant preserved) and falls back to librosa's
+    phase-vocoder shift; if neither is usable, leaves audio unchanged and warns.
+    """
     x = sanitize_audio(samples)
     if x.size < 64 or sample_rate <= 0 or abs(float(semitones)) < 1e-3:
         return x
+
+    ffmpeg_shifted = _ffmpeg_rubberband_pitch_shift(x, int(sample_rate), float(semitones))
+    if ffmpeg_shifted is not None:
+        return ffmpeg_shifted
+
     if importlib.util.find_spec("librosa") is None:
         _meta_warn(
-            "Pitch shift was requested but librosa is not installed; "
+            "Pitch shift was requested but neither ffmpeg (rubberband) nor librosa is available; "
             "output pitch was left unchanged."
         )
         return x
@@ -1852,7 +1941,10 @@ def apply_pitch_shift(
         out = sanitize_audio(shifted)
         return out if out.size > 0 else x
     except Exception as exc:  # noqa: BLE001 - report dependency/runtime failures
-        _meta_warn(f"Pitch shift failed ({exc}); output pitch was left unchanged.")
+        _meta_warn(
+            f"Pitch shift failed (ffmpeg rubberband unavailable and librosa error: {exc}); "
+            "output pitch was left unchanged."
+        )
         return x
 
 
@@ -2006,8 +2098,125 @@ def _decode_wav_bytes(raw: bytes) -> Optional[Tuple[np.ndarray, int]]:
     return arr, int(sample_rate)
 
 
+def _looks_like_mp3_or_mpeg(raw: bytes) -> bool:
+    """MPEG audio frame sync (MP3 without ID3) or ADTS AAC, which share 0xFFEx sync."""
+    return len(raw) >= 2 and raw[0] == 0xFF and (raw[1] & 0xE0) == 0xE0
+
+
+def _looks_like_compressed_audio(raw: bytes) -> bool:
+    if not raw:
+        return False
+    if raw.startswith((b"OggS", b"fLaC", b"ID3", b"\x1a\x45\xdf\xa3")):
+        return True
+    if len(raw) >= 12 and raw[4:8] == b"ftyp":
+        return True
+    return _looks_like_mp3_or_mpeg(raw)
+
+
+def _looks_like_audio_container(raw: bytes) -> bool:
+    return raw.startswith((b"RIFF", b"RIFX", b"RF64")) or _looks_like_compressed_audio(raw)
+
+
+def _decode_reference_payload(raw_payload: str) -> bytes:
+    """Decode base64 (data URLs allowed) or explicit all-hex reference audio payloads."""
+    clean = raw_payload.split(",", 1)[1] if "," in raw_payload else raw_payload
+    clean = "".join(clean.split())
+    if not clean:
+        raise ValueError("missing reference audio payload")
+
+    is_hex = (
+        len(clean) >= 8
+        and len(clean) % 2 == 0
+        and all(c in "0123456789abcdefABCDEF" for c in clean)
+    )
+    b64_bytes: Optional[bytes] = None
+    try:
+        padded = clean + ("=" * ((4 - len(clean) % 4) % 4))
+        b64_bytes = base64.b64decode(padded, validate=True)
+    except Exception as exc:
+        if not is_hex:
+            raise ValueError(f"invalid base64/hex reference audio payload: {exc}") from exc
+
+    if is_hex:
+        hex_bytes = bytes.fromhex(clean)
+        # Hex strings are also syntactically valid base64. Prefer hex unless the
+        # base64 interpretation is unmistakably an audio container and hex is not.
+        if b64_bytes is None or _looks_like_audio_container(hex_bytes) or not _looks_like_audio_container(b64_bytes):
+            return hex_bytes
+    if b64_bytes is None:
+        raise ValueError("reference audio payload could not be decoded")
+    return b64_bytes
+
+
+def _decode_compressed_with_ffmpeg(raw: bytes) -> Optional[Tuple[np.ndarray, int]]:
+    """Decode compressed containers (M4A/AAC/MP3/OGG/FLAC) via ffmpeg when available."""
+    import shutil
+    import subprocess
+
+    ffmpeg = os.environ.get("VOXFORGE_FFMPEG", "").strip() or shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+    suffix = ".audio"
+    if len(raw) >= 12 and raw[4:8] == b"ftyp":
+        suffix = ".m4a"
+    elif raw.startswith(b"OggS"):
+        suffix = ".ogg"
+    elif raw.startswith(b"fLaC"):
+        suffix = ".flac"
+    elif raw.startswith((b"ID3", b"\xff\xfb", b"\xff\xf3", b"\xff\xf2")):
+        suffix = ".mp3"
+
+    in_path = None
+    out_path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as src:
+            src.write(raw)
+            src.flush()
+            in_path = src.name
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as dst:
+            out_path = dst.name
+        proc = subprocess.run(
+            [
+                ffmpeg,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-i",
+                in_path,
+                "-vn",
+                "-ac",
+                "1",
+                "-c:a",
+                "pcm_s16le",
+                out_path,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        if proc.returncode != 0:
+            log.debug("ffmpeg reference decode failed (rc=%s): %s", proc.returncode, proc.stderr.strip())
+            return None
+        decoded = _decode_wav_bytes(Path(out_path).read_bytes())
+        if decoded is not None and decoded[0].size > 0:
+            return decoded
+        return None
+    except Exception as exc:  # noqa: BLE001 - optional external decoder
+        log.debug("ffmpeg reference decode unavailable: %s", exc)
+        return None
+    finally:
+        for p in (in_path, out_path):
+            if p:
+                try:
+                    os.unlink(p)
+                except OSError:
+                    pass
+
+
 def decode_ref_audio(b64_or_path: str, strict: bool = False) -> Tuple[np.ndarray, int, Optional[str]]:
-    """Decode reference audio base64/path into clean mono float32 samples + temp WAV path."""
+    """Decode reference audio base64/hex/path into clean mono float32 samples + temp WAV path."""
     global _LAST_DECODE_ERROR
     _LAST_DECODE_ERROR = None
     if not b64_or_path or not isinstance(b64_or_path, str):
@@ -2023,29 +2232,50 @@ def decode_ref_audio(b64_or_path: str, strict: bool = False) -> Tuple[np.ndarray
         if len(b64_or_path) < 4096 and os.path.exists(b64_or_path):
             raw = Path(b64_or_path).read_bytes()
         else:
-            raw_b64 = b64_or_path.split(",", 1)[1] if "," in b64_or_path else b64_or_path
-            raw = base64.b64decode(raw_b64, validate=False)
+            raw = _decode_reference_payload(b64_or_path)
 
         decoded = _decode_wav_bytes(raw)
         if decoded is not None:
             samples, sr = decoded
         else:
-            try:
-                import torchaudio
+            # Compressed containers (MP3/OGG/FLAC/M4A/AAC) are common user
+            # uploads and path-only clones. Try each decoder in order so a
+            # missing optional library does not make the clip unusable.
+            for decoder in ("torchaudio", "soundfile", "ffmpeg"):
+                if decoder == "torchaudio":
+                    try:
+                        import torchaudio
 
-                wav_tensor, sr_t = torchaudio.load(io.BytesIO(raw))
-                samples = downmix_to_mono(wav_tensor.detach().cpu().numpy())
-                sr = int(sr_t)
-            except Exception:
-                is_known_compressed = (
-                    raw.startswith((b"OggS", b"fLaC", b"ID3", b"\x1a\x45\xdf\xa3", b"\xff\xfb"))
-                    or (len(raw) >= 12 and raw[4:8] == b"ftyp")
-                )
+                        wav_tensor, sr_t = torchaudio.load(io.BytesIO(raw))
+                        samples = downmix_to_mono(wav_tensor.detach().cpu().numpy())
+                        sr = int(sr_t)
+                        break
+                    except Exception:
+                        continue
+                if decoder == "soundfile":
+                    try:
+                        import soundfile as sf
+
+                        data, sr_s = sf.read(io.BytesIO(raw), dtype="float32", always_2d=True)
+                        if data.size > 0:
+                            samples = downmix_to_mono(data)
+                            sr = int(sr_s)
+                            break
+                    except Exception:
+                        continue
+                if decoder == "ffmpeg":
+                    ff = _decode_compressed_with_ffmpeg(raw)
+                    if ff is not None:
+                        samples, sr = ff
+                        break
+
+            if samples is None or samples.size == 0:
+                is_known_compressed = _looks_like_compressed_audio(raw)
                 if not is_known_compressed and not raw.startswith((b"RIFF", b"RIFX", b"RF64")) and len(raw) >= 32 and len(raw) % 2 == 0:
                     # Legacy profiles store raw 16-bit signed LE PCM at 24 kHz without RIFF header
                     samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
                     sr = 24000
-                else:
+                elif not is_known_compressed:
                     from scipy.io import wavfile
 
                     sr_s, data = wavfile.read(io.BytesIO(raw))
@@ -2057,6 +2287,10 @@ def decode_ref_audio(b64_or_path: str, strict: bool = False) -> Tuple[np.ndarray
                         arr = data.astype(np.float32)
                     samples = downmix_to_mono(arr)
                     sr = int(sr_s)
+                else:
+                    raise ValueError(
+                        "Compressed audio could not be decoded by torchaudio, soundfile, or ffmpeg"
+                    )
 
         if samples is None or samples.size == 0:
             raise ValueError("Decoded reference audio contained zero samples")
@@ -2163,6 +2397,7 @@ def _compute_raw_prompt_key(
     ref_audio_raw: Any,
     ref_text: Optional[str],
     preprocess_prompt: bool = True,
+    context: str = "",
 ) -> Optional[str]:
     """Hash raw reference input before WAV decoding/DSP so repeat requests hit prompt cache in O(bytes)."""
     if not isinstance(ref_audio_raw, str) or not ref_audio_raw:
@@ -2177,6 +2412,7 @@ def _compute_raw_prompt_key(
         raw_bytes,
         ref_text,
         preprocess_tag=f"raw_{PROMPT_CACHE_SCHEMA}_pre{int(bool(preprocess_prompt))}",
+        context=context,
     )
 
 
@@ -2300,26 +2536,55 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
         raise ValueError("Missing 'text' field")
 
     language = normalize_language_code(body.get("language", "en-US"))
+    raw_reference_language = body.get("reference_language")
+    if raw_reference_language is None or not str(raw_reference_language).strip():
+        raw_reference_language = body.get("language", "en-US")
+    reference_language_str = str(raw_reference_language).strip()
+    if not reference_language_str or reference_language_str.upper() == "AUTO":
+        # Preserve AUTO so reference auto-transcription detects the language
+        # instead of being constrained to English.
+        reference_language = "AUTO"
+    else:
+        reference_language = normalize_language_code(reference_language_str)
+    prompt_context = f"{_ACTIVE_MODEL_TAG or ACTIVE_BACKEND or ''}:{reference_language}"
     text = prepare_indic_narration_text(raw_text, language)
     ref_audio_raw = body.get("reference_audio")
     raw_transcript = body.get("reference_transcript") or body.get("ref_text")
     speed = float(body.get("speed", 1.0))
+    raw_pitch = body.get("pitch", 0.0)
     try:
-        pitch_semitones = float(body.get("pitch", 0.0) or 0.0)
+        requested_pitch = float(raw_pitch if raw_pitch is not None else 0.0)
     except (TypeError, ValueError):
-        pitch_semitones = 0.0
-    if not math.isfinite(pitch_semitones):
-        pitch_semitones = 0.0
-    pitch_semitones = max(-24.0, min(24.0, pitch_semitones))
+        requested_pitch = 0.0
+    if not math.isfinite(requested_pitch):
+        requested_pitch = 0.0
+    pitch_semitones = max(-MAX_PITCH_SEMITONES, min(MAX_PITCH_SEMITONES, requested_pitch))
+    if abs(requested_pitch - pitch_semitones) > 1e-6:
+        _meta_warn(
+            f"Requested pitch shift {requested_pitch:+.2f} st is outside "
+            f"+/-{MAX_PITCH_SEMITONES:.0f} st; clamped to {pitch_semitones:+.2f} st."
+        )
     raw_steps = body.get("num_step", body.get("steps"))
     default_steps = _default_num_steps()
-    refinement_steps = max(4, min(64, int(raw_steps if raw_steps is not None else default_steps)))
+    try:
+        requested_steps = int(raw_steps) if raw_steps is not None else int(default_steps)
+    except (TypeError, ValueError):
+        requested_steps = int(default_steps)
+    refinement_steps = max(4, min(64, requested_steps))
+    if requested_steps != refinement_steps:
+        _meta_warn(
+            f"Requested num_step {requested_steps} is outside 4..64; "
+            f"using {refinement_steps} steps."
+        )
     precision_raw = body.get("precision", body.get("bit_depth", 16))
     try:
         precision = int(precision_raw) if precision_raw is not None else 16
     except (TypeError, ValueError):
         precision = 16
     if precision not in (16, 24, 32):
+        _meta_warn(
+            f"Unsupported precision {precision_raw!r}; falling back to 16-bit WAV."
+        )
         precision = 16
     apply_mastering = _body_bool(body, "mastering", True)
     mastering_profile = str(body.get("mastering_profile") or "").strip().lower()
@@ -2354,7 +2619,11 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
     cached_prompt: Any = None
     if ref_audio_raw and ACTIVE_BACKEND == "omnivoice" and not isolate_vocals:
         raw_prompt_key = _compute_raw_prompt_key(
-            "omnivoice", ref_audio_raw, initial_transcript, preprocess_prompt
+            "omnivoice",
+            ref_audio_raw,
+            initial_transcript,
+            preprocess_prompt,
+            context=prompt_context,
         )
         if raw_prompt_key is not None:
             cached_prompt = _PROMPT_CACHE.get(raw_prompt_key)
@@ -2409,7 +2678,6 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                         "transcription. Supply reference_transcript for best fidelity."
                     )
                 else:
-                    reference_language = body.get("reference_language") or language
                     validated, reason = auto_transcribe_reference(
                         tmp_path, reference_language, reference_duration_s
                     )
@@ -2454,6 +2722,7 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                         cleaned_wav_bytes,
                         cleaned_transcript,
                         preprocess_tag=f"{PROMPT_CACHE_SCHEMA}_pre{int(preprocess_prompt)}",
+                        context=prompt_context,
                     )
                     cached_prompt = _PROMPT_CACHE.get(prompt_key)
                     prompt_cache_hit = cached_prompt is not None

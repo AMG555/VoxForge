@@ -36,6 +36,133 @@ fn encode_base64_bytes(bytes: &[u8]) -> String {
     out
 }
 
+/// True when the bytes carry a compressed audio container/codec signature.
+fn looks_like_compressed_audio(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"OggS")
+        || bytes.starts_with(b"fLaC")
+        || bytes.starts_with(b"ID3")
+        || bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3])
+        || (bytes.len() >= 12 && &bytes[4..8] == b"ftyp")
+        || (bytes.len() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0)
+}
+
+/// Decode in-memory compressed audio (MP3, OGG/Vorbis, FLAC, M4A/AAC/ALAC) to mono PCM16.
+fn decode_compressed_audio_to_pcm16(bytes: &[u8]) -> std::result::Result<(Vec<i16>, u32), String> {
+    use std::io::Cursor;
+    use symphonia::core::audio::SampleBuffer;
+    use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
+    use symphonia::core::errors::Error as SymphoniaError;
+    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::probe::Hint;
+
+    let cursor = Cursor::new(bytes.to_vec());
+    let mss = MediaSourceStream::new(Box::new(cursor), Default::default());
+    let mut hint = Hint::new();
+    if bytes.starts_with(b"OggS") {
+        hint.with_extension("ogg");
+    } else if bytes.starts_with(b"fLaC") {
+        hint.with_extension("flac");
+    } else if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        hint.with_extension("m4a");
+    } else if bytes.starts_with(b"ID3")
+        || (bytes.len() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0)
+    {
+        hint.with_extension("mp3");
+    }
+
+    let probed = symphonia::default::get_probe()
+        .format(
+            &hint,
+            mss,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
+        .map_err(|e| format!("unsupported or malformed compressed audio: {e}"))?;
+    let mut format = probed.format;
+    let track = format
+        .tracks()
+        .iter()
+        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        .ok_or_else(|| "compressed audio contains no decodable track".to_string())?;
+    let track_id = track.id;
+    let mut decoder = symphonia::default::get_codecs()
+        .make(&track.codec_params, &DecoderOptions::default())
+        .map_err(|e| format!("no decoder available for compressed audio: {e}"))?;
+
+    let mut pcm_samples: Vec<i16> = Vec::new();
+    let mut sample_rate = 24_000u32;
+    let mut channels = 1usize;
+
+    loop {
+        let packet = match format.next_packet() {
+            Ok(packet) => packet,
+            Err(SymphoniaError::IoError(ref err))
+                if err.kind() == std::io::ErrorKind::UnexpectedEof =>
+            {
+                break
+            }
+            Err(SymphoniaError::ResetRequired) => break,
+            Err(e) => return Err(format!("error reading compressed audio packet: {e}")),
+        };
+        if packet.track_id() != track_id {
+            continue;
+        }
+        match decoder.decode(&packet) {
+            Ok(audio_buf) => {
+                let spec = *audio_buf.spec();
+                sample_rate = spec.rate;
+                channels = spec.channels.count().max(1);
+                let mut sample_buf = SampleBuffer::<i16>::new(audio_buf.capacity() as u64, spec);
+                sample_buf.copy_interleaved_ref(audio_buf);
+                pcm_samples.extend_from_slice(sample_buf.samples());
+            }
+            Err(SymphoniaError::DecodeError(_)) => continue,
+            Err(SymphoniaError::IoError(ref err))
+                if err.kind() == std::io::ErrorKind::UnexpectedEof =>
+            {
+                break
+            }
+            Err(SymphoniaError::ResetRequired) => break,
+            Err(e) => return Err(format!("error decoding compressed audio frame: {e}")),
+        }
+    }
+
+    if pcm_samples.is_empty() {
+        return Err("compressed audio decoded to zero samples".to_string());
+    }
+    let mono = if channels > 1 {
+        voxforge_audio::WavEncoder::downmix_interleaved_to_mono(&pcm_samples, channels)
+    } else {
+        pcm_samples
+    };
+    Ok((mono, sample_rate))
+}
+
+/// Decode a reference audio payload (RIFF WAV, MP3/OGG/FLAC/M4A compressed, or legacy
+/// raw 24 kHz PCM16) into mono PCM16 samples plus the source sample rate.
+fn decode_reference_audio_bytes(bytes: &[u8]) -> std::result::Result<(Vec<i16>, u32), String> {
+    if bytes.is_empty() {
+        return Err("reference audio payload is empty".to_string());
+    }
+    if bytes.starts_with(b"RIFF") || bytes.starts_with(b"RIFX") || bytes.starts_with(b"RF64") {
+        return voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(bytes)
+            .map_err(|e| format!("invalid WAV reference audio: {e}"));
+    }
+    if looks_like_compressed_audio(bytes) {
+        return decode_compressed_audio_to_pcm16(bytes);
+    }
+    if bytes.len() >= 4 {
+        let pcm: Vec<i16> = bytes
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        return Ok((pcm, 24_000));
+    }
+    Err("reference audio payload is too small or an unsupported format".to_string())
+}
+
 /// Ensure legacy profiles holding raw PCM16 or hex reach the sidecar wrapped in a RIFF WAV container.
 fn normalize_reference_audio_for_sidecar(raw_or_b64: &str) -> String {
     let bytes = decode_audio_payload(raw_or_b64);
@@ -43,11 +170,9 @@ fn normalize_reference_audio_for_sidecar(raw_or_b64: &str) -> String {
         return raw_or_b64.to_string();
     }
     let has_known_container = bytes.starts_with(b"RIFF")
-        || bytes.starts_with(b"OggS")
-        || bytes.starts_with(b"fLaC")
-        || bytes.starts_with(b"ID3")
-        || (bytes.len() >= 12 && &bytes[4..8] == b"ftyp")
-        || bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]);
+        || bytes.starts_with(b"RIFX")
+        || bytes.starts_with(b"RF64")
+        || looks_like_compressed_audio(&bytes);
     if has_known_container {
         return raw_or_b64.to_string();
     }
@@ -147,21 +272,7 @@ impl Qwen3TtsEngine {
         let endpoint_url = std::env::var("VOXFORGE_QWEN3_URL")
             .ok()
             .or_else(|| std::env::var("VOXFORGE_SIDECAR_URL").ok())
-            .or_else(|| {
-                if auto_detect_local_port(9000) {
-                    Some("http://127.0.0.1:9000".to_string())
-                } else if auto_detect_local_port(8880) {
-                    Some("http://127.0.0.1:8880".to_string())
-                } else if auto_detect_local_port(9880) {
-                    Some("http://127.0.0.1:9880".to_string())
-                } else if auto_detect_local_port(8000) {
-                    Some("http://127.0.0.1:8000".to_string())
-                } else if auto_detect_local_port(5000) {
-                    Some("http://127.0.0.1:5000".to_string())
-                } else {
-                    None
-                }
-            });
+            .or_else(auto_detected_sidecar_url);
 
         let mut profiles_map = HashMap::new();
         if let Ok(dir_str) = std::env::var("VOXFORGE_PROFILES_DIR") {
@@ -242,19 +353,7 @@ impl Qwen3TtsEngine {
             }
         }
 
-        let detected = if auto_detect_local_port(9000) {
-            Some("http://127.0.0.1:9000".to_string())
-        } else if auto_detect_local_port(8880) {
-            Some("http://127.0.0.1:8880".to_string())
-        } else if auto_detect_local_port(9880) {
-            Some("http://127.0.0.1:9880".to_string())
-        } else if auto_detect_local_port(8000) {
-            Some("http://127.0.0.1:8000".to_string())
-        } else if auto_detect_local_port(5000) {
-            Some("http://127.0.0.1:5000".to_string())
-        } else {
-            None
-        };
+        let detected = auto_detected_sidecar_url();
 
         if let Ok(mut guard) = self.sidecar_cache.write() {
             *guard = Some((now, detected.clone()));
@@ -827,25 +926,11 @@ impl TtsEngine for Qwen3TtsEngine {
 
         let (pcm, ref_features) = if let Some(ref b64) = request.reference_audio_base64 {
             let bytes = decode_audio_payload(b64);
-            let (raw_samples, sr): (Vec<i16>, u32) = if bytes.starts_with(b"RIFF") {
-                voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(&bytes).unwrap_or_else(|_| {
-                    (
-                        bytes
-                            .chunks_exact(2)
-                            .map(|c| i16::from_le_bytes([c[0], c[1]]))
-                            .collect(),
-                        24000,
-                    )
-                })
-            } else {
-                (
-                    bytes
-                        .chunks_exact(2)
-                        .map(|c| i16::from_le_bytes([c[0], c[1]]))
-                        .collect(),
-                    24000,
-                )
-            };
+            let (raw_samples, sr) = decode_reference_audio_bytes(&bytes).map_err(|e| {
+                VoxForgeError::Config(format!(
+                    "Reference audio could not be decoded: {e} (send WAV, MP3, OGG, FLAC, or M4A)"
+                ))
+            })?;
             // Anti-aliased polyphase resampler — replaces naive 2:1 decimation that caused
             // sibilance aliasing artifacts in cloned voices
             let samples = resample_to_24k(&raw_samples, sr);
@@ -898,25 +983,11 @@ impl TtsEngine for Qwen3TtsEngine {
             let bytes = std::fs::read(p).map_err(|e| {
                 VoxForgeError::Config(format!("Failed reading reference audio file: {e}"))
             })?;
-            let (raw_samples, sr): (Vec<i16>, u32) = if bytes.starts_with(b"RIFF") {
-                voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(&bytes).unwrap_or_else(|_| {
-                    (
-                        bytes
-                            .chunks_exact(2)
-                            .map(|c| i16::from_le_bytes([c[0], c[1]]))
-                            .collect(),
-                        24000,
-                    )
-                })
-            } else {
-                (
-                    bytes
-                        .chunks_exact(2)
-                        .map(|c| i16::from_le_bytes([c[0], c[1]]))
-                        .collect(),
-                    24000,
-                )
-            };
+            let (raw_samples, sr) = decode_reference_audio_bytes(&bytes).map_err(|e| {
+                VoxForgeError::Config(format!(
+                    "Reference audio file could not be decoded: {e} (use WAV, MP3, OGG, FLAC, or M4A)"
+                ))
+            })?;
             let samples = resample_to_24k(&raw_samples, sr);
             // For long recordings (>30s), extract the best 10s window via sliding-window
             // quality scoring.
@@ -1007,18 +1078,12 @@ impl TtsEngine for Qwen3TtsEngine {
         let extra_limit = request.additional_reference_audio_base64.len().min(7);
         for extra_b64 in &request.additional_reference_audio_base64[..extra_limit] {
             let extra_bytes = decode_audio_payload(extra_b64);
-            let (extra_samples_raw, extra_sr): (Vec<i16>, u32) = if extra_bytes.starts_with(b"RIFF")
-            {
-                voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(&extra_bytes)
-                    .unwrap_or_default()
-            } else {
-                (
-                    extra_bytes
-                        .chunks_exact(2)
-                        .map(|c| i16::from_le_bytes([c[0], c[1]]))
-                        .collect(),
-                    24000,
-                )
+            let (extra_samples_raw, extra_sr) = match decode_reference_audio_bytes(&extra_bytes) {
+                Ok(decoded) => decoded,
+                Err(e) => {
+                    tracing::warn!(error = %e, "Skipping undecodable additional reference sample");
+                    continue;
+                }
             };
             // Anti-aliased polyphase resampler for all extra samples
             let extra_samples = resample_to_24k(&extra_samples_raw, extra_sr);
@@ -1249,17 +1314,11 @@ impl TtsEngine for Qwen3TtsEngine {
 
         // Decode and extract embedding from the new sample
         let bytes = decode_audio_payload(new_reference_audio_base64);
-        let (raw_samples, sr): (Vec<i16>, u32) = if bytes.starts_with(b"RIFF") {
-            voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(&bytes).unwrap_or_default()
-        } else {
-            (
-                bytes
-                    .chunks_exact(2)
-                    .map(|c| i16::from_le_bytes([c[0], c[1]]))
-                    .collect(),
-                24000,
-            )
-        };
+        let (raw_samples, sr) = decode_reference_audio_bytes(&bytes).map_err(|e| {
+            VoxForgeError::Config(format!(
+                "New reference audio could not be decoded: {e} (send WAV, MP3, OGG, FLAC, or M4A)"
+            ))
+        })?;
         let new_samples = resample_to_24k(&raw_samples, sr);
 
         if new_samples.len() < 2400 {
@@ -1268,6 +1327,31 @@ impl TtsEngine for Qwen3TtsEngine {
                     .to_string(),
             ));
         }
+
+        // Neural cloning conditions on the stored reference clip, not the Rust
+        // embedding. Fold the new sample into the stored reference audio so
+        // refinement genuinely changes future neural synthesis takes. The old
+        // transcript only describes the old clip, so clear it and let the
+        // sidecar auto-transcribe the merged reference.
+        let merged_reference_wav = (|| -> Option<Vec<u8>> {
+            let existing_bytes = if let Some(ref b64) = profile.reference_audio_base64 {
+                decode_audio_payload(b64)
+            } else {
+                let path = profile.reference_audio_path.as_ref()?;
+                std::fs::read(path).ok()?
+            };
+            let (old_pcm16, old_sr) = decode_reference_audio_bytes(&existing_bytes).ok()?;
+            let mut merged = resample_to_24k(&old_pcm16, old_sr);
+            // 250 ms natural gap between the previous reference and the new sample.
+            merged.extend(std::iter::repeat_n(0i16, 6_000));
+            merged.extend_from_slice(&new_samples);
+            // Keep the payload bounded (~20s); retain the newest material when trimming.
+            let max_len = 24_000 * 20;
+            if merged.len() > max_len {
+                merged.drain(0..merged.len() - max_len);
+            }
+            voxforge_audio::WavEncoder::encode_pcm16_to_wav(&merged, 24_000, 1).ok()
+        })();
 
         let new_embedding = Self::extract_speaker_embedding(&new_samples);
 
@@ -1314,6 +1398,19 @@ impl TtsEngine for Qwen3TtsEngine {
         updated
             .metadata
             .insert("version".to_string(), format!("{}", updated.version));
+        if let Some(ref wav) = merged_reference_wav {
+            updated.reference_audio_base64 = Some(encode_base64_bytes(wav));
+            updated.reference_audio_path = None;
+            updated.reference_transcript = None;
+            updated
+                .metadata
+                .insert("reference_refined".to_string(), "true".to_string());
+        } else {
+            tracing::warn!(
+                profile_id = %profile.id,
+                "Refinement updated embedding but could not merge stored reference audio; neural synthesis will keep using the previous reference clip"
+            );
+        }
 
         // Persist updated profile to disk through the shared atomic writer, which
         // sanitizes the id: joining a stored id raw used to allow `..` or a path
@@ -1359,13 +1456,7 @@ impl Qwen3TtsEngine {
         &self,
         request: &ClonedSynthesisRequest,
     ) -> Result<(AudioChunk, Option<Vec<f32>>)> {
-        let target_lang = normalize_language_code(
-            request
-                .language
-                .as_deref()
-                .filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("AUTO"))
-                .unwrap_or(&request.profile.language),
-        );
+        let target_lang = resolve_cloned_target_language(request);
 
         // 1. Dynamic sidecar resolution: check configured URL, env, or cached auto-detected ports
         let sidecar_url = self.resolve_sidecar_url();
@@ -1595,48 +1686,31 @@ impl Qwen3TtsEngine {
         // 2. Decode reference audio PCM if present
         let ref_audio_opt = if let Some(ref b64) = request.profile.reference_audio_base64 {
             let bytes = decode_audio_payload(b64);
-            if bytes.starts_with(b"RIFF") {
-                match voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(&bytes) {
-                    Ok(pcm) => Some(pcm),
-                    Err(e) => {
-                        // Do not silently fall back to metadata features: say why the
-                        // stored reference was unusable so the quality drop is traceable.
-                        tracing::warn!(
-                            error = %e,
-                            "Failed to decode the stored reference WAV; falling back to profile metadata features"
-                        );
-                        None
-                    }
-                }
-            } else {
-                let pcm: Vec<i16> = bytes
-                    .chunks_exact(2)
-                    .map(|c| i16::from_le_bytes([c[0], c[1]]))
-                    .collect();
-                Some((pcm, 24000))
-            }
-        } else if let Some(ref path_str) = request.profile.reference_audio_path {
-            match std::fs::read(path_str) {
-                Ok(bytes) if bytes.starts_with(b"RIFF") => {
-                    match voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(&bytes) {
-                        Ok(pcm) => Some(pcm),
-                        Err(e) => {
-                            tracing::warn!(
-                                path = %path_str,
-                                error = %e,
-                                "Failed to decode the reference WAV on disk; falling back to profile metadata features"
-                            );
-                            None
-                        }
-                    }
-                }
-                Ok(_) => {
+            match decode_reference_audio_bytes(&bytes) {
+                Ok(pcm) => Some(pcm),
+                Err(e) => {
+                    // Do not silently fall back to metadata features: say why the
+                    // stored reference was unusable so the quality drop is traceable.
                     tracing::warn!(
-                        path = %path_str,
-                        "Reference audio file is not a RIFF WAV; falling back to profile metadata features"
+                        error = %e,
+                        "Failed to decode the stored reference audio; falling back to profile metadata features"
                     );
                     None
                 }
+            }
+        } else if let Some(ref path_str) = request.profile.reference_audio_path {
+            match std::fs::read(path_str) {
+                Ok(bytes) => match decode_reference_audio_bytes(&bytes) {
+                    Ok(pcm) => Some(pcm),
+                    Err(e) => {
+                        tracing::warn!(
+                            path = %path_str,
+                            error = %e,
+                            "Failed to decode the reference audio file on disk; falling back to profile metadata features"
+                        );
+                        None
+                    }
+                },
                 Err(e) => {
                     tracing::warn!(
                         path = %path_str,
@@ -2433,6 +2507,42 @@ pub(crate) static EDGE_TTS_LANG_TABLE: &[(&str, &str, &str)] = &[
     ("el-GR", "el-GR-NestorasNeural", "el-GR-AthinaNeural"),
 ];
 
+/// Return `true` when `lang` is empty, `AUTO`, a known display name, or a
+/// BCP-47-shaped language tag (`en`, `en-US`, `ml-IN`, `zh-CN-liaoning`, `arb`).
+///
+/// `normalize_language_code` is deliberately lenient because profile data may
+/// contain legacy values, but request validation must not silently turn
+/// garbage such as `"not-a-lang"` into a fake profile language.
+pub fn is_valid_language_code(lang: &str) -> bool {
+    let trimmed = lang.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("AUTO") {
+        return true;
+    }
+    let lower = trimmed.to_lowercase();
+    if matches!(
+        lower.as_str(),
+        "portuguese (brazil)"
+            | "brazilian portuguese"
+            | "portuguese (portugal)"
+            | "european portuguese"
+            | "chinese (simplified)"
+            | "chinese (traditional)"
+    ) {
+        return true;
+    }
+    let normalized = trimmed.replace('_', "-");
+    let mut parts = normalized.split('-');
+    let Some(primary) = parts.next() else {
+        return false;
+    };
+    if !(2..=8).contains(&primary.len()) || !primary.chars().all(|c| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    parts.all(|part| {
+        (2..=8).contains(&part.len()) && part.chars().all(|c| c.is_ascii_alphanumeric())
+    })
+}
+
 /// Normalize BCP-47 locales, ISO 639-3 macrolanguage codes, Romanized tags, and display names.
 pub fn normalize_language_code(lang: &str) -> String {
     let trimmed = lang.trim();
@@ -2522,6 +2632,40 @@ pub fn normalize_language_code(lang: &str) -> String {
         return format!("{base}-{region}");
     }
     base.to_string()
+}
+
+/// Resolve the target synthesis language for a cloned-voice request.
+///
+/// Explicit request language wins, then a resolved profile language. When both
+/// are unset/AUTO, infer from the text script/language instead of forcing en-US.
+fn resolve_cloned_target_language(request: &ClonedSynthesisRequest) -> String {
+    let explicit_language = request
+        .language
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("AUTO"));
+    let profile_language = request.profile.language.trim();
+    if let Some(lang) = explicit_language {
+        return normalize_language_code(lang);
+    }
+    if !profile_language.is_empty() && !profile_language.eq_ignore_ascii_case("AUTO") {
+        return normalize_language_code(profile_language);
+    }
+    let script = detect_script_lang(&request.text);
+    if !script.is_empty() {
+        return normalize_language_code(script);
+    }
+    if let Some(detected) = crate::lang_detect::detect_language(&request.text) {
+        let normalized = normalize_language_code(detected.code);
+        // English has no region-specific default from the stop-word detector;
+        // keep the long-standing en-US default for AUTO cloned synthesis.
+        return if normalized == "en" {
+            "en-US".to_string()
+        } else {
+            normalized
+        };
+    }
+    "en-US".to_string()
 }
 
 /// Detect which Unicode script block dominates the text.
@@ -2673,6 +2817,27 @@ pub fn resolve_cross_lingual_base_voice(
 
     // 4. English fallback
     pick("en-US-GuyNeural", "en-US-AriaNeural")
+}
+
+/// Auto-discover a local neural sidecar on the well-known ports.
+///
+/// Unit tests must stay hermetic: a developer running the app with a live sidecar
+/// on port 9000 used to leak that server into engine tests (fake reference audio
+/// was rejected by the real OmniVoice worker). Explicit `VOXFORGE_*_URL` env vars
+/// and `with_endpoint` still work under test.
+#[cfg(not(test))]
+fn auto_detected_sidecar_url() -> Option<String> {
+    for port in [9000u16, 8880, 9880, 8000, 5000] {
+        if auto_detect_local_port(port) {
+            return Some(format!("http://127.0.0.1:{port}"));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+fn auto_detected_sidecar_url() -> Option<String> {
+    None
 }
 
 fn auto_detect_local_port(port: u16) -> bool {
@@ -2904,6 +3069,18 @@ mod tests {
 
         // ISO 639-3 macrolanguage codes & expanded scripts
         assert_eq!(normalize_language_code("arb"), "ar");
+        assert!(is_valid_language_code("en"));
+        assert!(is_valid_language_code("en-US"));
+        assert!(is_valid_language_code("ml_IN"));
+        assert!(is_valid_language_code("zh-CN-liaoning"));
+        assert!(is_valid_language_code("AUTO"));
+        assert!(is_valid_language_code("Portuguese (Brazil)"));
+        assert!(!is_valid_language_code("not-a-lang"));
+        assert!(!is_valid_language_code("english please"));
+        assert!(!is_valid_language_code("-en"));
+        assert!(!is_valid_language_code("en-"));
+        assert!(!is_valid_language_code("x1"));
+        assert_eq!(normalize_language_code("arb"), "ar");
         assert_eq!(normalize_language_code("mal"), "ml");
         assert_eq!(normalize_language_code("ml-Latn"), "ml");
         assert_eq!(normalize_language_code("Portuguese (Brazil)"), "pt-BR");
@@ -2995,6 +3172,122 @@ mod tests {
         // Embedding should have non-trivial variation
         let non_zero_count = emb.iter().filter(|&&v| v.abs() > 0.0001).count();
         assert!(non_zero_count > 400);
+    }
+
+    #[test]
+    fn test_cloned_target_language_auto_resolves_from_text() {
+        let make_req = |profile_language: &str, request_language: Option<&str>, text: &str| {
+            ClonedSynthesisRequest {
+                text: text.to_string(),
+                profile: voxforge_core::models::VoiceProfile {
+                    id: "auto-lang-profile".to_string(),
+                    name: "Auto Lang".to_string(),
+                    engine_id: "qwen3-tts".to_string(),
+                    description: None,
+                    language: profile_language.to_string(),
+                    gender: None,
+                    reference_audio_path: None,
+                    reference_audio_base64: None,
+                    reference_transcript: None,
+                    embedding: None,
+                    clone_capabilities: None,
+                    similarity_score: None,
+                    sample_count: 1,
+                    version: 1,
+                    metadata: HashMap::new(),
+                    created_at: Utc::now(),
+                    refined_at: None,
+                },
+                speed: 1.0,
+                pitch: 0.0,
+                format: AudioContainerFormat::Wav,
+                language: request_language.map(str::to_string),
+                instruct: None,
+                num_step: None,
+                seed: None,
+                precision: None,
+                preprocess_prompt: None,
+                split_sentences: None,
+                sentence_pause_ms: None,
+                isolate_vocals: None,
+                mastering: None,
+                mastering_profile: None,
+            }
+        };
+
+        // AUTO profile + Malayalam text must target Malayalam, not en-US.
+        assert_eq!(
+            resolve_cloned_target_language(&make_req("AUTO", None, "നമസ്കാരം, സുഖമാണോ?")),
+            "ml"
+        );
+        // Explicit request language wins.
+        assert_eq!(
+            resolve_cloned_target_language(&make_req("AUTO", Some("en-US"), "നമസ്കാരം")),
+            "en-US"
+        );
+        // Resolved profile language is kept.
+        assert_eq!(
+            resolve_cloned_target_language(&make_req("ml-IN", None, "Hello there")),
+            "ml-IN"
+        );
+        // Latin text under AUTO resolves via language detection or en-US fallback.
+        assert_eq!(
+            resolve_cloned_target_language(&make_req("AUTO", None, "Hello there, how are you?")),
+            "en-US"
+        );
+    }
+
+    #[test]
+    fn test_decode_compressed_reference_formats() {
+        // Tiny 0.1s 8kHz tone fixtures encoded by ffmpeg in MP3/OGG/FLAC/M4A.
+        // Every container the API accepts must decode to real samples instead of
+        // being reinterpreted as raw PCM16 garbage.
+        let fixtures: [(&str, &[u8]); 4] = [
+            (
+                "mp3",
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/ref_sample.mp3"
+                )),
+            ),
+            (
+                "ogg",
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/ref_sample.ogg"
+                )),
+            ),
+            (
+                "flac",
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/ref_sample.flac"
+                )),
+            ),
+            (
+                "m4a",
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/ref_sample.m4a"
+                )),
+            ),
+        ];
+        for (name, bytes) in fixtures {
+            assert!(
+                looks_like_compressed_audio(bytes),
+                "{name} fixture must be detected as compressed"
+            );
+            let (samples, sr) = decode_reference_audio_bytes(bytes)
+                .unwrap_or_else(|e| panic!("{name} fixture failed to decode: {e}"));
+            assert!(!samples.is_empty(), "{name} decoded to zero samples");
+            assert!(sr > 0, "{name} returned zero sample rate");
+            assert!(samples.iter().any(|&s| s != 0), "{name} decoded to silence");
+
+            // Compressed payloads already have a container; normalization must
+            // leave them untouched rather than wrapping them as raw PCM16.
+            let b64 = encode_base64_bytes(bytes);
+            assert_eq!(normalize_reference_audio_for_sidecar(&b64), b64);
+        }
     }
 
     #[test]
@@ -3234,8 +3527,15 @@ mod tests {
         assert!(profile_v1.refined_at.is_none());
 
         // Refine with a second sample
+        let original_reference = profile_v1.reference_audio_base64.clone();
         let profile_v2 = engine
-            .refine_voice_embedding(&profile_v1, &make_pcm_b64(75))
+            .refine_voice_embedding(
+                &voxforge_core::models::VoiceProfile {
+                    reference_transcript: Some("Old clip transcript".to_string()),
+                    ..profile_v1.clone()
+                },
+                &make_pcm_b64(75),
+            )
             .await
             .expect("Refinement must succeed");
 
@@ -3245,6 +3545,31 @@ mod tests {
         assert!(profile_v2.similarity_score.is_some());
         let sim = profile_v2.similarity_score.unwrap();
         assert!((0.0..=1.0).contains(&sim));
+
+        // Neural synthesis conditions on the stored reference audio, so refinement
+        // must fold the new sample into that reference and drop the stale
+        // transcript rather than only updating the Rust embedding metadata.
+        let refined_reference = profile_v2
+            .reference_audio_base64
+            .as_ref()
+            .expect("Refinement must keep merged reference audio");
+        assert_ne!(Some(refined_reference), original_reference.as_ref());
+        assert!(profile_v2.reference_transcript.is_none());
+        assert_eq!(
+            profile_v2
+                .metadata
+                .get("reference_refined")
+                .map(String::as_str),
+            Some("true")
+        );
+        let refined_bytes = decode_audio_payload(refined_reference);
+        assert!(refined_bytes.starts_with(b"RIFF"));
+        let (merged_pcm, merged_sr) =
+            voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(&refined_bytes)
+                .expect("Merged reference must be a valid WAV");
+        assert_eq!(merged_sr, 24_000);
+        // 4800 samples old + 6000 samples gap + 4800 samples new = 15600
+        assert_eq!(merged_pcm.len(), 15_600);
 
         // Embedding must still be unit-normalized
         let emb = profile_v2.embedding.as_ref().unwrap();

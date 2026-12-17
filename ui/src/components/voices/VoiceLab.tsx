@@ -1972,9 +1972,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       setRefineStatus(`Profile refined to v${(refined as any).version ?? 2} with ${(refined as any).sample_count ?? 2} samples.`);
       setTimeout(() => setRefineStatus(null), 5000);
     } catch (err: any) {
-      console.warn('Voice refinement offline or unsupported:', err);
-      setRefineStatus('Refinement not available (backend offline).');
-      setTimeout(() => setRefineStatus(null), 4000);
+      console.error('Voice refinement failed:', err);
+      setRefineStatus(`Refinement failed: ${err?.message || 'backend unavailable or sample rejected.'}`);
+      setTimeout(() => setRefineStatus(null), 8000);
     } finally {
       setIsRefining(false);
       if (refineFileInputRef.current) refineFileInputRef.current.value = '';

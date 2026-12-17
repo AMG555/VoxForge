@@ -15,7 +15,7 @@ pub const MAX_AUDIO_PAYLOAD_CHARS: usize = 32 * 1024 * 1024;
 
 /// Permitted file extensions for input audio/media files.
 const ALLOWED_INPUT_EXTENSIONS: &[&str] = &[
-    "wav", "wave", "mp3", "mp4", "mkv", "mov", "webm", "flac", "ogg", "pcm", "json",
+    "wav", "wave", "mp3", "mp4", "mkv", "mov", "webm", "flac", "ogg", "m4a", "pcm", "json",
 ];
 
 /// Permitted file extensions for generated output files.

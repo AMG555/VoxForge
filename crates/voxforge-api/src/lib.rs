@@ -1698,6 +1698,73 @@ mod tests {
         );
     }
 
+    /// Integration test: path-only clone requests must read the validated file into
+    /// the canonical base64 payload so auto-transcription, dedupe, and neural
+    /// sidecar conditioning all see the reference audio.
+    #[tokio::test]
+    async fn test_clone_path_only_reads_reference_bytes_and_dedupes() {
+        let state = setup_test_state(None).await;
+        let temp_dir =
+            std::env::temp_dir().join(format!("voxforge_api_path_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let wav_path = temp_dir.join("reference.wav");
+        let pcm: Vec<i16> = (0..4800).map(|i| ((i % 90) * 120) as i16).collect();
+        let wav = voxforge_audio::WavEncoder::encode_pcm16_to_wav(&pcm, 24000, 1).unwrap();
+        std::fs::write(&wav_path, &wav).unwrap();
+
+        let app = create_app(state.clone());
+        let clone_body = serde_json::json!({
+            "name": "Path Only Clone",
+            "engine_id": "mock-tts",
+            "reference_audio_path": wav_path.to_str().unwrap(),
+            "reference_transcript": "Path only reference transcript.",
+            "language": "en-US"
+        });
+        let make_req = |body: &serde_json::Value| {
+            Request::builder()
+                .method("POST")
+                .uri("/v1/voices/clone")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap()
+        };
+
+        let res = app.clone().oneshot(make_req(&clone_body)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let profile_id = json["id"].as_str().unwrap().to_string();
+
+        let stored = state
+            .voice_profiles
+            .get(&profile_id)
+            .await
+            .expect("Cloned profile must be persisted");
+        let expected_b64 = routes::cloning::base64_encode(&wav);
+        assert_eq!(
+            stored.reference_audio_base64.as_deref(),
+            Some(expected_b64.as_str()),
+            "Path-only clone must canonicalize file bytes into reference_audio_base64"
+        );
+
+        // Retried identical path-only clone should dedupe to the same profile.
+        let res = app.clone().oneshot(make_req(&clone_body)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["id"].as_str().unwrap(), profile_id);
+        let matching = state
+            .voice_profiles
+            .list()
+            .await
+            .into_iter()
+            .filter(|p| p.name == "Path Only Clone")
+            .count();
+        assert_eq!(matching, 1, "Retried path-only clone must not duplicate");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
     /// Integration test: full clone → verify → refine → delete lifecycle via HTTP.
     #[tokio::test]
     async fn test_clone_verify_refine_delete_lifecycle() {

@@ -744,6 +744,43 @@ async fn run_clone(args: CloneArgs) -> Result<()> {
     let bytes = std::fs::read(&args.audio)?;
     let hex_encoded = hex::encode(&bytes);
 
+    let requested_language = args.language.trim();
+    let auto_language =
+        requested_language.is_empty() || requested_language.eq_ignore_ascii_case("AUTO");
+    let mut reference_transcript = args
+        .transcript
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string);
+    if reference_transcript.is_none() {
+        let hint = if auto_language {
+            None
+        } else {
+            Some(requested_language)
+        };
+        if let Some(transcript) =
+            voxforge_engine::qwen3::transcribe_via_sidecar(&hex_encoded, hint).await
+        {
+            let cleaned = transcript.trim();
+            if cleaned.chars().count() >= 3
+                && !cleaned.contains('\u{FFFD}')
+                && cleaned.chars().any(|c| c.is_alphanumeric())
+            {
+                reference_transcript = Some(cleaned.to_string());
+            }
+        }
+    }
+    let resolved_language = if auto_language {
+        reference_transcript
+            .as_deref()
+            .and_then(voxforge_engine::lang_detect::detect_language)
+            .map(|d| voxforge_engine::qwen3::normalize_language_code(d.code))
+            .unwrap_or_else(|| "AUTO".to_string())
+    } else {
+        voxforge_engine::qwen3::normalize_language_code(requested_language)
+    };
+
     let gender = match args.gender.to_lowercase().as_str() {
         "male" => voxforge_core::models::Gender::Male,
         "female" => voxforge_core::models::Gender::Female,
@@ -756,9 +793,9 @@ async fn run_clone(args: CloneArgs) -> Result<()> {
         reference_audio_base64: Some(hex_encoded),
         reference_audio_path: Some(args.audio.to_string_lossy().to_string()),
         reference_audio_url: None,
-        reference_transcript: args.transcript,
+        reference_transcript,
         additional_reference_audio_base64: vec![],
-        language: args.language,
+        language: resolved_language,
         description: Some(format!("Cloned voice profile for {}", args.name)),
         gender: Some(gender),
         metadata: std::collections::HashMap::new(),

@@ -185,12 +185,12 @@ fn validate_speech_request(
     }
 
     if let Some(steps) = payload.num_step {
-        if !(4..=128).contains(&steps) {
+        if !(4..=64).contains(&steps) {
             let err = ProblemDetails {
                 problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
                 title: "Invalid num_step Parameter".to_string(),
                 status: StatusCode::BAD_REQUEST.as_u16(),
-                detail: "The 'num_step' parameter must be between 4 and 128".to_string(),
+                detail: "The 'num_step' parameter must be between 4 and 64".to_string(),
                 instance: "/v1/audio/speech".to_string(),
             };
             return Err((StatusCode::BAD_REQUEST, Json(err)));
@@ -232,6 +232,22 @@ fn validate_speech_request(
                 status: StatusCode::BAD_REQUEST.as_u16(),
                 detail: "The 'mastering_profile' parameter must be 'broadcast' or 'intimate'"
                     .to_string(),
+                instance: "/v1/audio/speech".to_string(),
+            };
+            return Err((StatusCode::BAD_REQUEST, Json(err)));
+        }
+    }
+
+    if let Some(ref language) = payload.language {
+        if !voxforge_engine::qwen3::is_valid_language_code(language) {
+            let err = ProblemDetails {
+                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                title: "Invalid language Parameter".to_string(),
+                status: StatusCode::BAD_REQUEST.as_u16(),
+                detail: format!(
+                    "The 'language' parameter '{}' is not a valid BCP-47 language code (e.g. en-US, ml-IN) or AUTO",
+                    language.trim()
+                ),
                 instance: "/v1/audio/speech".to_string(),
             };
             return Err((StatusCode::BAD_REQUEST, Json(err)));

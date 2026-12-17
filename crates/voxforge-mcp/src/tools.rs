@@ -23,7 +23,9 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                     },
                     "pitch": {
                         "type": "number",
-                        "description": "Pitch shift in semitones (-12.0 to 12.0). Default is 0.0"
+                        "minimum": -50.0,
+                        "maximum": 50.0,
+                        "description": "Pitch shift in semitones (-50.0 to 50.0; neural sidecars clamp to +/-24). Default is 0.0"
                     },
                     "language": {
                         "type": "string",
@@ -41,6 +43,12 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                         "type": "integer",
                         "enum": [16, 24, 32],
                         "description": "Optional WAV output bit depth (16, 24, or 32). Default is 16"
+                    },
+                    "num_step": {
+                        "type": "integer",
+                        "minimum": 4,
+                        "maximum": 64,
+                        "description": "Neural cloning only: diffusion/flow sampling steps (4-64). Default is 32 for OmniVoice"
                     },
                     "preprocess_prompt": {
                         "type": "boolean",
@@ -94,11 +102,11 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                     },
                     "reference_audio_base64": {
                         "type": "string",
-                        "description": "Base64 or hex-encoded reference audio clip (WAV or 16-bit PCM)"
+                        "description": "Base64 or hex-encoded reference audio clip (WAV, MP3, OGG, FLAC, or M4A)"
                     },
                     "reference_audio_path": {
                         "type": "string",
-                        "description": "Local filesystem path to reference audio file (.wav, .mp3, etc.)"
+                        "description": "Local filesystem path to reference audio file (.wav, .mp3, .ogg, .flac, .m4a)"
                     },
                     "engine_id": {
                         "type": "string",
@@ -106,7 +114,7 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                     },
                     "language": {
                         "type": "string",
-                        "description": "Primary ISO language code (e.g. en-US). Default: en-US"
+                        "description": "Primary ISO language code (e.g. en-US) or AUTO to detect from the reference transcript. Default: en-US"
                     },
                     "description": {
                         "type": "string",
@@ -114,7 +122,7 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                     },
                     "reference_transcript": {
                         "type": "string",
-                        "description": "Optional exact text transcript of reference audio to improve cloning fidelity"
+                        "description": "Optional exact text transcript of reference audio to improve cloning fidelity. Auto-transcribed via the neural sidecar when omitted"
                     }
                 },
                 "required": ["name"],

@@ -483,24 +483,57 @@ impl McpServer {
                     .unwrap_or("en-US-AriaNeural");
                 let speed = args.get("speed").and_then(|s| s.as_f64()).unwrap_or(1.0) as f32;
                 let pitch = args.get("pitch").and_then(|p| p.as_f64()).unwrap_or(0.0) as f32;
-                let language = args
+                if !pitch.is_finite() || !(-50.0..=50.0).contains(&pitch) {
+                    return ToolCallResult::error(
+                        "Parameter 'pitch' must be a finite number between -50.0 and 50.0",
+                    );
+                }
+                if !speed.is_finite() || !(0.25..=4.0).contains(&speed) {
+                    return ToolCallResult::error("Parameter 'speed' must be between 0.25 and 4.0");
+                }
+                let num_step = match args.get("num_step") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(v) => match v.as_u64() {
+                        Some(steps) if (4..=64).contains(&steps) => Some(steps as u32),
+                        _ => {
+                            return ToolCallResult::error(
+                                "Parameter 'num_step' must be an integer between 4 and 64",
+                            );
+                        }
+                    },
+                };
+                let language = match args
                     .get("language")
                     .and_then(|l| l.as_str())
                     .map(str::trim)
                     .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("AUTO"))
-                    .map(voxforge_engine::qwen3::normalize_language_code);
+                {
+                    Some(lang) => {
+                        if !voxforge_engine::qwen3::is_valid_language_code(lang) {
+                            return ToolCallResult::error(format!(
+                                "Parameter 'language' ('{lang}') must be a valid BCP-47 code (e.g. en-US, ml-IN) or AUTO"
+                            ));
+                        }
+                        Some(voxforge_engine::qwen3::normalize_language_code(lang))
+                    }
+                    None => None,
+                };
                 let instruct = args
                     .get("instruct")
                     .and_then(|i| i.as_str())
                     .map(|s| s.to_string());
                 let seed = args.get("seed").and_then(|s| s.as_u64());
-                let precision =
-                    args.get("precision")
-                        .and_then(|p| p.as_u64())
-                        .and_then(|v| match v {
-                            16 | 24 | 32 => Some(v as u16),
-                            _ => None,
-                        });
+                let precision = match args.get("precision") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(v) => match v.as_u64() {
+                        Some(depth @ (16 | 24 | 32)) => Some(depth as u16),
+                        _ => {
+                            return ToolCallResult::error(
+                                "Parameter 'precision' must be 16, 24, or 32",
+                            );
+                        }
+                    },
+                };
                 let output_file = args.get("output_file").and_then(|f| f.as_str());
                 let output_mode = args.get("output_mode").and_then(|m| m.as_str());
                 let preprocess_prompt = args.get("preprocess_prompt").and_then(|v| v.as_bool());
@@ -573,7 +606,7 @@ impl McpServer {
                             format: AudioContainerFormat::Wav,
                             language: language.clone(),
                             instruct: instruct.clone(),
-                            num_step: None,
+                            num_step,
                             seed,
                             precision,
                             preprocess_prompt,
@@ -721,6 +754,15 @@ impl McpServer {
                         Ok(p) => p,
                         Err(e) => return ToolCallResult::error(e),
                     };
+                    if let Ok(meta) = std::fs::metadata(&safe_path) {
+                        const MAX_REFERENCE_FILE_BYTES: u64 = 25 * 1024 * 1024;
+                        if meta.len() > MAX_REFERENCE_FILE_BYTES {
+                            return ToolCallResult::error(format!(
+                                "Reference audio file exceeds the 25MB limit ({} bytes)",
+                                meta.len()
+                            ));
+                        }
+                    }
                     match run_blocking(move || {
                         std::fs::read(&safe_path).map(hex::encode).map_err(|e| {
                             format!("Failed reading reference audio file {safe_path:?}: {e}")
@@ -749,16 +791,92 @@ impl McpServer {
                     }
                 };
 
+                let requested_language = lang.trim();
+                if !voxforge_engine::qwen3::is_valid_language_code(requested_language) {
+                    return ToolCallResult::error(format!(
+                        "Parameter 'language' ('{requested_language}') must be a valid BCP-47 code (e.g. en-US, ml-IN) or AUTO"
+                    ));
+                }
+                let auto_language = requested_language.is_empty()
+                    || requested_language.eq_ignore_ascii_case("AUTO");
+                let mut reference_transcript = args
+                    .get("reference_transcript")
+                    .and_then(|t| t.as_str())
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .map(|t| t.to_string());
+                if reference_transcript.is_none() {
+                    let lang_hint = if auto_language {
+                        None
+                    } else {
+                        Some(requested_language)
+                    };
+                    if let Some(transcript) =
+                        voxforge_engine::qwen3::transcribe_via_sidecar(&audio_hex, lang_hint).await
+                    {
+                        let cleaned = transcript.trim();
+                        if cleaned.chars().count() >= 3
+                            && !cleaned.contains('\u{FFFD}')
+                            && cleaned.chars().any(|c| c.is_alphanumeric())
+                        {
+                            reference_transcript = Some(cleaned.to_string());
+                        } else {
+                            tracing::warn!(
+                                transcript = %cleaned,
+                                "Discarding implausible MCP auto-transcript for cloned reference audio"
+                            );
+                        }
+                    }
+                }
+                let resolved_language = if auto_language {
+                    reference_transcript
+                        .as_deref()
+                        .and_then(voxforge_engine::lang_detect::detect_language)
+                        .map(|d| voxforge_engine::qwen3::normalize_language_code(d.code))
+                        .unwrap_or_else(|| "AUTO".to_string())
+                } else {
+                    voxforge_engine::qwen3::normalize_language_code(requested_language)
+                };
+
+                // Dedupe retried clones with identical engine, name, audio, and transcript.
+                let wanted_name = name.trim().to_ascii_lowercase();
+                for existing in self.voice_profiles.list().await {
+                    if existing.engine_id != engine_id
+                        || existing.name.trim().to_ascii_lowercase() != wanted_name
+                    {
+                        continue;
+                    }
+                    if existing.reference_audio_base64.as_deref() != Some(audio_hex.as_str()) {
+                        continue;
+                    }
+                    let existing_transcript = existing
+                        .reference_transcript
+                        .as_deref()
+                        .map(str::trim)
+                        .unwrap_or("");
+                    let incoming_transcript = reference_transcript.as_deref().unwrap_or("");
+                    if !existing_transcript.eq_ignore_ascii_case(incoming_transcript)
+                        && !incoming_transcript.is_empty()
+                    {
+                        continue;
+                    }
+                    return ToolCallResult::json(&serde_json::json!({
+                        "status": "existing",
+                        "profile_id": existing.id,
+                        "name": existing.name,
+                        "embedding_dim": existing.embedding.as_ref().map(|e| e.len()).unwrap_or(0),
+                        "language": existing.language,
+                        "reference_transcript": existing.reference_transcript
+                    }));
+                }
+
                 let clone_req = CloneVoiceRequest {
                     name: name.to_string(),
                     engine_id: engine_id.to_string(),
                     reference_audio_base64: Some(audio_hex),
                     reference_audio_path: ref_audio_path.map(|s| s.to_string()),
                     reference_audio_url: None,
-                    reference_transcript: args
-                        .get("reference_transcript")
-                        .and_then(|t| t.as_str())
-                        .map(|s| s.to_string()),
+                    reference_transcript,
                     additional_reference_audio_base64: args
                         .get("additional_reference_audio_base64")
                         .and_then(|v| v.as_array())
@@ -768,7 +886,7 @@ impl McpServer {
                                 .collect()
                         })
                         .unwrap_or_default(),
-                    language: lang.to_string(),
+                    language: resolved_language,
                     description: desc.map(|d| d.to_string()),
                     gender: None,
                     metadata: std::collections::HashMap::new(),
@@ -782,7 +900,8 @@ impl McpServer {
                             "profile_id": profile.id,
                             "name": profile.name,
                             "embedding_dim": profile.embedding.as_ref().map(|e| e.len()).unwrap_or(0),
-                            "language": profile.language
+                            "language": profile.language,
+                            "reference_transcript": profile.reference_transcript
                         }))
                     }
                     Err(e) => ToolCallResult::error(format!("Voice cloning failed: {e}")),
@@ -833,6 +952,7 @@ impl McpServer {
                 match engine.refine_voice_embedding(&profile, &decoded_hex).await {
                     Ok(refined) => {
                         self.voice_profiles.insert(refined.clone()).await;
+                        self.engine_registry.cache().clear().await;
                         ToolCallResult::json(&serde_json::json!({
                             "status": "refined",
                             "profile_id": refined.id,
@@ -2077,7 +2197,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_mcp_voice_clone_and_cloned_synthesis_e2e() {
-        let server = McpServer::with_defaults();
+        let mut server = McpServer::with_defaults();
+        // Isolate from persistent profiles left behind by prior runs so clone
+        // dedupe sees a clean store (repeat local runs stay deterministic).
+        server.voice_profiles = Arc::new(VoiceProfileStore::in_memory_with_defaults());
 
         // 1. Generate fake reference audio WAV (140Hz tone, 1 sec)
         let sample_rate = 24000u32;

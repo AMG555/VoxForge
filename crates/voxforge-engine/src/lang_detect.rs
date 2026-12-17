@@ -33,6 +33,13 @@ fn stop_words() -> &'static [(&'static str, &'static [&'static str])] {
                 "the", "and", "that", "this", "with", "have", "from", "they", "there", "which",
                 "would", "about", "what", "when", "your", "will", "just", "like", "into", "were",
                 "been", "because", "people", "should", "could", "their", "them", "then", "than",
+                "a", "an", "i", "am", "is", "are", "was", "been", "be", "being", "my", "me", "you",
+                "he", "she", "it", "we", "us", "our", "his", "her", "its", "to", "of", "in", "on",
+                "at", "for", "as", "by", "or", "not", "no", "but", "if", "so", "can", "do", "does",
+                "did", "has", "had", "all", "any", "more", "very", "also", "only", "some", "other",
+                "these", "those", "such", "here", "how", "why", "who", "whom", "i'm", "you're",
+                "it's", "that's", "don't", "doesn't", "didn't", "can't", "won't", "isn't", "we're",
+                "they're", "i've", "i'll", "you'll", "we've",
             ],
         ),
         (
@@ -314,6 +321,16 @@ mod tests {
         );
         assert_eq!(
             code("The workshop is quiet and the light is good for this kind of work."),
+            Some("en")
+        );
+        // Everyday English must not be misclassified as Polish just because
+        // "I" and "to" also appear in the Polish stop-word list.
+        assert_eq!(
+            code("Hello, my name is Aria. Today I am speaking naturally in clear studio quality to verify zero shot voice cloning across languages."),
+            Some("en")
+        );
+        assert_eq!(
+            code("I'm testing this cloned voice with a simple English sentence."),
             Some("en")
         );
     }

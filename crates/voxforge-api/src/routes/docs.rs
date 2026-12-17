@@ -643,7 +643,7 @@ pub(crate) fn curated_spec() -> serde_json::Value {
                         "pitch": { "type": "number", "minimum": -50.0, "maximum": 50.0, "default": 0.0 },
                         "language": { "type": "string", "description": "Optional BCP-47/ISO language code for cross-lingual synthesis" },
                         "instruct": { "type": "string", "description": "Optional expressive delivery instruction" },
-                        "num_step": { "type": "integer", "minimum": 8, "maximum": 64, "default": 32 },
+                        "num_step": { "type": "integer", "minimum": 4, "maximum": 64, "default": 32 },
                         "precision": { "type": "integer", "enum": [16, 24, 32], "default": 16 },
                         "seed": { "type": "integer", "description": "Optional deterministic seed" },
                         "preprocess_prompt": { "type": "boolean", "default": true },

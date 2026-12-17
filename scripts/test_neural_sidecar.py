@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import sys
+import types
 import wave
 from pathlib import Path
 
@@ -107,6 +108,35 @@ def test_strip_script_markup_and_normalize_lang():
     assert sidecar.normalize_language_code("Portuguese (Brazil)") == "pt-BR"
 
 
+def test_sliding_window_min_matches_bruteforce_at_block_boundaries():
+    import numpy as np
+
+    rng = np.random.default_rng(7)
+    for n in list(range(1, 130)) + [360, 361, 362, 363, 364, 365, 2400, 72500]:
+        values = rng.integers(0, 100, size=n).astype(np.float32)
+        for width in (1, 2, 3, 5, 121, n, n + 7):
+            got = sidecar._sliding_window_min(values, width)
+            k = min(width, n)
+            pad_left = k // 2
+            pad_right = k - 1 - pad_left
+            expected = np.array(
+                [values[max(0, i - pad_left) : min(n, i + pad_right + 1)].min() for i in range(n)],
+                dtype=np.float32,
+            )
+            assert np.array_equal(got, expected), (n, width)
+
+
+def test_peak_limit_numpy_handles_length_one_mod_window():
+    import numpy as np
+
+    # 364 = 3 * 121 + 1 — the last output sits at offset 0 of the final van
+    # Herk block. This used to raise IndexError during broadcast mastering.
+    samples = np.full(364, 0.95, dtype=np.float32)
+    limited = sidecar.peak_limit_numpy(samples, sample_rate=24000, ceiling_db=-1.0)
+    assert limited.shape == samples.shape
+    assert float(np.max(np.abs(limited))) <= 10.0 ** (-1.0 / 20.0) + 1e-5
+
+
 def test_peak_limit_numpy_van_herk_enforces_ceiling_and_silence_floor():
     sr = 24000
     hot = _make_tone(350.0, 0.5, sr, amp=1.8)
@@ -205,6 +235,38 @@ def test_synthesize_omnivoice_mock_passes_seed_cleaned_ref_and_precision(monkeyp
     assert captured["gen_kw"].get("ref_text") is None
     assert captured["gen_kw"].get("language") == "ml-IN"
     assert "voice_clone_prompt" in captured["gen_kw"] or "ref_audio" in captured["gen_kw"]
+
+
+def test_synthesize_preserves_auto_reference_language_for_auto_transcription(monkeypatch):
+    captured = {}
+    transcribe_calls = []
+
+    class DummyModel:
+        def generate(self, **kwargs):
+            captured["gen_kw"] = kwargs
+            return _make_tone(300.0, 0.3, 24000, amp=0.25)
+
+    def fake_auto_transcribe(wav_path, language, duration_s):
+        transcribe_calls.append((language, duration_s))
+        return "പരിശോധന വാചകം", None
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
+    monkeypatch.setattr(sidecar, "_tts_model", DummyModel())
+    monkeypatch.setattr(sidecar, "auto_transcribe_reference", fake_auto_transcribe)
+    sidecar._PROMPT_CACHE.clear()
+
+    ref_wav = _wav_bytes_from_f32(_make_tone(220.0, 2.0, 24000, amp=0.15), sr=24000)
+    sidecar.synthesize(
+        {
+            "text": "നമസ്കാരം",
+            "language": "ml-IN",
+            "reference_language": "AUTO",
+            "reference_audio": base64.b64encode(ref_wav).decode("ascii"),
+        }
+    )
+    assert transcribe_calls and transcribe_calls[0][0] == "AUTO"
+    assert captured["gen_kw"]["language"] == "ml-IN"
+    assert captured["gen_kw"].get("ref_text") == "പരിശോധന വാചകം"
 
 
 def test_adaptive_default_steps_and_prompt_disk_persistence(tmp_path, monkeypatch):
@@ -457,6 +519,98 @@ def test_prompt_cache_schema_purges_stale_disk_entries(tmp_path):
     assert (tmp_path / ".cache_schema_version").read_text(encoding="utf-8").strip() == sidecar.PROMPT_CACHE_SCHEMA
 
 
+def test_prompt_cache_key_separates_model_and_reference_language():
+    base = sidecar.VoiceClonePromptCache.compute_key(
+        "omnivoice", b"audio", "hello", preprocess_tag="v3", context="omnivoice:ckptA:cpu:en-US"
+    )
+    other_model = sidecar.VoiceClonePromptCache.compute_key(
+        "omnivoice", b"audio", "hello", preprocess_tag="v3", context="omnivoice:ckptB:cpu:en-US"
+    )
+    other_language = sidecar.VoiceClonePromptCache.compute_key(
+        "omnivoice", b"audio", "hello", preprocess_tag="v3", context="omnivoice:ckptA:cpu:ml-IN"
+    )
+    assert len({base, other_model, other_language}) == 3
+
+
+def test_decode_compressed_with_ffmpeg_parses_wav_output(monkeypatch):
+    import shutil
+    import subprocess
+
+    monkeypatch.setattr(
+        shutil, "which", lambda name: "C:/fake/ffmpeg.exe" if name == "ffmpeg" else None
+    )
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        out_path = Path(cmd[-1])
+        out_path.write_bytes(_wav_bytes_from_f32(_make_tone(330.0, 0.5, 16000), sr=16000))
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    raw = b"\x00\x00\x00\x18ftypM4A " + b"\x00" * 96
+    decoded = sidecar._decode_compressed_with_ffmpeg(raw)
+    assert decoded is not None
+    samples, sr = decoded
+    assert sr == 16000
+    assert samples.size == 8000
+    assert captured["cmd"][0] == "C:/fake/ffmpeg.exe"
+    assert "-i" in captured["cmd"]
+    assert captured["cmd"][-1].endswith(".wav")
+
+
+def test_decode_ref_audio_falls_back_to_ffmpeg_for_compressed_m4a(monkeypatch):
+    import shutil
+    import subprocess
+
+    monkeypatch.setattr(
+        shutil, "which", lambda name: "C:/fake/ffmpeg.exe" if name == "ffmpeg" else None
+    )
+    monkeypatch.setattr(
+        sidecar,
+        "_decode_compressed_with_ffmpeg",
+        lambda raw: (_make_tone(440.0, 0.4, 24000), 24000),
+    )
+    # Prevent optional third-party decoders from succeeding in this test env.
+    monkeypatch.setitem(sys.modules, "torchaudio", None)
+    monkeypatch.setitem(sys.modules, "soundfile", None)
+    raw = b"\x00\x00\x00\x18ftypM4A " + b"\x00" * 96
+    b64 = base64.b64encode(raw).decode("ascii")
+    samples, sr, tmp_path = sidecar.decode_ref_audio(b64)
+    try:
+        assert sr == 24000
+        assert samples.size == 9600
+        assert tmp_path and Path(tmp_path).read_bytes().startswith(b"RIFF")
+    finally:
+        if tmp_path and Path(tmp_path).exists():
+            Path(tmp_path).unlink()
+
+
+def test_decode_ref_audio_accepts_hex_and_detects_mpeg_frame_sync():
+    tone = _make_tone(260.0, 0.4, 24000, amp=0.3)
+    pcm16_bytes = (np.clip(tone, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
+    samples, sr, tmp_path = sidecar.decode_ref_audio(pcm16_bytes.hex())
+    try:
+        assert sr == 24000
+        assert samples.size == tone.size
+        assert np.corrcoef(samples, tone)[0, 1] > 0.8
+        # Hex and base64 payloads for identical bytes decode identically.
+        b64_samples, b64_sr, b64_tmp = sidecar.decode_ref_audio(
+            base64.b64encode(pcm16_bytes).decode("ascii")
+        )
+        assert b64_sr == sr and b64_samples.size == samples.size
+        assert np.allclose(b64_samples, samples)
+        assert tmp_path and Path(tmp_path).exists()
+    finally:
+        if tmp_path and Path(tmp_path).exists():
+            Path(tmp_path).unlink()
+
+    # Raw MPEG frame sync without ID3 must be classified as compressed, never raw PCM16.
+    assert sidecar._looks_like_compressed_audio(b"\xff\xfb\x90\x64" + b"\x00" * 64)
+    assert sidecar._looks_like_compressed_audio(b"\xff\xf3\x84\x64" + b"\x00" * 64)
+    assert not sidecar._looks_like_compressed_audio(pcm16_bytes[:64])
+
+
 def test_health_payload_reports_ready_cloning_capability_and_accurate_backends(monkeypatch):
     monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
     monkeypatch.setattr(sidecar, "ACTIVE_DEVICE", "cpu")
@@ -616,6 +770,7 @@ def test_apply_pitch_shift_uses_librosa_and_warns_when_missing(monkeypatch):
     tone = _make_tone(300.0, 0.3, 24000, amp=0.25)
 
     # Missing dependency: preserve audio and record a warning instead of failing.
+    monkeypatch.setattr(sidecar, "_ffmpeg_rubberband_pitch_shift", lambda *a, **k: None)
     monkeypatch.setattr(sidecar.importlib.util, "find_spec", lambda name: None)
     sidecar._LAST_SYNTH_META = {"warnings": []}
     unchanged = sidecar.apply_pitch_shift(tone, 24000, 2.0)
@@ -641,6 +796,44 @@ def test_apply_pitch_shift_uses_librosa_and_warns_when_missing(monkeypatch):
     calls.clear()
     assert np.allclose(sidecar.apply_pitch_shift(tone, 24000, 0.0), tone)
     assert calls == {}
+
+
+def test_apply_pitch_shift_prefers_ffmpeg_rubberband_and_detects_missing_ffmpeg(monkeypatch):
+    tone = _make_tone(300.0, 0.3, 24000, amp=0.25)
+
+    # No ffmpeg binary: helper returns None so apply_pitch_shift falls back cleanly.
+    monkeypatch.setattr(sidecar.shutil, "which", lambda name: None)
+    assert sidecar._ffmpeg_rubberband_pitch_shift(tone, 24000, 2.0) is None
+
+    # With ffmpeg: invoke Rubber Band with formant preservation and duration locked.
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["input"] = kwargs.get("input")
+        return types.SimpleNamespace(
+            returncode=0,
+            stdout=sidecar.encode_wav(tone * 0.5, sample_rate=24000, bit_depth=16),
+            stderr=b"",
+        )
+
+    monkeypatch.setattr(sidecar.shutil, "which", lambda name: "ffmpeg")
+    monkeypatch.setattr(sidecar.subprocess, "run", fake_run)
+    shifted = sidecar.apply_pitch_shift(tone, 24000, 2.0)
+    assert "ffmpeg" == captured["cmd"][0]
+    filter_arg = captured["cmd"][captured["cmd"].index("-af") + 1]
+    expected_ratio = 2.0 ** (2.0 / 12.0)
+    assert filter_arg == f"rubberband=pitch={expected_ratio:.8f}:formant=preserved"
+    assert captured["input"][:4] == b"RIFF"
+    assert shifted.shape == tone.shape
+    assert np.allclose(shifted, tone * 0.5, atol=2e-3)
+
+    # Non-zero exit from ffmpeg: helper returns None (caller falls back to librosa).
+    def failed_run(cmd, **kwargs):
+        return types.SimpleNamespace(returncode=1, stdout=b"", stderr=b"no rubberband")
+
+    monkeypatch.setattr(sidecar.subprocess, "run", failed_run)
+    assert sidecar._ffmpeg_rubberband_pitch_shift(tone, 24000, 2.0) is None
 
 
 def test_synthesize_forwards_pitch_semitones_to_shifter(monkeypatch):

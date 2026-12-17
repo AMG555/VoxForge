@@ -62,7 +62,7 @@ Authorization: Bearer <api_key>
 | `voice` | `string` | Yes | - | Voice identifier (e.g. `en-US-AriaNeural`, `en_US-heart`). |
 | `response_format`| `string` | No | `wav` | Audio container: `wav`, `mp3`, `opus`, `aac`, `flac`, `pcm`. |
 | `speed` | `number` | No | `1.0` | Speaking rate multiplier between `0.25` and `4.0`. |
-| `pitch` | `number` | No | `0.0` | Pitch shift in semitones between `-50.0` and `+50.0` (Engine-dependent). |
+| `pitch` | `number` | No | `0.0` | Pitch shift in semitones between `-50.0` and `+50.0` (engine-dependent; neural sidecar cloning clamps to `±24`). |
 | `loudness_lufs` | `number` | No | `null`| Target EBU R128 integrated loudness (e.g., `-14.0` LUFS for podcasting). |
 | `policy` | `object` | No | `null`| SLA routing policy. When set, `VoiceRouter` auto-selects the best engine. See §9. |
 
@@ -766,11 +766,23 @@ Clones a voice by extracting speaker embeddings from a reference audio clip (3�
 }
 ```
 
-- `reference_transcript` *(optional)*: Ground-truth text spoken in the reference audio clip. Essential for cross-lingual zero-shot alignment engines (e.g. Qwen3-TTS microservices).
+- `reference_transcript` *(optional)*: Ground-truth text spoken in the reference audio clip. When omitted, the running neural sidecar auto-transcribes and validates the clip; supply it for best fidelity, especially on noisy/compressed references.
+- `reference_audio_path` *(optional)*: Local audio file path (`.wav`, `.mp3`, `.ogg`, `.flac`, `.m4a`, max 25 MB). Path-only clones read the file once into the canonical reference payload so auto-transcription, dedupe, and sidecar conditioning behave the same as inline uploads.
+- `language` *(optional)*: BCP-47/ISO code, or `AUTO` to infer from the reference transcript. Defaults to `en-US`.
 - `additional_reference_audio_base64` *(optional)*: Extra clips whose acoustic embeddings are averaged with the primary reference for a more stable speaker identity.
 - `reference_audio_url` *(optional)*: HTTP(S) URL of the reference audio (SSRF-validated).
 - `gender` *(optional)*: `male`, `female`, or `neutral`.
 - `metadata` *(optional)*: Free-form string map stored with the profile.
+
+Cloning is deduplicated: retrying the same engine/name/audio (and same or omitted transcript) returns the existing profile instead of creating a duplicate.
+
+#### Neural cloning options on `POST /v1/audio/speech`
+
+When `voice` resolves to a cloned profile, these optional fields tune neural sidecar synthesis:
+`num_step` (`4–64`, default `32`), `precision` (`16`, `24`, or `32` for WAV), `seed`,
+`instruct` (mapped to OmniVoice canonical delivery tokens), `preprocess_prompt`, `split_sentences`,
+`sentence_pause_ms` (`0–5000`), `isolate_vocals` (requires Demucs; otherwise warns and uses the
+original clip), `mastering`, and `mastering_profile` (`broadcast` or `intimate`).
 
 #### Response (`201 Created`)
 Returns the newly created `VoiceProfile`. `clone_capabilities` — the list of capabilities
@@ -780,6 +792,15 @@ on the response; it is not a request field.
 ### `GET /v1/voices/profiles/{id}`
 
 Retrieves metadata and speaker embedding for a specific voice profile.
+
+### `POST /v1/voices/profiles/{id}/refine`
+
+Adds a reference sample to an existing profile. Increments `version`/`sample_count`, updates the
+speaker embedding, and (for neural cloning) merges the new sample into the stored reference audio,
+clearing the stale transcript so the next synthesis conditions on the updated reference. Cached
+synthesis audio is cleared.
+
+Request body: `{ "audio_base64": "<base64_or_hex_wav_pcm_mp3_ogg_flac_m4a>" }`.
 
 ### `DELETE /v1/voices/profiles/{id}`
 
