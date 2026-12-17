@@ -83,14 +83,29 @@ MAX_PROMPT_CACHE_ENTRIES = 8
 # base64, so payloads can be sizeable, but the server must never trust the client's
 # `Content-Length` and read an unbounded amount into memory.
 MAX_REQUEST_BYTES = 64 * 1024 * 1024
+PROMPT_CACHE_SCHEMA = "v2"
+DEFAULT_OMNIVOICE_STEPS = 32
+MIN_REFERENCE_SECONDS = 0.25
 
 ACTIVE_BACKEND: Optional[str] = None
+ACTIVE_DEVICE: Optional[str] = None
+_DEVICE_FALLBACK_REASON: Optional[str] = None
 _LOAD_ERROR: Optional[str] = None
+_LAST_DECODE_ERROR: Optional[str] = None
+_LAST_SYNTH_META: Dict[str, Any] = {}
 _tts_model: Any = None
 _asr_model: Any = None
 _asr_model_size: Optional[str] = None
 _lock = threading.Lock()
 _INDIC_LANG_PREFIXES = ("ml", "hi", "ta", "te", "kn", "bn", "mr", "gu", "pa", "or", "as")
+_CLONING_CAPABLE_BACKENDS = {
+    "omnivoice",
+    "indicf5",
+    "chatterbox",
+    "cosyvoice3",
+    "cosyvoice",
+    "f5tts",
+}
 
 
 def _default_prompt_cache_dir() -> Path:
@@ -115,13 +130,46 @@ class VoiceClonePromptCache:
         self.max_entries = max(1, int(max_entries))
         self.cache_dir = cache_dir
         self._entries: "OrderedDict[str, Any]" = OrderedDict()
+        self._schema_checked = False
+        self._schema_lock = threading.Lock()
+
+    def _ensure_schema(self) -> None:
+        """Purge prompt files created by an older cache schema before using disk cache."""
+        if self._schema_checked or self.cache_dir is None:
+            return
+        with self._schema_lock:
+            if self._schema_checked:
+                return
+            try:
+                self.cache_dir.mkdir(parents=True, exist_ok=True)
+                marker = self.cache_dir / ".cache_schema_version"
+                current = marker.read_text(encoding="utf-8").strip() if marker.is_file() else ""
+                if current != PROMPT_CACHE_SCHEMA:
+                    removed = 0
+                    for stale in self.cache_dir.glob("*.pt"):
+                        try:
+                            stale.unlink()
+                            removed += 1
+                        except OSError:
+                            pass
+                    marker.write_text(PROMPT_CACHE_SCHEMA, encoding="utf-8")
+                    if removed:
+                        log.info(
+                            "Purged %d stale voice-prompt cache entries (schema %s)",
+                            removed,
+                            PROMPT_CACHE_SCHEMA,
+                        )
+                self._schema_checked = True
+            except Exception as exc:
+                log.debug("Prompt cache schema check failed: %s", exc)
+                self._schema_checked = True
 
     @staticmethod
     def compute_key(
         backend: str,
         audio_bytes: bytes,
         ref_text: Optional[str],
-        preprocess_tag: str = "v1",
+        preprocess_tag: str = PROMPT_CACHE_SCHEMA,
     ) -> str:
         hasher = hashlib.sha256()
         hasher.update(backend.encode("utf-8"))
@@ -138,6 +186,7 @@ class VoiceClonePromptCache:
             self._entries.move_to_end(key)
             return self._entries[key]
         if self.cache_dir is not None:
+            self._ensure_schema()
             disk_path = self.cache_dir / f"{key}.pt"
             if disk_path.is_file():
                 try:
@@ -158,6 +207,7 @@ class VoiceClonePromptCache:
             self._entries.popitem(last=False)
 
         if persist and self.cache_dir is not None and hasattr(value, "save"):
+            self._ensure_schema()
             try:
                 self.cache_dir.mkdir(parents=True, exist_ok=True)
                 disk_path = self.cache_dir / f"{key}.pt"
@@ -308,6 +358,212 @@ def strip_script_markup(text: Optional[str]) -> Optional[str]:
     return cleaned or None
 
 
+_SCRIPT_PATTERNS: Dict[str, re.Pattern] = {
+    "latin": re.compile(r"[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]"),
+    "malayalam": re.compile(r"[\u0D00-\u0D7F]"),
+    "devanagari": re.compile(r"[\u0900-\u097F]"),
+    "tamil": re.compile(r"[\u0B80-\u0BFF]"),
+    "telugu": re.compile(r"[\u0C00-\u0C7F]"),
+    "kannada": re.compile(r"[\u0C80-\u0CFF]"),
+    "bengali": re.compile(r"[\u0980-\u09FF]"),
+    "gujarati": re.compile(r"[\u0A80-\u0AFF]"),
+    "gurmukhi": re.compile(r"[\u0A00-\u0A7F]"),
+    "arabic": re.compile(r"[\u0600-\u06FF\u0750-\u077F]"),
+    "cyrillic": re.compile(r"[\u0400-\u04FF]"),
+    "cjk": re.compile(r"[\u4E00-\u9FFF]"),
+    "kana": re.compile(r"[\u3040-\u30FF]"),
+    "hangul": re.compile(r"[\uAC00-\uD7AF\u1100-\u11FF]"),
+    "greek": re.compile(r"[\u0370-\u03FF]"),
+    "hebrew": re.compile(r"[\u0590-\u05FF]"),
+    "thai": re.compile(r"[\u0E00-\u0E7F]"),
+}
+
+_LANG_SCRIPT: Dict[str, Tuple[str, ...]] = {
+    "ml": ("malayalam",),
+    "hi": ("devanagari",),
+    "mr": ("devanagari",),
+    "ne": ("devanagari",),
+    "sa": ("devanagari",),
+    "ta": ("tamil",),
+    "te": ("telugu",),
+    "kn": ("kannada",),
+    "bn": ("bengali",),
+    "as": ("bengali",),
+    "gu": ("gujarati",),
+    "pa": ("gurmukhi",),
+    "ar": ("arabic",),
+    "fa": ("arabic",),
+    "ur": ("arabic",),
+    "ru": ("cyrillic",),
+    "uk": ("cyrillic",),
+    "bg": ("cyrillic",),
+    "sr": ("cyrillic",),
+    "zh": ("cjk",),
+    "ja": ("kana", "cjk"),
+    "ko": ("hangul",),
+    "el": ("greek",),
+    "he": ("hebrew",),
+    "yi": ("hebrew",),
+    "th": ("thai",),
+    "en": ("latin",),
+    "fr": ("latin",),
+    "de": ("latin",),
+    "es": ("latin",),
+    "pt": ("latin",),
+    "it": ("latin",),
+    "nl": ("latin",),
+    "sv": ("latin",),
+    "da": ("latin",),
+    "no": ("latin",),
+    "nb": ("latin",),
+    "nn": ("latin",),
+    "fi": ("latin",),
+    "pl": ("latin",),
+    "cs": ("latin",),
+    "sk": ("latin",),
+    "hu": ("latin",),
+    "ro": ("latin",),
+    "tr": ("latin",),
+    "vi": ("latin",),
+    "id": ("latin",),
+    "ms": ("latin",),
+    "tl": ("latin",),
+    "sw": ("latin",),
+    "ca": ("latin",),
+    "hr": ("latin",),
+}
+
+_HALLUCINATION_PREFIX_RE = re.compile(
+    r"^(?:"
+    r"thank(?:s| you) for watching|"
+    r"please subscribe|"
+    r"subscribe to (?:my|our) channel|"
+    r"like and subscribe|"
+    r"see you (?:next time|in the next video)|"
+    r"(?:transcribed|subtitled) by|"
+    r"amara\.org|"
+    r"mbc news|"
+    r"www\.|"
+    r"https?://"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _count_script_chars(text: str, scripts: Tuple[str, ...]) -> int:
+    return sum(len(_SCRIPT_PATTERNS[s].findall(text)) for s in scripts if s in _SCRIPT_PATTERNS)
+
+
+def validate_auto_transcript(
+    text: Optional[str],
+    language: Optional[str],
+    audio_duration_s: Optional[float] = None,
+) -> Tuple[Optional[str], Optional[str]]:
+    """Screen Whisper guesses before they poison voice-clone conditioning.
+
+    Returns ``(cleaned_text, None)`` when acceptable, or ``(None, reason)`` when
+    the auto-transcription is empty, repetitive, hallucinated, too short for the
+    audio duration, or written in the wrong script for the requested language.
+    """
+    cleaned = strip_script_markup(text)
+    if not cleaned:
+        return None, "transcript was empty"
+    if "\ufffd" in cleaned:
+        return None, "transcript contained replacement characters"
+    low = cleaned.lower().strip()
+    if _HALLUCINATION_PREFIX_RE.search(low):
+        return None, "transcript matched a known Whisper hallucination pattern"
+    if re.fullmatch(r"[\W_]+", cleaned, flags=re.UNICODE):
+        return None, "transcript contained no words"
+
+    tokens = [t.strip(".,!?;:\"'()[]{}") for t in cleaned.split()]
+    tokens = [t for t in tokens if t]
+    if not tokens and _count_script_chars(cleaned, ("cjk", "kana", "thai")) == 0:
+        return None, "transcript contained no words"
+
+    if len(tokens) >= 6:
+        unique_ratio = len({t.lower() for t in tokens}) / float(len(tokens))
+        if unique_ratio < 0.35:
+            return None, "transcript was overly repetitive"
+        max_run = 1
+        run = 1
+        for prev_tok, cur_tok in zip(tokens, tokens[1:]):
+            if cur_tok.lower() == prev_tok.lower():
+                run += 1
+                max_run = max(max_run, run)
+            else:
+                run = 1
+        if max_run >= 4:
+            return None, "transcript contained a repeated-token loop"
+
+    if audio_duration_s and audio_duration_s >= 1.5:
+        # Character-based scripts (CJK/Thai) have no word spaces; everything
+        # else is word-based. Require plausible pacing for both so a 1-word
+        # Whisper hallucination on a multi-second clip is always rejected.
+        char_based_units = (
+            _count_script_chars(cleaned, ("cjk", "kana"))
+            or _count_script_chars(cleaned, ("thai",))
+            or 0
+        )
+        if char_based_units > 0 and " " not in cleaned:
+            unit_count = char_based_units
+            min_units = max(2, int(audio_duration_s * 1.5))
+        else:
+            unit_count = len(tokens)
+            min_units = max(2, int(audio_duration_s * 0.7))
+        if unit_count < min_units:
+            return (
+                None,
+                f"transcript too short for {audio_duration_s:.1f}s audio "
+                f"({unit_count} < {min_units} expected units)",
+            )
+
+    base = ""
+    if language and str(language).strip().upper() != "AUTO":
+        base = normalize_language_code(language).split("-")[0].lower()
+    expected = _LANG_SCRIPT.get(base) if base else None
+    if expected:
+        matched = _count_script_chars(cleaned, expected)
+        total_alpha = sum(1 for ch in cleaned if ch.isalpha())
+        if total_alpha >= 3:
+            if matched == 0:
+                return None, f"script mismatch for language '{base}'"
+            if matched / float(total_alpha) < 0.35:
+                return None, f"mostly wrong script for language '{base}'"
+    return cleaned, None
+
+
+def auto_transcribe_reference(
+    wav_path: str,
+    language: Optional[str],
+    audio_duration_s: Optional[float],
+) -> Tuple[Optional[str], Optional[str]]:
+    """Transcribe + validate a reference clip, retrying with auto-detected
+    language if the hinted language produces a rejected result (common when
+    the reference is English and the requested synthesis language is Indic)."""
+    hints: List[Optional[str]] = [language]
+    if language:
+        hints.append(None)
+    last_reason: Optional[str] = "transcription unavailable"
+    for idx, hint in enumerate(hints):
+        raw = transcribe_reference_audio(
+            wav_path, language=hint, release_after=idx == len(hints) - 1
+        )
+        candidate = strip_script_markup(raw)
+        if not candidate:
+            last_reason = "transcript was empty"
+            continue
+        validated, reason = validate_auto_transcript(candidate, hint, audio_duration_s)
+        if validated:
+            if idx < len(hints) - 1:
+                # transcribe_reference_audio only auto-releases on the final
+                # hint; free the ASR model now that a valid transcript is found.
+                _release_implicit_asr()
+            return validated, None
+        last_reason = reason
+    return None, last_reason
+
+
 _ML_CHILLU_CARRIER_MAP: Dict[str, str] = {
     "ഒന്ന്": "ഒന്നു",
     "രണ്ട്": "രണ്ടു",
@@ -391,6 +647,142 @@ def detect_device() -> str:
     return "cpu"
 
 
+def _current_device() -> str:
+    """Device actually hosting the active backend (may be CPU after a CUDA fallback)."""
+    return ACTIVE_DEVICE or detect_device()
+
+
+def _body_bool(body: Dict[str, Any], key: str, default: bool) -> bool:
+    """Read an optional JSON boolean, treating explicit null as the default."""
+    value = body.get(key, default)
+    if value is None:
+        return bool(default)
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
+
+
+def _default_num_steps() -> int:
+    raw = os.environ.get("VOXFORGE_OMNIVOICE_STEPS", "").strip()
+    if raw:
+        try:
+            parsed = int(raw)
+            if parsed > 0:
+                return max(4, min(64, parsed))
+        except ValueError:
+            log.warning("Ignoring invalid VOXFORGE_OMNIVOICE_STEPS=%r", raw)
+    # Upstream OmniVoiceGenerationConfig defaults to 32 refinement steps; fewer
+    # steps (especially 16 on CPU) produce unstable/garbled diffusion output.
+    return DEFAULT_OMNIVOICE_STEPS
+
+
+def _is_cloning_capable(backend: Optional[str]) -> bool:
+    return bool(backend) and backend in _CLONING_CAPABLE_BACKENDS
+
+
+def _module_available(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except Exception:
+        return False
+
+
+def _available_backends() -> Dict[str, bool]:
+    available = {
+        name: _module_available(mod)
+        for name, mod in (
+            ("omnivoice", "omnivoice"),
+            ("chatterbox", "chatterbox"),
+            ("cosyvoice", "cosyvoice"),
+            ("f5tts", "f5_tts"),
+            ("kokoro", "kokoro"),
+            ("kitten", "kittenml"),
+            ("canto", "canto_tts"),
+            ("whisper", "whisper"),
+            ("faster_whisper", "faster_whisper"),
+            ("demucs", "demucs"),
+        )
+    }
+    # IndicF5 remote code requires both transformers and the F5-TTS package;
+    # advertising it on transformers alone was a false positive.
+    available["indicf5"] = _module_available("transformers") and _module_available("f5_tts")
+    return available
+
+
+def _get_last_meta() -> Dict[str, Any]:
+    return _LAST_SYNTH_META
+
+
+def _meta_warn(message: str) -> None:
+    msg = str(message)
+    warnings = _LAST_SYNTH_META.setdefault("warnings", [])
+    if msg not in warnings:
+        warnings.append(msg)
+    log.warning("%s", msg)
+
+
+def _health_payload() -> Dict[str, Any]:
+    device = _current_device()
+    requested_device = detect_device()
+    cuda_ready = False
+    torch_ver = None
+    device_name = None
+    vram_total_mb = None
+    vram_free_mb = None
+    if "torch" in sys.modules:
+        _t = sys.modules["torch"]
+        torch_ver = getattr(_t, "__version__", None)
+        try:
+            cuda_ready = bool(_t.cuda.is_available())
+            if cuda_ready:
+                props = _t.cuda.get_device_properties(0)
+                vram_total_mb = int(props.total_memory // (1024 * 1024))
+                free_bytes, _ = _t.cuda.mem_get_info(0)
+                vram_free_mb = int(free_bytes // (1024 * 1024))
+                if device == "cuda":
+                    device_name = _t.cuda.get_device_name(0)
+        except Exception:
+            cuda_ready = False
+    if device_name is None and device != "cuda":
+        try:
+            import platform
+
+            device_name = platform.processor() or f"{os.cpu_count() or 1} CPU threads"
+        except Exception:
+            device_name = "CPU"
+
+    ready = bool(ACTIVE_BACKEND)
+    backend_id = ACTIVE_BACKEND or "none"
+    return {
+        "status": "ok" if ready else "unavailable",
+        "ready": ready,
+        "backend": backend_id,
+        "cloning_capable": _is_cloning_capable(ACTIVE_BACKEND),
+        "device": device,
+        "device_requested": requested_device,
+        "device_fallback": bool(_DEVICE_FALLBACK_REASON),
+        "device_fallback_reason": _DEVICE_FALLBACK_REASON,
+        "error": None if ready else (_LOAD_ERROR or "No neural TTS backend loaded"),
+        "cuda_available": cuda_ready,
+        "torch_version": torch_ver,
+        "device_name": device_name,
+        "vram_total_mb": vram_total_mb,
+        "vram_free_mb": vram_free_mb,
+        "cpu_threads": _configure_runtime_resources(),
+        "available_backends": _available_backends(),
+        "languages_supported": (
+            646
+            if ACTIVE_BACKEND == "omnivoice"
+            else 11
+            if ACTIVE_BACKEND == "indicf5"
+            else len(load_languages_catalog())
+        ),
+        "precision_supported": [16, 24, 32],
+        "mastering_available": True,
+        "num_step_default": _default_num_steps(),
+    }
+
+
 def _set_deterministic_seed(seed: Optional[int]) -> None:
     if seed is None:
         return
@@ -398,14 +790,17 @@ def _set_deterministic_seed(seed: Optional[int]) -> None:
         s = int(seed)
     except (TypeError, ValueError):
         return
-    random.seed(s)
-    np.random.seed(s % (2**32 - 1))
+    s32 = s % (2**32)
+    random.seed(s32)
+    np.random.seed(s32)
     try:
         import torch
 
-        torch.manual_seed(s)
+        # Keep the seed within PyTorch's signed 64-bit range even if a caller
+        # supplies a full u64 value.
+        torch.manual_seed(s32)
         if torch.cuda.is_available():
-            torch.cuda.manual_seed_all(s)
+            torch.cuda.manual_seed_all(s32)
     except ImportError:
         pass
 
@@ -423,7 +818,7 @@ def _load_whisper_asr(model_size: Optional[str] = None, local_files_only: bool =
     if _asr_model is not None and _asr_model_size != desired:
         _release_implicit_asr()
 
-    device = detect_device()
+    device = _current_device()
     try:
         from faster_whisper import WhisperModel
 
@@ -449,20 +844,27 @@ def _load_whisper_asr(model_size: Optional[str] = None, local_files_only: bool =
     except Exception as exc:
         log.debug("faster-whisper unavailable (%s), trying openai-whisper...", exc)
 
-    if local_files_only:
+    whisper_cache = Path.home() / ".cache" / "whisper" / f"{desired}.pt"
+    if local_files_only and not whisper_cache.is_file():
         return None
 
     try:
         import whisper
-
-        log.info("Loading openai-whisper (%s) on %s for reference audio ASR...", desired, device)
-        _asr_model = ("whisper", whisper.load_model(desired, device=device))
-        _asr_model_size = desired
-        log.info("openai-whisper ASR (%s) loaded successfully", desired)
-        return _asr_model
     except Exception as exc:
         log.warning("No local Whisper ASR available (%s)", exc)
         return None
+
+    load_devices = [device] if device == "cpu" else [device, "cpu"]
+    for load_dev in load_devices:
+        try:
+            log.info("Loading openai-whisper (%s) on %s for reference audio ASR...", desired, load_dev)
+            _asr_model = ("whisper", whisper.load_model(desired, device=load_dev))
+            _asr_model_size = desired
+            log.info("openai-whisper ASR (%s) loaded successfully on %s", desired, load_dev)
+            return _asr_model
+        except Exception as exc:
+            log.warning("openai-whisper (%s) failed to load on %s: %s", desired, load_dev, exc)
+    return None
 
 
 def _release_implicit_asr() -> None:
@@ -486,22 +888,34 @@ def transcribe_reference_audio(
     if language and language.upper() != "AUTO":
         lang_hint = normalize_language_code(language).split("-")[0]
     asr = None
-    if lang_hint in _INDIC_LANG_PREFIXES and not os.environ.get("VOXFORGE_WHISPER_MODEL", "").strip():
+    override = os.environ.get("VOXFORGE_WHISPER_MODEL", "").strip()
+    if override:
+        asr = _load_whisper_asr(override)
+    else:
+        # Whisper small is dramatically more reliable than base on real reference
+        # clips; prefer it when cached locally, then fall back to base.
         asr = _load_whisper_asr("small", local_files_only=True)
-    if asr is None:
-        asr = _load_whisper_asr("base")
+        if asr is None:
+            asr = _load_whisper_asr("base")
     if asr is None:
         return None
     kind, model = asr
-    try:
-        if kind == "faster_whisper":
+    if kind == "faster_whisper":
+        try:
             kw: Dict[str, Any] = {"beam_size": 3, "vad_filter": True}
             if lang_hint:
                 kw["language"] = lang_hint
             segments, _ = model.transcribe(wav_path, **kw)
             text = " ".join(seg.text.strip() for seg in segments if seg.text).strip()
             return text or None
+        except Exception as exc:
+            log.warning("Reference transcription failed: %s", exc)
+            return None
+        finally:
+            if release_after:
+                _release_implicit_asr()
 
+    try:
         kw = {}
         if lang_hint:
             kw["language"] = lang_hint
@@ -536,14 +950,19 @@ def _get_offload_dir() -> str:
     return str(_OMNIVOICE_OFFLOAD_DIR)
 
 
-def _load_omnivoice(device: str) -> bool:
-    """Load k2-fsa/OmniVoice with optimal half-precision dtype & 4 GB VRAM safety fallback."""
-    global _tts_model, ACTIVE_BACKEND, _LOAD_ERROR
+def _load_omnivoice(device: str, _allow_cpu_fallback: bool = True) -> bool:
+    """Load k2-fsa/OmniVoice with optimal half-precision dtype & CPU fallback."""
+    global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE, _LOAD_ERROR, _DEVICE_FALLBACK_REASON
     try:
         log.info("Attempting to load k2-fsa/OmniVoice on %s...", device)
         import torch
         from omnivoice import OmniVoice
+    except Exception as exc:
+        _LOAD_ERROR = str(exc)
+        log.warning("OmniVoice unavailable on %s: %s", device, exc)
+        return False
 
+    try:
         checkpoint = os.environ.get("OMNIVOICE_CHECKPOINT", "k2-fsa/OmniVoice")
         env_dtype = os.environ.get("VOXFORGE_OMNIVOICE_DTYPE", "").strip().lower()
         vram_mib = 0
@@ -613,18 +1032,23 @@ def _load_omnivoice(device: str) -> bool:
             try:
                 _tts_model = OmniVoice.from_pretrained(checkpoint, **load_kw)
                 ACTIVE_BACKEND = "omnivoice"
+                ACTIVE_DEVICE = "cpu" if load_kw.get("device_map") == "cpu" else device
                 _LOAD_ERROR = None
                 log.info(
-                    "k2-fsa/OmniVoice loaded successfully (%s, device_map=%s, 646 languages supported)",
+                    "k2-fsa/OmniVoice loaded successfully (%s, device_map=%s, device=%s, 646 languages supported)",
                     load_kw.get("dtype", "auto"),
                     load_kw.get("device_map"),
+                    ACTIVE_DEVICE,
                 )
                 return True
             except Exception as attempt_exc:
                 last_exc = attempt_exc
                 gc.collect()
                 if device == "cuda" and torch.cuda.is_available():
-                    torch.cuda.empty_cache()
+                    try:
+                        torch.cuda.empty_cache()
+                    except Exception:
+                        pass
                 log.warning(
                     "OmniVoice load attempt %d (device_map=%s, dtype=%s) failed: %s",
                     idx + 1,
@@ -632,10 +1056,23 @@ def _load_omnivoice(device: str) -> bool:
                     load_kw.get("dtype", "auto"),
                     attempt_exc,
                 )
+                # Missing module/dependency errors are deterministic across load
+                # configs; don't waste minutes retrying the same accelerator.
+                if isinstance(attempt_exc, ModuleNotFoundError) or "No module named" in str(attempt_exc):
+                    break
 
-        if last_exc is not None:
-            _LOAD_ERROR = str(last_exc)
-            raise last_exc
+        accel_error = str(last_exc) if last_exc is not None else "unknown accelerator error"
+        if device != "cpu" and _allow_cpu_fallback:
+            _DEVICE_FALLBACK_REASON = f"OmniVoice on {device} failed ({accel_error}); using CPU fallback"
+            log.warning("%s — retrying OmniVoice on CPU (float32)", _DEVICE_FALLBACK_REASON)
+            if _load_omnivoice("cpu", _allow_cpu_fallback=False):
+                return True
+            cpu_error = _LOAD_ERROR or "CPU load failed"
+            _LOAD_ERROR = f"{device} load failed ({accel_error}); CPU fallback failed ({cpu_error})"
+            return False
+
+        _LOAD_ERROR = accel_error
+        log.warning("OmniVoice unavailable on %s: %s", device, accel_error)
         return False
     except Exception as exc:
         _LOAD_ERROR = str(exc)
@@ -645,7 +1082,7 @@ def _load_omnivoice(device: str) -> bool:
 
 def _load_cosyvoice3(device: str) -> bool:
     """Load Fun-CosyVoice3-0.5B or CosyVoice2."""
-    global _tts_model, ACTIVE_BACKEND
+    global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE
     try:
         log.info("Attempting to load CosyVoice 3 / 2 on %s...", device)
         from cosyvoice.cli.cosyvoice import AutoModel, CosyVoice2
@@ -665,12 +1102,14 @@ def _load_cosyvoice3(device: str) -> bool:
             try:
                 _tts_model = AutoModel(model_dir=model_dir)
                 ACTIVE_BACKEND = "cosyvoice3"
+                ACTIVE_DEVICE = device
                 log.info("Fun-CosyVoice3 loaded from %s", model_dir)
                 return True
             except Exception as inner_exc:
                 log.debug("CosyVoice3 AutoModel load failed (%s), trying CosyVoice2...", inner_exc)
                 _tts_model = CosyVoice2(model_dir=model_dir)
                 ACTIVE_BACKEND = "cosyvoice"
+                ACTIVE_DEVICE = device
                 log.info("CosyVoice 2 loaded from %s", model_dir)
                 return True
     except Exception as exc:
@@ -680,7 +1119,7 @@ def _load_cosyvoice3(device: str) -> bool:
 
 def _load_f5tts(device: str) -> bool:
     """Load F5-TTS flow matching model."""
-    global _tts_model, ACTIVE_BACKEND
+    global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE
     try:
         from f5_tts.api import F5TTS
 
@@ -688,6 +1127,7 @@ def _load_f5tts(device: str) -> bool:
         log.info("Loading F5-TTS on %s...", device)
         _tts_model = F5TTS(model_type="F5TTS", device=device, ckpt_file=checkpoint or "")
         ACTIVE_BACKEND = "f5tts"
+        ACTIVE_DEVICE = device
         log.info("F5-TTS loaded (%s)", device)
         return True
     except Exception as exc:
@@ -697,13 +1137,14 @@ def _load_f5tts(device: str) -> bool:
 
 def _load_kokoro(device: str) -> bool:
     """Load Kokoro-82M lightweight neural model."""
-    global _tts_model, ACTIVE_BACKEND
+    global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE
     try:
         from kokoro import KPipeline
 
         log.info("Loading Kokoro-82M on %s...", device)
         _tts_model = KPipeline(lang_code="a", device=device)
         ACTIVE_BACKEND = "kokoro"
+        ACTIVE_DEVICE = device
         log.info("Kokoro-82M loaded (%s)", device)
         return True
     except Exception as exc:
@@ -713,7 +1154,7 @@ def _load_kokoro(device: str) -> bool:
 
 def _load_chatterbox(device: str) -> bool:
     """Load Resemble AI Chatterbox / Chatterbox-Turbo zero-shot cloning model."""
-    global _tts_model, ACTIVE_BACKEND
+    global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE
     try:
         try:
             from chatterbox.tts_turbo import ChatterboxTurboTTS as CBCls
@@ -723,6 +1164,7 @@ def _load_chatterbox(device: str) -> bool:
         log.info("Loading Chatterbox TTS on %s...", device)
         _tts_model = CBCls.from_pretrained(device=device)
         ACTIVE_BACKEND = "chatterbox"
+        ACTIVE_DEVICE = device
         log.info("Chatterbox TTS loaded (%s)", device)
         return True
     except Exception as exc:
@@ -732,7 +1174,7 @@ def _load_chatterbox(device: str) -> bool:
 
 def _load_kitten(device: str) -> bool:
     """Load KittenML KittenTTS 2 lightweight local engine."""
-    global _tts_model, ACTIVE_BACKEND
+    global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE
     try:
         from kittenml import KittenTTS
 
@@ -740,6 +1182,7 @@ def _load_kitten(device: str) -> bool:
         log.info("Loading KittenTTS (%s)...", model_id)
         _tts_model = KittenTTS(model_id)
         ACTIVE_BACKEND = "kitten"
+        ACTIVE_DEVICE = device
         log.info("KittenTTS loaded on %s", device)
         return True
     except Exception as exc:
@@ -749,7 +1192,7 @@ def _load_kitten(device: str) -> bool:
 
 def _load_indicf5(device: str) -> bool:
     """Load Aditya02/IndicF5 (MIT ungated mirror of ai4bharat/IndicF5) for 11 Indic languages."""
-    global _tts_model, ACTIVE_BACKEND, _LOAD_ERROR
+    global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE, _LOAD_ERROR
     try:
         from transformers import AutoModel
         import torch
@@ -758,15 +1201,19 @@ def _load_indicf5(device: str) -> bool:
         log.info("Loading IndicF5 (%s) on %s...", repo, device)
         model = AutoModel.from_pretrained(repo, trust_remote_code=True)
         model.eval()
+        actual_device = "cpu" if device == "cpu" else device
         if device == "cuda" and torch.cuda.is_available():
             try:
                 model = model.to("cuda")
+                actual_device = "cuda"
             except Exception as move_exc:
+                actual_device = "cpu"
                 log.warning("IndicF5 CUDA placement failed (%s); keeping on CPU float32", move_exc)
         _tts_model = model
         ACTIVE_BACKEND = "indicf5"
+        ACTIVE_DEVICE = actual_device
         _LOAD_ERROR = None
-        log.info("IndicF5 loaded (%s)", device)
+        log.info("IndicF5 loaded (%s)", actual_device)
         return True
     except Exception as exc:
         log.debug("IndicF5 unavailable: %s", exc)
@@ -775,13 +1222,14 @@ def _load_indicf5(device: str) -> bool:
 
 def _load_canto(_device: str) -> bool:
     """Load Canto-TTS CPU-first Hong Kong Cantonese + English ONNX engine."""
-    global _tts_model, ACTIVE_BACKEND
+    global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE
     try:
         from canto_tts import CantoTTS
 
         log.info("Loading Canto-TTS (typangaa/canto-tts-nano ONNX)...")
         _tts_model = CantoTTS()
         ACTIVE_BACKEND = "canto"
+        ACTIVE_DEVICE = "cpu"
         log.info("Canto-TTS loaded (CPU ONNX)")
         return True
     except Exception as exc:
@@ -790,7 +1238,13 @@ def _load_canto(_device: str) -> bool:
 
 
 def load_backend(preferred: Optional[str] = None) -> bool:
+    global ACTIVE_BACKEND, ACTIVE_DEVICE, _DEVICE_FALLBACK_REASON, _LOAD_ERROR, _tts_model
     _configure_runtime_resources()
+    ACTIVE_BACKEND = None
+    ACTIVE_DEVICE = None
+    _tts_model = None
+    _DEVICE_FALLBACK_REASON = None
+    _LOAD_ERROR = None
     device = detect_device()
     order = (
         [preferred]
@@ -811,9 +1265,20 @@ def load_backend(preferred: Optional[str] = None) -> bool:
     for name in order:
         loader = loaders.get(name)
         if loader and loader(device):
+            _LOAD_ERROR = None
+            log.info(
+                "Active neural backend: %s (device=%s%s)",
+                ACTIVE_BACKEND,
+                _current_device(),
+                ", cloning capable" if _is_cloning_capable(ACTIVE_BACKEND) else "",
+            )
             return True
 
-    log.warning("NO local neural TTS backend found in Python environment!")
+    if preferred and not _LOAD_ERROR:
+        _LOAD_ERROR = f"Requested backend '{preferred}' could not be loaded"
+    elif not _LOAD_ERROR:
+        _LOAD_ERROR = "No neural TTS backend loaded"
+    log.warning("NO local neural TTS backend loaded: %s", _LOAD_ERROR)
     log.info("Install one of the following optional sidecar backends if desired:")
     log.info("  1. pip install omnivoice")
     log.info("  2. pip install chatterbox-tts")
@@ -1224,9 +1689,182 @@ def apply_broadcast_mastering(samples: np.ndarray, sample_rate: int = 24000) -> 
     return _fade_out_tail(x, sample_rate=sample_rate, fade_ms=15.0)
 
 
+_OMNIVOICE_EN_INSTRUCT_VALID = frozenset(
+    {
+        "male",
+        "female",
+        "child",
+        "teenager",
+        "young adult",
+        "middle-aged",
+        "elderly",
+        "very low pitch",
+        "low pitch",
+        "moderate pitch",
+        "high pitch",
+        "very high pitch",
+        "whisper",
+        "american accent",
+        "british accent",
+        "australian accent",
+        "chinese accent",
+        "canadian accent",
+        "indian accent",
+        "korean accent",
+        "portuguese accent",
+        "russian accent",
+        "japanese accent",
+    }
+)
+_OMNIVOICE_ZH_INSTRUCT_VALID = frozenset(
+    {
+        "男",
+        "女",
+        "儿童",
+        "少年",
+        "青年",
+        "中年",
+        "老年",
+        "极低音调",
+        "低音调",
+        "中音调",
+        "高音调",
+        "极高音调",
+        "耳语",
+        "河南话",
+        "陕西话",
+        "四川话",
+        "贵州话",
+        "云南话",
+        "桂林话",
+        "济南话",
+        "石家庄话",
+        "甘肃话",
+        "宁夏话",
+        "青岛话",
+        "东北话",
+    }
+)
+
+# Rough natural-language aliases -> canonical OmniVoice voice-design tokens.
+_OMNIVOICE_INSTRUCT_HINTS: List[tuple[tuple[str, ...], str]] = [
+    (("whisper", "breathy", "hushed"), "whisper"),
+    (("very low pitch", "very deep"), "very low pitch"),
+    (("very high pitch", "very high"), "very high pitch"),
+    (("low pitch", "deep voice", "warm chest", "close-mic", "close mic", "intimate"), "low pitch"),
+    (("high pitch", "high energy", "urgent", "cheerful", "enthusiastic", "bright voice"), "high pitch"),
+    (("elderly", "old", "senior"), "elderly"),
+    (("middle-aged", "middle aged", "mature"), "middle-aged"),
+    (("young adult", "young", "youthful"), "young adult"),
+    (("teenager", "teen"), "teenager"),
+    (("child", "kid"), "child"),
+    (("female", "woman", "feminine"), "female"),
+    (("male", "man", "masculine"), "male"),
+    (("british accent", "british"), "british accent"),
+    (("american accent", "american"), "american accent"),
+    (("australian accent", "australian"), "australian accent"),
+    (("canadian accent", "canadian"), "canadian accent"),
+    (("indian accent", "indian"), "indian accent"),
+    (("chinese accent", "chinese"), "chinese accent"),
+    (("japanese accent", "japanese"), "japanese accent"),
+    (("korean accent", "korean"), "korean accent"),
+    (("russian accent", "russian"), "russian accent"),
+    (("portuguese accent", "portuguese"), "portuguese accent"),
+]
+
+
+def normalize_omnivoice_instruct(raw_instruct: Any) -> Optional[str]:
+    """Convert free-text style instructions into OmniVoice's accepted token grammar.
+
+    OmniVoice rejects unknown instruct items with HTTP 400. Preserve exact valid
+    tokens, map common descriptive wording to canonical controls, and warn about
+    anything dropped instead of failing the whole synthesis.
+    """
+    if raw_instruct is None:
+        return None
+    text = str(raw_instruct).strip()
+    if not text:
+        return None
+
+    tokens: List[str] = []
+
+    def _add(token: str) -> None:
+        if token and token not in tokens:
+            tokens.append(token)
+
+    for raw_item in re.split(r"\s*[,，]\s*", text):
+        item = raw_item.strip()
+        if not item:
+            continue
+        low = item.lower()
+        if low in _OMNIVOICE_EN_INSTRUCT_VALID:
+            _add(low)
+            continue
+        if item in _OMNIVOICE_ZH_INSTRUCT_VALID:
+            _add(item)
+            continue
+        matched = False
+        for needles, token in _OMNIVOICE_INSTRUCT_HINTS:
+            # Match whole words so e.g. "female" never also triggers "male",
+            # and "gold" never triggers "old".
+            if any(
+                re.search(rf"(?<![a-z]){re.escape(needle)}(?![a-z])", low)
+                for needle in needles
+            ):
+                _add(token)
+                matched = True
+        if not matched:
+            _meta_warn(
+                f"Style instruction item '{item}' is not supported by OmniVoice; ignoring it."
+            )
+
+    if not tokens:
+        _meta_warn(
+            "Style instruction was not recognized by OmniVoice (supported controls: "
+            "gender, age, pitch, whisper, accent); continuing without it."
+        )
+        return None
+    joined = ", ".join(tokens)
+    if joined.lower() != text.lower():
+        log.info("Normalized OmniVoice instruct '%s' -> '%s'", text, joined)
+    return joined
+
+
+def apply_pitch_shift(
+    samples: np.ndarray, sample_rate: int, semitones: float
+) -> np.ndarray:
+    """Shift pitch by semitones while preserving duration (librosa time-stretch + resample)."""
+    x = sanitize_audio(samples)
+    if x.size < 64 or sample_rate <= 0 or abs(float(semitones)) < 1e-3:
+        return x
+    if importlib.util.find_spec("librosa") is None:
+        _meta_warn(
+            "Pitch shift was requested but librosa is not installed; "
+            "output pitch was left unchanged."
+        )
+        return x
+    try:
+        import librosa
+
+        shifted = librosa.effects.pitch_shift(
+            y=x, sr=int(sample_rate), n_steps=float(semitones)
+        )
+        out = sanitize_audio(shifted)
+        return out if out.size > 0 else x
+    except Exception as exc:  # noqa: BLE001 - report dependency/runtime failures
+        _meta_warn(f"Pitch shift failed ({exc}); output pitch was left unchanged.")
+        return x
+
+
 def isolate_vocals_demucs(samples: np.ndarray, sample_rate: int) -> np.ndarray:
     """Optional two-stem Demucs (htdemucs) vocal isolation removing background music/noise when installed."""
-    if samples.size == 0 or sample_rate <= 0 or importlib.util.find_spec("demucs") is None:
+    if samples.size == 0 or sample_rate <= 0:
+        return samples
+    if importlib.util.find_spec("demucs") is None:
+        _meta_warn(
+            "Vocal isolation was requested but Demucs is not installed; "
+            "using the original reference audio unchanged."
+        )
         return samples
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="voxforge_demucs_"))
@@ -1368,16 +2006,21 @@ def _decode_wav_bytes(raw: bytes) -> Optional[Tuple[np.ndarray, int]]:
     return arr, int(sample_rate)
 
 
-def decode_ref_audio(b64_or_path: str) -> Tuple[np.ndarray, int, Optional[str]]:
+def decode_ref_audio(b64_or_path: str, strict: bool = False) -> Tuple[np.ndarray, int, Optional[str]]:
     """Decode reference audio base64/path into clean mono float32 samples + temp WAV path."""
+    global _LAST_DECODE_ERROR
+    _LAST_DECODE_ERROR = None
     if not b64_or_path or not isinstance(b64_or_path, str):
+        _LAST_DECODE_ERROR = "missing or invalid reference audio payload"
+        if strict:
+            raise ValueError("Missing or invalid reference audio payload")
         return np.zeros(0, dtype=np.float32), 24000, None
 
     try:
         samples: Optional[np.ndarray] = None
         sr = 24000
 
-        if os.path.exists(b64_or_path):
+        if len(b64_or_path) < 4096 and os.path.exists(b64_or_path):
             raw = Path(b64_or_path).read_bytes()
         else:
             raw_b64 = b64_or_path.split(",", 1)[1] if "," in b64_or_path else b64_or_path
@@ -1428,7 +2071,10 @@ def decode_ref_audio(b64_or_path: str) -> Tuple[np.ndarray, int, Optional[str]]:
             tmp.close()
 
     except Exception as exc:
+        _LAST_DECODE_ERROR = str(exc)
         log.warning("Reference audio decode failed: %s", exc)
+        if strict:
+            raise ValueError(f"Reference audio could not be decoded: {exc}") from exc
         return np.zeros(0, dtype=np.float32), 24000, None
 
 
@@ -1516,11 +2162,12 @@ def _compute_raw_prompt_key(
     backend: str,
     ref_audio_raw: Any,
     ref_text: Optional[str],
+    preprocess_prompt: bool = True,
 ) -> Optional[str]:
     """Hash raw reference input before WAV decoding/DSP so repeat requests hit prompt cache in O(bytes)."""
     if not isinstance(ref_audio_raw, str) or not ref_audio_raw:
         return None
-    if os.path.exists(ref_audio_raw):
+    if len(ref_audio_raw) < 4096 and os.path.exists(ref_audio_raw):
         raw_bytes = Path(ref_audio_raw).read_bytes()
     else:
         trimmed = ref_audio_raw.split(",", 1)[1] if "," in ref_audio_raw else ref_audio_raw
@@ -1529,7 +2176,7 @@ def _compute_raw_prompt_key(
         backend,
         raw_bytes,
         ref_text,
-        preprocess_tag="raw_v1",
+        preprocess_tag=f"raw_{PROMPT_CACHE_SCHEMA}_pre{int(bool(preprocess_prompt))}",
     )
 
 
@@ -1642,6 +2289,12 @@ def _stitch_audio_chunks(
 
 
 def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
+    global _LAST_SYNTH_META
+    _LAST_SYNTH_META = {
+        "backend": ACTIVE_BACKEND or "",
+        "device": _current_device() if ACTIVE_BACKEND else "",
+        "warnings": [],
+    }
     raw_text = str(body.get("text", "")).strip()
     if not raw_text:
         raise ValueError("Missing 'text' field")
@@ -1651,23 +2304,35 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
     ref_audio_raw = body.get("reference_audio")
     raw_transcript = body.get("reference_transcript") or body.get("ref_text")
     speed = float(body.get("speed", 1.0))
+    try:
+        pitch_semitones = float(body.get("pitch", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        pitch_semitones = 0.0
+    if not math.isfinite(pitch_semitones):
+        pitch_semitones = 0.0
+    pitch_semitones = max(-24.0, min(24.0, pitch_semitones))
     raw_steps = body.get("num_step", body.get("steps"))
-    default_steps = 16 if detect_device() == "cpu" else 24
+    default_steps = _default_num_steps()
     refinement_steps = max(4, min(64, int(raw_steps if raw_steps is not None else default_steps)))
-    precision = int(body.get("precision", body.get("bit_depth", 16)))
+    precision_raw = body.get("precision", body.get("bit_depth", 16))
+    try:
+        precision = int(precision_raw) if precision_raw is not None else 16
+    except (TypeError, ValueError):
+        precision = 16
     if precision not in (16, 24, 32):
         precision = 16
-    apply_mastering = bool(body.get("mastering", True))
-    mastering_profile = str(body.get("mastering_profile", "")).strip().lower()
-    isolate_vocals = bool(body.get("isolate_vocals", False))
-    split_sentences = bool(body.get("split_sentences", True))
+    apply_mastering = _body_bool(body, "mastering", True)
+    mastering_profile = str(body.get("mastering_profile") or "").strip().lower()
+    isolate_vocals = _body_bool(body, "isolate_vocals", False)
+    split_sentences = _body_bool(body, "split_sentences", True)
+    preprocess_prompt = _body_bool(body, "preprocess_prompt", True)
     raw_pause_sec = body.get("pause")
-    sentence_pause_ms = int(
-        body.get(
-            "sentence_pause_ms",
-            round(float(raw_pause_sec) * 1000.0) if raw_pause_sec is not None else 180,
+    raw_pause_ms = body.get("sentence_pause_ms")
+    if raw_pause_ms is None:
+        raw_pause_ms = (
+            round(float(raw_pause_sec) * 1000.0) if raw_pause_sec is not None else 180
         )
-    )
+    sentence_pause_ms = max(0, min(5000, int(raw_pause_ms)))
     seed = body.get("seed")
     instruct = body.get("instruct")
     if not mastering_profile and instruct:
@@ -1679,18 +2344,36 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
 
     initial_transcript: Optional[str] = strip_script_markup(raw_transcript)
     cleaned_transcript: Optional[str] = initial_transcript
+    _LAST_SYNTH_META["reference_transcript_source"] = "provided" if initial_transcript else "none"
+    _LAST_SYNTH_META["num_step"] = refinement_steps
+    _LAST_SYNTH_META["preprocess_prompt"] = preprocess_prompt
 
     # Fast pre-decode cache probe: on repeat OmniVoice synthesis, bypass base64 decode,
     # 80Hz highpass, temp WAV disk I/O, and speaker encoder completely.
     raw_prompt_key: Optional[str] = None
     cached_prompt: Any = None
     if ref_audio_raw and ACTIVE_BACKEND == "omnivoice" and not isolate_vocals:
-        raw_prompt_key = _compute_raw_prompt_key("omnivoice", ref_audio_raw, initial_transcript)
+        raw_prompt_key = _compute_raw_prompt_key(
+            "omnivoice", ref_audio_raw, initial_transcript, preprocess_prompt
+        )
         if raw_prompt_key is not None:
             cached_prompt = _PROMPT_CACHE.get(raw_prompt_key)
 
     if ref_audio_raw and cached_prompt is None:
         ref_samples, ref_sr, tmp_path = decode_ref_audio(ref_audio_raw)
+        if not tmp_path or ref_samples.size == 0:
+            detail = _LAST_DECODE_ERROR or "unsupported, corrupt, or empty audio"
+            raise ValueError(f"Reference audio could not be decoded: {detail}")
+        decoded_seconds = round(float(ref_samples.size) / float(max(ref_sr, 1)), 3)
+        decoded_rms = float(np.sqrt(np.mean(ref_samples * ref_samples))) if ref_samples.size else 0.0
+        _LAST_SYNTH_META["reference_decoded_seconds"] = decoded_seconds
+        _LAST_SYNTH_META["reference_sample_rate"] = ref_sr
+        log.info(
+            "Reference audio decoded: %.2fs @ %d Hz, rms=%.4f",
+            decoded_seconds,
+            ref_sr,
+            decoded_rms,
+        )
     else:
         ref_samples, ref_sr, tmp_path = (np.zeros(0, dtype=np.float32), 24000, None)
 
@@ -1698,20 +2381,50 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
         if tmp_path and ref_samples.size > 0:
             if isolate_vocals:
                 ref_samples = isolate_vocals_demucs(ref_samples, ref_sr)
+            had_transcript = cleaned_transcript is not None
             win_samples, adjusted_transcript = prepare_reference_window(
                 ref_samples, ref_sr, cleaned_transcript
             )
+            if had_transcript and adjusted_transcript is None:
+                _meta_warn(
+                    "Reference audio exceeded 20s; selected the cleanest ~15s passage and "
+                    "dropped the full-length transcript."
+                )
+            if win_samples.size < int(ref_sr * MIN_REFERENCE_SECONDS):
+                raise ValueError(
+                    "Reference audio is empty or too short after silence trimming "
+                    f"(need at least {MIN_REFERENCE_SECONDS:.2f}s of clear speech)."
+                )
             scaled_samples, _ = _scale_reference_amplitude(win_samples)
             cleaned_wav_bytes = encode_wav(scaled_samples, sample_rate=ref_sr, bit_depth=16)
             Path(tmp_path).write_bytes(cleaned_wav_bytes)
             cleaned_transcript = adjusted_transcript
 
             # Auto-transcribe if transcript missing or invalidated after slicing (>20s clips)
-            if not cleaned_transcript and ACTIVE_BACKEND in ("omnivoice", "indicf5", "cosyvoice3", "cosyvoice", "f5tts"):
-                transcribed = transcribe_reference_audio(
-                    tmp_path, language=language, release_after=True
-                )
-                cleaned_transcript = strip_script_markup(transcribed)
+            reference_duration_s = float(win_samples.size) / float(max(ref_sr, 1))
+            if not cleaned_transcript and ACTIVE_BACKEND in _CLONING_CAPABLE_BACKENDS:
+                if reference_duration_s < 1.5:
+                    _meta_warn(
+                        "Reference clip is shorter than 1.5s; skipping automatic "
+                        "transcription. Supply reference_transcript for best fidelity."
+                    )
+                else:
+                    reference_language = body.get("reference_language") or language
+                    validated, reason = auto_transcribe_reference(
+                        tmp_path, reference_language, reference_duration_s
+                    )
+                    if validated:
+                        cleaned_transcript = validated
+                        _LAST_SYNTH_META["reference_transcript_source"] = "auto"
+                        _meta_warn(
+                            "Reference transcript was auto-transcribed; verify its accuracy "
+                            "or supply a transcript for best cloning fidelity."
+                        )
+                    else:
+                        _meta_warn(
+                            f"Auto-transcribed reference transcript rejected ({reason}); "
+                            "continuing without it. Supply reference_transcript for best fidelity."
+                        )
         else:
             cleaned_wav_bytes = b""
 
@@ -1724,8 +2437,9 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
             }
             if importlib.util.find_spec("tn") is not None:
                 base_kw["normalize_text"] = True
-            if instruct:
-                base_kw["instruct"] = str(instruct)
+            ov_instruct = normalize_omnivoice_instruct(instruct)
+            if ov_instruct:
+                base_kw["instruct"] = ov_instruct
 
             if "torch" in sys.modules:
                 infer_ctx = sys.modules["torch"].inference_mode()
@@ -1733,13 +2447,21 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                 infer_ctx = contextlib.nullcontext()
 
             with infer_ctx:
+                prompt_cache_hit = cached_prompt is not None
                 if cached_prompt is None and tmp_path:
                     prompt_key = VoiceClonePromptCache.compute_key(
-                        "omnivoice", cleaned_wav_bytes, cleaned_transcript
+                        "omnivoice",
+                        cleaned_wav_bytes,
+                        cleaned_transcript,
+                        preprocess_tag=f"{PROMPT_CACHE_SCHEMA}_pre{int(preprocess_prompt)}",
                     )
                     cached_prompt = _PROMPT_CACHE.get(prompt_key)
+                    prompt_cache_hit = cached_prompt is not None
                     if cached_prompt is None and hasattr(_tts_model, "create_voice_clone_prompt"):
-                        prompt_kw: Dict[str, Any] = {"ref_audio": tmp_path}
+                        prompt_kw: Dict[str, Any] = {
+                            "ref_audio": tmp_path,
+                            "preprocess_prompt": preprocess_prompt,
+                        }
                         if cleaned_transcript is not None:
                             prompt_kw["ref_text"] = cleaned_transcript
                         cached_prompt = _tts_model.create_voice_clone_prompt(**prompt_kw)
@@ -1749,6 +2471,7 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                 elif cached_prompt is not None and raw_prompt_key is not None:
                     # Keep RAM cache hot on hits loaded from disk
                     _PROMPT_CACHE.put(raw_prompt_key, cached_prompt, persist=False)
+                _LAST_SYNTH_META["prompt_cache_hit"] = prompt_cache_hit
 
                 if cached_prompt is not None:
                     base_kw["voice_clone_prompt"] = cached_prompt
@@ -1882,6 +2605,8 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                 pass
 
     audio_f32 = sanitize_audio(audio_f32)
+    if abs(pitch_semitones) >= 1e-3:
+        audio_f32 = apply_pitch_shift(audio_f32, sr_out, pitch_semitones)
     if apply_mastering:
         if mastering_profile in ("intimate", "close_mic", "close-mic"):
             audio_f32 = apply_close_mic_intimate_mastering(audio_f32, sample_rate=sr_out)
@@ -1911,78 +2636,43 @@ class SidecarHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
-    def _send_wav(self, wav_bytes: bytes):
+    @staticmethod
+    def _header_safe(value: Any, max_len: int = 1024) -> str:
+        cleaned = re.sub(r"[\r\n]+", " ", str(value))
+        return cleaned.encode("ascii", "ignore").decode("ascii")[:max_len]
+
+    def _send_wav(self, wav_bytes: bytes, meta: Optional[Dict[str, Any]] = None):
+        meta = meta if meta is not None else _LAST_SYNTH_META
         self.send_response(200)
         self.send_header("Content-Type", "audio/wav")
         self.send_header("Content-Length", str(len(wav_bytes)))
+        backend = meta.get("backend") or ACTIVE_BACKEND or ""
+        device = meta.get("device") or (_current_device() if ACTIVE_BACKEND else "")
+        if backend:
+            self.send_header("X-VoxForge-Backend", self._header_safe(backend, 64))
+        if device:
+            self.send_header("X-VoxForge-Device", self._header_safe(device, 64))
+        warnings = meta.get("warnings") or []
+        if warnings:
+            joined = " | ".join(str(w) for w in warnings)
+            self.send_header("X-VoxForge-Warnings", self._header_safe(joined))
+        self.send_header(
+            "X-VoxForge-Transcript-Source",
+            self._header_safe(meta.get("reference_transcript_source", "none"), 32),
+        )
+        if "prompt_cache_hit" in meta:
+            self.send_header(
+                "X-VoxForge-Prompt-Cache",
+                "hit" if meta.get("prompt_cache_hit") else "miss",
+            )
         self.end_headers()
         self.wfile.write(wav_bytes)
 
     def do_GET(self):
         path = self.path.split("?")[0].rstrip("/")
         if path in ("", "/health", "/healthz"):
-            if not ACTIVE_BACKEND:
-                self._send_json(
-                    503,
-                    {
-                        "status": "unavailable",
-                        "backend": "none",
-                        "device": detect_device(),
-                        "error": _LOAD_ERROR or "No neural TTS backend loaded",
-                    },
-                )
-                return
-            cuda_ready = False
-            torch_ver = None
-            device_name = None
-            vram_total_mb = None
-            vram_free_mb = None
-            if "torch" in sys.modules:
-                _t = sys.modules["torch"]
-                torch_ver = getattr(_t, "__version__", None)
-                try:
-                    cuda_ready = bool(_t.cuda.is_available())
-                    if cuda_ready:
-                        device_name = _t.cuda.get_device_name(0)
-                        props = _t.cuda.get_device_properties(0)
-                        vram_total_mb = int(props.total_memory // (1024 * 1024))
-                        free_bytes, _ = _t.cuda.mem_get_info(0)
-                        vram_free_mb = int(free_bytes // (1024 * 1024))
-                except Exception:
-                    cuda_ready = False
-            available_backends = {
-                name: importlib.util.find_spec(mod) is not None
-                for name, mod in (
-                    ("omnivoice", "omnivoice"),
-                    ("indicf5", "transformers"),
-                    ("chatterbox", "chatterbox"),
-                    ("f5tts", "f5_tts"),
-                    ("kokoro", "kokoro"),
-                    ("kitten", "kittenml"),
-                    ("canto", "canto_tts"),
-                    ("whisper", "whisper"),
-                    ("faster_whisper", "faster_whisper"),
-                    ("demucs", "demucs"),
-                )
-            }
-            self._send_json(
-                200,
-                {
-                    "status": "ok",
-                    "backend": ACTIVE_BACKEND,
-                    "device": detect_device(),
-                    "cuda_available": cuda_ready,
-                    "torch_version": torch_ver,
-                    "device_name": device_name,
-                    "vram_total_mb": vram_total_mb,
-                    "vram_free_mb": vram_free_mb,
-                    "cpu_threads": _configure_runtime_resources(),
-                    "available_backends": available_backends,
-                    "languages_supported": 646 if ACTIVE_BACKEND == "omnivoice" else 11 if ACTIVE_BACKEND == "indicf5" else len(load_languages_catalog()),
-                    "precision_supported": [16, 24, 32],
-                    "mastering_available": True,
-                },
-            )
+            payload = _health_payload()
+            self._send_json(200 if ACTIVE_BACKEND else 503, payload)
         elif path == "/languages":
             langs = load_languages_catalog()
             self._send_json(200, {"count": len(langs), "languages": langs})
@@ -2023,17 +2713,33 @@ class SidecarHandler(BaseHTTPRequestHandler):
             if not audio_raw:
                 self._send_json(400, {"error": "Missing 'audio_base64' field"})
                 return
-            samples, _, tmp_path = decode_ref_audio(audio_raw)
+            samples, sample_rate, tmp_path = decode_ref_audio(audio_raw)
             try:
                 if not tmp_path or samples.size == 0:
-                    self._send_json(400, {"error": "Failed to decode audio payload"})
+                    self._send_json(
+                        400,
+                        {
+                            "error": (
+                                "Failed to decode reference audio payload "
+                                "(unsupported, corrupt, or empty audio)"
+                            )
+                        },
+                    )
                     return
-                transcript = transcribe_reference_audio(
-                    tmp_path,
-                    language=body.get("language"),
-                    release_after=bool(body.get("release_after", False)),
+                duration_s = float(samples.size) / float(max(sample_rate, 1))
+                validated, reason = auto_transcribe_reference(
+                    tmp_path, body.get("language"), duration_s
                 )
-                self._send_json(200, {"text": transcript or ""})
+                self._send_json(
+                    200,
+                    {
+                        "text": validated or "",
+                        "valid": bool(validated),
+                        "warning": reason,
+                        "model": _asr_model_size,
+                        "duration_seconds": round(duration_s, 3),
+                    },
+                )
             finally:
                 if tmp_path and os.path.exists(tmp_path):
                     try:
@@ -2046,14 +2752,40 @@ class SidecarHandler(BaseHTTPRequestHandler):
         if not text:
             self._send_json(400, {"error": "Missing 'text' field"})
             return
+        if not ACTIVE_BACKEND:
+            self._send_json(
+                503,
+                {
+                    "ready": False,
+                    "backend": "none",
+                    "error": _LOAD_ERROR or "No neural TTS backend loaded",
+                },
+            )
+            return
 
         with _lock:
             try:
                 wav_bytes, _ = synthesize(body)
-                self._send_wav(wav_bytes)
+                self._send_wav(wav_bytes, dict(_LAST_SYNTH_META))
+            except ValueError as exc:
+                warnings = list(_LAST_SYNTH_META.get("warnings", []))
+                self._send_json(
+                    400,
+                    {
+                        "error": str(exc),
+                        **({"warnings": warnings} if warnings else {}),
+                    },
+                )
             except Exception as exc:
                 log.exception("Synthesis error")
-                self._send_json(500, {"error": str(exc)})
+                warnings = list(_LAST_SYNTH_META.get("warnings", []))
+                self._send_json(
+                    500,
+                    {
+                        "error": str(exc),
+                        **({"warnings": warnings} if warnings else {}),
+                    },
+                )
 
 
 def main():
@@ -2070,11 +2802,22 @@ def main():
     )
     args = parser.parse_args()
 
-    if not load_backend(preferred=args.backend):
-        log.error("Sidecar failed to initialize any neural TTS backend; exiting cleanly so port %d remains free.", args.port)
-        sys.exit(1)
+    loaded = load_backend(preferred=args.backend)
+    if not loaded:
+        log.error(
+            "Sidecar has no neural TTS backend loaded (%s); serving /health as 503 "
+            "so VoxForge can report the cause. Port: %d",
+            _LOAD_ERROR or "unknown error",
+            args.port,
+        )
     server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), SidecarHandler)
-    log.info("VoxForge Neural Sidecar listening on http://127.0.0.1:%d", args.port)
+    log.info(
+        "VoxForge Neural Sidecar listening on http://127.0.0.1:%d (backend=%s, device=%s, ready=%s)",
+        args.port,
+        ACTIVE_BACKEND or "none",
+        _current_device() if ACTIVE_BACKEND else detect_device(),
+        loaded,
+    )
     try:
         server.serve_forever()
     except KeyboardInterrupt:

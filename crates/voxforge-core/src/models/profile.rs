@@ -125,6 +125,24 @@ pub struct ClonedSynthesisRequest {
     /// Output bit depth precision (16, 24, or 32-bit float).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub precision: Option<u16>,
+    /// Whether OmniVoice should preprocess the reference prompt (silence trim + punctuation). Default true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preprocess_prompt: Option<bool>,
+    /// Split long text into sentence chunks before neural inference. Default true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_sentences: Option<bool>,
+    /// Silence (ms) inserted between sentence chunks. Default 180.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sentence_pause_ms: Option<u32>,
+    /// Run optional Demucs vocal isolation on the reference audio before cloning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolate_vocals: Option<bool>,
+    /// Apply neural-side broadcast/intimate mastering. Default true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mastering: Option<bool>,
+    /// Neural mastering profile ("broadcast" or "intimate"). Empty selects broadcast.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mastering_profile: Option<String>,
 }
 
 fn default_speed() -> f32 {

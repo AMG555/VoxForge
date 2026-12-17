@@ -41,7 +41,7 @@ import {
   ChevronUp,
   RefreshCw,
 } from 'lucide-react';
-import { HardwareInfo, RuntimeStatusResponse, Voice } from '../../types';
+import { HardwareInfo, RuntimeEndpointStatus, RuntimeStatusResponse, Voice } from '../../types';
 import { isTauriRuntime, openExternalUrl } from '../../services/desktopBridge';
 import { api, isAbortError } from '../../services/api';
 import { useAppDispatch } from '../../store';
@@ -185,22 +185,67 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const synthAbortRef = useRef<AbortController | null>(null);
   const stsAbortRef = useRef<AbortController | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
-  const [sidecarStatus, setSidecarStatus] = useState<{ running: boolean; url?: string } | null>(null);
+  const [sidecarStatus, setSidecarStatus] = useState<RuntimeEndpointStatus | null>(null);
   const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatusResponse | null>(null);
+  const [runtimeStatusError, setRuntimeStatusError] = useState<string | null>(null);
   const [runtimeActionBusy, setRuntimeActionBusy] = useState<string | null>(null);
   const [runtimeActionInfo, setRuntimeActionInfo] = useState<string | null>(null);
+  const autoStartSidecarRef = useRef<boolean>(false);
 
   const refreshRuntimeStatus = async () => {
-    try {
-      const [h, rt] = await Promise.all([api.getHealth(), api.getRuntimeStatus()]);
-      if (h.neural_sidecar) {
-        setSidecarStatus(h.neural_sidecar);
-      }
-      setRuntimeStatus(rt);
-    } catch {
-      // Non-fatal in offline mode
-    }
+    // Health is fast (lightweight sidecar probe) while host runtime inspection
+    // can spend several seconds spawning Python. Update the sidecar banner as
+    // soon as /health answers instead of blocking it behind /v1/system/runtimes.
+    const healthTask = api
+      .getHealth()
+      .then((h) => {
+        if (h.neural_sidecar) setSidecarStatus(h.neural_sidecar);
+      })
+      .catch((err) => {
+        console.warn('[VoiceLab] health refresh failed:', err instanceof Error ? err.message : String(err));
+      });
+    const runtimeTask = api
+      .getRuntimeStatus()
+      .then((rt) => {
+        setRuntimeStatus(rt);
+        setRuntimeStatusError(null);
+      })
+      .catch((err) => {
+        // Keep the previous state, but never hide the failure: surface it in
+        // the clone panel and retry while we have never loaded runtime status.
+        const message = err instanceof Error ? err.message : String(err);
+        console.warn('[VoiceLab] runtime status refresh failed:', message);
+        setRuntimeStatusError(message);
+      });
+    await Promise.all([healthTask, runtimeTask]);
   };
+
+  const runtimeNeural = runtimeStatus?.neural_sidecar ?? null;
+  // Health answers with the live running/ready/backend/device fields; runtime
+  // status carries the richer launch metadata (starting, pid, log_path). Merge
+  // with health on top so a stale cached runtime status cannot mask a sidecar
+  // that just came up or went down.
+  const neuralSidecar: RuntimeEndpointStatus | null =
+    runtimeNeural || sidecarStatus
+      ? {
+          ...(runtimeNeural ?? {}),
+          ...(sidecarStatus ?? {}),
+          running: Boolean(sidecarStatus?.running ?? runtimeNeural?.running),
+          starting: runtimeNeural?.starting ?? sidecarStatus?.starting ?? false,
+        }
+      : null;
+  const neuralRunning = Boolean(neuralSidecar?.running);
+  const neuralReady = Boolean(
+    neuralSidecar?.running && (neuralSidecar.ready ?? Boolean(neuralSidecar.backend))
+  );
+  const neuralStarting = Boolean(
+    runtimeActionBusy?.startsWith('start-') ||
+      neuralSidecar?.starting ||
+      (neuralRunning && !neuralReady && !neuralSidecar?.error)
+  );
+  const neuralBackendLabel = neuralSidecar?.backend
+    ? `${neuralSidecar.backend}${neuralSidecar.device ? ` · ${String(neuralSidecar.device).toUpperCase()}` : ''}`
+    : '';
 
   useEffect(() => {
     refreshRuntimeStatus();
@@ -209,6 +254,32 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       stsAbortRef.current?.abort();
     };
   }, []);
+
+  // If the initial runtime probe failed, retry periodically so a transient
+  // error doesn't leave the sidecar offline forever in this page session.
+  useEffect(() => {
+    if (runtimeStatus) return;
+    const id = window.setInterval(() => {
+      refreshRuntimeStatus();
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [runtimeStatus]);
+
+  // Poll while the sidecar is loading weights or starting so the banner
+  // transitions from "loading" to the actual backend/device (or error).
+  useEffect(() => {
+    const ns = runtimeStatus?.neural_sidecar;
+    if (!ns) return;
+    const waiting =
+      Boolean(ns.starting) ||
+      (Boolean(ns.running) && !Boolean(ns.ready)) ||
+      Boolean(runtimeActionBusy?.startsWith('start-'));
+    if (!waiting) return;
+    const id = window.setInterval(() => {
+      refreshRuntimeStatus();
+    }, 2500);
+    return () => window.clearInterval(id);
+  }, [runtimeStatus, runtimeActionBusy]);
 
   useEffect(() => {
     if (!isGenerating) {
@@ -228,14 +299,28 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     setSynthError(null);
     try {
       const res = await api.startSidecar(backend, port);
-      setRuntimeActionInfo(res.message);
-      setTimeout(refreshRuntimeStatus, 1200);
+      setRuntimeActionInfo(res.message || `Requested ${backend} sidecar start`);
+      await refreshRuntimeStatus();
     } catch (err: any) {
       setSynthError(err?.message || `Failed to start ${backend} sidecar`);
+      await refreshRuntimeStatus();
     } finally {
       setRuntimeActionBusy(null);
     }
   };
+
+  // Auto-activate the neural sidecar once per page load when OmniVoice is
+  // installed and the sidecar is neither running nor already starting.
+  useEffect(() => {
+    if (autoStartSidecarRef.current || !runtimeStatus) return;
+    if (runtimeActionBusy) return;
+    const ns = runtimeStatus.neural_sidecar;
+    if (ns.running || ns.starting) return;
+    if (runtimeStatus.python_packages?.omnivoice && runtimeStatus.python_available) {
+      autoStartSidecarRef.current = true;
+      handleStartSidecarQuick('omnivoice', 9000);
+    }
+  }, [runtimeStatus, runtimeActionBusy]);
 
   const handleInstallRuntimeQuick = async (pkg: 'kokoro' | 'piper' | 'whisper') => {
     setRuntimeActionBusy(`install-${pkg}`);
@@ -808,8 +893,15 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [audioQuality, setAudioQuality] = useState<AudioQualityAssessment | null>(null);
   const [isAutoTranscribing, setIsAutoTranscribing] = useState<boolean>(false);
   // Studio parameters: Refinement Steps (Sampling Steps) and Export Precision
-  const [refinementSteps, setRefinementSteps] = useState<number>(24); // 8-64 steps; 24 = fast balanced default
+  const [refinementSteps, setRefinementSteps] = useState<number>(32); // 8–64 steps; 32 matches OmniVoice upstream default
   const [audioPrecision, setAudioPrecision] = useState<16 | 24 | 32>(16); // 16-bit, 24-bit, 32-bit float
+  // Neural sidecar synthesis options (forwarded to /v1/audio/speech -> sidecar)
+  const [preprocessPrompt, setPreprocessPrompt] = useState<boolean>(true);
+  const [splitSentences, setSplitSentences] = useState<boolean>(true);
+  const [sentencePauseMs, setSentencePauseMs] = useState<number>(180);
+  const [isolateVocals, setIsolateVocals] = useState<boolean>(false);
+  const [neuralMastering, setNeuralMastering] = useState<boolean>(true);
+  const [masteringProfile, setMasteringProfile] = useState<'broadcast' | 'intimate'>('broadcast');
   // Deterministic seed management
   const [pinnedSeed, setPinnedSeed] = useState<number | null>(null);
   const [activeSeed, setActiveSeed] = useState<number>(() => Math.floor(Math.random() * 899999) + 100000);
@@ -1114,8 +1206,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       if (studioMode && humanizeCadence) {
         const humanized = promptText.replace(
           /\b(and|but|because|although|however|meanwhile|since|ennitt|enkilum|athukond|pinne|aur|lekin|kyunki|magar|isliye|aana|analum)\b/gi,
-          (_match, p1, offset) => {
-            if (offset > 15 && offset < promptText.length - 15) {
+          (_match, p1, offset, whole) => {
+            const before = whole.slice(0, offset);
+            const after = whole.slice(offset + p1.length);
+            // Never punctuate the start of a sentence or an existing comma/semicolon.
+            if (/(?:^|[.!?]\s+|[,;:]\s*)$/.test(before)) return p1;
+            if (!/^\s/.test(after)) return p1;
+            if (offset > 15 && offset < whole.length - 15) {
               return `, ${p1}`;
             }
             return p1;
@@ -1171,6 +1268,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         num_step: refinementSteps,
         precision: audioPrecision,
         seed: currentSeed,
+        preprocess_prompt: preprocessPrompt,
+        split_sentences: splitSentences,
+        sentence_pause_ms: sentencePauseMs,
+        isolate_vocals: isolateVocals,
+        mastering: neuralMastering,
+        mastering_profile: masteringProfile,
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
@@ -2459,8 +2562,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     <ShieldCheck className="w-3.5 h-3.5 text-info" />
                     <span>Voice Quality Tips</span>
                   </button>
-                  {!runtimeStatus?.neural_sidecar.running &&
-                    !sidecarStatus?.running &&
+                  {!neuralRunning &&
+                    !neuralStarting &&
                     runtimeStatus?.python_packages.omnivoice && (
                       <button
                         type="button"
@@ -3211,6 +3314,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       <AlertTriangle className="w-4 h-4 text-brand shrink-0" />
                       <span>
                         <strong className="text-content">CPU-only PyTorch detected</strong> while {cudaGpu?.name} is present — enable CUDA wheels for ~10× faster cloning.
+                        {neuralRunning && neuralReady && (
+                          <>
+                            {' '}
+                            Neural sidecar is active on {neuralBackendLabel || neuralSidecar?.backend}.
+                          </>
+                        )}
                       </span>
                     </div>
                     <button
@@ -3224,51 +3333,161 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 );
               }
 
-              if (selectedVoice?.engine_id === 'qwen3-tts' && sidecarStatus && !sidecarStatus.running) {
+              if (selectedVoice?.engine_id === 'qwen3-tts' && runtimeStatus) {
                 const canStartIndic = Boolean(isIndicPrompt && runtimeStatus?.python_packages?.indicf5);
                 const canStartOmni = Boolean(runtimeStatus?.python_packages?.omnivoice);
-                return (
-                  <div className="px-3.5 py-2.5 rounded-lg bg-brand/10 border border-brand/30 text-xs flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-content-secondary min-w-0">
-                      <Sparkles className="w-4 h-4 text-brand shrink-0" />
-                      <span>
-                        <strong className="text-content">Sidecar offline:</strong>{' '}
-                        {canStartIndic
-                          ? 'start IndicF5 (:9000) for studio Indic cloning accuracy.'
-                          : canStartOmni
-                          ? 'start OmniVoice (:9000) instead of lightweight acoustic fallback for max cloning likeness.'
-                          : 'install OmniVoice / IndicF5 in Runtime Setup for full neural cloning fidelity.'}
-                      </span>
+                const backendLabel = neuralBackendLabel || neuralSidecar?.backend || '';
+                const deviceName = neuralSidecar?.device_name ? ` (${neuralSidecar.device_name})` : '';
+                if (neuralStarting) {
+                  return (
+                    <div className="px-3.5 py-2.5 rounded-lg bg-brand/10 border border-brand/30 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-content-secondary min-w-0">
+                        <Loader2 className="w-4 h-4 text-brand shrink-0 animate-spin" />
+                        <span>
+                          <strong className="text-content">Neural sidecar loading…</strong>{' '}
+                          OmniVoice weights are loading into memory. This can take several minutes on CPU — synthesis will use it automatically when ready.
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={runtimeActionBusy !== null}
+                        onClick={() => refreshRuntimeStatus()}
+                        className="vf-btn h-7 text-2xs shrink-0"
+                      >
+                        <span>Refresh status</span>
+                      </button>
                     </div>
-                    {canStartIndic ? (
-                      <button
-                        type="button"
-                        disabled={runtimeActionBusy !== null}
-                        onClick={() => handleStartSidecarQuick('indicf5', 9000)}
-                        className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
-                      >
-                        <span>Start IndicF5 (:9000)</span>
-                      </button>
-                    ) : canStartOmni ? (
-                      <button
-                        type="button"
-                        disabled={runtimeActionBusy !== null}
-                        onClick={() => handleStartSidecarQuick('omnivoice', 9000)}
-                        className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
-                      >
-                        <span>Start OmniVoice (:9000)</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => dispatch(setWizardOpen(true))}
-                        className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
-                      >
-                        <span>Setup Neural Runtime</span>
-                      </button>
-                    )}
-                  </div>
-                );
+                  );
+                }
+                if (neuralRunning && neuralReady && neuralSidecar?.cloning_capable === false) {
+                  return (
+                    <div className="px-3.5 py-2.5 rounded-lg bg-brand/10 border border-brand/30 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-content-secondary min-w-0">
+                        <AlertTriangle className="w-4 h-4 text-brand shrink-0" />
+                        <span>
+                          <strong className="text-content">Sidecar ready ({backendLabel}{deviceName})</strong>{' '}
+                          but this backend does not support neural voice cloning. Start OmniVoice for cloned profiles.
+                        </span>
+                      </div>
+                      {canStartOmni ? (
+                        <button
+                          type="button"
+                          disabled={runtimeActionBusy !== null}
+                          onClick={() => handleStartSidecarQuick('omnivoice', 9000)}
+                          className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
+                        >
+                          <span>Use OmniVoice (:9000)</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => dispatch(setWizardOpen(true))}
+                          className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
+                        >
+                          <span>Setup Neural Runtime</span>
+                        </button>
+                      )}
+                    </div>
+                  );
+                }
+                if (neuralRunning && neuralReady) {
+                  return (
+                    <div className="px-3.5 py-2 rounded-lg bg-success/10 border border-success/30 text-2xs flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-content-secondary min-w-0">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-success shrink-0" />
+                        <span>
+                          <strong className="text-content">Neural sidecar ready:</strong>{' '}
+                          {backendLabel}{deviceName} · neural cloning active for this voice.
+                        </span>
+                      </div>
+                      {runtimeActionInfo && (
+                        <span className="font-mono text-content-muted truncate max-w-[260px]" title={runtimeActionInfo}>
+                          {runtimeActionInfo}
+                        </span>
+                      )}
+                    </div>
+                  );
+                }
+                if (neuralRunning && !neuralReady) {
+                  return (
+                    <div className="px-3.5 py-2.5 rounded-lg bg-danger/10 border border-danger/30 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-content-secondary min-w-0">
+                        <AlertTriangle className="w-4 h-4 text-danger shrink-0" />
+                        <span>
+                          <strong className="text-content">Sidecar running, backend failed to load:</strong>{' '}
+                          {neuralSidecar?.error || 'no speech backend is ready.'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {neuralSidecar?.log_path && (
+                          <span className="font-mono text-2xs text-content-muted hidden md:inline max-w-[220px] truncate" title={neuralSidecar.log_path}>
+                            log: {neuralSidecar.log_path}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          disabled={runtimeActionBusy !== null}
+                          onClick={() => refreshRuntimeStatus()}
+                          className="vf-btn h-7 text-2xs shrink-0"
+                        >
+                          <span>Recheck</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => dispatch(setWizardOpen(true))}
+                          className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
+                        >
+                          <span>Runtime Setup</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }
+                if (!neuralRunning) {
+                  return (
+                    <div className="px-3.5 py-2.5 rounded-lg bg-brand/10 border border-brand/30 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-content-secondary min-w-0">
+                        <Sparkles className="w-4 h-4 text-brand shrink-0" />
+                        <span>
+                          <strong className="text-content">Sidecar offline:</strong>{' '}
+                          {canStartOmni
+                            ? 'OmniVoice is installed but the sidecar is not running. Start it to use neural cloning instead of the lightweight acoustic fallback.'
+                            : canStartIndic
+                            ? 'start IndicF5 (:9000) for studio Indic cloning accuracy.'
+                            : 'install OmniVoice / IndicF5 in Runtime Setup for full neural cloning fidelity.'}
+                        </span>
+                      </div>
+                      {canStartOmni ? (
+                        <button
+                          type="button"
+                          disabled={runtimeActionBusy !== null}
+                          onClick={() => handleStartSidecarQuick('omnivoice', 9000)}
+                          className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
+                        >
+                          <span>{runtimeActionBusy === 'start-omnivoice' ? 'Starting…' : 'Start OmniVoice (:9000)'}</span>
+                        </button>
+                      ) : canStartIndic ? (
+                        <button
+                          type="button"
+                          disabled={runtimeActionBusy !== null}
+                          onClick={() => handleStartSidecarQuick('indicf5', 9000)}
+                          className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
+                        >
+                          <span>Start IndicF5 (:9000)</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => dispatch(setWizardOpen(true))}
+                          className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
+                        >
+                          <span>Setup Neural Runtime</span>
+                        </button>
+                      )}
+                    </div>
+                  );
+                }
+                return null;
               }
 
               if (voiceLowRes) {
@@ -3304,14 +3523,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 return (
                   <div className="px-3.5 py-2 rounded-lg bg-surface border border-line text-xs flex flex-wrap items-center justify-between gap-2">
                     <span className="text-content-secondary">
-                      <strong className="text-content">Fast preview steps ({refinementSteps}):</strong> raise to 24 steps for cleanest vocal clarity.
+                      <strong className="text-content">Fast preview steps ({refinementSteps}):</strong> raise to 32 steps (OmniVoice default) for cleanest vocal clarity.
                     </span>
                     <button
                       type="button"
-                      onClick={() => setRefinementSteps(24)}
+                      onClick={() => setRefinementSteps(32)}
                       className="vf-btn h-7 text-2xs border-brand/40 text-brand shrink-0"
                     >
-                      Set 24 Steps
+                      Set 32 Steps
                     </button>
                   </div>
                 );
@@ -4066,19 +4285,19 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 <div className="flex items-center space-x-2">
                   <Gauge className="w-4 h-4 text-brand shrink-0" />
                   <span>
-                    Previous take took <strong>{slowRenderNotice.renderTimeSec}s</strong> at {slowRenderNotice.currentSteps} refinement steps. Switch to 16 steps for ~2x faster rendering?
+                    Previous take took <strong>{slowRenderNotice.renderTimeSec}s</strong> at {slowRenderNotice.currentSteps} refinement steps. OmniVoice fidelity stabilizes at 32 steps; fewer steps render faster but may sound less stable.
                   </span>
                 </div>
                 <div className="flex items-center space-x-2">
                   <button
                     type="button"
                     onClick={() => {
-                      setRefinementSteps(16);
+                      setRefinementSteps(24);
                       setSlowRenderNotice(null);
                     }}
                     className="px-2.5 py-1 rounded bg-brand text-ink-1000 font-semibold text-xs hover:bg-brand transition-colors"
                   >
-                    Use 16 Steps (Faster)
+                    Use 24 Steps (Faster)
                   </button>
                   <button
                     type="button"
@@ -4522,17 +4741,17 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   aria-label="Delivery instruct / prosody steering"
                   value={instruct}
                   onChange={(e) => setInstruct(e.target.value)}
-                  placeholder="e.g. warm storyteller, urgent…"
+                  placeholder="e.g. female, british accent, whisper"
                   className="vf-input text-xs h-8"
                 />
                 <div className="flex flex-wrap gap-1.5">
                   {[
-                    { label: 'Close-Mic Intimate', val: 'intimate close-mic narration with warm chest clarity' },
-                    { label: 'Whisper', val: 'whisper quietly in an intimate tone' },
-                    { label: 'Urgent', val: 'urgent, fast-paced and high energy' },
-                    { label: 'Cheerful', val: 'cheerful, warm and enthusiastic' },
-                    { label: 'Storyteller', val: 'expressive, theatrical storytelling' },
-                    { label: 'Broadcast', val: 'authoritative, clear, professional broadcast' },
+                    { label: 'Close-Mic Intimate', val: 'low pitch, whisper' },
+                    { label: 'Whisper', val: 'whisper' },
+                    { label: 'Urgent', val: 'high pitch' },
+                    { label: 'Cheerful', val: 'high pitch, young adult' },
+                    { label: 'Storyteller', val: 'middle-aged' },
+                    { label: 'Broadcast', val: 'moderate pitch' },
                   ].map((preset) => (
                     <button
                       key={preset.label}
@@ -4544,6 +4763,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     </button>
                   ))}
                 </div>
+                <p className="text-2xs text-content-muted leading-snug">
+                  OmniVoice voice controls: male/female, child/teenager/young adult/middle-aged/elderly, low/moderate/high pitch, whisper, or an accent.
+                </p>
               </div>
 
               {/* Rate & Pitch */}
@@ -4636,6 +4858,84 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         <Dice5 className="w-3.5 h-3.5" />
                       </button>
                     )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Neural Synthesis Options (forwarded to sidecar) */}
+              <div className="space-y-2.5 pt-4 border-t border-line">
+                <span className="vf-label block">Neural Engine Options</span>
+                <div className="space-y-1.5 text-2xs">
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span className="text-content-secondary">Split long text into sentences</span>
+                    <input
+                      type="checkbox"
+                      checked={splitSentences}
+                      onChange={(e) => setSplitSentences(e.target.checked)}
+                      className="accent-brand w-3.5 h-3.5"
+                    />
+                  </label>
+                  <div className={splitSentences ? '' : 'opacity-40 pointer-events-none'}>
+                    <div className="flex justify-between text-content-muted font-mono mb-1">
+                      <span>Sentence pause</span>
+                      <span className="text-content">{sentencePauseMs} ms</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1000}
+                      step={20}
+                      aria-label="Sentence pause milliseconds"
+                      value={sentencePauseMs}
+                      onChange={(e) => setSentencePauseMs(Number(e.target.value))}
+                      className="w-full accent-brand cursor-pointer"
+                    />
+                  </div>
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span className="text-content-secondary">Preprocess reference prompt</span>
+                    <input
+                      type="checkbox"
+                      checked={preprocessPrompt}
+                      onChange={(e) => setPreprocessPrompt(e.target.checked)}
+                      className="accent-brand w-3.5 h-3.5"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span className="text-content-secondary">Isolate vocals on reference (Demucs)</span>
+                    <input
+                      type="checkbox"
+                      checked={isolateVocals}
+                      onChange={(e) => setIsolateVocals(e.target.checked)}
+                      className="accent-brand w-3.5 h-3.5"
+                    />
+                  </label>
+                  {isolateVocals && runtimeStatus && !runtimeStatus.python_packages?.demucs && (
+                    <div className="text-2xs text-brand font-mono leading-snug">
+                      Demucs is not installed — the reference clip will be used unchanged.
+                    </div>
+                  )}
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span className="text-content-secondary">Neural mastering</span>
+                    <input
+                      type="checkbox"
+                      checked={neuralMastering}
+                      onChange={(e) => setNeuralMastering(e.target.checked)}
+                      className="accent-brand w-3.5 h-3.5"
+                    />
+                  </label>
+                  <div className={neuralMastering ? '' : 'opacity-40 pointer-events-none'}>
+                    <label className="block text-content-muted mb-1" htmlFor="neuralMasteringProfile">
+                      Mastering profile
+                    </label>
+                    <select
+                      id="neuralMasteringProfile"
+                      value={masteringProfile}
+                      onChange={(e) => setMasteringProfile(e.target.value as 'broadcast' | 'intimate')}
+                      className="w-full h-7 bg-ink-900 border border-line rounded-md px-2 text-2xs text-content focus:border-brand focus:outline-none"
+                    >
+                      <option value="broadcast">Broadcast (clear, full-bodied)</option>
+                      <option value="intimate">Intimate (close-mic, warm)</option>
+                    </select>
                   </div>
                 </div>
               </div>
@@ -4805,13 +5105,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             <span>
               {selectedVoice?.name} · {selectedVoice?.sample_rate_hz || 24000} Hz · {audioPrecision}-bit
               {selectedVoice?.engine_id === 'qwen3-tts'
-                ? sidecarStatus?.running || runtimeStatus?.neural_sidecar.running
-                  ? runtimeStatus?.python_packages?.cuda_torch
-                    ? ' · CUDA Sidecar'
-                    : cpuOnlyOnCudaGpu
-                    ? ' · CPU Sidecar (CUDA missing)'
-                    : ' · Sidecar :9000'
-                  : ' · Native Rust'
+                ? neuralRunning && neuralReady
+                  ? ` · ${neuralBackendLabel || 'Neural'} Sidecar${neuralSidecar?.device_name ? ` (${neuralSidecar.device_name})` : ''}`
+                  : neuralStarting
+                  ? ' · Sidecar loading…'
+                  : ' · Native Rust fallback'
                 : ''}
             </span>
           )}
@@ -5035,12 +5333,23 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     </div>
                   )}
 
-                  {!runtimeStatus?.neural_sidecar.running && (
+                  {runtimeStatusError && !runtimeStatus && (
+                    <div
+                      role="alert"
+                      className="pt-1.5 border-t border-line/60 text-2xs font-mono text-danger"
+                    >
+                      Runtime status unavailable: {runtimeStatusError}. Retrying…
+                    </div>
+                  )}
+
+                  {!neuralRunning && (
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-line/60 text-2xs text-content-secondary">
                       <span>
-                        Sidecar offline · standalone covers 130+ languages{runtimeStatus?.python_packages.omnivoice ? '; start sidecar for 600+ lang OmniVoice.' : '.'}
+                        {neuralStarting
+                          ? 'Sidecar loading OmniVoice weights… neural cloning activates automatically when ready.'
+                          : `Sidecar offline · standalone covers 130+ languages${runtimeStatus?.python_packages.omnivoice ? '; start sidecar for 600+ lang OmniVoice.' : '.'}`}
                       </span>
-                      {runtimeStatus?.python_packages.omnivoice && (
+                      {!neuralStarting && runtimeStatus?.python_packages.omnivoice && (
                         <button
                           type="button"
                           disabled={runtimeActionBusy !== null}
@@ -5050,6 +5359,17 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                           {runtimeActionBusy === 'start-omnivoice' ? 'Starting...' : 'Start Sidecar'}
                         </button>
                       )}
+                    </div>
+                  )}
+                  {neuralRunning && neuralReady && (
+                    <div className="pt-1.5 border-t border-line/60 text-2xs font-mono text-success">
+                      Neural sidecar ready: {neuralBackendLabel || neuralSidecar?.backend}
+                      {neuralSidecar?.device_name ? ` (${neuralSidecar.device_name})` : ''} · {neuralSidecar?.cloning_capable ? 'zero-shot cloning active' : 'cloning unsupported by current backend'}
+                    </div>
+                  )}
+                  {neuralRunning && !neuralReady && neuralSidecar?.error && (
+                    <div className="pt-1.5 border-t border-line/60 text-2xs text-danger">
+                      Sidecar running, backend failed to load: {neuralSidecar.error}
                     </div>
                   )}
                 </div>
@@ -5659,7 +5979,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     </div>
                     <div className="flex items-center gap-2 text-2xs font-mono text-content-muted">
                       <span>
-                        {refinementSteps <= 16 ? 'Fast' : refinementSteps === 24 ? 'Balanced' : 'Studio'} ({refinementSteps}) · {audioPrecision}-bit
+                        {refinementSteps <= 16 ? 'Fast' : refinementSteps < 32 ? 'Balanced' : 'Studio'} ({refinementSteps}) · {audioPrecision}-bit
                         {additionalSamples.length > 0 ? ` · +${additionalSamples.length} clips` : ''}
                       </span>
                       {showCloneAdvanced ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -5675,6 +5995,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                             { steps: 16, label: 'Fast (16)' },
                             { steps: 24, label: 'Balanced (24)' },
                             { steps: 32, label: 'Studio (32)' },
+                            { steps: 48, label: 'Max (48)' },
                           ].map((preset) => (
                             <button
                               key={preset.steps}

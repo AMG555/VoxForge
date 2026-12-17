@@ -11,6 +11,7 @@ import {
   InstallProgress,
   PipelineDefinition,
   RefineVoicePayload,
+  RuntimeEndpointStatus,
   RuntimeStatusResponse,
   SystemUpdateApplyResult,
   SystemUpdateInfo,
@@ -142,7 +143,7 @@ export const api = {
   async getHealth(): Promise<{
     status: string;
     version: string;
-    neural_sidecar?: { running: boolean; url?: string };
+    neural_sidecar?: RuntimeEndpointStatus;
   }> {
     const res = await request(`${BASE_URL}/health`, {
       headers: getHeaders(),
@@ -184,6 +185,12 @@ export const api = {
     num_step?: number;
     precision?: number;
     seed?: number;
+    preprocess_prompt?: boolean;
+    split_sentences?: boolean;
+    sentence_pause_ms?: number;
+    isolate_vocals?: boolean;
+    mastering?: boolean;
+    mastering_profile?: 'broadcast' | 'intimate' | string;
     signal?: AbortSignal;
   }): Promise<Blob> {
     const res = await longRequest(`${BASE_URL}/v1/audio/speech`, {
@@ -211,6 +218,12 @@ export const api = {
         precision: options.precision,
         crossfade_ms: options.crossfade_ms,
         seed: options.seed,
+        preprocess_prompt: options.preprocess_prompt,
+        split_sentences: options.split_sentences,
+        sentence_pause_ms: options.sentence_pause_ms,
+        isolate_vocals: options.isolate_vocals,
+        mastering: options.mastering,
+        mastering_profile: options.mastering_profile,
         response_format: 'wav',
       }),
     });
@@ -794,9 +807,8 @@ export const api = {
   },
 
   async getRuntimeStatus(): Promise<RuntimeStatusResponse> {
-    const res = await request(`${BASE_URL}/v1/system/runtimes`, {
-      headers: getHeaders(),
-    });
+    // Host inspection may spawn Python (`import torch`) on a cold cache.
+    const res = await request(`${BASE_URL}/v1/system/runtimes`, { headers: getHeaders() }, 30000);
     if (!res.ok) {
       const err = await res.json().catch(() => ({ detail: 'Failed querying host runtimes' }));
       throw new Error(err.detail || 'Failed querying host runtimes');

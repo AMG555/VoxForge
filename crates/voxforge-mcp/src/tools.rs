@@ -42,6 +42,33 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                         "enum": [16, 24, 32],
                         "description": "Optional WAV output bit depth (16, 24, or 32). Default is 16"
                     },
+                    "preprocess_prompt": {
+                        "type": "boolean",
+                        "description": "Neural cloning only: preprocess the reference prompt (silence trim + punctuation). Default is true"
+                    },
+                    "split_sentences": {
+                        "type": "boolean",
+                        "description": "Neural cloning only: split long text into sentence chunks before inference. Default is true"
+                    },
+                    "sentence_pause_ms": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 5000,
+                        "description": "Neural cloning only: pause inserted between sentence chunks in milliseconds. Default is 180"
+                    },
+                    "isolate_vocals": {
+                        "type": "boolean",
+                        "description": "Neural cloning only: run optional Demucs vocal isolation on the reference clip. Default is false"
+                    },
+                    "mastering": {
+                        "type": "boolean",
+                        "description": "Neural cloning only: apply neural-side mastering. Default is true"
+                    },
+                    "mastering_profile": {
+                        "type": "string",
+                        "enum": ["broadcast", "intimate"],
+                        "description": "Neural cloning only: mastering profile ('broadcast' or 'intimate'). Default is broadcast"
+                    },
                     "output_file": {
                         "type": "string",
                         "description": "Optional local file path to save the generated WAV audio (.wav). Avoids returning large hex/base64 payload in model context."

@@ -255,6 +255,12 @@ pub async fn start_embedded_server(config: EmbeddedServerConfig) -> Result<Start
         .map_err(|e| format!("HTTP server error: {e}"))
     });
 
+    // Auto-start the local neural sidecar in the background when the saved
+    // runtime profile expects neural cloning and OmniVoice is installed.
+    tokio::spawn(async {
+        system::maybe_autostart_sidecar().await;
+    });
+
     Ok(StartedServer {
         addr: actual_addr,
         browser_url,

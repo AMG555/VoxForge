@@ -8,7 +8,6 @@ use axum::{
     Json,
 };
 use serde_json::{json, Value};
-use tokio::net::TcpStream;
 
 use crate::state::AppState;
 
@@ -23,32 +22,46 @@ pub async fn health_check() -> Json<Value> {
     }))
 }
 
-/// Non-blocking probe of the neural sidecar backend via TCP connect.
-///
-/// Tries each well-known sidecar port (OmniVoice, F5-TTS, CosyVoice2, Kokoro).
-/// Returns `{"running": true, "url": "http://127.0.0.1:<port>"}` for the first
-/// reachable port, or `{"running": false}` if none respond within 200ms.
-/// Uses Tokio `TcpStream::connect` — no extra HTTP client crate needed.
+/// Probe the neural sidecar backend via its HTTP `/health` endpoint so callers
+/// can tell "not running" apart from "process up but backend failed to load".
+/// Uses the first configured/well-known reachable port with a short timeout.
 async fn probe_sidecar_backend() -> Value {
-    // Well-known sidecar ports: OmniVoice=9000, F5-TTS=8880, CosyVoice2=9880,
-    // Kokoro=8000, generic neural sidecar=5000
-    let ports = [9000u16, 8880, 9880, 8000, 5000];
-    let timeout = Duration::from_millis(200);
-
-    for port in ports {
-        let addr = format!("127.0.0.1:{}", port);
-        if tokio::time::timeout(timeout, TcpStream::connect(&addr))
-            .await
-            .is_ok_and(|r| r.is_ok())
-        {
+    let candidates = {
+        let mut v = Vec::new();
+        if let Ok(url) = std::env::var("VOXFORGE_SIDECAR_URL") {
+            let trimmed = url.trim().trim_end_matches('/').to_string();
+            if !trimmed.is_empty() {
+                v.push(trimmed);
+            }
+        }
+        // Well-known sidecar ports: OmniVoice=9000, Kokoro=8880, CosyVoice2=9880,
+        // F5-TTS=8000, generic neural sidecar=5000
+        for port in [9000u16, 8880, 9880, 8000, 5000] {
+            let url = format!("http://127.0.0.1:{port}");
+            if !v.contains(&url) {
+                v.push(url);
+            }
+        }
+        v
+    };
+    let timeout = Duration::from_millis(600);
+    for url in candidates {
+        let status = crate::routes::system::probe_http_health_timeout(&url, timeout).await;
+        if status.running {
             return json!({
                 "running": true,
-                "url": format!("http://127.0.0.1:{}", port),
+                "url": status.url.unwrap_or(url),
+                "ready": status.ready,
+                "backend": status.backend,
+                "device": status.device,
+                "device_name": status.device_name,
+                "cloning_capable": status.cloning_capable,
+                "error": status.error,
             });
         }
     }
 
-    json!({ "running": false })
+    json!({ "running": false, "ready": false })
 }
 
 pub async fn readiness_check(State(state): State<AppState>) -> Response {

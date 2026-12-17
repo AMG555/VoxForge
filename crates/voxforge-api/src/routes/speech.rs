@@ -102,6 +102,24 @@ pub struct OpenAiSpeechRequest {
     /// Enables cross-lingual speech with any cloned voice profile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// Optional reference-prompt preprocessing toggle for neural cloning (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preprocess_prompt: Option<bool>,
+    /// Optional sentence chunking toggle for long neural synthesis (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_sentences: Option<bool>,
+    /// Optional pause in ms inserted between sentence chunks (default 180).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sentence_pause_ms: Option<u32>,
+    /// Optional Demucs vocal isolation on the reference clip before cloning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolate_vocals: Option<bool>,
+    /// Optional neural mastering toggle (default true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mastering: Option<bool>,
+    /// Optional neural mastering profile ("broadcast" or "intimate").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mastering_profile: Option<String>,
     /// Optional SLA-policy-based routing. When present the engine is chosen
     /// automatically by `VoiceRouter`; `model` and `voice` still select the
     /// voice *within* the chosen engine as before.
@@ -186,6 +204,34 @@ fn validate_speech_request(
                 title: "Invalid precision Parameter".to_string(),
                 status: StatusCode::BAD_REQUEST.as_u16(),
                 detail: "The 'precision' parameter must be 16, 24, or 32".to_string(),
+                instance: "/v1/audio/speech".to_string(),
+            };
+            return Err((StatusCode::BAD_REQUEST, Json(err)));
+        }
+    }
+
+    if let Some(pause_ms) = payload.sentence_pause_ms {
+        if pause_ms > 5000 {
+            let err = ProblemDetails {
+                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                title: "Invalid sentence_pause_ms Parameter".to_string(),
+                status: StatusCode::BAD_REQUEST.as_u16(),
+                detail: "The 'sentence_pause_ms' parameter must be between 0 and 5000".to_string(),
+                instance: "/v1/audio/speech".to_string(),
+            };
+            return Err((StatusCode::BAD_REQUEST, Json(err)));
+        }
+    }
+
+    if let Some(ref profile) = payload.mastering_profile {
+        let normalized = profile.trim().to_ascii_lowercase();
+        if !normalized.is_empty() && !matches!(normalized.as_str(), "broadcast" | "intimate") {
+            let err = ProblemDetails {
+                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                title: "Invalid mastering_profile Parameter".to_string(),
+                status: StatusCode::BAD_REQUEST.as_u16(),
+                detail: "The 'mastering_profile' parameter must be 'broadcast' or 'intimate'"
+                    .to_string(),
                 instance: "/v1/audio/speech".to_string(),
             };
             return Err((StatusCode::BAD_REQUEST, Json(err)));
@@ -616,6 +662,12 @@ pub async fn synthesize_speech(
                         num_step: payload.num_step,
                         seed: payload.seed,
                         precision: payload.precision,
+                        preprocess_prompt: payload.preprocess_prompt,
+                        split_sentences: payload.split_sentences,
+                        sentence_pause_ms: payload.sentence_pause_ms,
+                        isolate_vocals: payload.isolate_vocals,
+                        mastering: payload.mastering,
+                        mastering_profile: payload.mastering_profile.clone(),
                     };
                     let (chunk, opt_f32) =
                         engine
@@ -1185,5 +1237,80 @@ async fn handle_speech_socket(mut socket: WebSocket, state: AppState) {
             Message::Close(_) => break,
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn parse_request(value: serde_json::Value) -> OpenAiSpeechRequest {
+        serde_json::from_value(value).expect("request fixture should deserialize")
+    }
+
+    #[test]
+    fn test_validate_speech_request_accepts_new_neural_options() {
+        let req = parse_request(json!({
+            "model": "qwen3-tts",
+            "input": "Hello from the studio.",
+            "voice": "qwen3-cloned-test",
+            "preprocess_prompt": false,
+            "split_sentences": true,
+            "sentence_pause_ms": 250,
+            "isolate_vocals": true,
+            "mastering": true,
+            "mastering_profile": "intimate"
+        }));
+        assert_eq!(req.preprocess_prompt, Some(false));
+        assert_eq!(req.split_sentences, Some(true));
+        assert_eq!(req.sentence_pause_ms, Some(250));
+        assert_eq!(req.isolate_vocals, Some(true));
+        assert_eq!(req.mastering, Some(true));
+        assert_eq!(req.mastering_profile.as_deref(), Some("intimate"));
+        assert!(validate_speech_request(&req).is_ok());
+    }
+
+    #[test]
+    fn test_validate_speech_request_rejects_out_of_range_sentence_pause() {
+        let req = parse_request(json!({
+            "model": "qwen3-tts",
+            "input": "Hello.",
+            "voice": "qwen3-cloned-test",
+            "sentence_pause_ms": 5001
+        }));
+        let (status, body) =
+            validate_speech_request(&req).expect_err("pause above 5000ms must fail");
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.0.detail.contains("sentence_pause_ms"));
+    }
+
+    #[test]
+    fn test_validate_speech_request_rejects_unknown_mastering_profile() {
+        let req = parse_request(json!({
+            "model": "qwen3-tts",
+            "input": "Hello.",
+            "voice": "qwen3-cloned-test",
+            "mastering_profile": "cinema"
+        }));
+        let (status, body) = validate_speech_request(&req).expect_err("unknown profile must fail");
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.0.detail.contains("mastering_profile"));
+
+        let upper = parse_request(json!({
+            "model": "qwen3-tts",
+            "input": "Hello.",
+            "voice": "qwen3-cloned-test",
+            "mastering_profile": "BROADCAST"
+        }));
+        assert!(validate_speech_request(&upper).is_ok());
+
+        let empty = parse_request(json!({
+            "model": "qwen3-tts",
+            "input": "Hello.",
+            "voice": "qwen3-cloned-test",
+            "mastering_profile": ""
+        }));
+        assert!(validate_speech_request(&empty).is_ok());
     }
 }

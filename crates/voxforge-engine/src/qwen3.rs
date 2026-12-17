@@ -717,6 +717,12 @@ impl TtsEngine for Qwen3TtsEngine {
                 num_step: None,
                 seed: None,
                 precision: None,
+                preprocess_prompt: None,
+                split_sentences: None,
+                sentence_pause_ms: None,
+                isolate_vocals: None,
+                mastering: None,
+                mastering_profile: None,
             };
             return self.synthesize_cloned(&cloned_req).await;
         }
@@ -972,6 +978,26 @@ impl TtsEngine for Qwen3TtsEngine {
         // Score primary reference quality and store in metadata
         let primary_quality =
             voxforge_audio::dsp::SilenceTrimmer::score_reference_quality(&pcm, 24000);
+        // Reject steady tones / constant noise for clips long enough that we
+        // expect real speech. Short synthetic fixtures are exempt (the engine
+        // unit tests use 0.1–0.2s periodic waveforms).
+        let duration_s = pcm.len() as f32 / 24000.0;
+        if duration_s >= 1.0 {
+            let modulation_cv =
+                voxforge_audio::dsp::SilenceTrimmer::energy_modulation_cv(&pcm, 24000);
+            if modulation_cv < 0.12 {
+                return Err(VoxForgeError::Config(format!(
+                    "Reference audio looks like a steady tone or continuous noise (energy modulation {:.3}, expected natural speech); record 5–15s of natural speaking voice",
+                    modulation_cv
+                )));
+            }
+            if primary_quality < 0.22 {
+                return Err(VoxForgeError::Config(format!(
+                    "Reference audio quality is too low for reliable cloning (score {:.2}); use a cleaner, less noisy 5–15s speech recording",
+                    primary_quality
+                )));
+            }
+        }
         let primary_embedding = Self::extract_speaker_embedding(&pcm);
 
         // Multi-sample aggregation: compute per-sample embeddings and average them.
@@ -1354,7 +1380,7 @@ impl Qwen3TtsEngine {
                         .get("num_step")
                         .and_then(|s| s.parse().ok())
                 })
-                .unwrap_or(24);
+                .unwrap_or(32);
             let instruct = request
                 .instruct
                 .clone()
@@ -1387,6 +1413,7 @@ impl Qwen3TtsEngine {
                 "voice_profile_id": request.profile.id,
                 "reference_audio": normalized_ref_audio,
                 "reference_transcript": request.profile.reference_transcript,
+                "reference_language": request.profile.language,
                 "language": target_lang,
                 "speed": request.speed,
                 "pitch": request.pitch,
@@ -1394,12 +1421,44 @@ impl Qwen3TtsEngine {
                 "precision": precision,
                 "instruct": instruct,
                 "seed": seed,
-                "mastering": true
+                "mastering": request.mastering.unwrap_or(true),
+                "mastering_profile": request.mastering_profile,
+                "preprocess_prompt": request.preprocess_prompt,
+                "split_sentences": request.split_sentences,
+                "sentence_pause_ms": request.sentence_pause_ms,
+                "isolate_vocals": request.isolate_vocals
             });
 
             match self.client.post(url).json(&payload).send().await {
                 Ok(resp) => {
-                    if resp.status().is_success() {
+                    let status = resp.status();
+                    let header_str = |name: &str| {
+                        resp.headers()
+                            .get(name)
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("")
+                            .to_string()
+                    };
+                    let sidecar_backend = header_str("x-voxforge-backend");
+                    let sidecar_device = header_str("x-voxforge-device");
+                    let sidecar_warnings = header_str("x-voxforge-warnings");
+                    let sidecar_transcript_source = header_str("x-voxforge-transcript-source");
+                    if status.is_success() {
+                        tracing::info!(
+                            url = %url,
+                            backend = %sidecar_backend,
+                            device = %sidecar_device,
+                            transcript_source = %sidecar_transcript_source,
+                            num_step,
+                            "Neural sidecar synthesis succeeded"
+                        );
+                        if !sidecar_warnings.trim().is_empty() {
+                            tracing::warn!(
+                                url = %url,
+                                warnings = %sidecar_warnings,
+                                "Neural sidecar reported synthesis warnings"
+                            );
+                        }
                         let content_type = resp
                             .headers()
                             .get("content-type")
@@ -1425,10 +1484,14 @@ impl Qwen3TtsEngine {
                                         ));
                                     }
                                     Ok(_) => {
-                                        tracing::warn!(url = %url, "Neural sidecar returned empty RIFF WAV payload; falling back to local DSP pipeline");
+                                        tracing::error!(url = %url, "Neural sidecar returned an empty RIFF WAV payload");
+                                        return Err(voxforge_core::error::VoxForgeError::Engine(
+                                            "Neural sidecar returned an empty WAV payload"
+                                                .to_string(),
+                                        ));
                                     }
                                     Err(err) => {
-                                        tracing::warn!(url = %url, error = %err, "Failed to decode sidecar RIFF WAV; trying PCM16 decoder");
+                                        tracing::warn!(url = %url, error = %err, "Failed to decode sidecar RIFF WAV as float; trying PCM16 decoder");
                                         if let Ok((pcm, sr)) =
                                             voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(
                                                 &bytes,
@@ -1444,6 +1507,9 @@ impl Qwen3TtsEngine {
                                                 None,
                                             ));
                                         }
+                                        return Err(voxforge_core::error::VoxForgeError::Engine(
+                                            format!("Neural sidecar returned an undecodable WAV payload: {err}"),
+                                        ));
                                     }
                                 }
                             }
@@ -1472,27 +1538,56 @@ impl Qwen3TtsEngine {
                                         None,
                                     ));
                                 }
-                                tracing::warn!(
+                                tracing::error!(
                                     url = %url,
                                     content_type = %content_type,
-                                    "Neural sidecar returned a non-RIFF, non-PCM body; ignoring it and falling back to the local DSP pipeline"
+                                    "Neural sidecar returned a non-RIFF, non-PCM body"
                                 );
+                                return Err(voxforge_core::error::VoxForgeError::Engine(format!(
+                                    "Neural sidecar returned an unsupported content type '{content_type}'"
+                                )));
                             }
                             Ok(_) => {
-                                tracing::warn!(url = %url, "Neural sidecar returned empty response body");
+                                tracing::error!(url = %url, "Neural sidecar returned an empty response body");
+                                return Err(voxforge_core::error::VoxForgeError::Engine(
+                                    "Neural sidecar returned an empty response body".to_string(),
+                                ));
                             }
                             Err(err) => {
-                                tracing::warn!(url = %url, error = %err, "Failed to read neural sidecar response bytes");
+                                tracing::error!(url = %url, error = %err, "Failed to read neural sidecar response bytes");
+                                return Err(voxforge_core::error::VoxForgeError::Engine(format!(
+                                    "Failed to read neural sidecar response: {err}"
+                                )));
                             }
                         }
                     } else {
-                        let status = resp.status();
                         let err_body = resp.text().await.unwrap_or_default();
-                        tracing::warn!(url = %url, %status, body = %err_body, "Neural sidecar returned non-success status; falling back");
+                        tracing::error!(
+                            url = %url,
+                            %status,
+                            body = %err_body,
+                            backend = %sidecar_backend,
+                            device = %sidecar_device,
+                            "Neural sidecar rejected synthesis request"
+                        );
+                        let detail = serde_json::from_str::<serde_json::Value>(&err_body)
+                            .ok()
+                            .and_then(|v| {
+                                v.get("error")
+                                    .and_then(|e| e.as_str())
+                                    .map(|s| s.to_string())
+                            })
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or_else(|| {
+                                err_body.lines().take(4).collect::<Vec<_>>().join(" | ")
+                            });
+                        return Err(voxforge_core::error::VoxForgeError::Engine(format!(
+                            "Neural sidecar failed ({status}): {detail}"
+                        )));
                     }
                 }
                 Err(err) => {
-                    tracing::warn!(url = %url, error = %err, "Neural sidecar HTTP request failed; falling back");
+                    tracing::warn!(url = %url, error = %err, "Neural sidecar HTTP request failed; falling back to local DSP pipeline");
                 }
             }
         }
@@ -2625,6 +2720,15 @@ pub async fn transcribe_via_sidecar(audio_base64: &str, language: Option<&str>) 
     match client.post(&endpoint).json(&payload).send().await {
         Ok(resp) if resp.status().is_success() => {
             if let Ok(json) = resp.json::<serde_json::Value>().await {
+                if json.get("valid").and_then(|v| v.as_bool()) == Some(false) {
+                    tracing::warn!(
+                        endpoint = %endpoint,
+                        warning = ?json.get("warning").and_then(|w| w.as_str()),
+                        text = ?json.get("text").and_then(|t| t.as_str()),
+                        "Sidecar transcription rejected by validation; not storing as reference transcript"
+                    );
+                    return None;
+                }
                 return json
                     .get("text")
                     .and_then(|v| v.as_str())
@@ -2692,6 +2796,12 @@ mod tests {
             num_step: None,
             seed: None,
             precision: None,
+            preprocess_prompt: None,
+            split_sentences: None,
+            sentence_pause_ms: None,
+            isolate_vocals: None,
+            mastering: None,
+            mastering_profile: None,
         };
 
         match engine.synthesize_cloned(&synth_req).await {

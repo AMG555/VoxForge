@@ -54,6 +54,19 @@ pub struct SpeechToSpeechRequest {
     /// "whisper-base", "mock-asr"). Defaults to the registry's default engine.
     #[serde(default)]
     pub asr_model: Option<String>,
+    /// Forwarded neural sidecar options (see `ClonedSynthesisRequest`).
+    #[serde(default)]
+    pub preprocess_prompt: Option<bool>,
+    #[serde(default)]
+    pub split_sentences: Option<bool>,
+    #[serde(default)]
+    pub sentence_pause_ms: Option<u32>,
+    #[serde(default)]
+    pub isolate_vocals: Option<bool>,
+    #[serde(default)]
+    pub mastering: Option<bool>,
+    #[serde(default)]
+    pub mastering_profile: Option<String>,
 }
 
 pub const MAX_AUDIO_PAYLOAD_CHARS: usize = 32 * 1024 * 1024;
@@ -283,6 +296,12 @@ pub async fn speech_to_speech(
                 num_step: None,
                 seed: payload.seed,
                 precision: payload.precision,
+                preprocess_prompt: payload.preprocess_prompt,
+                split_sentences: payload.split_sentences,
+                sentence_pause_ms: payload.sentence_pause_ms,
+                isolate_vocals: payload.isolate_vocals,
+                mastering: payload.mastering,
+                mastering_profile: payload.mastering_profile.clone(),
             };
             let (chunk, opt_f32) = eng.synthesize_cloned_hq(&cloned_req).await.map_err(|e| {
                 let err = ProblemDetails {

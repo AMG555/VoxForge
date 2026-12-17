@@ -1259,10 +1259,30 @@ pub async fn restart_server_handler() -> Result<Json<Value>, (StatusCode, Json<P
     })))
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct RuntimeEndpointStatus {
     pub running: bool,
     pub url: Option<String>,
+    #[serde(default)]
+    pub ready: bool,
+    #[serde(default)]
+    pub backend: Option<String>,
+    #[serde(default)]
+    pub device: Option<String>,
+    #[serde(default)]
+    pub device_name: Option<String>,
+    #[serde(default)]
+    pub cloning_capable: bool,
+    #[serde(default)]
+    pub starting: bool,
+    #[serde(default)]
+    pub pid: Option<u32>,
+    #[serde(default)]
+    pub log_path: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub available_backends: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1283,6 +1303,8 @@ pub struct PythonPackagesStatus {
     pub cuda_torch: bool,
     #[serde(default)]
     pub indicf5: bool,
+    #[serde(default)]
+    pub f5_tts: bool,
     #[serde(default)]
     pub demucs: bool,
 }
@@ -1440,6 +1462,54 @@ pub(crate) async fn probe_python_executable() -> Option<String> {
     None
 }
 
+async fn run_python_json_probe(
+    exe: &str,
+    snippet: &str,
+    timeout: Duration,
+    label: &str,
+) -> Option<Value> {
+    let mut command = tokio::process::Command::new(exe);
+    suppress_console_window(&mut command);
+    let future = command.args(["-c", snippet]).output();
+    match tokio::time::timeout(timeout, future).await {
+        Ok(Ok(output)) if output.status.success() => {
+            match serde_json::from_slice::<Value>(&output.stdout) {
+                Ok(parsed) => Some(parsed),
+                Err(err) => {
+                    tracing::warn!(
+                        probe = label,
+                        error = %err,
+                        stderr = %String::from_utf8_lossy(&output.stderr),
+                        "Python runtime probe returned invalid JSON"
+                    );
+                    None
+                }
+            }
+        }
+        Ok(Ok(output)) => {
+            tracing::warn!(
+                probe = label,
+                code = ?output.status.code(),
+                stderr = %String::from_utf8_lossy(&output.stderr),
+                "Python runtime probe exited with an error"
+            );
+            None
+        }
+        Ok(Err(err)) => {
+            tracing::warn!(probe = label, error = %err, "Failed to spawn Python runtime probe");
+            None
+        }
+        Err(_) => {
+            tracing::warn!(
+                probe = label,
+                timeout_secs = timeout.as_secs(),
+                "Python runtime probe timed out"
+            );
+            None
+        }
+    }
+}
+
 pub(crate) async fn probe_python_packages(python_exe: Option<&str>) -> PythonPackagesStatus {
     let mut status = PythonPackagesStatus {
         torch: false,
@@ -1453,87 +1523,146 @@ pub(crate) async fn probe_python_packages(python_exe: Option<&str>) -> PythonPac
         canto: false,
         cuda_torch: false,
         indicf5: false,
+        f5_tts: false,
         demucs: false,
     };
     let Some(exe) = python_exe else {
         return status;
     };
 
-    let snippet = concat!(
+    // Stage 1: importlib spec lookups only — fast and independent of the
+    // several-second `import torch` needed to query CUDA support. Keeping the
+    // two separate means a slow torch import can never report every package as
+    // missing (which hid installed OmniVoice/Whisper from the UI).
+    let spec_snippet = concat!(
         "import importlib.util, json; ",
-        "res = {p: importlib.util.find_spec(p) is not None for p in ('torch','whisper','omnivoice','kokoro','piper','edge_tts','chatterbox','kittenml','canto_tts','transformers','demucs')}; ",
-        "cuda = False\n",
-        "if res.get('torch'):\n",
-        "    try:\n",
-        "        import torch; cuda = bool(torch.cuda.is_available())\n",
-        "    except Exception:\n",
-        "        cuda = False\n",
-        "res['cuda_torch'] = cuda; print(json.dumps(res))"
+        "res = {p: importlib.util.find_spec(p) is not None for p in ",
+        "('torch','whisper','omnivoice','kokoro','piper','edge_tts',",
+        "'chatterbox','kittenml','canto_tts','transformers','f5_tts','demucs')}; ",
+        "print(json.dumps(res))"
     );
-    let mut command = tokio::process::Command::new(exe);
-    suppress_console_window(&mut command);
-    let future = command.args(["-c", snippet]).output();
-    if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(6), future).await {
-        if output.status.success() {
-            if let Ok(parsed) = serde_json::from_slice::<Value>(&output.stdout) {
-                status.torch = parsed["torch"].as_bool().unwrap_or(false);
-                status.whisper = parsed["whisper"].as_bool().unwrap_or(false);
-                status.omnivoice = parsed["omnivoice"].as_bool().unwrap_or(false);
-                status.kokoro = parsed["kokoro"].as_bool().unwrap_or(false);
-                status.piper = parsed["piper"].as_bool().unwrap_or(false);
-                status.edge_tts = parsed["edge_tts"].as_bool().unwrap_or(false);
-                status.chatterbox = parsed["chatterbox"].as_bool().unwrap_or(false);
-                status.kitten = parsed["kittenml"].as_bool().unwrap_or(false);
-                status.canto = parsed["canto_tts"].as_bool().unwrap_or(false);
-                status.cuda_torch = parsed["cuda_torch"].as_bool().unwrap_or(false);
-                status.demucs = parsed["demucs"].as_bool().unwrap_or(false);
-                status.indicf5 = status.torch && parsed["transformers"].as_bool().unwrap_or(false);
-            }
+    let Some(parsed) =
+        run_python_json_probe(exe, spec_snippet, Duration::from_secs(8), "python_packages").await
+    else {
+        return status;
+    };
+    status.torch = parsed["torch"].as_bool().unwrap_or(false);
+    status.whisper = parsed["whisper"].as_bool().unwrap_or(false);
+    status.omnivoice = parsed["omnivoice"].as_bool().unwrap_or(false);
+    status.kokoro = parsed["kokoro"].as_bool().unwrap_or(false);
+    status.piper = parsed["piper"].as_bool().unwrap_or(false);
+    status.edge_tts = parsed["edge_tts"].as_bool().unwrap_or(false);
+    status.chatterbox = parsed["chatterbox"].as_bool().unwrap_or(false);
+    status.kitten = parsed["kittenml"].as_bool().unwrap_or(false);
+    status.canto = parsed["canto_tts"].as_bool().unwrap_or(false);
+    status.demucs = parsed["demucs"].as_bool().unwrap_or(false);
+    status.f5_tts = parsed["f5_tts"].as_bool().unwrap_or(false);
+    status.indicf5 =
+        status.torch && status.f5_tts && parsed["transformers"].as_bool().unwrap_or(false);
+
+    // Stage 2: CUDA availability needs `import torch`, which takes seconds on
+    // Windows. Give it its own generous timeout; a failure here leaves package
+    // detection intact.
+    if status.torch {
+        let cuda_snippet =
+            "import json, torch; print(json.dumps({'cuda': bool(torch.cuda.is_available())}))";
+        if let Some(cuda) =
+            run_python_json_probe(exe, cuda_snippet, Duration::from_secs(20), "torch_cuda").await
+        {
+            status.cuda_torch = cuda["cuda"].as_bool().unwrap_or(false);
         }
     }
     status
 }
 
 async fn probe_http_health(url: &str) -> RuntimeEndpointStatus {
+    probe_http_health_timeout(url, Duration::from_millis(1500)).await
+}
+
+/// Probe a sidecar `/health` endpoint. Both 200 (ready) and 503 (process up,
+/// backend failed to load) count as reachable; readiness and backend details
+/// are parsed from the JSON body so the UI can tell "loading/failed" apart
+/// from "not running".
+pub(crate) async fn probe_http_health_timeout(
+    url: &str,
+    timeout: Duration,
+) -> RuntimeEndpointStatus {
     let health = format!("{}/health", url.trim_end_matches('/'));
-    let Ok(client) = reqwest::Client::builder()
-        .timeout(Duration::from_millis(500))
-        .build()
-    else {
-        return RuntimeEndpointStatus {
-            running: false,
-            url: None,
-        };
+    let Ok(client) = reqwest::Client::builder().timeout(timeout).build() else {
+        return RuntimeEndpointStatus::default();
     };
-    match client.get(&health).send().await {
-        Ok(resp) if resp.status().is_success() => {
-            let body_ok = resp
-                .json::<Value>()
-                .await
-                .ok()
-                .and_then(|v| {
-                    v.get("backend")
-                        .and_then(|b| b.as_str())
-                        .map(|s| !s.eq_ignore_ascii_case("none") && !s.trim().is_empty())
-                })
-                .unwrap_or(true);
-            if body_ok {
-                RuntimeEndpointStatus {
-                    running: true,
-                    url: Some(url.to_string()),
-                }
-            } else {
-                RuntimeEndpointStatus {
-                    running: false,
-                    url: None,
-                }
+    let resp = match client.get(&health).send().await {
+        Ok(r) => r,
+        Err(_) => return RuntimeEndpointStatus::default(),
+    };
+    let status = resp.status();
+    let ok = status.is_success();
+    let unhealthy = status == reqwest::StatusCode::SERVICE_UNAVAILABLE;
+    if !ok && !unhealthy {
+        return RuntimeEndpointStatus::default();
+    }
+    let parsed = resp.json::<Value>().await.ok();
+    let mut out = RuntimeEndpointStatus {
+        running: true,
+        url: Some(url.trim_end_matches('/').to_string()),
+        ready: false,
+        ..Default::default()
+    };
+    if let Some(v) = parsed {
+        let backend = v
+            .get("backend")
+            .and_then(|b| b.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"));
+        let explicit_ready = v.get("ready").and_then(|r| r.as_bool());
+        out.ready = ok && explicit_ready.unwrap_or_else(|| backend.is_some()) && backend.is_some();
+        out.backend = backend;
+        out.device = v
+            .get("device")
+            .and_then(|d| d.as_str())
+            .map(|s| s.to_string());
+        out.device_name = v
+            .get("device_name")
+            .and_then(|d| d.as_str())
+            .map(|s| s.to_string())
+            .filter(|s| !s.trim().is_empty());
+        out.cloning_capable = v
+            .get("cloning_capable")
+            .and_then(|c| c.as_bool())
+            .unwrap_or(false);
+        out.error = v
+            .get("error")
+            .and_then(|e| e.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if let Some(value) = v.get("available_backends") {
+            if let Some(arr) = value.as_array() {
+                out.available_backends = arr
+                    .iter()
+                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .collect();
+            } else if let Some(map) = value.as_object() {
+                out.available_backends = map
+                    .iter()
+                    .filter(|(_, enabled)| enabled.as_bool().unwrap_or(false))
+                    .map(|(name, _)| name.clone())
+                    .collect();
             }
         }
-        _ => RuntimeEndpointStatus {
-            running: false,
-            url: None,
-        },
+        if unhealthy && out.error.is_none() {
+            out.error = Some(
+                "Sidecar is running but no speech backend could be loaded. Check the sidecar log."
+                    .to_string(),
+            );
+        }
+    } else if ok {
+        // Non-JSON 200 (e.g. a third-party Kokoro server) is reachable but we
+        // have no backend details.
+        out.ready = true;
+    } else {
+        out.error = Some("Sidecar reported unavailable (HTTP 503)".to_string());
     }
+    out
 }
 
 pub fn resolve_sidecar_launch_args(
@@ -1583,7 +1712,7 @@ pub fn resolve_runtime_install_packages(target: &str) -> Result<Vec<&'static str
         "chatterbox" => Ok(vec!["chatterbox-tts"]),
         "kitten" => Ok(vec!["kittenml"]),
         "canto" => Ok(vec!["canto-tts"]),
-        "indicf5" => Ok(vec!["transformers", "accelerate", "soundfile", "scipy"]),
+        "indicf5" => Ok(vec!["transformers", "accelerate", "soundfile", "scipy", "f5-tts"]),
         "demucs" => Ok(vec!["demucs"]),
         other => Err(format!(
             "Unknown runtime package '{other}'. Allowed: kokoro, piper, whisper, chatterbox, kitten, canto, indicf5, demucs."
@@ -1682,6 +1811,14 @@ async fn probe_runtime_status() -> RuntimeStatusResponse {
         probe_http_health(&neural_url),
         probe_http_health(&kokoro_url),
     );
+    let mut neural_sidecar = neural_sidecar;
+    let mut kokoro_sidecar = kokoro_sidecar;
+    if !neural_sidecar.running || !neural_sidecar.ready {
+        annotate_launch_state(&mut neural_sidecar, url_port(&neural_url, 9000));
+    }
+    if !kokoro_sidecar.running || !kokoro_sidecar.ready {
+        annotate_launch_state(&mut kokoro_sidecar, url_port(&kokoro_url, 8880));
+    }
     let python_packages = probe_python_packages(python_executable.as_deref()).await;
     let managed_piper = voxforge_engine::piper::managed_piper_binary_path();
     let piper_native_installed = managed_piper.is_some();
@@ -1725,6 +1862,114 @@ async fn probe_runtime_status() -> RuntimeStatusResponse {
     }
 }
 
+fn sidecar_job_state_path(port: u16) -> PathBuf {
+    crate::routes::setup::active_data_dir()
+        .join("logs")
+        .join(format!("neural_sidecar_{port}.job.json"))
+}
+
+fn url_port(url: &str, default: u16) -> u16 {
+    url.rsplit(':')
+        .next()
+        .and_then(|p| p.trim_end_matches('/').parse::<u16>().ok())
+        .unwrap_or(default)
+}
+
+fn launch_job_process(port: u16) -> Option<(u32, Option<String>)> {
+    let path = sidecar_job_state_path(port);
+    let raw = std::fs::read_to_string(&path).ok()?;
+    let v = serde_json::from_str::<Value>(&raw).ok()?;
+    let pid = v.get("pid").and_then(|x| x.as_u64())? as u32;
+    let Ok(mut sys) = sysinfo::System::new() else {
+        return None;
+    };
+    let target = sysinfo::Pid::from_u32(pid);
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target]), false);
+    if sys.process(target).is_some() {
+        Some((
+            pid,
+            v.get("log_path")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string()),
+        ))
+    } else {
+        // Process is gone and the port is not serving: clear stale marker.
+        let _ = std::fs::remove_file(&path);
+        None
+    }
+}
+
+/// If a previously launched sidecar process is still alive but its port is not
+/// yet serving `/health` (weights still loading), expose it as `starting` so
+/// the UI does not misreport the load as "offline" and offer a duplicate launch.
+fn annotate_launch_state(status: &mut RuntimeEndpointStatus, port: u16) {
+    if let Some((pid, log_path)) = launch_job_process(port) {
+        // Only call an alive-but-unreachable process "starting". A reachable
+        // process that failed to load its backend is not "starting" — expose
+        // its pid/log so the UI can show the failure detail instead.
+        if !status.running && !status.ready {
+            status.starting = true;
+        }
+        status.pid = Some(pid);
+        status.log_path = log_path;
+    }
+}
+
+/// Auto-start the neural sidecar at server boot when the user completed setup
+/// with the Full Cloning profile and OmniVoice is installed. Runs in the
+/// background so server startup is never blocked by torch/weight loading.
+pub async fn maybe_autostart_sidecar() {
+    if std::env::var("VOXFORGE_AUTOSTART_SIDECAR")
+        .map(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "0" | "false" | "off" | "no"
+            )
+        })
+        .unwrap_or(false)
+    {
+        return;
+    }
+    let cfg = crate::routes::setup::load_desktop_config();
+    if !cfg
+        .runtime_profile
+        .trim()
+        .eq_ignore_ascii_case("full_cloning")
+    {
+        return;
+    }
+    let url = std::env::var("VOXFORGE_SIDECAR_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:9000".to_string());
+    let probe = probe_http_health(&url).await;
+    if probe.running {
+        if probe.ready {
+            tracing::info!(
+                url = %url,
+                backend = ?probe.backend,
+                device = ?probe.device,
+                "Neural sidecar already running"
+            );
+        }
+        return;
+    }
+    let Some(py) = probe_python_executable().await else {
+        return;
+    };
+    let packages = probe_python_packages(Some(&py)).await;
+    if !packages.omnivoice {
+        tracing::info!(
+            "Skipping sidecar auto-start: Full Cloning profile is selected but OmniVoice is not installed in the managed Python environment"
+        );
+        return;
+    }
+    match start_sidecar_handler(axum::body::Bytes::new()).await {
+        Ok(Json(v)) => tracing::info!(result = %v, "Auto-start requested for neural sidecar"),
+        Err((_, Json(err))) => {
+            tracing::warn!(detail = %err.detail, "Neural sidecar auto-start failed")
+        }
+    }
+}
+
 /// POST /v1/system/sidecar/start — start the local Python neural sidecar in the background.
 pub async fn start_sidecar_handler(
     body: axum::body::Bytes,
@@ -1763,14 +2008,53 @@ pub async fn start_sidecar_handler(
         })?;
 
     let target_url = format!("http://127.0.0.1:{port}");
-    if probe_http_health(&target_url).await.running {
+    let existing = probe_http_health(&target_url).await;
+    if existing.running {
         invalidate_runtime_status_cache().await;
         return Ok(Json(json!({
             "status": "already_running",
-            "backend": backend,
+            "backend": existing.backend.clone().unwrap_or(backend.clone()),
+            "requested_backend": backend,
             "port": port,
             "url": target_url,
-            "message": format!("Neural sidecar ({backend}) is already active on {target_url}")
+            "running": true,
+            "ready": existing.ready,
+            "device": existing.device,
+            "device_name": existing.device_name,
+            "cloning_capable": existing.cloning_capable,
+            "error": existing.error,
+            "message": if existing.ready {
+                format!(
+                    "Neural sidecar ({}) is already active on {target_url}",
+                    existing.backend.as_deref().unwrap_or(&backend)
+                )
+            } else {
+                format!(
+                    "Neural sidecar is running on {target_url} but not ready: {}",
+                    existing.error.unwrap_or_else(|| "backend unavailable".to_string())
+                )
+            }
+        })));
+    }
+    // A process launched earlier may still be loading weights before binding
+    // its port. Never spawn a second copy on the same port.
+    if let Some((pid, log_path)) = launch_job_process(port) {
+        invalidate_runtime_status_cache().await;
+        return Ok(Json(json!({
+            "status": "already_starting",
+            "backend": backend,
+            "requested_backend": backend,
+            "port": port,
+            "pid": pid,
+            "url": target_url,
+            "log_path": log_path,
+            "running": false,
+            "ready": false,
+            "starting": true,
+            "cloning_capable": false,
+            "message": format!(
+                "Neural sidecar on {target_url} is already loading (pid {pid}); check readiness shortly."
+            )
         })));
     }
     let python_exe = probe_python_executable().await.ok_or_else(|| {
@@ -1870,47 +2154,99 @@ pub async fn start_sidecar_handler(
         )
     })?;
 
-    tokio::time::sleep(Duration::from_millis(800)).await;
-    if let Ok(Some(exit_status)) = child.try_wait() {
-        let log_tail = tokio::fs::read_to_string(&log_path)
-            .await
-            .unwrap_or_default();
-        return Err((
-            StatusCode::FAILED_DEPENDENCY,
-            Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/sidecar-exited-early".to_string(),
-                title: "Neural Sidecar Exited Immediately".to_string(),
-                status: StatusCode::FAILED_DEPENDENCY.as_u16(),
-                detail: format!(
-                    "Sidecar exited with status {exit_status}. Check dependencies or logs ({}): {}",
-                    log_path.display(),
-                    log_tail
-                        .lines()
-                        .rev()
-                        .take(6)
-                        .collect::<Vec<_>>()
-                        .join(" | ")
-                ),
-                instance: "/v1/system/sidecar/start".to_string(),
-            }),
-        ));
+    let pid = child.id();
+    let job_path = sidecar_job_state_path(port);
+    if let Some(parent) = job_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let job_state = json!({
+        "pid": pid,
+        "port": port,
+        "backend": backend,
+        "url": target_url,
+        "log_path": log_path.to_string_lossy(),
+        "started_at": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    });
+    if let Err(e) = std::fs::write(
+        &job_path,
+        serde_json::to_string_pretty(&job_state).unwrap_or_default(),
+    ) {
+        tracing::warn!(error = %e, path = %job_path.display(), "Failed to persist sidecar launch state");
     }
 
-    let is_up = probe_http_health(&target_url).await.running;
+    // Poll briefly so fast backends report live immediately and early exits
+    // surface the log tail instead of looking like a successful launch.
+    let mut health = RuntimeEndpointStatus::default();
+    for attempt in 0..20 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        if let Ok(Some(exit_status)) = child.try_wait() {
+            let log_tail = tokio::fs::read_to_string(&log_path)
+                .await
+                .unwrap_or_default();
+            let _ = std::fs::remove_file(&job_path);
+            return Err((
+                StatusCode::FAILED_DEPENDENCY,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/sidecar-exited-early".to_string(),
+                    title: "Neural Sidecar Exited Immediately".to_string(),
+                    status: StatusCode::FAILED_DEPENDENCY.as_u16(),
+                    detail: format!(
+                        "Sidecar exited with status {exit_status}. Check dependencies or logs ({}): {}",
+                        log_path.display(),
+                        log_tail
+                            .lines()
+                            .rev()
+                            .take(6)
+                            .collect::<Vec<_>>()
+                            .join(" | ")
+                    ),
+                    instance: "/v1/system/sidecar/start".to_string(),
+                }),
+            ));
+        }
+        health = probe_http_health(&target_url).await;
+        if health.running {
+            break;
+        }
+    }
+    let is_up = health.running;
     // The returned sidecar/health state feeds both probes, so drop the cached
     // host inspection; a fresh GET should reflect what was just started/stopped.
     invalidate_runtime_status_cache().await;
 
     Ok(Json(json!({
         "status": if is_up { "running" } else { "starting" },
-        "backend": backend,
+        "backend": if health.ready && health.backend.is_some() { health.backend.clone().unwrap() } else { backend.clone() },
+        "requested_backend": backend,
         "port": port,
+        "pid": pid,
         "url": target_url,
         "log_path": log_path.to_string_lossy(),
-        "message": if is_up {
-            format!("Neural sidecar ({backend}) is live at {target_url}")
+        "running": is_up,
+        "ready": health.ready,
+        "device": health.device,
+        "device_name": health.device_name,
+        "cloning_capable": health.cloning_capable,
+        "error": health.error,
+        "message": if is_up && health.ready {
+            format!(
+                "Neural sidecar ({}) is ready at {target_url}{}",
+                health.backend.as_deref().unwrap_or(&backend),
+                health
+                    .device
+                    .as_deref()
+                    .map(|d| format!(" on {d}"))
+                    .unwrap_or_default()
+            )
+        } else if is_up {
+            format!("Neural sidecar is live at {target_url} but reported: {}", health.error.unwrap_or_else(|| "not ready".to_string()))
         } else {
-            format!("Neural sidecar ({backend}) is starting & loading weights on {target_url}; check readiness shortly.")
+            format!("Neural sidecar ({backend}) is loading weights on {target_url} (pid {pid}); check readiness shortly.")
         }
     })))
 }
@@ -3086,7 +3422,7 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
         );
         assert_eq!(
             resolve_runtime_install_packages("indicf5").unwrap(),
-            vec!["transformers", "accelerate", "soundfile", "scipy"]
+            vec!["transformers", "accelerate", "soundfile", "scipy", "f5-tts"]
         );
         assert_eq!(
             resolve_runtime_install_packages("demucs").unwrap(),
@@ -3130,6 +3466,76 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
         assert!(resolve_native_piper_archive_url("linux", "x86_64")
             .unwrap()
             .ends_with("piper_linux_x86_64.tar.gz"));
+    }
+
+    #[tokio::test]
+    async fn test_probe_http_health_reports_ready_backend_and_unhealthy_state() {
+        let ready_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ready_addr = ready_listener.local_addr().unwrap();
+        let ready_router = Router::new().route(
+            "/health",
+            get(|| async {
+                Json(serde_json::json!({
+                    "status": "ok",
+                    "ready": true,
+                    "backend": "omnivoice",
+                    "device": "cpu",
+                    "device_name": "Test CPU",
+                    "cloning_capable": true,
+                    "available_backends": {"omnivoice": true, "kokoro": false}
+                }))
+            }),
+        );
+        let ready_srv = tokio::spawn(async move {
+            let _ = axum::serve(ready_listener, ready_router).await;
+        });
+
+        let ready =
+            probe_http_health_timeout(&format!("http://{ready_addr}"), Duration::from_millis(800))
+                .await;
+        ready_srv.abort();
+        assert!(ready.running);
+        assert!(ready.ready);
+        assert_eq!(ready.backend.as_deref(), Some("omnivoice"));
+        assert_eq!(ready.device.as_deref(), Some("cpu"));
+        assert_eq!(ready.device_name.as_deref(), Some("Test CPU"));
+        assert!(ready.cloning_capable);
+        assert_eq!(ready.available_backends, vec!["omnivoice".to_string()]);
+        assert!(ready.error.is_none());
+
+        let failed_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let failed_addr = failed_listener.local_addr().unwrap();
+        let failed_router = Router::new().route(
+            "/health",
+            get(|| async {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(serde_json::json!({
+                        "status": "unavailable",
+                        "ready": false,
+                        "backend": "none",
+                        "cloning_capable": false,
+                        "error": "CUDA load failed and CPU fallback failed"
+                    })),
+                )
+            }),
+        );
+        let failed_srv = tokio::spawn(async move {
+            let _ = axum::serve(failed_listener, failed_router).await;
+        });
+
+        let failed =
+            probe_http_health_timeout(&format!("http://{failed_addr}"), Duration::from_millis(800))
+                .await;
+        failed_srv.abort();
+        assert!(failed.running);
+        assert!(!failed.ready);
+        assert!(!failed.cloning_capable);
+        assert_eq!(failed.backend, None);
+        assert_eq!(
+            failed.error.as_deref(),
+            Some("CUDA load failed and CPU fallback failed")
+        );
     }
 
     #[test]

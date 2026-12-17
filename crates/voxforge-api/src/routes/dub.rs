@@ -252,6 +252,12 @@ pub async fn dub_script(
                         num_step: None,
                         seed: line.seed,
                         precision: body.precision,
+                        preprocess_prompt: None,
+                        split_sentences: None,
+                        sentence_pause_ms: None,
+                        isolate_vocals: None,
+                        mastering: None,
+                        mastering_profile: None,
                     };
                     eng.synthesize_cloned_hq(&req)
                         .await

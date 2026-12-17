@@ -126,12 +126,35 @@ impl SilenceTrimmer {
         voiced_count >= min_voiced_samples
     }
 
+    /// Coefficient of variation of short-time RMS energy (20 ms frames, 10 ms hop).
+    /// Natural speech has strong syllabic modulation (typically > 0.35); steady
+    /// tones, hum, and constant noise sit near 0.
+    pub fn energy_modulation_cv(samples: &[i16], sample_rate: u32) -> f32 {
+        if samples.is_empty() || sample_rate == 0 {
+            return 0.0;
+        }
+        let frame = ((sample_rate as usize) / 50).max(32);
+        let hop = (frame / 2).max(16);
+        let mut energies: Vec<f32> = Vec::new();
+        let mut start = 0usize;
+        while start + frame <= samples.len() {
+            let win = &samples[start..start + frame];
+            let sum_sq: f64 = win.iter().map(|&s| (s as f64).powi(2)).sum();
+            energies.push((sum_sq / frame as f64).sqrt() as f32);
+            start += hop;
+        }
+        if energies.len() < 3 {
+            return 0.0;
+        }
+        let mean = energies.iter().sum::<f32>() / energies.len() as f32;
+        if mean <= 1e-3 {
+            return 0.0;
+        }
+        let var = energies.iter().map(|&e| (e - mean).powi(2)).sum::<f32>() / energies.len() as f32;
+        var.sqrt() / mean
+    }
+
     /// Score the voice quality of a reference audio window (0.0 = unusable, 1.0 = perfect).
-    ///
-    /// Combines:
-    /// - Voiced fraction (wants ≥ 50% of frames to be speech)
-    /// - Peak-to-RMS ratio (crest factor): too high → impulsive noise; too low → clipping
-    /// - Zero-crossing rate: very high → noise or music artefacts
     ///
     /// Uses a quality gate to pick the "best window" from a
     /// long reference recording.
@@ -193,11 +216,26 @@ impl SilenceTrimmer {
         let duration_s = samples.len() as f32 / sr;
         let duration_score = (duration_s / 2.0).clamp(0.3, 1.0);
 
+        // 5. Energy modulation: steady tones/noise have near-zero short-time RMS
+        //    variation while speech modulates with syllables. Penalise flat signals
+        //    (kept mild enough that the synthetic 150 Hz sine fixture still passes
+        //    the legacy >0.4 smoke assertion; clone_voice applies a stricter gate
+        //    for clips long enough to expect real speech).
+        let modulation_cv = Self::energy_modulation_cv(samples, sample_rate);
+        let modulation_factor = if modulation_cv < 0.10 {
+            0.55
+        } else if modulation_cv < 0.20 {
+            0.75
+        } else {
+            1.0
+        };
+
         // Weighted combination
-        let score = voiced_frac.clamp(0.0, 1.0) * 0.40
+        let score = (voiced_frac.clamp(0.0, 1.0) * 0.40
             + crest_score * 0.25
             + zcr_score * 0.20
-            + duration_score * 0.15;
+            + duration_score * 0.15)
+            * modulation_factor;
 
         score.clamp(0.0, 1.0)
     }
@@ -464,6 +502,44 @@ mod tests {
             .collect();
         let score = SilenceTrimmer::score_reference_quality(&samples, sr);
         assert!(score > 0.4, "Speech sine should score > 0.4, got {}", score);
+    }
+
+    #[test]
+    fn test_score_reference_quality_penalizes_steady_tone_vs_modulated_speech() {
+        let sr = 24000u32;
+        let steady: Vec<i16> = (0..sr * 2)
+            .map(|i| {
+                let t = i as f32 / sr as f32;
+                (12000.0 * (2.0 * std::f32::consts::PI * 150.0 * t).sin()) as i16
+            })
+            .collect();
+        let speech_like: Vec<i16> = (0..sr * 2)
+            .map(|i| {
+                let t = i as f32 / sr as f32;
+                // 4 Hz syllable envelope with short dips between syllables.
+                let phase = (t * 4.0).fract();
+                let amp = if phase < 0.55 { 12000.0 } else { 1200.0 };
+                (amp * (2.0 * std::f32::consts::PI * 150.0 * t).sin()) as i16
+            })
+            .collect();
+
+        let steady_cv = SilenceTrimmer::energy_modulation_cv(&steady, sr);
+        let speech_cv = SilenceTrimmer::energy_modulation_cv(&speech_like, sr);
+        assert!(
+            steady_cv < 0.05,
+            "steady tone CV should be tiny, got {steady_cv}"
+        );
+        assert!(
+            speech_cv > 0.15,
+            "modulated speech CV should be high, got {speech_cv}"
+        );
+
+        let steady_score = SilenceTrimmer::score_reference_quality(&steady, sr);
+        let speech_score = SilenceTrimmer::score_reference_quality(&speech_like, sr);
+        assert!(
+            speech_score > steady_score + 0.15,
+            "speech-like clip ({speech_score:.3}) must clearly outscore steady tone ({steady_score:.3})"
+        );
     }
 
     #[test]

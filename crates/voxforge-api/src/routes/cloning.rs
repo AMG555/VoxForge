@@ -256,6 +256,48 @@ pub async fn clone_voice(
         ));
     }
 
+    // Avoid piling up identical profiles when a clone request is retried with
+    // the same name and reference audio.
+    if let Some(ref incoming_audio) = body.reference_audio_base64 {
+        let wanted_name = body.name.trim().to_ascii_lowercase();
+        for existing in state.voice_profiles.list().await {
+            if existing.engine_id != body.engine_id {
+                continue;
+            }
+            if existing.name.trim().to_ascii_lowercase() != wanted_name {
+                continue;
+            }
+            if existing.reference_audio_base64.as_deref() == Some(incoming_audio.as_str()) {
+                let existing_transcript = existing
+                    .reference_transcript
+                    .as_deref()
+                    .map(str::trim)
+                    .unwrap_or("");
+                let incoming_transcript = body
+                    .reference_transcript
+                    .as_deref()
+                    .map(str::trim)
+                    .unwrap_or("");
+                if !existing_transcript.eq_ignore_ascii_case(incoming_transcript)
+                    && !incoming_transcript.is_empty()
+                {
+                    // Caller supplied a new/corrected transcript for the same
+                    // clip — let it through so the profile can be improved.
+                    continue;
+                }
+                tracing::info!(
+                    profile_id = %existing.id,
+                    name = %existing.name,
+                    "Returning existing cloned profile for identical name, reference audio, and transcript"
+                );
+                return Ok((
+                    StatusCode::CREATED,
+                    Json(existing.without_reference_audio()),
+                ));
+            }
+        }
+    }
+
     // Auto-transcribe reference clip via live neural Whisper sidecar when transcript omitted.
     let needs_transcript = body
         .reference_transcript
@@ -273,7 +315,18 @@ pub async fn clone_voice(
             if let Some(transcript) =
                 crate::routes::asr::try_sidecar_transcribe(b64, lang_hint).await
             {
-                body.reference_transcript = Some(transcript);
+                let cleaned = transcript.trim();
+                let looks_valid = cleaned.chars().count() >= 3
+                    && !cleaned.contains('\u{FFFD}')
+                    && cleaned.chars().any(|c| c.is_alphanumeric());
+                if looks_valid {
+                    body.reference_transcript = Some(cleaned.to_string());
+                } else {
+                    tracing::warn!(
+                        transcript = %cleaned,
+                        "Discarding implausible auto-transcript for cloned reference audio"
+                    );
+                }
             }
         }
     }

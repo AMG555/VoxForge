@@ -503,6 +503,37 @@ impl McpServer {
                         });
                 let output_file = args.get("output_file").and_then(|f| f.as_str());
                 let output_mode = args.get("output_mode").and_then(|m| m.as_str());
+                let preprocess_prompt = args.get("preprocess_prompt").and_then(|v| v.as_bool());
+                let split_sentences = args.get("split_sentences").and_then(|v| v.as_bool());
+                let sentence_pause_ms = match args.get("sentence_pause_ms") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(v) => match v.as_u64() {
+                        Some(ms) if ms <= 5000 => Some(ms as u32),
+                        _ => {
+                            return ToolCallResult::error(
+                                "Parameter 'sentence_pause_ms' must be an integer between 0 and 5000",
+                            );
+                        }
+                    },
+                };
+                let isolate_vocals = args.get("isolate_vocals").and_then(|v| v.as_bool());
+                let mastering = args.get("mastering").and_then(|v| v.as_bool());
+                let mastering_profile = match args.get("mastering_profile").and_then(|v| v.as_str())
+                {
+                    Some(raw) => {
+                        let normalized = raw.trim().to_ascii_lowercase();
+                        if normalized.is_empty() {
+                            None
+                        } else if matches!(normalized.as_str(), "broadcast" | "intimate") {
+                            Some(normalized)
+                        } else {
+                            return ToolCallResult::error(
+                                "Parameter 'mastering_profile' must be 'broadcast' or 'intimate'",
+                            );
+                        }
+                    }
+                    None => None,
+                };
 
                 if text.trim().is_empty() {
                     return ToolCallResult::error("Parameter 'text' cannot be empty");
@@ -545,6 +576,12 @@ impl McpServer {
                             num_step: None,
                             seed,
                             precision,
+                            preprocess_prompt,
+                            split_sentences,
+                            sentence_pause_ms,
+                            isolate_vocals,
+                            mastering,
+                            mastering_profile: mastering_profile.clone(),
                         };
                         match engine.synthesize_cloned_hq(&synth_req).await {
                             Ok((chunk, opt_f32)) => {

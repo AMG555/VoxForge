@@ -640,7 +640,18 @@ pub(crate) fn curated_spec() -> serde_json::Value {
                             "default": "wav"
                         },
                         "speed": { "type": "number", "minimum": 0.25, "maximum": 4.0, "default": 1.0 },
-                        "pitch": { "type": "number", "minimum": -50.0, "maximum": 50.0, "default": 0.0 }
+                        "pitch": { "type": "number", "minimum": -50.0, "maximum": 50.0, "default": 0.0 },
+                        "language": { "type": "string", "description": "Optional BCP-47/ISO language code for cross-lingual synthesis" },
+                        "instruct": { "type": "string", "description": "Optional expressive delivery instruction" },
+                        "num_step": { "type": "integer", "minimum": 8, "maximum": 64, "default": 32 },
+                        "precision": { "type": "integer", "enum": [16, 24, 32], "default": 16 },
+                        "seed": { "type": "integer", "description": "Optional deterministic seed" },
+                        "preprocess_prompt": { "type": "boolean", "default": true },
+                        "split_sentences": { "type": "boolean", "default": true },
+                        "sentence_pause_ms": { "type": "integer", "minimum": 0, "maximum": 5000, "default": 180 },
+                        "isolate_vocals": { "type": "boolean", "default": false },
+                        "mastering": { "type": "boolean", "default": true },
+                        "mastering_profile": { "type": "string", "enum": ["broadcast", "intimate"], "default": "broadcast" }
                     }
                 },
                 "PipelineExecuteRequest": {

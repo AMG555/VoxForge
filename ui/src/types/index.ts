@@ -368,6 +368,16 @@ export interface SystemUpdateProgress {
 export interface RuntimeEndpointStatus {
   running: boolean;
   url?: string;
+  ready?: boolean;
+  backend?: string;
+  device?: string;
+  device_name?: string;
+  cloning_capable?: boolean;
+  starting?: boolean;
+  pid?: number;
+  log_path?: string;
+  error?: string;
+  available_backends?: string[];
 }
 
 export interface PythonPackagesStatus {
@@ -382,6 +392,7 @@ export interface PythonPackagesStatus {
   canto?: boolean;
   cuda_torch?: boolean;
   indicf5?: boolean;
+  f5_tts?: boolean;
   demucs?: boolean;
 }
 

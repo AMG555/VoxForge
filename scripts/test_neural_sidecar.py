@@ -1,4 +1,4 @@
-"""Unit tests for VoxForge neural sidecar DSP, cloning prep, caching, and routing."""
+﻿"""Unit tests for VoxForge neural sidecar DSP, cloning prep, caching, and routing."""
 
 import base64
 import io
@@ -219,7 +219,8 @@ def test_adaptive_default_steps_and_prompt_disk_persistence(tmp_path, monkeypatc
     p_cache.put("sample-key", PersistablePrompt("saved-emb"))
     assert (tmp_path / "sample-key.pt").is_file()
 
-    # Adaptive CPU default uses lightweight 16 steps when num_step is omitted
+    # Default refinement follows upstream OmniVoiceGenerationConfig (32 steps);
+    # 16-step CPU output was unstable/garbled. Env can still override for tuning.
     captured = {}
 
     class DummyModel:
@@ -231,8 +232,15 @@ def test_adaptive_default_steps_and_prompt_disk_persistence(tmp_path, monkeypatc
     monkeypatch.setattr(sidecar, "_tts_model", DummyModel())
     monkeypatch.setattr(sidecar, "detect_device", lambda: "cpu")
 
+    monkeypatch.delenv("VOXFORGE_OMNIVOICE_STEPS", raising=False)
     sidecar.synthesize({"text": "Hello CPU speed mode", "language": "en-US"})
-    assert captured["gen_kw"]["num_step"] == 16
+    assert captured["gen_kw"]["num_step"] == 32
+
+    # Explicit env default override is honored
+    monkeypatch.setenv("VOXFORGE_OMNIVOICE_STEPS", "40")
+    sidecar.synthesize({"text": "Env default steps", "language": "en-US"})
+    assert captured["gen_kw"]["num_step"] == 40
+    monkeypatch.delenv("VOXFORGE_OMNIVOICE_STEPS", raising=False)
 
     # Explicit num_step continues to be honored verbatim
     sidecar.synthesize({"text": "Explicit steps", "language": "en-US", "num_step": 28})
@@ -412,6 +420,183 @@ def test_do_post_rejects_malformed_and_oversized_content_length():
     assert handler.recorded[0] == 400
 
 
+def test_validate_auto_transcript_rejects_hallucinations_and_wrong_script():
+    ok, reason = sidecar.validate_auto_transcript(
+        "Hello, this is a clean studio voice reference.", "en-US", 4.0
+    )
+    assert ok == "Hello, this is a clean studio voice reference."
+    assert reason is None
+
+    # Malayalam language but Latin-only guess must be rejected.
+    bad, reason = sidecar.validate_auto_transcript("UHRI", "ml-IN", 3.7)
+    assert bad is None and reason
+
+    # Too few words for a long clip (Whisper partial hallucination).
+    bad, reason = sidecar.validate_auto_transcript("Hello, I am Adho.", "en-US", 10.7)
+    assert bad is None and reason
+
+    bad, reason = sidecar.validate_auto_transcript(
+        "Thank you for watching!", "en-US", 4.0
+    )
+    assert bad is None and reason
+
+    bad, reason = sidecar.validate_auto_transcript(
+        "hello hello hello hello hello hello hello", "en-US", 3.0
+    )
+    assert bad is None and reason
+
+
+def test_prompt_cache_schema_purges_stale_disk_entries(tmp_path):
+    stale = tmp_path / "old-key.pt"
+    stale.write_text("poisoned", encoding="utf-8")
+    (tmp_path / ".cache_schema_version").write_text("v1", encoding="utf-8")
+
+    cache = sidecar.VoiceClonePromptCache(max_entries=2, cache_dir=tmp_path)
+    assert cache.get("another-key") is None
+    assert not stale.exists()
+    assert (tmp_path / ".cache_schema_version").read_text(encoding="utf-8").strip() == sidecar.PROMPT_CACHE_SCHEMA
+
+
+def test_health_payload_reports_ready_cloning_capability_and_accurate_backends(monkeypatch):
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
+    monkeypatch.setattr(sidecar, "ACTIVE_DEVICE", "cpu")
+    monkeypatch.setattr(sidecar, "_LOAD_ERROR", None)
+    monkeypatch.setattr(sidecar, "_DEVICE_FALLBACK_REASON", "cuda failed")
+    monkeypatch.setattr(
+        sidecar,
+        "_module_available",
+        lambda name: name in {"omnivoice", "transformers"},
+    )
+    payload = sidecar._health_payload()
+    assert payload["ready"] is True
+    assert payload["backend"] == "omnivoice"
+    assert payload["cloning_capable"] is True
+    assert payload["device"] == "cpu"
+    assert payload["device_fallback"] is True
+    assert payload["available_backends"]["omnivoice"] is True
+    # transformers alone does not provide the missing f5_tts dependency
+    assert payload["available_backends"]["indicf5"] is False
+    assert payload["num_step_default"] == 32
+
+
+def test_omnivoice_cuda_load_failure_falls_back_to_cpu(monkeypatch):
+    import types
+
+    fake_torch = types.SimpleNamespace(
+        float32="f32",
+        float16="f16",
+        bfloat16="bf16",
+        cuda=types.SimpleNamespace(
+            is_available=lambda: True,
+            get_device_capability=lambda _i: (7, 5),
+            get_device_properties=lambda _i: types.SimpleNamespace(total_memory=4 * 1024**3),
+            is_bf16_supported=lambda: False,
+            empty_cache=lambda: None,
+            manual_seed_all=lambda _s: None,
+        ),
+    )
+
+    class FakeOmniVoice:
+        @classmethod
+        def from_pretrained(cls, checkpoint, **kwargs):
+            if kwargs.get("device_map") != "cpu":
+                raise RuntimeError("No module named 'triton'")
+            return cls()
+
+    fake_ov = types.SimpleNamespace(OmniVoice=FakeOmniVoice)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "omnivoice", fake_ov)
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", None)
+    monkeypatch.setattr(sidecar, "ACTIVE_DEVICE", None)
+    monkeypatch.setattr(sidecar, "_LOAD_ERROR", None)
+    monkeypatch.setattr(sidecar, "_DEVICE_FALLBACK_REASON", None)
+    monkeypatch.setattr(sidecar, "_tts_model", None)
+    monkeypatch.delenv("VOXFORGE_OMNIVOICE_DTYPE", raising=False)
+
+    assert sidecar._load_omnivoice("cuda") is True
+    assert sidecar.ACTIVE_BACKEND == "omnivoice"
+    assert sidecar.ACTIVE_DEVICE == "cpu"
+    assert sidecar._LOAD_ERROR is None
+    assert "triton" in (sidecar._DEVICE_FALLBACK_REASON or "")
+
+
+def test_synthesize_bad_reference_audio_raises_clear_error(monkeypatch):
+    class DummyModel:
+        def create_voice_clone_prompt(self, **kwargs):
+            raise AssertionError("must not create prompt for bad audio")
+
+        def generate(self, **kwargs):
+            raise AssertionError("must not synthesize without decodable reference")
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
+    monkeypatch.setattr(sidecar, "_tts_model", DummyModel())
+    monkeypatch.setattr(sidecar, "ACTIVE_DEVICE", "cpu")
+    bad_b64 = base64.b64encode(b"this-is-not-audio-data").decode("ascii")
+    try:
+        sidecar.synthesize(
+            {
+                "text": "Hello",
+                "language": "en-US",
+                "reference_audio": bad_b64,
+            }
+        )
+    except ValueError as exc:
+        assert "could not be decoded" in str(exc).lower()
+    else:
+        raise AssertionError("expected ValueError for undecodable reference audio")
+
+
+def test_auto_transcribe_reference_retries_with_auto_detected_language(monkeypatch):
+    calls = []
+
+    def fake_transcribe(_path, language=None, release_after=False):
+        calls.append((language, release_after))
+        if language is not None:
+            return "UHRI"
+        return "Hello, this is a clean English studio reference."
+
+    monkeypatch.setattr(sidecar, "transcribe_reference_audio", fake_transcribe)
+    text, reason = sidecar.auto_transcribe_reference("ref.wav", "ml-IN", 4.0)
+    assert reason is None
+    assert text and "studio reference" in text
+    assert calls == [("ml-IN", False), (None, True)]
+
+
+def test_synthesize_rejects_bad_auto_transcript_and_forwards_preprocess_prompt(monkeypatch):
+    captured = {}
+
+    class DummyModel:
+        def create_voice_clone_prompt(self, **kwargs):
+            captured["prompt_kw"] = kwargs
+            return {"cached_prompt": True}
+
+        def generate(self, **kwargs):
+            captured["gen_kw"] = kwargs
+            return _make_tone(320.0, 0.4, 24000, amp=0.35)
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
+    monkeypatch.setattr(sidecar, "_tts_model", DummyModel())
+    monkeypatch.setattr(sidecar, "ACTIVE_DEVICE", "cpu")
+    monkeypatch.setattr(sidecar, "transcribe_reference_audio", lambda *a, **k: "UHRI")
+    monkeypatch.setattr(sidecar, "_PROMPT_CACHE", sidecar.VoiceClonePromptCache(max_entries=2))
+
+    ref_wav = _wav_bytes_from_f32(_make_tone(240.0, 2.0, 24000, amp=0.2), sr=24000)
+    wav_bytes, sr = sidecar.synthesize(
+        {
+            "text": "നമസ്കാരം",
+            "language": "ml-IN",
+            "reference_audio": base64.b64encode(ref_wav).decode("ascii"),
+            "preprocess_prompt": False,
+        }
+    )
+    assert sr == 24000 and wav_bytes[:4] == b"RIFF"
+    assert "ref_text" not in captured["prompt_kw"]
+    assert captured["prompt_kw"]["preprocess_prompt"] is False
+    meta = sidecar._get_last_meta()
+    assert meta["reference_transcript_source"] == "none"
+    assert any("rejected" in w for w in meta["warnings"])
+
+
 def test_asr_roundtrip_token_scorer():
     from scripts import verify_asr_roundtrip as asr_rt
 
@@ -426,3 +611,148 @@ def test_asr_roundtrip_token_scorer():
     assert "രണ്ടാമത്തെ" in dropped["missing_tokens"]
 
 
+
+def test_apply_pitch_shift_uses_librosa_and_warns_when_missing(monkeypatch):
+    tone = _make_tone(300.0, 0.3, 24000, amp=0.25)
+
+    # Missing dependency: preserve audio and record a warning instead of failing.
+    monkeypatch.setattr(sidecar.importlib.util, "find_spec", lambda name: None)
+    sidecar._LAST_SYNTH_META = {"warnings": []}
+    unchanged = sidecar.apply_pitch_shift(tone, 24000, 2.0)
+    assert np.allclose(unchanged, tone)
+    assert any("Pitch shift was requested" in w for w in sidecar._LAST_SYNTH_META["warnings"])
+
+    # Present dependency: forward semitones and sample rate to librosa.
+    import types
+
+    calls = {}
+    fake_effects = types.SimpleNamespace(
+        pitch_shift=lambda y, sr, n_steps: calls.update(sr=sr, steps=n_steps) or (y * 0.5)
+    )
+    fake_librosa = types.ModuleType("librosa")
+    fake_librosa.effects = fake_effects
+    monkeypatch.setitem(sys.modules, "librosa", fake_librosa)
+    monkeypatch.setattr(sidecar.importlib.util, "find_spec", lambda name: object())
+    shifted = sidecar.apply_pitch_shift(tone, 24000, -3.5)
+    assert calls == {"sr": 24000, "steps": -3.5}
+    assert np.allclose(shifted, tone * 0.5, atol=1e-6)
+
+    # Zero shift is a no-op without consulting librosa.
+    calls.clear()
+    assert np.allclose(sidecar.apply_pitch_shift(tone, 24000, 0.0), tone)
+    assert calls == {}
+
+
+def test_synthesize_forwards_pitch_semitones_to_shifter(monkeypatch):
+    seen = {}
+
+    class DummyModel:
+        def generate(self, **kwargs):
+            return _make_tone(280.0, 0.3, 24000, amp=0.25)
+
+    def fake_shift(samples, sr, semitones):
+        seen["sr"] = sr
+        seen["semitones"] = semitones
+        return samples
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
+    monkeypatch.setattr(sidecar, "_tts_model", DummyModel())
+    monkeypatch.setattr(sidecar, "apply_pitch_shift", fake_shift)
+    wav_bytes, sr = sidecar.synthesize(
+        {"text": "Pitch check", "language": "en-US", "pitch": 4.5}
+    )
+    assert sr == 24000 and wav_bytes[:4] == b"RIFF"
+    assert seen == {"sr": 24000, "semitones": 4.5}
+
+def test_normalize_omnivoice_instruct_valid_freeform_and_unsupported(monkeypatch):
+    sidecar._LAST_SYNTH_META = {"warnings": []}
+    assert sidecar.normalize_omnivoice_instruct(None) is None
+    assert sidecar.normalize_omnivoice_instruct("  ") is None
+    assert sidecar.normalize_omnivoice_instruct("Female, British Accent") == "female, british accent"
+    assert sidecar.normalize_omnivoice_instruct("low pitch, whisper") == "low pitch, whisper"
+    assert sidecar.normalize_omnivoice_instruct("女，耳语") == "女, 耳语"
+
+    # Free-form descriptive wording maps onto canonical OmniVoice controls.
+    mapped = sidecar.normalize_omnivoice_instruct(
+        "intimate close-mic narration with warm chest clarity"
+    )
+    assert mapped == "low pitch"
+    assert sidecar._LAST_SYNTH_META["warnings"] == []
+
+    # Word-boundary matching: "female" must not also trigger "male".
+    sidecar._LAST_SYNTH_META = {"warnings": []}
+    assert (
+        sidecar.normalize_omnivoice_instruct("young female narrator, cheerful")
+        == "young adult, female, high pitch"
+    )
+    assert sidecar._LAST_SYNTH_META["warnings"] == []
+
+    # Mixed known/unknown keeps supported tokens and warns about the dropped wording.
+    mixed = sidecar.normalize_omnivoice_instruct("whisper, theatrical sparkle")
+    assert mixed == "whisper"
+    assert any("theatrical sparkle" in w for w in sidecar._LAST_SYNTH_META["warnings"])
+
+    # Completely unsupported instruction degrades to None with a warning instead of 400.
+    sidecar._LAST_SYNTH_META = {"warnings": []}
+    assert sidecar.normalize_omnivoice_instruct("expressive theatrical storytelling") is None
+    assert any("not recognized by OmniVoice" in w for w in sidecar._LAST_SYNTH_META["warnings"])
+
+
+def test_synthesize_omnivoice_passes_normalized_instruct(monkeypatch):
+    captured = {}
+
+    class DummyModel:
+        def generate(self, **kwargs):
+            captured.update(kwargs)
+            return _make_tone(260.0, 0.3, 24000, amp=0.25)
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
+    monkeypatch.setattr(sidecar, "_tts_model", DummyModel())
+    wav_bytes, sr = sidecar.synthesize(
+        {
+            "text": "Normalized instruct check",
+            "language": "en-US",
+            "instruct": "intimate close-mic narration with warm chest clarity",
+        }
+    )
+    assert sr == 24000 and wav_bytes[:4] == b"RIFF"
+    assert captured.get("instruct") == "low pitch"
+
+def test_set_deterministic_seed_accepts_full_u64(monkeypatch):
+    seeds = []
+    fake_torch = type(
+        "FakeTorch",
+        (),
+        {
+            "manual_seed": staticmethod(lambda s: seeds.append(s)),
+            "cuda": type("Cuda", (), {"is_available": staticmethod(lambda: False)})(),
+        },
+    )
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    sidecar._set_deterministic_seed(2**64 - 1)
+    assert seeds == [2**32 - 1]
+    sidecar._set_deterministic_seed(None)
+    assert seeds == [2**32 - 1]
+
+def test_validate_auto_transcript_skips_script_check_when_language_auto():
+    text = "ഇന്ന് രാവിലെ മഴ പെയ്യുന്നുണ്ട്."
+    ok, reason = sidecar.validate_auto_transcript(text, None, 4.0)
+    assert ok == text and reason is None
+    ok, reason = sidecar.validate_auto_transcript(text, "AUTO", 4.0)
+    assert ok == text and reason is None
+    ok, reason = sidecar.validate_auto_transcript(text, "en-US", 4.0)
+    assert ok is None and "script mismatch" in (reason or "")
+
+
+def test_faster_whisper_releases_adapter_when_requested(monkeypatch):
+    released = []
+
+    class FakeModel:
+        def transcribe(self, _path, **kwargs):
+            return [type("Seg", (), {"text": " Hello world "})()], None
+
+    monkeypatch.setattr(sidecar, "_load_whisper_asr", lambda *_a, **_k: ("faster_whisper", FakeModel()))
+    monkeypatch.setattr(sidecar, "_release_implicit_asr", lambda: released.append(True))
+    text = sidecar.transcribe_reference_audio("ref.wav", language="en-US", release_after=True)
+    assert text == "Hello world"
+    assert released == [True]
