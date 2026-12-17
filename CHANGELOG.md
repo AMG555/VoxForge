@@ -6,6 +6,23 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.11.1] — 2026-12-17
+
+### Fixed
+- **CUDA voice cloning failed without `triton`**: Transformers 5.x auto-applied Hub kernels (`kernels-community/liger-kernels`) during OmniVoice load, which import `triton`. The neural sidecar now sets `USE_HUB_KERNELS=NO` by default (explicit user override still wins), so CUDA loads with no `triton` install.
+- **Turing/sm_75 CUDA dtype regression**: the old heuristic chose fp16, which runs at ~0.3 TFLOPS on GTX 1650 versus ~1.5 TFLOPS for bf16. The sidecar now probes fp16 vs bf16 matmul throughput once during load and falls back to a capability heuristic; `VOXFORGE_OMNIVOICE_DTYPE` still overrides. Live 16-step browser synthesis dropped from ~72s (CPU) to 12.5s.
+- **VRAM spill on 4 GB GPUs**: when CUDA VRAM is under 6 GB, the OmniVoice `audio_tokenizer` is offloaded to CPU after load, freeing ~0.8 GB and preventing the ~4.6 GB WDDM spill observed with fp16 + GPU tokenizer.
+- **Demucs vocal isolation was never installed**: `demucs` is now part of the `full_cloning` runtime profile and the First-Run Wizard copy names it. `isolate_vocals_demucs()` uses CUDA when ≥1500 MB VRAM is free, falls back to CPU adaptively, retries CPU on failure, extends the timeout, reports `demucs_device`, and emits explicit warnings when separation fails or is unavailable.
+- **Neural sidecar and cloning hardening**: Voice Lab now surfaces sidecar readiness, backend, device, and errors instead of failing silently, auto-starts an installed OmniVoice sidecar, exposes neural synthesis options (steps, precision, prompt preprocessing, sentence splitting/pauses, vocal isolation, mastering profile), preserves `AUTO` cloned-voice language, accepts more reference formats, and validates clone/synthesis requests; sidecar startup and MCP HTTP clone/refine paths were hardened in the same pass.
+- **Live self-update progress**: the update centre now animates progress while applying an update.
+- Dependency and embedded UI refreshes: `lucide-react`, `@types/react`, `@fontsource-variable/*`, `chrono`, `tokio`, `thiserror`, `serde_json`, and `clap`; Docker/GitHub Actions bumps.
+
+### Changed
+- `full_cloning` setup now installs Demucs alongside OmniVoice, so `isolate_vocals` works out of the box.
+- Embedded Studio UI rebuilt to ship `0.11.1` version labels and updated setup copy.
+
+---
+
 ## [0.11.0] — 2026-12-15
 
 ### Added
