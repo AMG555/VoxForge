@@ -4,7 +4,7 @@
   "version": "0.11.1",
   "description": "Unified standalone Tauri desktop app, Rust neural speech workstation & pipeline engine",
   "bin": {
-    "voxforge": "./bin/voxforge.js"
+    "voxforge": "bin/voxforge.js"
   },
   "files": [
     "bin",
@@ -27,7 +27,7 @@
   "license": "Apache-2.0 OR MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/AMG555/VoxForge.git"
+    "url": "git+https://github.com/AMG555/VoxForge.git"
   },
   "engines": {
     "node": ">=16.0.0"
