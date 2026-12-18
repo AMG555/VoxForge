@@ -16,6 +16,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY assets ./assets
 COPY crates ./crates
 COPY scripts ./scripts
+COPY data/lang_id_name_map.tsv ./data/
 
 # Copy freshly compiled UI assets into voxforge-api embedded location
 COPY --from=ui-builder /app/ui/dist ./crates/voxforge-api/ui_dist
