@@ -260,9 +260,9 @@ export function getFitBadgeClasses(tier?: SystemFitAssessment['tier']): string {
     case 'optimal':
       return 'bg-success/15 text-success border-success/35';
     case 'good':
-      return 'bg-info/15 text-info border-info/35';
+      return 'bg-elevated text-content-secondary border-line';
     case 'cpu_slow':
-      return 'bg-brand/15 text-brand border-brand/35';
+      return 'bg-caution/10 text-caution border-caution/30';
     case 'insufficient':
     default:
       return 'bg-danger/15 text-danger border-danger/35';

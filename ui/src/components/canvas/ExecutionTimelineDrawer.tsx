@@ -8,7 +8,7 @@ import {
   Download,
   Volume2,
   Square,
-  Sparkles,
+  Activity,
   X,
 } from 'lucide-react';
 import { NodeExecutionState } from '../../types';
@@ -45,7 +45,7 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
 
   return (
     <div
-    className={`absolute bottom-0 left-0 right-0 z-40 bg-surface backdrop-blur-xl border-t border-line shadow-2xl transition-all duration-300 font-mono text-xs select-none ${
+    className={`absolute bottom-0 left-0 right-0 z-40 bg-surface border-t border-line shadow-xl transition-all duration-300 font-mono text-xs select-none ${
         isExpanded ? 'h-56' : 'h-10'
       }`}
     >
@@ -55,19 +55,19 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
         className="h-10 px-5 border-b border-line flex items-center justify-between cursor-pointer hover:bg-elevated transition-colors"
       >
         <div className="flex items-center space-x-3">
-          <div className="flex items-center space-x-1.5 text-brand font-bold text-xs tracking-wider">
-            <Sparkles className="w-3.5 h-3.5" />
+          <div className="flex items-center space-x-1.5 text-content font-semibold text-xs tracking-wider">
+            <Activity className="w-3.5 h-3.5 text-content-muted" />
             <span>Execution Telemetry & Master Flow</span>
           </div>
 
             <div className="flex items-center space-x-2 text-2xs text-content-secondary">
             <span>•</span>
             <span className="flex items-center space-x-1">
-              <Clock className="w-3 h-3 text-info" />
+              <Clock className="w-3 h-3 text-content-muted" />
               <span>{totalTimeMs}ms total runtime</span>
             </span>
             <span>•</span>
-            <span className="flex items-center space-x-1 text-success">
+            <span className="flex items-center space-x-1 text-content-secondary">
               <CheckCircle2 className="w-3 h-3" />
               <span>
                 {stages.filter((s) => s.state?.status === 'success').length} / {stages.length} nodes
@@ -84,7 +84,7 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
               onClick={(e) => e.stopPropagation()}
               className="flex items-center space-x-1 px-2 py-1 rounded bg-elevated hover:bg-line text-content-secondary hover:text-content text-2xs transition-colors"
             >
-              <Download className="w-3 h-3 text-brand" />
+              <Download className="w-3 h-3 text-content-muted" />
               <span>Download Master WAV</span>
             </a>
           )}
@@ -147,7 +147,7 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
                     <div
                       className={`h-full rounded-full transition-all duration-300 ${
                         status === 'running'
-                          ? 'bg-brand animate-pulse w-full'
+                          ? 'bg-brand w-full'
                           : status === 'success'
                           ? 'bg-success'
                           : status === 'error'
@@ -163,7 +163,7 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
                   {/* Status pill */}
                   <div className="w-20 text-right">
                     {status === 'running' && (
-                      <span className="text-brand text-2xs animate-pulse">Running...</span>
+                      <span className="text-brand text-2xs">Running...</span>
                     )}
                     {status === 'success' && (
                       <span className="text-success font-bold">{latency}ms</span>
@@ -187,7 +187,7 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
           {audioUrl && (
             <div className="w-96 flex flex-col space-y-2.5 border-l border-line pl-5">
               <div className="flex items-center justify-between">
-                <span className="text-2xs font-semibold text-brand tracking-wider flex items-center gap-1.5">
+                <span className="text-2xs font-semibold text-content-muted uppercase tracking-wider flex items-center gap-1.5">
                   <Volume2 className="w-3.5 h-3.5" />
                   <span>Master Broadcast Audio</span>
                 </span>
@@ -207,7 +207,7 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
                       setIsPlaying(true);
                     }
                   }}
-                  className="px-3 py-1.5 rounded-lg bg-brand hover:bg-brand text-ink-1000 font-semibold text-xs flex items-center space-x-1.5 transition-colors shadow-sm shrink-0"
+                  className="vf-btn vf-btn-primary h-7 px-3 shrink-0"
                 >
                   {isPlaying ? (
                     <>

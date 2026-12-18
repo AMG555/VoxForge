@@ -5,7 +5,6 @@ import {
   Plus,
   Trash2,
   Download,
-  Sparkles,
   RotateCcw,
   Clock,
   Layers,
@@ -42,7 +41,7 @@ interface MultiTrackTimelineProps {
   voices: Voice[];
 }
 
-const DEFAULT_TRACK_COLORS = ['#F5A524', '#4CC2FF', '#A855F7', '#2DD4A7', '#EC4899'];
+const DEFAULT_TRACK_COLORS = ['#F5A524', '#A1A1AA', '#8B8B93', '#B0B0B8', '#7A7A82'];
 
 function audioBufferToWav(buffer: AudioBuffer): Blob {
   const numOfChan = buffer.numberOfChannels;
@@ -149,7 +148,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       id: 'track-2',
       name: 'Guest (Dr. Aris Vance)',
       voiceId: defaultGuestVoice,
-      color: '#4CC2FF',
+      color: '#A1A1AA',
       volume: 0.85,
       pan: 0.2,
       isMuted: false,
@@ -608,13 +607,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       <div className="min-h-[56px] py-2 border-b border-line bg-surface px-3 sm:px-4 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
         <div className="flex flex-wrap items-center gap-2.5 sm:gap-4 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="p-1.5 rounded-lg border vf-tint-brand shrink-0">
+            <div className="p-1.5 rounded-md border border-line bg-elevated text-content-secondary shrink-0">
               <Layers className="w-4 h-4" />
             </div>
               <div className="min-w-0">
                 <h1 className="text-xs font-bold text-content flex items-center gap-2">
-                  <span className="whitespace-nowrap">Stories timeline (DAW)</span>
-                    <span className="vf-chip vf-chip-amber">Multi-track</span>
+                  <span className="whitespace-nowrap">Stories timeline</span>
+                    <span className="vf-chip">Multi-track</span>
               </h1>
                 <p className="text-2xs text-content-secondary truncate">
                   Multi-speaker dialogue editor, podcast sequencer &amp; master audio bounce
@@ -623,7 +622,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
           </div>
 
           {/* Transport Controls */}
-          <div className="flex items-center gap-2 bg-app px-3 py-1.5 rounded-lg border border-line shrink-0">
+          <div className="flex items-center gap-2 bg-well px-2.5 py-1 rounded-md border border-line shrink-0">
             <button
               onClick={handleToggleTransportPlay}
               disabled={isRenderingMaster}
@@ -643,7 +642,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
 
-              <div className="flex items-center gap-1.5 pl-2 text-xs text-brand font-semibold border-l border-line vf-tnum">
+              <div className="flex items-center gap-1.5 pl-2 text-xs text-content font-mono border-l border-line vf-tnum">
                 <Clock className="w-3.5 h-3.5 text-content-muted" />
               <span>{Math.floor(currentTimeSec / 60).toString().padStart(2, '0')}:{(currentTimeSec % 60).toFixed(1).padStart(4, '0')}</span>
                 <span className="text-content-muted">/</span>
@@ -675,7 +674,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
             onClick={handleAddTrack}
             className="vf-btn whitespace-nowrap"
           >
-            <Plus className="w-3.5 h-3.5 text-brand" />
+            <Plus className="w-3.5 h-3.5 text-content-muted" />
             <span>Add track</span>
           </button>
 
@@ -684,14 +683,14 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
             disabled={isRenderingMaster}
             className="vf-btn vf-btn-primary whitespace-nowrap"
           >
-            <Sparkles className="w-3.5 h-3.5" />
+            <Download className="w-3.5 h-3.5" />
             <span>{isRenderingMaster ? 'Bouncing master…' : 'Export master WAV'}</span>
           </button>
           {isRenderingMaster && (
             <button
               type="button"
               onClick={handleCancelRender}
-              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-danger/15 hover:bg-danger/25 text-danger border border-danger/40 font-semibold text-xs font-mono transition-colors"
+              className="vf-btn vf-tint-danger h-7 px-3"
             >
               <Square className="w-3 h-3 fill-current" />
               <span>Cancel</span>
@@ -703,7 +702,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               <button
                 type="button"
                 onClick={toggleAuditionMaster}
-                className="flex items-center space-x-1 px-2.5 py-1.5 rounded-lg bg-success/20 text-success border border-success/40 hover:bg-success/30 text-xs font-mono transition-colors"
+                className="vf-btn h-7 px-2.5 font-mono"
                 title={isAuditioningMaster ? 'Pause Master Audition' : 'Audition Master Mix'}
               >
                 {isAuditioningMaster ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
@@ -712,7 +711,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               <a
                 href={masterAudioUrl}
                 download="voxforge_stories_master_mix.wav"
-                className="p-1.5 rounded-lg bg-success/20 text-success border border-success/40 hover:bg-success/30 transition-colors"
+                className="vf-icon-btn h-7 w-7 border border-line hover:border-line-strong"
                 title="Download Master Mix"
               >
                 <Download className="w-4 h-4" />
@@ -723,13 +722,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       </div>
 
       {/* Clip Addition Quick Bar */}
-      <div className="p-3 bg-ink-900 border-b border-line flex flex-wrap items-center gap-3">
+      <div className="px-4 py-2.5 bg-well border-b border-line flex flex-wrap items-center gap-2.5">
         <span className="text-xs font-mono text-content-secondary shrink-0">Insert Dialogue Line:</span>
         <select
           aria-label="Track to insert the dialogue line into"
           value={activeTrackIdForAdd}
           onChange={(e) => setActiveTrackIdForAdd(e.target.value)}
-          className="bg-surface border border-line rounded px-2.5 py-1 text-xs text-content font-mono focus:border-brand focus:outline-none"
+          className="vf-input h-8 px-2.5 text-xs font-mono"
         >
           {tracks.map((t) => (
             <option key={t.id} value={t.id}>
@@ -746,11 +745,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
             if (e.key === 'Enter') handleAddClip(activeTrackIdForAdd);
           }}
           placeholder="Type dialogue line to place at current cursor position..."
-          className="flex-1 min-w-[140px] sm:min-w-[200px] bg-surface border border-line rounded px-3 py-1 text-xs text-content placeholder-content-muted focus:border-brand focus:outline-none font-mono"
+          className="vf-input flex-1 min-w-[140px] sm:min-w-[200px] h-8 px-3 text-xs font-mono"
         />
         <button
           onClick={() => handleAddClip(activeTrackIdForAdd)}
-          className="px-3 py-1 rounded bg-brand hover:bg-brand text-ink-1000 text-xs font-mono font-semibold transition-colors flex items-center space-x-1"
+          className="vf-btn h-8 px-3 font-mono"
         >
           <Plus className="w-3 h-3" />
           <span>Add to Track</span>
@@ -773,7 +772,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         {/* Track Headers (Left Column) */}
         <div className="w-40 sm:w-56 md:w-64 lg:w-72 border-r border-line bg-surface flex flex-col shrink-0 select-none">
           {/* Ruler spacer */}
-          <div className="h-7 border-b border-line bg-ink-900 px-3 flex items-center vf-label">
+          <div className="h-7 border-b border-line bg-well px-3 flex items-center vf-label">
             Track assignments
           </div>
 
@@ -795,7 +794,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                           prev.map((t) => (t.id === track.id ? { ...t, name: e.target.value } : t))
                         )
                       }
-                      className="bg-transparent text-xs font-bold text-content focus:outline-none focus:border-b border-brand w-full min-w-0"
+                      className="bg-transparent text-xs font-semibold text-content focus:outline-none w-full min-w-0"
                     />
                   </div>
                   <button
@@ -832,7 +831,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                       );
                       setIsMasterDirty(true);
                     }}
-                    className="w-full bg-app border border-line rounded px-2 py-1 text-2xs font-mono text-content-secondary focus:border-brand focus:outline-none"
+                    className="vf-input h-7 px-2 text-2xs font-mono text-content-secondary"
                   >
                     {(usableVoices.length > 0 ? usableVoices : voices).map((v) => (
                       <option key={v.id} value={v.id}>
@@ -910,7 +909,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         <div className="flex-1 flex flex-col overflow-x-auto overflow-y-auto bg-app relative">
           {/* Time Ruler */}
           <div
-          className="h-7 border-b border-line bg-ink-900 relative flex shrink-0 cursor-pointer"
+          className="h-7 border-b border-line bg-well relative flex shrink-0 cursor-pointer"
             onClick={(e) => {
               const rect = e.currentTarget.getBoundingClientRect();
               const clickX = e.clientX - rect.left;
@@ -939,7 +938,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               transform: `translateX(${currentTimeSec * zoomPxPerSec}px)`,
             }}
           >
-          <div className="w-2.5 h-2.5 bg-brand rotate-45 -ml-1 -mt-1 shadow-md " />
+          <div className="w-2.5 h-2.5 bg-brand rotate-45 -ml-1 -mt-1" />
           </div>
 
           {/* Tracks Lanes */}
@@ -953,7 +952,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               return (
               <div
                 key={track.id}
-                className={`h-28 relative bg-app hover:bg-ink-900 transition-opacity ${
+                className={`h-28 relative bg-app hover:bg-well transition-opacity ${
                   isInactive ? 'opacity-40' : ''
                 }`}
               >
@@ -973,18 +972,20 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                           initialStartSec: clip.startSec,
                         });
                       }}
-                      className={`absolute top-2 bottom-2 rounded-lg border p-2 flex flex-col justify-between overflow-hidden shadow-md transition-shadow cursor-grab active:cursor-grabbing group select-none ${
-                        draggedClip?.clipId === clip.id ? 'ring-2 ring-brand z-20 shadow-lg' : ''
+                      className={`absolute top-2 bottom-2 rounded-md border bg-surface p-2 flex flex-col justify-between overflow-hidden transition-colors cursor-grab active:cursor-grabbing group select-none ${
+                        draggedClip?.clipId === clip.id
+                          ? 'ring-2 ring-brand border-brand z-20'
+                          : playingClipId === clip.id
+                          ? 'border-brand-strong'
+                          : 'border-line hover:border-line-strong'
                       }`}
                       style={{
                         left: `${clipLeft}px`,
                         width: `${clipWidth}px`,
-                        backgroundColor: `${track.color}15`,
-                        borderColor: `${track.color}50`,
                       }}
                     >
                     <div className="flex items-center justify-between text-2xs font-mono">
-                        <span className="font-bold truncate text-content" style={{ color: track.color }}>
+                        <span className="font-semibold truncate text-content font-mono">
                           {clip.durationSec.toFixed(1)}s
                         </span>
                         <div className="flex items-center space-x-0.5">
@@ -998,7 +999,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                             className={`p-0.5 rounded transition-colors ${
                               playingClipId === clip.id
                                 ? 'text-success'
-                                : 'text-content-secondary hover:text-brand opacity-0 group-hover:opacity-100'
+                                : 'text-content-secondary hover:text-content opacity-0 group-hover:opacity-100'
                             }`}
                             title="Play Clip"
                           >
@@ -1031,7 +1032,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                         <span className="truncate">
                           {voices.find((v) => v.id === clip.voiceId)?.name || 'Voice'}
                         </span>
-                        <FileAudio className="w-3 h-3 shrink-0" style={{ color: track.color }} />
+                        <FileAudio className="w-3 h-3 shrink-0 text-content-muted" />
                       </div>
                     </div>
                   );

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Sliders, Trash2, Wand2, Volume2, Mic, Copy, Clipboard, FileText, Layers, Gauge, Radio, Users, ShieldCheck } from 'lucide-react';
+import { X, Sliders, Trash2, ArrowRightLeft, Volume2, Mic, Copy, Clipboard, FileText, Layers, Gauge, Radio, Users, ShieldCheck } from 'lucide-react';
 import { PipelineNode, Voice } from '../../types';
 
 interface NodeInspectorProps {
@@ -85,7 +85,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
     <aside className="fixed inset-y-0 right-0 z-40 w-[88vw] max-w-[320px] lg:static lg:w-80 border-l border-line bg-surface flex flex-col h-full lg:z-10 select-none shadow-xl lg:shadow-none">
       <div className="h-12 px-4 border-b border-line flex items-center justify-between bg-app shrink-0">
         <div className="flex items-center space-x-2">
-          <Sliders className="w-4 h-4 text-brand" />
+          <Sliders className="w-4 h-4 text-content-muted" />
           <span className="text-xs font-semibold tracking-wider text-content">
             Node Inspector
           </span>
@@ -103,7 +103,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           {onDuplicateNode && (
             <button
               onClick={() => onDuplicateNode(node.id)}
-              className="p-1 rounded text-content-secondary hover:text-brand hover:bg-elevated transition-colors"
+              className="p-1 rounded text-content-secondary hover:text-content hover:bg-elevated transition-colors"
               title="Duplicate Node (Ctrl+D)"
             >
               <Copy className="w-3.5 h-3.5" />
@@ -138,14 +138,14 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             value={node.name}
             onChange={(e) => onUpdateName?.(node.id, e.target.value)}
             placeholder="Node Name"
-            className="w-full bg-app border border-line hover:border-line-strong focus:border-brand rounded px-3 py-1.5 text-content font-mono text-xs focus:outline-none transition-colors"
+            className="w-full vf-input px-3 text-content font-mono text-xs h-8"
           />
         </div>
 
         {node.node_type === 'character_voice' && (
-          <div className="space-y-4 bg-app p-3.5 rounded-lg border border-line">
-            <div className="flex items-center space-x-2 text-brand font-semibold text-xs border-b border-line pb-2">
-              <Mic className="w-4 h-4 text-brand" />
+          <div className="space-y-4 bg-well p-3.5 rounded-lg border border-line">
+            <div className="flex items-center space-x-2 text-content font-semibold text-xs border-b border-line pb-2">
+              <Mic className="w-4 h-4 text-content-muted" />
               <span>Character Dialogue & Voice</span>
             </div>
 
@@ -158,7 +158,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 value={node.params.character_name || ''}
                 onChange={(e) => handleChange('character_name', e.target.value)}
                 placeholder="e.g. Captain, Narrator, AI Co-pilot"
-                className="w-full bg-surface border border-line focus:border-brand rounded px-3 py-1.5 text-content font-mono text-xs focus:outline-none"
+                className="vf-input px-3 text-content font-mono text-xs h-8"
               />
             </div>
 
@@ -169,7 +169,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               <select
                 value={node.params.voice_id || 'en-US-AriaNeural'}
                 onChange={(e) => handleChange('voice_id', e.target.value)}
-                className="w-full bg-surface border border-line focus:border-brand rounded px-3 py-2 text-content text-xs font-mono focus:outline-none"
+                className="vf-input px-3 text-content text-xs font-mono h-8"
               >
                 {voices
                   .filter((v) => v.engine_id !== 'mock-tts')
@@ -189,7 +189,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 rows={5}
                 value={node.params.text || ''}
                 onChange={(e) => handleChange('text', e.target.value)}
-                className="w-full bg-surface border border-line focus:border-brand rounded p-2.5 text-content text-xs focus:outline-none resize-none leading-relaxed font-sans"
+                className="vf-input p-2.5 text-content text-xs resize-none leading-relaxed font-sans h-auto"
                 placeholder="Enter character spoken line..."
               />
             </div>
@@ -198,7 +198,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               <div>
                 <div className="flex justify-between text-2xs font-mono text-content-secondary mb-1">
                   <span>Speaking Rate</span>
-                  <span className="text-brand">{(node.params.speed ?? 1.0).toFixed(2)}x</span>
+                  <span className="text-content">{(node.params.speed ?? 1.0).toFixed(2)}x</span>
                 </div>
                 <input
                   type="range"
@@ -214,7 +214,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               <div>
                 <div className="flex justify-between text-2xs font-mono text-content-secondary mb-1">
                   <span>Pitch Shift</span>
-                  <span className="text-brand">
+                  <span className="text-content">
                     {(node.params.pitch ?? 0) > 0 ? `+${node.params.pitch}` : node.params.pitch ?? 0} st
                   </span>
                 </div>
@@ -241,29 +241,29 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               rows={8}
               value={node.params.text || ''}
               onChange={(e) => handleChange('text', e.target.value)}
-              className="w-full bg-app border border-line rounded p-2.5 text-content text-xs focus:border-brand focus:outline-none resize-none leading-relaxed font-sans"
+              className="vf-input p-2.5 text-content text-xs resize-none leading-relaxed font-sans h-auto"
               placeholder="Enter narrative or dialog (e.g. Host: Welcome to the studio! \n Guest: Happy to be here!)"
             />
             <p className="text-2xs text-content-muted font-mono mt-1.5">
-              Tip: Prefix lines with <code className="text-brand font-bold">Speaker:</code> or <code className="text-brand font-bold">[Speaker]</code> for automatic multi-voice allocation.
+              Tip: Prefix lines with <code className="text-content font-semibold">Speaker:</code> or <code className="text-content font-semibold">[Speaker]</code> for automatic multi-voice allocation.
             </p>
           </div>
         )}
 
         {node.node_type === 'speaker_parser' && (
-          <div className="space-y-3 bg-app p-3 rounded-lg border border-line">
-            <div className="flex items-center space-x-2 text-brand font-semibold text-xs">
+          <div className="space-y-3 bg-well p-3 rounded-lg border border-line">
+            <div className="flex items-center space-x-2 text-content font-semibold text-xs">
               <Mic className="w-4 h-4" />
               <span>Speaker Script Parser</span>
             </div>
               <p className="text-2xs text-content-secondary leading-relaxed">
               Splits incoming narrative text into discrete chronological speaker segments for podcast and comms mastering.
             </p>
-              <div className="bg-surface p-2.5 rounded border border-line text-2xs font-mono space-y-1 text-content-muted">
+              <div className="bg-well p-2.5 rounded border border-line text-2xs font-mono space-y-1 text-content-muted">
                 <div className="text-content-secondary font-bold text-2xs">Supported Formats:</div>
-              <div><span className="text-brand">Host:</span> Welcome to the show.</div>
-              <div><span className="text-info">[Guest]</span> Great to be here!</div>
-              <div><span className="text-success">(Dispatch)</span> Radio check complete.</div>
+              <div><span className="text-content">Host:</span> Welcome to the show.</div>
+              <div><span className="text-content-secondary">[Guest]</span> Great to be here!</div>
+              <div><span className="text-content-muted">(Dispatch)</span> Radio check complete.</div>
             </div>
           </div>
         )}
@@ -277,7 +277,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               <select
                 value={node.params.default_voice || 'en-US-AriaNeural'}
                 onChange={(e) => handleChange('default_voice', e.target.value)}
-                className="w-full bg-app border border-line rounded px-3 py-2 text-content text-xs focus:border-brand focus:outline-none font-mono"
+                className="vf-input px-3 text-content text-xs font-mono h-8"
               >
                 {(usableVoices.length > 0 ? usableVoices : voices).map((v) => (
                   <option key={v.id} value={v.id}>
@@ -297,10 +297,10 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   <button
                     type="button"
                     onClick={handleAutoDetectSpeakers}
-                    className="flex items-center space-x-1 text-2xs font-mono text-brand hover:text-brand bg-brand/10 hover:bg-brand/20 px-2 py-0.5 rounded border border-brand/30 transition-colors"
+                    className="vf-btn h-6 px-2 text-2xs font-mono"
                     title="Auto-scan script nodes and populate all speakers"
                   >
-                    <Wand2 className="w-3 h-3" />
+                    <Users className="w-3 h-3" />
                     <span>Auto-Detect</span>
                   </button>
                   <button
@@ -314,13 +314,13 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               </div>
 
               {inspectorHint && (
-                <div className="text-2xs font-mono text-brand bg-brand/10 border border-brand/30 rounded px-2 py-1">
+                <div className="text-2xs font-mono text-content-secondary bg-well border border-line rounded px-2 py-1">
                   {inspectorHint}
                 </div>
               )}
 
               {showAddSpeaker && (
-                <div className="flex items-center space-x-1.5 bg-app p-2 rounded border border-brand/40">
+                <div className="flex items-center space-x-1.5 bg-well p-2 rounded border border-line">
                   <input
                     type="text"
                     value={newSpeakerName}
@@ -337,7 +337,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                       }
                     }}
                     placeholder="Speaker name (e.g. Host)"
-                    className="flex-1 bg-surface border border-line rounded px-2 py-1 text-xs text-content font-mono focus:border-brand focus:outline-none"
+                    className="vf-input px-2 text-xs text-content font-mono h-7"
                     autoFocus
                   />
                   <button
@@ -352,7 +352,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                       setNewSpeakerName('');
                       setShowAddSpeaker(false);
                     }}
-                    className="px-2 py-1 rounded bg-brand text-ink-1000 text-2xs font-bold"
+                    className="vf-btn vf-btn-primary h-6 px-2 text-2xs"
                   >
                     Add
                   </button>
@@ -361,7 +361,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
               {node.params.speaker_map &&
                 Object.entries(node.params.speaker_map).map(([speaker, voiceId]) => (
-                  <div key={speaker} className="bg-app p-2.5 rounded border border-line space-y-1.5">
+                  <div key={speaker} className="bg-well p-2.5 rounded border border-line space-y-1.5">
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-content text-xs">{speaker}</span>
                       <button
@@ -384,7 +384,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                           [speaker]: e.target.value,
                         });
                       }}
-                      className="w-full bg-surface border border-line rounded px-2 py-1 text-content text-2xs font-mono"
+                      className="vf-input h-7 px-2 text-content text-2xs font-mono"
                     >
                       {(usableVoices.length > 0 ? usableVoices : voices).map((v) => (
                         <option key={v.id} value={v.id}>
@@ -401,10 +401,10 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         {node.node_type === 'audio_filter' && (
           <div className="space-y-5">
             {/* Peak Normalization */}
-            <div className="bg-app p-3 rounded border border-line space-y-2">
+            <div className="bg-well p-3 rounded border border-line space-y-2">
               <div className="flex justify-between text-2xs font-mono text-content-secondary">
                 <span className="font-semibold text-content">Peak Normalization</span>
-                <span className="text-brand">
+                <span className="text-content">
                   {((node.params.normalize_peak ?? 0.95) * 100).toFixed(0)}%
                 </span>
               </div>
@@ -420,7 +420,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             </div>
 
             {/* Silence Trimmer */}
-            <div className="bg-app p-3 rounded border border-line space-y-3">
+            <div className="bg-well p-3 rounded border border-line space-y-3">
               <div className="flex items-center justify-between">
                 <label className="flex items-center space-x-2 cursor-pointer">
                   <input
@@ -440,7 +440,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   <span className="font-semibold text-content text-2xs">Silence Trimmer</span>
                 </label>
                 {node.params.silence_trim && (
-                  <span className="text-2xs font-mono text-success bg-success/10 px-1.5 py-0.5 rounded border border-success/20">
+                  <span className="text-2xs font-mono text-content-secondary bg-well px-1.5 py-0.5 rounded border border-line">
                     Active
                   </span>
                 )}
@@ -490,7 +490,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             </div>
 
             {/* 3-Band Parametric EQ */}
-            <div className="bg-app p-3 rounded border border-line space-y-3">
+            <div className="bg-well p-3 rounded border border-line space-y-3">
               <div className="flex items-center justify-between">
                 <label className="flex items-center space-x-2 cursor-pointer">
                   <input
@@ -510,7 +510,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   <span className="font-semibold text-content text-2xs">3-Band Parametric EQ</span>
                 </label>
                 {node.params.eq && (
-                  <span className="text-2xs font-mono text-success bg-success/10 px-1.5 py-0.5 rounded border border-success/20">
+                  <span className="text-2xs font-mono text-content-secondary bg-well px-1.5 py-0.5 rounded border border-line">
                     Active
                   </span>
                 )}
@@ -579,7 +579,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             </div>
 
             {/* Dynamic Compressor */}
-            <div className="bg-app p-3 rounded border border-line space-y-3">
+            <div className="bg-well p-3 rounded border border-line space-y-3">
               <div className="flex items-center justify-between">
                 <label className="flex items-center space-x-2 cursor-pointer">
                   <input
@@ -605,7 +605,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   <span className="font-semibold text-content text-2xs">Dynamic Compressor</span>
                 </label>
                 {node.params.compressor && (
-                  <span className="text-2xs font-mono text-success bg-success/10 px-1.5 py-0.5 rounded border border-success/20">
+                  <span className="text-2xs font-mono text-content-secondary bg-well px-1.5 py-0.5 rounded border border-line">
                     Active
                   </span>
                 )}
@@ -674,7 +674,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             </div>
 
             {/* Brickwall Limiter */}
-            <div className="bg-app p-3 rounded border border-line space-y-3">
+            <div className="bg-well p-3 rounded border border-line space-y-3">
               <div className="flex items-center justify-between">
                 <label className="flex items-center space-x-2 cursor-pointer">
                   <input
@@ -694,7 +694,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   <span className="font-semibold text-content text-2xs">Brickwall Limiter</span>
                 </label>
                 {node.params.limiter && (
-                  <span className="text-2xs font-mono text-success bg-success/10 px-1.5 py-0.5 rounded border border-success/20">
+                  <span className="text-2xs font-mono text-content-secondary bg-well px-1.5 py-0.5 rounded border border-line">
                     Active
                   </span>
                 )}
@@ -735,7 +735,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               <select
                 value={node.params.voice || 'en-US-AriaNeural'}
                 onChange={(e) => handleChange('voice', e.target.value)}
-                className="w-full bg-app border border-line rounded px-3 py-2 text-content text-xs focus:border-brand focus:outline-none font-mono"
+                className="vf-input px-3 text-content text-xs font-mono h-8"
               >
                 {(usableVoices.length > 0 ? usableVoices : voices).map((v) => (
                   <option key={v.id} value={v.id}>
@@ -745,7 +745,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               </select>
             </div>
 
-              <div className="bg-app p-3 rounded border border-line space-y-2">
+              <div className="bg-well p-3 rounded border border-line space-y-2">
                 <div className="flex justify-between text-2xs font-mono text-content-secondary">
                 <span>Speaking Rate</span>
                 <span className="text-content">{(node.params.speed ?? 1.0).toFixed(2)}x</span>
@@ -761,7 +761,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               />
             </div>
 
-              <div className="bg-app p-3 rounded border border-line space-y-2">
+              <div className="bg-well p-3 rounded border border-line space-y-2">
                 <div className="flex justify-between text-2xs font-mono text-content-secondary">
                 <span>Pitch Shift</span>
                 <span className="text-content">
@@ -783,10 +783,10 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
         {node.node_type === 'audio_merge' && (
           <div className="space-y-4">
-            <div className="bg-app p-3 rounded border border-line space-y-3">
+            <div className="bg-well p-3 rounded border border-line space-y-3">
               <div className="flex justify-between text-2xs font-mono text-content-secondary">
                 <span className="font-semibold text-content">Inter-Speaker Pause</span>
-                <span className="text-brand font-bold">{node.params.pause_ms ?? 150} ms</span>
+                <span className="text-content font-bold">{node.params.pause_ms ?? 150} ms</span>
               </div>
               <input
                 type="range"
@@ -810,7 +810,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     onClick={() => handleChange('pause_ms', p.ms)}
                     className={`py-1 px-2 text-2xs font-mono rounded border transition-colors ${
                       (node.params.pause_ms ?? 150) === p.ms
-                        ? 'bg-brand/10 border-brand text-brand font-bold'
+                        ? 'bg-elevated border-line-strong text-content font-semibold'
                         : 'bg-surface border-line text-content-secondary hover:border-line-strong'
                     }`}
                   >
@@ -823,8 +823,8 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         )}
 
         {node.node_type === 'output_sink' && (
-          <div className="space-y-3 bg-app p-3 rounded-lg border border-line">
-            <div className="flex items-center space-x-2 text-danger font-semibold text-xs">
+          <div className="space-y-3 bg-well p-3 rounded-lg border border-line">
+            <div className="flex items-center space-x-2 text-content font-semibold text-xs">
               <Volume2 className="w-4 h-4" />
               <span>Master Output Audio Sink</span>
             </div>
@@ -846,15 +846,15 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               </div>
               <div className="flex justify-between">
                 <span>Status:</span>
-                  <span className="text-success font-bold">Ready to render</span>
+                  <span className="text-content font-bold">Ready to render</span>
               </div>
             </div>
           </div>
         )}
 
         {node.node_type === 'asr_transcriber' && (
-          <div className="space-y-4 bg-app p-3.5 rounded-lg border border-line">
-            <div className="flex items-center space-x-2 text-info font-semibold text-xs border-b border-line pb-2">
+          <div className="space-y-4 bg-well p-3.5 rounded-lg border border-line">
+            <div className="flex items-center space-x-2 text-content font-semibold text-xs border-b border-line pb-2">
               <Radio className="w-4 h-4" />
               <span>ASR Audio Transcriber</span>
             </div>
@@ -865,7 +865,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               <select
                 value={node.params.model || 'whisper-large-v3'}
                 onChange={(e) => handleChange('model', e.target.value)}
-                className="w-full bg-surface border border-line rounded px-3 py-1.5 text-content text-xs font-mono focus:border-info focus:outline-none"
+                className="vf-input h-8 px-3 text-content text-xs font-mono"
               >
                 <option value="whisper-large-v3">Whisper Large v3 (Studio Accuracy)</option>
                 <option value="whisper-base">Whisper Base (Low Latency)</option>
@@ -879,7 +879,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               <select
                 value={node.params.language || 'auto'}
                 onChange={(e) => handleChange('language', e.target.value)}
-                className="w-full bg-surface border border-line rounded px-3 py-1.5 text-content text-xs font-mono focus:border-info focus:outline-none"
+                className="vf-input h-8 px-3 text-content text-xs font-mono"
               >
                 <option value="auto">Auto-Detect</option>
                 <option value="en">English (en-US / en-GB)</option>
@@ -895,22 +895,22 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 type="checkbox"
                 checked={node.params.word_timestamps ?? true}
                 onChange={(e) => handleChange('word_timestamps', e.target.checked)}
-                className="rounded accent-info cursor-pointer"
+                className="rounded accent-brand cursor-pointer"
               />
             </div>
           </div>
         )}
 
         {node.node_type === 'diarization' && (
-          <div className="space-y-4 bg-app p-3.5 rounded-lg border border-line">
-            <div className="flex items-center space-x-2 text-info font-semibold text-xs border-b border-line pb-2">
+          <div className="space-y-4 bg-well p-3.5 rounded-lg border border-line">
+            <div className="flex items-center space-x-2 text-content font-semibold text-xs border-b border-line pb-2">
               <Users className="w-4 h-4" />
               <span>Multi-Speaker Diarization</span>
             </div>
             <div>
               <div className="flex justify-between text-2xs font-mono text-content-secondary mb-1">
                 <span>Max Speakers</span>
-                <span className="text-info font-bold">{node.params.max_speakers ?? 4}</span>
+                <span className="text-content font-bold">{node.params.max_speakers ?? 4}</span>
               </div>
               <input
                 type="range"
@@ -919,7 +919,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 step="1"
                 value={node.params.max_speakers ?? 4}
                 onChange={(e) => handleChange('max_speakers', parseInt(e.target.value, 10))}
-                className="w-full accent-info cursor-pointer"
+                className="w-full accent-brand cursor-pointer"
               />
             </div>
             <div>
@@ -931,15 +931,15 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 value={node.params.speaker_prefix || 'Speaker'}
                 onChange={(e) => handleChange('speaker_prefix', e.target.value)}
                 placeholder="Speaker"
-                className="w-full bg-surface border border-line rounded px-3 py-1.5 text-content text-xs font-mono focus:border-info focus:outline-none"
+                className="vf-input h-8 px-3 text-content text-xs font-mono"
               />
             </div>
           </div>
         )}
 
         {node.node_type === 'document_chunker' && (
-          <div className="space-y-4 bg-app p-3.5 rounded-lg border border-line">
-            <div className="flex items-center space-x-2 text-success font-semibold text-xs border-b border-line pb-2">
+          <div className="space-y-4 bg-well p-3.5 rounded-lg border border-line">
+            <div className="flex items-center space-x-2 text-content font-semibold text-xs border-b border-line pb-2">
               <FileText className="w-4 h-4" />
               <span>Document & Text Chunker</span>
             </div>
@@ -950,7 +950,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               <select
                 value={node.params.chunk_strategy || 'by_sentence'}
                 onChange={(e) => handleChange('chunk_strategy', e.target.value)}
-                className="w-full bg-surface border border-line rounded px-3 py-1.5 text-content text-xs font-mono focus:border-success focus:outline-none"
+                className="vf-input h-8 px-3 text-content text-xs font-mono"
               >
                 <option value="by_sentence">By Sentence (Natural Flow)</option>
                 <option value="by_paragraph">By Paragraph / Scene</option>
@@ -960,7 +960,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             <div>
               <div className="flex justify-between text-2xs font-mono text-content-secondary mb-1">
                 <span>Max Chunk Size (chars)</span>
-                <span className="text-success font-bold">{node.params.max_chunk_chars ?? 600}</span>
+                <span className="text-content font-bold">{node.params.max_chunk_chars ?? 600}</span>
               </div>
               <input
                 type="range"
@@ -969,22 +969,22 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 step="50"
                 value={node.params.max_chunk_chars ?? 600}
                 onChange={(e) => handleChange('max_chunk_chars', parseInt(e.target.value, 10))}
-                className="w-full accent-success cursor-pointer"
+                className="w-full accent-brand cursor-pointer"
               />
             </div>
           </div>
         )}
 
         {node.node_type === 'audio_time_stretch' && (
-          <div className="space-y-4 bg-app p-3.5 rounded-lg border border-line">
-            <div className="flex items-center space-x-2 text-info font-semibold text-xs border-b border-line pb-2">
+          <div className="space-y-4 bg-well p-3.5 rounded-lg border border-line">
+            <div className="flex items-center space-x-2 text-content font-semibold text-xs border-b border-line pb-2">
               <Gauge className="w-4 h-4" />
               <span>Time Stretch & Tempo</span>
             </div>
             <div>
               <div className="flex justify-between text-2xs font-mono text-content-secondary mb-1">
                 <span>Speed Ratio</span>
-                <span className="text-info font-bold">{(node.params.stretch_ratio ?? 1.0).toFixed(2)}x</span>
+                <span className="text-content font-bold">{(node.params.stretch_ratio ?? 1.0).toFixed(2)}x</span>
               </div>
               <input
                 type="range"
@@ -993,7 +993,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 step="0.05"
                 value={node.params.stretch_ratio ?? 1.0}
                 onChange={(e) => handleChange('stretch_ratio', parseFloat(e.target.value))}
-                className="w-full accent-info cursor-pointer"
+                className="w-full accent-brand cursor-pointer"
               />
             </div>
             <div className="flex items-center justify-between pt-1">
@@ -1002,15 +1002,15 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 type="checkbox"
                 checked={node.params.preserve_pitch ?? true}
                 onChange={(e) => handleChange('preserve_pitch', e.target.checked)}
-                className="rounded accent-info cursor-pointer"
+                className="rounded accent-brand cursor-pointer"
               />
             </div>
           </div>
         )}
 
         {node.node_type === 'audio_mux' && (
-          <div className="space-y-4 bg-app p-3.5 rounded-lg border border-line">
-            <div className="flex items-center space-x-2 text-brand font-semibold text-xs border-b border-line pb-2">
+          <div className="space-y-4 bg-well p-3.5 rounded-lg border border-line">
+            <div className="flex items-center space-x-2 text-content font-semibold text-xs border-b border-line pb-2">
               <Layers className="w-4 h-4" />
               <span>Multi-Track Audio MUX</span>
             </div>
@@ -1021,7 +1021,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               <select
                 value={node.params.mix_mode || 'stereo_master'}
                 onChange={(e) => handleChange('mix_mode', e.target.value)}
-                className="w-full bg-surface border border-line rounded px-3 py-1.5 text-content text-xs font-mono focus:border-brand focus:outline-none"
+                className="vf-input h-8 px-3 text-content text-xs font-mono"
               >
                 <option value="stereo_master">Stereo Master (Combined L/R)</option>
                 <option value="stems_export">Individual Stems (Isolated)</option>
@@ -1031,7 +1031,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             <div>
               <div className="flex justify-between text-2xs font-mono text-content-secondary mb-1">
                 <span>Ducking Attenuation</span>
-                <span className="text-brand font-bold">{node.params.ducking_db ?? -12} dB</span>
+                <span className="text-content font-bold">{node.params.ducking_db ?? -12} dB</span>
               </div>
               <input
                 type="range"
@@ -1047,15 +1047,15 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         )}
 
         {node.node_type === 'watermark' && (
-          <div className="space-y-4 bg-app p-3.5 rounded-lg border border-line">
-            <div className="flex items-center space-x-2 text-success font-semibold text-xs border-b border-line pb-2">
+          <div className="space-y-4 bg-well p-3.5 rounded-lg border border-line">
+            <div className="flex items-center space-x-2 text-content font-semibold text-xs border-b border-line pb-2">
               <ShieldCheck className="w-4 h-4" />
               <span>Provenance Audio Watermark</span>
             </div>
             <div>
               <div className="flex justify-between text-2xs font-mono text-content-secondary mb-1">
                 <span>Embed Strength</span>
-                <span className="text-success font-bold">
+                <span className="text-content font-bold">
                   {((node.params.strength ?? 0.0035) * 1000).toFixed(1)}‰
                 </span>
               </div>
@@ -1066,22 +1066,22 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 step="0.0005"
                 value={node.params.strength ?? 0.0035}
                 onChange={(e) => handleChange('strength', parseFloat(e.target.value))}
-                className="w-full accent-success cursor-pointer"
+                className="w-full accent-brand cursor-pointer"
               />
             </div>
           </div>
         )}
 
         {node.node_type === 'voice_conversion' && (
-          <div className="space-y-4 bg-app p-3.5 rounded-lg border border-line">
-            <div className="flex items-center space-x-2 text-brand font-semibold text-xs border-b border-line pb-2">
-              <Wand2 className="w-4 h-4" />
+          <div className="space-y-4 bg-well p-3.5 rounded-lg border border-line">
+            <div className="flex items-center space-x-2 text-content font-semibold text-xs border-b border-line pb-2">
+              <ArrowRightLeft className="w-4 h-4 text-content-muted" />
               <span>Voice Morph & Warmth</span>
             </div>
             <div>
               <div className="flex justify-between text-2xs font-mono text-content-secondary mb-1">
                 <span>Pitch Shift</span>
-                <span className="text-brand font-bold">
+                <span className="text-content font-bold">
                   {node.params.pitch_shift_semitones ?? 0} st
                 </span>
               </div>
@@ -1098,7 +1098,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             <div>
               <div className="flex justify-between text-2xs font-mono text-content-secondary mb-1">
                 <span>Timbre Warmth</span>
-                <span className="text-brand font-bold">
+                <span className="text-content font-bold">
                   {Math.round((node.params.timbre_warmth ?? 0.45) * 100)}%
                 </span>
               </div>
@@ -1117,7 +1117,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
       </div>
 
       {/* Node Actions Bottom Bar */}
-      <div className="p-3 border-t border-line bg-app flex items-center justify-between text-xs font-mono">
+      <div className="p-3 border-t border-line bg-well flex items-center justify-between text-xs font-mono">
         <div className="flex items-center space-x-2">
           {onDuplicateNode && (
             <button
@@ -1126,7 +1126,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded bg-elevated hover:bg-line text-content-secondary hover:text-content transition-colors"
               title="Duplicate node (Ctrl+D)"
             >
-              <Copy className="w-3.5 h-3.5 text-brand" />
+              <Copy className="w-3.5 h-3.5" />
               <span>Duplicate</span>
             </button>
           )}
@@ -1137,7 +1137,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded bg-elevated hover:bg-line text-content-secondary hover:text-content transition-colors"
               title="Copy JSON to clipboard"
             >
-              <Clipboard className="w-3.5 h-3.5 text-info" />
+              <Clipboard className="w-3.5 h-3.5" />
               <span>Copy JSON</span>
             </button>
           )}
@@ -1146,7 +1146,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           <button
             type="button"
             onClick={() => onDeleteNode(node.id)}
-            className="flex items-center space-x-1 px-2.5 py-1.5 rounded bg-danger/10 hover:bg-danger/20 text-danger border border-danger/30 transition-colors"
+            className="vf-btn vf-tint-danger h-7 px-2.5"
             title="Delete node (Del)"
           >
             <Trash2 className="w-3.5 h-3.5" />

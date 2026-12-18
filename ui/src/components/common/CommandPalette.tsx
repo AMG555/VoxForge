@@ -232,7 +232,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xl bg-surface border border-line-strong rounded-xl shadow-elev2 overflow-hidden vf-modal-enter"
+        className="w-full max-w-xl bg-surface border border-line-strong rounded-lg shadow-elev2 overflow-hidden vf-modal-enter"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
@@ -283,7 +283,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       <span
                         className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 border ${
                           isSelected
-                            ? 'bg-brand/15 border-brand/40 text-brand'
+                            ? 'bg-elevated border-line-strong text-content'
                             : 'bg-ink-900 border-line text-content-muted'
                         }`}
                       >

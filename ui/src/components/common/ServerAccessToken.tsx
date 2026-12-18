@@ -53,10 +53,10 @@ export const ServerAccessToken: React.FC<ServerAccessTokenProps> = ({ isOpen, on
       aria-label="Server access token"
       className="fixed inset-x-0 top-0 z-[70] flex justify-center p-3"
     >
-      <div className="w-full max-w-xl rounded-xl border border-brand/50 bg-surface shadow-xl p-4 space-y-3">
+      <div className="w-full max-w-xl rounded-lg border border-line-strong bg-surface shadow-xl p-4 space-y-3">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-2.5 min-w-0">
-            <div className="p-1.5 rounded-lg bg-brand/20 text-brand shrink-0">
+            <div className="p-1.5 rounded-md bg-elevated border border-line text-content-secondary shrink-0">
               <KeyRound className="w-4 h-4" />
             </div>
             <div className="min-w-0">
@@ -97,7 +97,7 @@ export const ServerAccessToken: React.FC<ServerAccessTokenProps> = ({ isOpen, on
             autoComplete="off"
             spellCheck={false}
             placeholder="Server access token"
-            className="flex-1 min-w-0 h-8 bg-app border border-line rounded-lg px-2.5 text-xs text-content font-mono focus:border-brand focus:outline-none"
+            className="vf-input flex-1 min-w-0 h-8 px-2.5 text-xs font-mono"
           />
           <label className="flex items-center gap-1.5 text-2xs text-content-secondary">
             <input

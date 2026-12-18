@@ -8,51 +8,55 @@
    ========================================================================== */
 
 :root {
-  /* Carbon-obsidian studio ink ramp (matte neutral dark, zero navy/indigo AI cast) */
-  --vf-ink-1000: #060709;
-  --vf-app: #090a0c;
-  --vf-ink-900: #0d0f13;
-  --vf-surface: #111318;
-  --vf-surface-2: #171a21;
-  --vf-well: #090b0e;
-  --vf-elevated: #181b22;
-  --vf-raised: #20242d;
-  --vf-line: #232730;
-  --vf-line-strong: #343b48;
+  /* Graphite studio ink ramp — warm-neutral charcoal, no slate/indigo cast.
+     Every surface step is a small, deliberate luminance jump; separation is
+     mostly hairline + one-step value change, not shadow. */
+  --vf-ink-1000: #070708;
+  --vf-app: #0b0b0c;
+  --vf-ink-900: #111112;
+  --vf-surface: #151516;
+  --vf-surface-2: #1b1b1d;
+  --vf-well: #0e0e0f;
+  --vf-elevated: #1f1f22;
+  --vf-raised: #28282c;
+  --vf-line: #26262a;
+  --vf-line-strong: #3c3c42;
 
-  /* Text */
-  --vf-text: #f3f4f6;
-  --vf-text-secondary: #a1a8b5;
-  --vf-text-muted: #8b93a2;
+  /* Text — WCAG AA verified against every surface step (muted clears 4.5:1
+     even on --vf-raised). */
+  --vf-text: #f2f2f3;
+  --vf-text-secondary: #ababb3;
+  --vf-text-muted: #8f8f98;
 
-  /* Brand + functional accents (one forge amber hero accent) */
-  --vf-amber: #f59e0b;
-  --vf-amber-strong: #fbbf24;
-  --vf-cyan: #38bdf8;
-  --vf-emerald: #10b981;
-  --vf-warn: #eab308;
-  --vf-rose: #f43f5e;
+  /* Brand + functional accents — one warm forge amber hero; status colors are
+     muted instrument-lamp tones (never neon), used as dots/text, not fills. */
+  --vf-amber: #f5a524;
+  --vf-amber-strong: #ffbc58;
+  --vf-cyan: #9a9aa2;
+  --vf-emerald: #4cc38a;
+  --vf-warn: #e3b341;
+  --vf-rose: #e5686b;
 
   /* Channel triplets — keep aligned with hex values above for Tailwind /alpha modifiers */
-  --vf-ink-1000-rgb: 6 7 9;
-  --vf-app-rgb: 9 10 12;
-  --vf-ink-900-rgb: 13 15 19;
-  --vf-surface-rgb: 17 19 24;
-  --vf-surface-2-rgb: 23 26 33;
-  --vf-well-rgb: 9 11 14;
-  --vf-elevated-rgb: 24 27 34;
-  --vf-raised-rgb: 32 36 45;
-  --vf-line-rgb: 35 39 48;
-  --vf-line-strong-rgb: 52 59 72;
-  --vf-text-rgb: 243 244 246;
-  --vf-text-secondary-rgb: 161 168 181;
-  --vf-text-muted-rgb: 139 147 162;
-  --vf-amber-rgb: 245 158 11;
-  --vf-amber-strong-rgb: 251 191 36;
-  --vf-cyan-rgb: 56 189 248;
-  --vf-emerald-rgb: 16 185 129;
-  --vf-warn-rgb: 234 179 8;
-  --vf-rose-rgb: 244 63 94;
+  --vf-ink-1000-rgb: 7 7 8;
+  --vf-app-rgb: 11 11 12;
+  --vf-ink-900-rgb: 17 17 18;
+  --vf-surface-rgb: 21 21 22;
+  --vf-surface-2-rgb: 27 27 29;
+  --vf-well-rgb: 14 14 15;
+  --vf-elevated-rgb: 31 31 34;
+  --vf-raised-rgb: 40 40 44;
+  --vf-line-rgb: 38 38 42;
+  --vf-line-strong-rgb: 60 60 66;
+  --vf-text-rgb: 242 242 243;
+  --vf-text-secondary-rgb: 171 171 179;
+  --vf-text-muted-rgb: 143 143 152;
+  --vf-amber-rgb: 245 165 36;
+  --vf-amber-strong-rgb: 255 188 88;
+  --vf-cyan-rgb: 154 154 162;
+  --vf-emerald-rgb: 76 195 138;
+  --vf-warn-rgb: 227 179 65;
+  --vf-rose-rgb: 229 104 107;
 
   /* Legacy aliases (kept so existing references keep resolving) */
   --bg-app: var(--vf-app);
@@ -69,10 +73,15 @@
   --status-warning: var(--vf-warn);
   --status-error: var(--vf-rose);
 
-  /* Elevation */
-  --vf-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4), 0 1px 1px rgba(0, 0, 0, 0.3);
-  --vf-shadow-2: 0 12px 32px -8px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
-  --vf-ring: 0 0 0 2px var(--vf-app), 0 0 0 4px rgba(245, 165, 36, 0.45);
+  /* Elevation — panels are flat (hairline only). Shadows belong to overlays. */
+  --vf-shadow-1: 0 1px 1px rgba(0, 0, 0, 0.25);
+  --vf-shadow-2: 0 18px 44px -12px rgba(0, 0, 0, 0.72), 0 2px 8px rgba(0, 0, 0, 0.45);
+  --vf-ring: 0 0 0 1px var(--vf-amber), 0 0 0 3px rgba(245, 165, 36, 0.2);
+
+  /* Radii — squarer, hardware-like geometry */
+  --vf-radius-control: 6px;
+  --vf-radius-panel: 8px;
+  --vf-radius-chip: 4px;
 
   /* Motion */
   --vf-dur-fast: 120ms;
@@ -125,7 +134,7 @@
   }
 
   ::selection {
-    background: rgba(245, 165, 36, 0.28);
+    background: rgba(245, 165, 36, 0.26);
     color: var(--vf-text);
   }
 
@@ -146,7 +155,7 @@
   :focus-visible {
     outline: none;
     box-shadow: var(--vf-ring);
-    border-radius: 6px;
+    border-radius: 4px;
   }
 
   /* Quiet scrollbars */
@@ -158,19 +167,19 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: #2a3444;
+    background: #303036;
     border: 3px solid transparent;
     background-clip: padding-box;
     border-radius: 999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: #3a4658;
+    background: #45454c;
     border: 3px solid transparent;
     background-clip: padding-box;
   }
   * {
     scrollbar-width: thin;
-    scrollbar-color: #2a3444 transparent;
+    scrollbar-color: #303036 transparent;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -199,33 +208,48 @@
 }
 
 @layer components {
-  /* Surfaces --------------------------------------------------------------- */
+  /* Surfaces ---------------------------------------------------------------
+     Flat by default: a hairline and a value step do the separating. */
   .vf-panel {
     background: var(--vf-surface);
     border: 1px solid var(--vf-line);
-    border-radius: 12px;
-    box-shadow: var(--vf-shadow-1);
+    border-radius: var(--vf-radius-panel);
   }
   .vf-panel-flat {
     background: var(--vf-surface);
     border: 1px solid var(--vf-line);
-    border-radius: 12px;
+    border-radius: var(--vf-radius-panel);
   }
   .vf-inset {
-    background: var(--vf-ink-1000);
+    background: var(--vf-well);
     border: 1px solid var(--vf-line);
-    border-radius: 10px;
+    border-radius: var(--vf-radius-control);
+  }
+  /* Panel header strip — 36px, sentence-case title left, meta/actions right */
+  .vf-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    height: 36px;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--vf-line);
+    background: var(--vf-ink-900);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--vf-text);
   }
 
   /* Buttons ---------------------------------------------------------------- */
   .vf-btn {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    height: 32px;
-    padding: 0 12px;
-    border-radius: 8px;
-    font-size: 12.5px;
+    justify-content: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 11px;
+    border-radius: var(--vf-radius-control);
+    font-size: 12px;
     font-weight: 500;
     line-height: 1;
     white-space: nowrap;
@@ -234,12 +258,8 @@
     color: var(--vf-text-secondary);
     transition: background var(--vf-dur-fast) var(--vf-ease),
       color var(--vf-dur-fast) var(--vf-ease),
-      border-color var(--vf-dur-fast) var(--vf-ease),
-      transform var(--vf-dur-fast) var(--vf-ease);
+      border-color var(--vf-dur-fast) var(--vf-ease);
     cursor: pointer;
-  }
-  .vf-btn:active:not(:disabled):not([aria-disabled='true']) {
-    transform: scale(0.98);
   }
   .vf-btn:hover {
     background: var(--vf-raised);
@@ -248,18 +268,19 @@
   }
   .vf-btn:disabled,
   .vf-btn[aria-disabled='true'] {
-    opacity: 0.45;
+    opacity: 0.4;
     cursor: not-allowed;
   }
   .vf-btn-primary {
     background: var(--vf-amber);
     border-color: transparent;
-    color: #10130a;
+    color: #141006;
     font-weight: 600;
   }
   .vf-btn-primary:hover {
     background: var(--vf-amber-strong);
-    color: #10130a;
+    border-color: transparent;
+    color: #141006;
   }
   .vf-btn-quiet {
     background: transparent;
@@ -275,32 +296,91 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
+    width: 30px;
+    height: 30px;
+    border-radius: var(--vf-radius-control);
     border: 1px solid transparent;
     background: transparent;
     color: var(--vf-text-muted);
     transition: background var(--vf-dur-fast) var(--vf-ease),
-      color var(--vf-dur-fast) var(--vf-ease),
-      transform var(--vf-dur-fast) var(--vf-ease);
+      color var(--vf-dur-fast) var(--vf-ease);
     cursor: pointer;
-  }
-  .vf-icon-btn:active {
-    transform: scale(0.95);
   }
   .vf-icon-btn:hover {
     background: var(--vf-elevated);
     color: var(--vf-text);
   }
 
+  /* Segmented control / tabs ---------------------------------------------- */
+  .vf-segment {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--vf-radius-control);
+    background: var(--vf-ink-900);
+    border: 1px solid var(--vf-line);
+  }
+  .vf-segment-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--vf-text-muted);
+    white-space: nowrap;
+    transition: background var(--vf-dur-fast) var(--vf-ease),
+      color var(--vf-dur-fast) var(--vf-ease);
+    cursor: pointer;
+  }
+  .vf-segment-item:hover {
+    color: var(--vf-text-secondary);
+  }
+  .vf-segment-item[aria-selected='true'],
+  .vf-segment-item.is-active {
+    background: var(--vf-elevated);
+    color: var(--vf-text);
+  }
+  /* Underlined tab strip (toolbar-level navigation) */
+  .vf-tab {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    height: 32px;
+    padding: 0 2px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--vf-text-muted);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .vf-tab:hover {
+    color: var(--vf-text-secondary);
+  }
+  .vf-tab.is-active {
+    color: var(--vf-text);
+  }
+  .vf-tab.is-active::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--vf-amber);
+  }
+
   /* Inputs ----------------------------------------------------------------- */
   .vf-input {
     width: 100%;
-    height: 34px;
-    padding: 0 12px;
-    border-radius: 8px;
-    background: var(--vf-ink-900);
+    height: 32px;
+    padding: 0 10px;
+    border-radius: var(--vf-radius-control);
+    background: var(--vf-well);
     border: 1px solid var(--vf-line);
     color: var(--vf-text);
     font-size: 13px;
@@ -316,12 +396,15 @@
   .vf-input:focus {
     outline: none;
     border-color: var(--vf-amber);
-    box-shadow: 0 0 0 3px rgba(245, 165, 36, 0.16);
+    box-shadow: 0 0 0 3px rgba(245, 165, 36, 0.14);
   }
   textarea.vf-input {
     height: auto;
     padding: 10px 12px;
     line-height: 1.55;
+  }
+  select.vf-input {
+    cursor: pointer;
   }
 
   /* Labels, chips, badges -------------------------------------------------- */
@@ -329,7 +412,7 @@
     font-size: 11px;
     font-weight: 600;
     line-height: 16px;
-    letter-spacing: 0.14em;
+    letter-spacing: 0.1em;
     text-transform: uppercase;
     color: var(--vf-text-muted);
   }
@@ -337,36 +420,52 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    height: 22px;
-    padding: 0 8px;
-    border-radius: 6px;
-    font-size: 11.5px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: var(--vf-radius-chip);
+    font-size: 11px;
     font-weight: 500;
-    background: var(--vf-elevated);
+    background: transparent;
     border: 1px solid var(--vf-line);
-    color: var(--vf-text-secondary);
+    color: var(--vf-text-muted);
     white-space: nowrap;
   }
   .vf-chip-amber {
-    background: rgba(245, 165, 36, 0.12);
-    border-color: rgba(245, 165, 36, 0.35);
+    background: transparent;
+    border-color: rgba(245, 165, 36, 0.38);
     color: var(--vf-amber-strong);
   }
   .vf-chip-success {
-    background: rgba(45, 212, 167, 0.12);
-    border-color: rgba(45, 212, 167, 0.32);
+    background: transparent;
+    border-color: rgba(76, 195, 138, 0.35);
     color: var(--vf-emerald);
   }
+  /* Status lamp: dot + word, neutral chrome */
+  .vf-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--vf-text-muted);
+    white-space: nowrap;
+  }
+  .vf-status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: currentColor;
+    flex-shrink: 0;
+  }
 
-  /* Accent tinted states (no Tailwind alpha on var colors) */
+  /* Accent tinted states — reserved for true inline alerts, not decoration */
   .vf-tint-brand {
-    background: rgba(245, 165, 36, 0.13);
-    border-color: rgba(245, 165, 36, 0.4);
+    background: rgba(245, 165, 36, 0.1);
+    border-color: rgba(245, 165, 36, 0.38);
     color: var(--vf-amber-strong);
   }
   .vf-tint-danger {
-    background: rgba(242, 109, 109, 0.14);
-    border-color: rgba(242, 109, 109, 0.4);
+    background: rgba(229, 104, 107, 0.12);
+    border-color: rgba(229, 104, 107, 0.38);
     color: var(--vf-rose);
   }
 

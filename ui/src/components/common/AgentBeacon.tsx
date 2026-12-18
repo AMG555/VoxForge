@@ -135,7 +135,7 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
         type="button"
         onClick={() => setShowFlyout(!showFlyout)}
         aria-expanded={showFlyout}
-        className={`flex items-center gap-2 h-8 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors ${
+        className={`flex items-center gap-2 h-7 px-2.5 rounded-md text-xs font-medium whitespace-nowrap border transition-colors ${
           isSpeaking
           ? 'vf-tint-brand'
           : 'bg-elevated border-line text-content-secondary hover:text-content hover:border-line-strong'
@@ -181,14 +181,14 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
         <div
           role="dialog"
           aria-label="MCP agent bridge"
-          className="absolute right-0 mt-2 w-96 bg-surface border border-line rounded-xl shadow-2xl p-4 z-50 text-content"
+          className="absolute right-0 mt-2 w-96 bg-surface border border-line-strong rounded-lg shadow-xl p-4 z-50 text-content"
         >
           <div className="flex items-center justify-between pb-3 border-b border-line">
             <div className="flex items-center space-x-2">
-              <Radio className="w-4 h-4 text-brand" />
+              <Radio className="w-4 h-4 text-content-muted" />
               <div>
                 <span className="text-xs font-bold tracking-wide block">MCP Agent Bridge</span>
-                  <span className="text-2xs font-mono text-success">
+                  <span className="text-2xs font-mono text-content-muted">
                   19 Tools · 4 Resources · 2 Prompts
                 </span>
               </div>
@@ -206,9 +206,9 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
           <div className="mt-3 space-y-3 text-xs">
             <div className="bg-app p-2.5 rounded-lg border border-line">
               <div className="text-2xs text-content-secondary font-mono mb-1">Streamable HTTP / SSE Endpoint</div>
-                <div className="font-mono text-brand text-2xs select-all flex items-center justify-between">
+                <div className="font-mono text-content text-2xs select-all flex items-center justify-between">
                 <span className="truncate mr-2">{`${origin}/mcp`}</span>
-                  <span className="text-2xs bg-success/20 text-success px-1.5 py-0.5 rounded border border-success/30 shrink-0">
+                  <span className="text-2xs bg-elevated text-content-secondary px-1.5 py-0.5 rounded border border-line shrink-0">
                   HTTP + SSE
                 </span>
               </div>
@@ -220,7 +220,7 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
                 <button
                   type="button"
                   onClick={handleCopyConfig}
-                  className="inline-flex items-center space-x-1 text-2xs font-mono text-brand hover:text-brand"
+                  className="inline-flex items-center space-x-1 text-2xs font-mono text-content-secondary hover:text-content"
                 >
                   {copiedConfig ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                   <span>{copiedConfig ? 'Copied JSON' : 'Copy JSON'}</span>
@@ -239,7 +239,7 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
                     onClick={() => setSnippetMode(opt.id as McpSnippetMode)}
                     className={`py-1 rounded text-2xs font-mono border transition-colors ${
                       snippetMode === opt.id
-                        ? 'bg-brand/15 border-brand/50 text-brand font-semibold'
+                        ? 'bg-elevated border-line-strong text-content font-semibold'
                         : 'bg-surface border-line text-content-secondary hover:text-content'
                     }`}
                   >
@@ -248,7 +248,7 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
                 ))}
               </div>
 
-                <pre className="text-2xs font-mono text-info bg-surface p-2 rounded border border-line overflow-x-auto select-all">
+                <pre className="text-2xs font-mono text-content-secondary bg-surface p-2 rounded border border-line overflow-x-auto select-all">
                 {configSnippets[snippetMode]}
               </pre>
               {copyError && (
@@ -279,7 +279,7 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
                   setIsSpeaking(!isSpeaking);
                   if (!isSpeaking) setActiveClient('Cursor IDE');
                 }}
-                className="text-2xs px-2.5 py-1 rounded bg-elevated hover:bg-line text-content-secondary hover:text-content transition-colors"
+                className="vf-btn h-7 px-2.5 text-2xs"
               >
                 {isSpeaking ? 'Stop Test' : 'Test Speech Beacon'}
               </button>
@@ -288,7 +288,7 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
                 href={serverUrl ? `${serverUrl}/docs` : '/docs'}
                 target="_blank"
                 rel="noreferrer"
-                className="text-2xs text-brand hover:text-brand flex items-center space-x-1"
+                className="text-2xs text-content-secondary hover:text-content flex items-center space-x-1"
               >
                 <span>API Docs</span>
                 <ExternalLink className="w-3 h-3" />

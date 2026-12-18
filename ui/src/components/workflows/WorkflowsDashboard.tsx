@@ -10,10 +10,7 @@ import {
   Upload,
   ArrowRight,
   FolderOpen,
-  Mic,
   Clock,
-  Radio,
-  Film,
   X,
 } from 'lucide-react';
 import { StoredWorkflow, WorkflowStorage } from '../../services/workflowStorage';
@@ -130,51 +127,39 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
 
   const TEMPLATES = [
     {
+      index: '01',
       id: 'template-dialogue',
-      title: 'Narrative Dialogue Pipeline',
-      description: 'Script ingestion, automatic multi-speaker parser, character voice allocation, neural synthesis, and master crossfade.',
-      category: 'Dialogue',
+      title: 'Narrative Dialogue',
+      description: 'Script ingestion, multi-speaker parser, character voice allocation, neural synthesis, and master crossfade.',
       nodeCount: 6,
-      icon: <Mic className="w-5 h-5 text-brand" />,
       action: () => {
         const found = workflows.find((w) => w.id === 'preset-narrative');
-        if (found) {
-          onOpenWorkflow(found.id);
-        } else {
-          onCreateWorkflow();
-        }
+        if (found) onOpenWorkflow(found.id);
+        else onCreateWorkflow();
       },
     },
     {
+      index: '02',
       id: 'template-podcast',
       title: 'Multi-Speaker Podcast',
-      description: 'Host & guest conversational turn-taking, inter-speaker pauses, and high-fidelity DSP mastering filter.',
-      category: 'Podcast',
+      description: 'Host & guest turn-taking, inter-speaker pauses, and DSP mastering.',
       nodeCount: 6,
-      icon: <Radio className="w-5 h-5 text-info" />,
       action: () => {
         const found = workflows.find((w) => w.id === 'preset-podcast');
-        if (found) {
-          onOpenWorkflow(found.id);
-        } else {
-          onCreateWorkflow();
-        }
+        if (found) onOpenWorkflow(found.id);
+        else onCreateWorkflow();
       },
     },
     {
+      index: '03',
       id: 'template-video',
-      title: 'Video Dubbing & Audio Mux',
-      description: 'Whisper ASR transcription, diarization, neural translation, time-stretching, and FFmpeg video muxing.',
-      category: 'Video Dubbing',
+      title: 'Video Dubbing & Mux',
+      description: 'Whisper ASR, diarization, neural translation, time-stretch, and FFmpeg muxing.',
       nodeCount: 7,
-      icon: <Film className="w-5 h-5 text-danger" />,
       action: () => {
         const found = workflows.find((w) => w.id === 'preset-dubbing');
-        if (found) {
-          onOpenWorkflow(found.id);
-        } else {
-          onCreateWorkflow();
-        }
+        if (found) onOpenWorkflow(found.id);
+        else onCreateWorkflow();
       },
     },
   ];
@@ -182,112 +167,122 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
   return (
     <div className="flex-1 flex flex-col h-full bg-app overflow-y-auto vf-scroll">
       {/* Region header */}
-      <div className="border-b border-line bg-surface px-4 sm:px-6 lg:px-8 py-4 sm:py-5">
-        <div className="max-w-[1200px] mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-3">
-              <h1 className="text-xl font-semibold text-content tracking-tight">Workflows</h1>
-                <span className="vf-chip vf-tnum">{workflows.length} total</span>
+      <div className="shrink-0 border-b border-line bg-surface px-4 sm:px-6 lg:px-8 py-3.5">
+        <div className="max-w-[1280px] mx-auto flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-2">
+              <h1 className="text-lg font-semibold text-content tracking-tight leading-tight">Workflows</h1>
+              <span className="text-2xs font-mono vf-tnum text-content-muted">{workflows.length} total</span>
             </div>
-              <p className="text-sm text-content-secondary mt-1">
-                Build, automate, and orchestrate multi-engine speech pipelines.
+            <p className="text-xs text-content-secondary mt-1">
+              Build, automate, and orchestrate multi-engine speech pipelines.
             </p>
           </div>
 
-            <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => setShowImportModal(true)}
-              className="vf-btn"
+              className="vf-btn h-8"
               title="Import a workflow from JSON"
             >
-            <Upload className="w-4 h-4" />
+              <Upload className="w-3.5 h-3.5" />
               <span>Import JSON</span>
             </button>
 
             <button
               onClick={onCreateWorkflow}
-              className="vf-btn vf-btn-primary"
+              className="vf-btn vf-btn-primary h-8"
               title="Create a new workflow"
             >
-            <Plus className="w-4 h-4" />
-            <span>New workflow</span>
+              <Plus className="w-3.5 h-3.5" />
+              <span>New workflow</span>
             </button>
           </div>
         </div>
       </div>
 
-        <div className="max-w-[1200px] mx-auto w-full px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-8 flex-1">
+      <div className="max-w-[1280px] mx-auto w-full px-4 sm:px-6 lg:px-8 py-5 space-y-5 flex-1">
         {notice && (
           <div
-          role="status"
-          className={`px-4 py-2.5 rounded-lg border text-sm flex items-center justify-between ${
-            notice.type === 'error' ? 'vf-tint-danger' : 'vf-tint-brand'
+            role="status"
+            className={`px-3 py-2 rounded-md border text-xs flex items-center justify-between gap-3 ${
+              notice.type === 'error'
+                ? 'vf-tint-danger'
+                : 'bg-elevated border-line text-content-secondary'
             }`}
           >
             <span>{notice.text}</span>
-              <button
+            <button
               onClick={() => setNotice(null)}
-              className="text-content-muted hover:text-content"
+              className="text-content-muted hover:text-content shrink-0"
               aria-label="Dismiss"
-              >
-              <X className="w-4 h-4" />
+            >
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
 
-        {/* Templates */}
-        <section>
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-semibold text-content">Quick Start Templates</h2>
-            <span className="text-2xs text-content-muted">Open a pre-wired pipeline graph</span>
+        {/* Templates — a preset strip, not a marketing card grid */}
+        <section className="vf-panel overflow-hidden">
+          <div className="vf-panel-header">
+            <span>Templates</span>
+            <span className="text-2xs font-normal font-mono text-content-muted">Pre-wired pipeline graphs</span>
           </div>
-
-          <div className="vf-panel-flat grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-line overflow-hidden">
+          <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-line">
             {TEMPLATES.map((tmpl) => (
               <button
                 key={tmpl.id}
                 type="button"
                 onClick={tmpl.action}
-                className="group p-4 text-left hover:bg-elevated/55 transition-colors flex flex-col justify-between"
+                className="group p-3.5 text-left hover:bg-elevated/50 transition-colors flex flex-col gap-2 min-w-0"
               >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-brand shrink-0">{tmpl.icon}</span>
-                      <h3 className="text-sm font-semibold text-content group-hover:text-brand transition-colors truncate">
-                        {tmpl.title}
-                      </h3>
-                    </div>
-                    <span className="text-2xs font-mono vf-tnum text-content-muted shrink-0">
-                      {tmpl.nodeCount} nodes
-                    </span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-2xs font-mono text-content-muted vf-tnum">{tmpl.index}</span>
+                    <h3 className="text-xs font-semibold text-content truncate">{tmpl.title}</h3>
                   </div>
-                  <p className="text-xs text-content-secondary line-clamp-2 leading-relaxed">
-                    {tmpl.description}
-                  </p>
+                  <span className="text-2xs font-mono vf-tnum text-content-muted shrink-0">
+                    {tmpl.nodeCount}n
+                  </span>
                 </div>
-
-                <div className="pt-3 mt-2 flex items-center gap-1.5 text-xs font-medium text-brand">
-                  <span>Open pipeline</span>
-                  <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
-                </div>
+                <p className="text-xs text-content-secondary line-clamp-2 leading-relaxed">
+                  {tmpl.description}
+                </p>
+                <span className="mt-auto pt-1 inline-flex items-center gap-1 text-2xs font-medium text-content-muted group-hover:text-content transition-colors">
+                  <span>Open graph</span>
+                  <ArrowRight className="w-3 h-3 transition-transform group-hover:translate-x-0.5" />
+                </span>
               </button>
             ))}
           </div>
         </section>
 
-            {/* Search & category filter */}
-            <section className="space-y-4">
+        {/* Library: filter bar + table */}
+        <section className="space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="relative flex-1 max-w-md">
-              <Search className="w-4 h-4 text-content-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <div className="flex items-center gap-5 h-8" role="tablist" aria-label="Workflow category">
+              {categories.map((cat) => (
+                <button
+                  key={cat}
+                  role="tab"
+                  aria-selected={selectedCategory === cat}
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`vf-tab ${selectedCategory === cat ? 'is-active' : ''}`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative w-full sm:w-64">
+              <Search className="w-3.5 h-3.5 text-content-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search workflows by name or tag"
+                placeholder="Search workflows…"
                 aria-label="Search workflows"
-                className="vf-input pl-9"
+                className="vf-input h-8 pl-8 pr-8 text-xs"
               />
               {searchQuery && (
                 <button
@@ -295,41 +290,24 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-content-muted hover:text-content"
                   aria-label="Clear search"
                 >
-                <X className="w-4 h-4" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-              {categories.map((cat) => (
-                <button
-                  key={cat}
-                  onClick={() => setSelectedCategory(cat)}
-                  className={`px-3 h-7 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors ${
-                    selectedCategory === cat
-                    ? 'bg-brand text-ink-1000 border-transparent font-semibold'
-                    : 'bg-elevated text-content-secondary border-line hover:text-content hover:border-line-strong'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
           </div>
 
-            {/* Workflow list */}
-            <div className="vf-panel-flat overflow-hidden">
-              <div className="grid grid-cols-12 gap-4 px-3 sm:px-5 h-10 items-center border-b border-line bg-ink-900 vf-label">
-                <div className="col-span-7 sm:col-span-4">Workflow</div>
+          <div className="vf-panel-flat overflow-hidden">
+            <div className="grid grid-cols-12 gap-3 px-4 h-9 items-center border-b border-line bg-ink-900 vf-label">
+              <div className="col-span-7 sm:col-span-5">Workflow</div>
               <div className="col-span-3 sm:col-span-2 hidden sm:block">Category</div>
-                <div className="hidden sm:block sm:col-span-2">Structure</div>
-                  <div className="col-span-2 hidden lg:block">Updated</div>
-              <div className="col-span-5 sm:col-span-4 lg:col-span-2 text-right">Actions</div>
+              <div className="hidden sm:block sm:col-span-2">Structure</div>
+              <div className="col-span-1 hidden lg:block">Updated</div>
+              <div className="col-span-5 sm:col-span-2 text-right">Actions</div>
             </div>
 
-              <div className="divide-y divide-line">
+            <div className="divide-y divide-line">
               {filteredWorkflows.length === 0 ? (
-                <div className="p-12 text-center text-sm text-content-muted">
+                <div className="px-4 py-10 text-center text-xs text-content-muted">
                   No workflows match your search or filter.
                 </div>
               ) : (
@@ -337,18 +315,16 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
                   <div
                     key={w.id}
                     onClick={() => onOpenWorkflow(w.id)}
-                    className="group grid grid-cols-12 gap-4 px-3 sm:px-5 py-3 items-center hover:bg-elevated transition-colors cursor-pointer"
+                    className="group grid grid-cols-12 gap-3 px-4 py-2.5 items-center hover:bg-elevated/50 transition-colors cursor-pointer"
                   >
                     {/* Name & description */}
-                    <div className="col-span-7 sm:col-span-4 flex items-center gap-3 min-w-0">
-                      <div className="p-2 rounded-lg bg-elevated border border-line group-hover:border-brand transition-colors shrink-0">
-                        <FolderOpen className="w-4 h-4 text-brand" />
-                      </div>
+                    <div className="col-span-7 sm:col-span-5 flex items-center gap-2.5 min-w-0">
+                      <FolderOpen className="w-4 h-4 text-content-muted group-hover:text-content transition-colors shrink-0" strokeWidth={1.75} />
 
                       <div className="min-w-0 flex-1">
                         {editingId === w.id ? (
                           <div
-                          className="flex items-center gap-1"
+                            className="flex items-center gap-1"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <input
@@ -360,19 +336,19 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
                                 if (e.key === 'Escape') setEditingId(null);
                               }}
                               autoFocus
-                              className="bg-ink-900 border border-brand rounded-md px-2 py-1 text-xs text-content focus:outline-none w-full"
+                              className="vf-input w-full h-7 px-2 text-xs"
                             />
                             <button
                               onClick={(e) => saveEditing(w.id, e)}
-                              className="p-1 text-success hover:text-content"
+                              className="p-1 text-content-secondary hover:text-content"
                               aria-label="Save name"
                             >
-                            <Check className="w-4 h-4" />
+                              <Check className="w-3.5 h-3.5" />
                             </button>
                           </div>
                         ) : (
                           <div className="flex items-center gap-1.5">
-                            <span className="text-sm font-medium text-content group-hover:text-brand transition-colors truncate">
+                            <span className="text-xs font-medium text-content truncate">
                               {w.name}
                             </span>
                             <button
@@ -380,43 +356,41 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
                               className="p-0.5 rounded text-content-muted hover:text-content opacity-0 group-hover:opacity-100 transition-opacity"
                               title="Rename workflow"
                             >
-                            <Edit2 className="w-3.5 h-3.5" />
+                              <Edit2 className="w-3 h-3" />
                             </button>
                           </div>
                         )}
-                        <p className="text-2xs text-content-muted truncate mt-0.5">
+                        <p className="text-2xs text-content-muted truncate">
                           {w.description || `${w.nodes.length} stage audio processing network`}
                         </p>
                       </div>
                     </div>
 
-                      {/* Category */}
-                      <div className="col-span-3 sm:col-span-2 hidden sm:flex items-center gap-1.5">
-                        <span className="text-xs text-content-secondary">{w.category || 'General'}</span>
+                    {/* Category */}
+                    <div className="col-span-3 sm:col-span-2 hidden sm:flex items-center">
+                      <span className="text-xs text-content-secondary truncate">{w.category || 'General'}</span>
                     </div>
 
                     {/* Nodes & structure */}
-                    <div className="hidden sm:flex sm:col-span-2 items-center gap-1.5 text-xs text-content-secondary font-mono vf-tnum">
-                      <span className="text-content font-medium whitespace-nowrap">
-                        {w.nodes.length}n
-                      </span>
-                      <span className="text-content-muted whitespace-nowrap">· {w.edges.length} wires</span>
+                    <div className="hidden sm:flex sm:col-span-2 items-center gap-1.5 text-xs font-mono vf-tnum">
+                      <span className="text-content whitespace-nowrap">{w.nodes.length}n</span>
+                      <span className="text-content-muted whitespace-nowrap">· {w.edges.length}w</span>
                     </div>
 
                     {/* Last updated */}
-                    <div className="col-span-2 hidden lg:flex items-center gap-1.5 text-xs text-content-muted vf-tnum">
-                      <Clock className="w-3.5 h-3.5" />
-                      <span>{new Date(w.updated_at || w.created_at).toLocaleDateString()}</span>
+                    <div className="col-span-1 hidden lg:flex items-center gap-1.5 text-2xs font-mono text-content-muted vf-tnum">
+                      <Clock className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{new Date(w.updated_at || w.created_at).toLocaleDateString()}</span>
                     </div>
 
                     {/* Actions */}
-                    <div className="col-span-5 sm:col-span-4 lg:col-span-2 flex items-center justify-end gap-0.5">
+                    <div className="col-span-5 sm:col-span-2 flex items-center justify-end gap-0.5">
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
                           onOpenWorkflow(w.id);
                         }}
-                        className="px-2.5 h-7 rounded-md bg-elevated hover:bg-brand hover:text-ink-1000 text-content-secondary text-xs font-medium border border-line transition-colors"
+                        className="vf-btn h-7 px-2.5 text-2xs"
                         title="Open in canvas"
                       >
                         Open
@@ -424,26 +398,30 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
 
                       <button
                         onClick={(e) => handleDuplicate(w.id, e)}
-                        className="hidden sm:inline-flex p-1.5 rounded-md hover:bg-elevated text-content-muted hover:text-brand transition-colors"
+                        className="hidden sm:inline-flex p-1.5 rounded-md hover:bg-elevated text-content-muted hover:text-content transition-colors"
                         title="Duplicate workflow"
                       >
-                      <Copy className="w-4 h-4" />
+                        <Copy className="w-3.5 h-3.5" />
                       </button>
 
                       <button
                         onClick={(e) => handleExport(w, e)}
-                        className="hidden sm:inline-flex p-1.5 rounded-md hover:bg-elevated text-content-muted hover:text-info transition-colors"
+                        className="hidden sm:inline-flex p-1.5 rounded-md hover:bg-elevated text-content-muted hover:text-content transition-colors"
                         title="Export JSON"
                       >
-                      <Download className="w-4 h-4" />
+                        <Download className="w-3.5 h-3.5" />
                       </button>
 
                       <button
                         onClick={(e) => handleDelete(w.id, w.name, e)}
-                        className="p-1.5 rounded-md hover:bg-elevated text-content-muted hover:text-danger transition-colors"
+                        className={`p-1.5 rounded-md hover:bg-elevated transition-colors ${
+                          confirmDeleteId === w.id
+                            ? 'text-danger bg-danger/10'
+                            : 'text-content-muted hover:text-danger'
+                        }`}
                         title="Delete workflow"
                       >
-                      <Trash2 className="w-4 h-4" />
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>
@@ -451,7 +429,10 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
               )}
             </div>
           </div>
-          </section>
+          <p className="text-2xs text-content-muted">
+            Workflows are stored locally in this browser profile. Export JSON to move a graph to another machine.
+          </p>
+        </section>
       </div>
 
       {/* Import JSON Modal */}
@@ -463,23 +444,23 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
           aria-label="Import workflow"
         >
           <div className="vf-panel w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden shadow-elev2 vf-enter">
-            <div className="flex items-center justify-between border-b border-line px-5 h-14 shrink-0 bg-ink-900">
-              <div className="flex items-center gap-2 text-content font-semibold text-sm">
-                <Upload className="w-4 h-4 text-brand" />
+            <div className="flex items-center justify-between border-b border-line px-4 h-12 shrink-0 bg-ink-900">
+              <div className="flex items-center gap-2 text-content font-semibold text-xs">
+                <Upload className="w-3.5 h-3.5 text-content-muted" />
                 <span>Import workflow JSON</span>
               </div>
               <button
                 onClick={() => setShowImportModal(false)}
-                className="vf-icon-btn"
+                className="vf-icon-btn w-7 h-7"
                 aria-label="Close"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
-              <div className="p-5 flex-1 overflow-y-auto vf-scroll space-y-3">
-                <p className="text-xs text-content-secondary">
-                  Paste exported workflow DAG JSON with node configurations and connections.
+            <div className="p-4 flex-1 overflow-y-auto vf-scroll space-y-3">
+              <p className="text-xs text-content-secondary">
+                Paste exported workflow DAG JSON with node configurations and connections.
               </p>
               <textarea
                 rows={9}
@@ -491,12 +472,12 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
               />
             </div>
 
-              <div className="flex items-center justify-end gap-2 px-5 h-16 border-t border-line shrink-0 bg-ink-900">
-                <button onClick={() => setShowImportModal(false)} className="vf-btn">
+            <div className="flex items-center justify-end gap-2 px-4 h-14 border-t border-line shrink-0 bg-ink-900">
+              <button onClick={() => setShowImportModal(false)} className="vf-btn">
                 Cancel
               </button>
-                <button onClick={handleImportJson} className="vf-btn vf-btn-primary">
-                  Import &amp; open
+              <button onClick={handleImportJson} className="vf-btn vf-btn-primary">
+                Import &amp; open
               </button>
             </div>
           </div>

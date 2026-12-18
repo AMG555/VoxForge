@@ -128,10 +128,10 @@ export const ApiDocsModal: React.FC<ApiDocsModalProps> = ({ isOpen, onClose }) =
       role="dialog"
       aria-modal="true"
     >
-    <div className="bg-ink-900 border border-line rounded-xl shadow-2xl w-full max-w-4xl max-h-[86vh] flex flex-col overflow-hidden">
+    <div className="bg-surface border border-line-strong rounded-lg shadow-xl w-full max-w-4xl max-h-[86vh] flex flex-col overflow-hidden">
       <div className="px-5 py-3.5 border-b border-line bg-app flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center space-x-2.5 min-w-0">
-            <Activity className="w-4 h-4 text-brand shrink-0" />
+            <Activity className="w-4 h-4 text-content-muted shrink-0" />
             <div className="min-w-0">
               <h2 className="text-sm font-bold text-content truncate">VoxForge API Reference</h2>
                 <p className="text-2xs font-mono text-content-secondary truncate">{baseUrl}</p>
@@ -142,7 +142,7 @@ export const ApiDocsModal: React.FC<ApiDocsModalProps> = ({ isOpen, onClose }) =
             <button
               type="button"
               onClick={() => openExternalUrl(`${baseUrl}/docs`)}
-              className="inline-flex items-center space-x-1.5 px-2.5 py-1.5 rounded bg-elevated hover:bg-line border border-line-strong text-xs font-mono text-info"
+              className="vf-btn h-8 px-3 text-xs font-mono"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               <span>Open in Browser</span>
@@ -158,7 +158,7 @@ export const ApiDocsModal: React.FC<ApiDocsModalProps> = ({ isOpen, onClose }) =
           </div>
         </div>
 
-          <div className="px-5 py-3 border-b border-raised bg-elevated shrink-0">
+          <div className="px-5 py-3 border-b border-line bg-elevated shrink-0">
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-content-muted absolute left-3 top-1/2 -translate-y-1/2" />
             <input
@@ -166,7 +166,7 @@ export const ApiDocsModal: React.FC<ApiDocsModalProps> = ({ isOpen, onClose }) =
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Filter endpoints (e.g. /v1/voices, /v1/audio/speech, /mcp)..."
-              className="w-full bg-app border border-line rounded-lg pl-8 pr-3 py-1.5 text-xs font-mono text-content placeholder-content-muted focus:border-brand focus:outline-none"
+              className="vf-input w-full h-8 pl-8 pr-3 text-xs font-mono"
             />
           </div>
         </div>
@@ -174,7 +174,7 @@ export const ApiDocsModal: React.FC<ApiDocsModalProps> = ({ isOpen, onClose }) =
         <div className="flex-1 overflow-y-auto p-5 space-y-2.5">
           {loading && (
             <div className="flex items-center justify-center py-10 text-xs font-mono text-content-secondary space-x-2">
-              <Loader2 className="w-4 h-4 animate-spin text-brand" />
+              <Loader2 className="w-4 h-4 animate-spin text-content-muted" />
               <span>Loading OpenAPI 3.1 schema...</span>
             </div>
           )}
@@ -190,10 +190,10 @@ export const ApiDocsModal: React.FC<ApiDocsModalProps> = ({ isOpen, onClose }) =
               const resp = responses[key];
               const badgeCls =
                 ep.method === 'get'
-                  ? 'bg-success/15 text-success border-success/35'
+                  ? 'bg-elevated text-content border-line'
                   : ep.method === 'post'
-                    ? 'bg-brand/15 text-brand border-brand/35'
-                    : 'bg-danger/15 text-danger border-danger/35';
+                    ? 'bg-elevated text-content border-line-strong'
+                    : 'bg-danger/10 text-danger border-danger/30';
               return (
                 <div key={key} className="rounded-lg bg-surface border border-line overflow-hidden">
                   <button
@@ -211,14 +211,14 @@ export const ApiDocsModal: React.FC<ApiDocsModalProps> = ({ isOpen, onClose }) =
                   </button>
 
                   {open && (
-                    <div className="px-4 py-3 border-t border-raised bg-app space-y-2.5 text-xs">
+                    <div className="px-4 py-3 border-t border-line bg-well space-y-2.5 text-xs">
                       <p className="text-content-secondary">{ep.description}</p>
                       {ep.method === 'post' && (
                         <textarea
                           rows={4}
                           value={bodies[key] ?? '{}'}
                           onChange={(e) => setBodies((prev) => ({ ...prev, [key]: e.target.value }))}
-                          className="w-full bg-ink-1000 border border-line rounded p-2 text-xs font-mono text-content focus:border-brand focus:outline-none"
+                          className="vf-input w-full h-auto p-2 text-xs font-mono"
                         />
                       )}
                       <div className="flex items-center space-x-3">
@@ -226,7 +226,7 @@ export const ApiDocsModal: React.FC<ApiDocsModalProps> = ({ isOpen, onClose }) =
                           type="button"
                           onClick={() => runTest(ep)}
                           disabled={runningKey === key}
-                          className="inline-flex items-center space-x-1.5 px-3 py-1 rounded bg-brand hover:bg-brand text-app font-semibold text-xs disabled:opacity-50"
+                          className="vf-btn vf-btn-primary h-7 px-3 text-xs disabled:opacity-50"
                         >
                           {runningKey === key ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3 fill-current" />}
                           <span>Try Request</span>

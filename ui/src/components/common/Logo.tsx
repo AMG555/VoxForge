@@ -10,7 +10,7 @@ export const Logo: React.FC<LogoProps> = ({ size = 28, className = '', showText 
   return (
     <div className={`flex items-center space-x-2.5 select-none ${className}`}>
       <div
-        className="relative flex items-center justify-center rounded-lg overflow-hidden group"
+        className="relative flex items-center justify-center overflow-hidden shrink-0"
         style={{ width: size, height: size }}
       >
         <svg
@@ -34,9 +34,9 @@ export const Logo: React.FC<LogoProps> = ({ size = 28, className = '', showText 
             </filter>
           </defs>
 
-          {/* Dark Obsidian Tile */}
-          <rect width="256" height="256" rx="56" fill="#0A0D13" />
-          <circle cx="128" cy="128" r="106" stroke="#1E293B" strokeWidth="2" />
+          {/* Dark Graphite Tile */}
+          <rect width="256" height="256" rx="48" fill="#111112" />
+          <circle cx="128" cy="128" r="106" stroke="#2A2A2F" strokeWidth="2" />
 
           {/* Molten Forge Shield */}
           <g filter="url(#navDrop)">
@@ -72,18 +72,11 @@ export const Logo: React.FC<LogoProps> = ({ size = 28, className = '', showText 
       </div>
 
       {showText && (
-        <div className="flex flex-col justify-center leading-none">
-          <div className="flex items-center gap-1.5">
-            <span className="font-semibold tracking-tight text-base text-content">
-              VoxForge
-            </span>
-            <span className="text-2xs font-mono font-medium px-1.5 py-0.5 rounded-md bg-elevated text-content-muted border border-line">
-              v{__APP_VERSION__}
-            </span>
-          </div>
-          <span className="hidden xl:block text-2xs font-medium tracking-[0.16em] uppercase text-content-muted mt-1">
-            Neural Speech Studio
+        <div className="flex flex-col justify-center leading-none min-w-0">
+          <span className="font-semibold tracking-tight text-[15px] text-content truncate">
+            VoxForge
           </span>
+          <span className="text-2xs text-content-muted mt-1 truncate">Speech Studio</span>
         </div>
       )}
     </div>

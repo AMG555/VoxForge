@@ -29,10 +29,10 @@ export const CanvasMiniMap: React.FC<CanvasMiniMapProps> = ({
     return (
       <button
         onClick={onToggleOpen}
-        className="p-2 rounded-xl bg-surface backdrop-blur-md border border-line hover:border-brand/50 text-content-secondary hover:text-content shadow-xl transition-all"
+        className="vf-icon-btn h-8 w-8 bg-surface border border-line hover:border-line-strong text-content-secondary hover:text-content shadow-lg"
         title="Show Canvas Mini-Map"
       >
-        <MapPin className="w-4 h-4 text-brand" />
+        <MapPin className="w-4 h-4" />
       </button>
     );
   }
@@ -94,9 +94,9 @@ export const CanvasMiniMap: React.FC<CanvasMiniMapProps> = ({
   };
 
   return (
-    <div className="bg-surface backdrop-blur-md border border-line rounded-xl shadow-2xl p-2 select-none text-xs font-mono">
+    <div className="bg-surface border border-line rounded-lg shadow-lg p-2 select-none text-xs font-mono">
       <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-line text-2xs text-content-muted">
-        <div className="flex items-center space-x-1.5 text-brand font-semibold">
+        <div className="flex items-center space-x-1.5 text-content-secondary font-semibold">
           <MapPin className="w-3 h-3" />
           <span>Mini-Map</span>
         </div>
@@ -125,7 +125,7 @@ export const CanvasMiniMap: React.FC<CanvasMiniMapProps> = ({
           return (
             <div
               key={n.id}
-              className="absolute rounded bg-brand/70 border border-brand/90 pointer-events-none"
+              className="absolute rounded-sm bg-content-muted/70 border border-content-muted pointer-events-none"
               style={{
                 left: `${nx}px`,
                 top: `${ny}px`,
@@ -138,7 +138,7 @@ export const CanvasMiniMap: React.FC<CanvasMiniMapProps> = ({
 
         {/* Viewport rectangle */}
         <div
-          className="absolute border border-content/75 bg-brand/10 rounded pointer-events-none transition-all duration-75"
+          className="absolute border border-content/60 bg-content/10 rounded-sm pointer-events-none transition-all duration-75"
           style={{
             left: `${vpLeft}px`,
             top: `${vpTop}px`,

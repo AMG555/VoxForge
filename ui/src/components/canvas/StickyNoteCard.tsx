@@ -12,29 +12,29 @@ interface StickyNoteCardProps {
 
 const colorStyles = {
   amber: {
-    card: 'bg-brand/30 border-brand/40 text-brand',
-    header: 'bg-brand/30 border-brand/30 text-brand',
-    accent: 'text-brand',
+    card: 'bg-surface border-line-strong text-content',
+    header: 'bg-well border-line text-content-secondary',
+    accent: 'text-content-muted',
   },
   sky: {
-    card: 'bg-surface border-line-strong text-content',
-    header: 'bg-app border-line text-content-secondary',
-    accent: 'text-brand',
+    card: 'bg-surface border-line text-content',
+    header: 'bg-well border-line text-content-secondary',
+    accent: 'text-content-muted',
   },
   emerald: {
-    card: 'bg-success/30 border-success/40 text-success',
-    header: 'bg-success/30 border-success/30 text-success',
-    accent: 'text-success',
+    card: 'bg-surface border-line text-content',
+    header: 'bg-well border-line text-content-secondary',
+    accent: 'text-content-muted',
   },
   purple: {
-    card: 'bg-brand/30 border-brand/40 text-brand',
-    header: 'bg-brand/30 border-brand/30 text-brand',
-    accent: 'text-brand',
+    card: 'bg-surface border-line text-content',
+    header: 'bg-well border-line text-content-secondary',
+    accent: 'text-content-muted',
   },
   rose: {
-    card: 'bg-danger/30 border-danger/40 text-danger',
-    header: 'bg-danger/30 border-danger/30 text-danger',
-    accent: 'text-danger',
+    card: 'bg-surface border-line text-content',
+    header: 'bg-well border-line text-content-secondary',
+    accent: 'text-content-muted',
   },
 };
 
@@ -59,7 +59,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
   return (
     <div
       onPointerDown={(e) => onPointerDown?.(e, note.id)}
-      className={`absolute rounded-xl border backdrop-blur-md shadow-xl select-none cursor-grab active:cursor-grabbing transition-all ${color.card}`}
+      className={`absolute rounded-lg border shadow-lg select-none cursor-grab active:cursor-grabbing transition-all ${color.card}`}
       style={{
         ...style,
         width: `${note.width || 260}px`,
@@ -67,7 +67,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
     >
       {/* Header */}
       <div
-        className={`px-3 py-2 border-b rounded-t-xl flex items-center justify-between ${color.header}`}
+        className={`px-3 py-2 border-b rounded-t-lg flex items-center justify-between ${color.header}`}
       >
         <div className="flex items-center space-x-1.5 min-w-0">
           <StickyNote className={`w-3.5 h-3.5 ${color.accent}`} />
@@ -81,7 +81,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
                 if (e.key === 'Enter') setIsEditing(false);
               }}
               autoFocus
-              className="bg-ink-1000/40 border border-line-strong/20 rounded px-1.5 py-0.5 text-xs text-content font-mono focus:outline-none w-36"
+              className="bg-well border border-line rounded px-1.5 py-0.5 text-xs text-content font-mono focus:outline-none w-36"
             />
           ) : (
             <span
@@ -97,7 +97,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
           <button
             type="button"
             onClick={handleNextColor}
-            className="p-1 rounded hover:bg-content/10 text-content/70 hover:text-content transition-colors"
+            className="p-1 rounded hover:bg-elevated text-content-muted hover:text-content transition-colors"
             title="Cycle note color"
           >
             <Palette className="w-3 h-3" />
@@ -108,7 +108,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
               e.stopPropagation();
               onDelete(note.id);
             }}
-            className="p-1 rounded hover:bg-danger/20 text-content/60 hover:text-danger transition-colors"
+            className="p-1 rounded hover:bg-elevated text-content-muted hover:text-danger transition-colors"
             title="Delete note"
           >
             <Trash2 className="w-3 h-3" />
@@ -124,7 +124,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
           value={note.content}
           onChange={(e) => onUpdate({ ...note, content: e.target.value })}
           placeholder="Write documentation, stage notes, or comments..."
-          className="w-full bg-transparent border-0 text-xs font-sans text-content/90 placeholder-white/40 focus:outline-none resize-none leading-relaxed"
+          className="w-full bg-transparent border-0 text-xs font-sans text-content placeholder-content-muted focus:outline-none resize-none leading-relaxed"
         />
       </div>
     </div>

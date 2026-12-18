@@ -12,7 +12,6 @@ import {
   Mic,
   Play,
   Loader2,
-  CheckCircle2,
   AlertCircle,
   EyeOff,
   Eye,
@@ -20,7 +19,7 @@ import {
   Clock,
   Film,
   ShieldCheck,
-  Wand2,
+  ArrowRightLeft,
 } from 'lucide-react';
 import { PipelineNode, NodeExecutionState } from '../../types';
 
@@ -41,37 +40,37 @@ interface NodeCardProps {
 }
 
 const nodeIcons: Record<string, React.ReactNode> = {
-  character_voice: <Mic className="w-4 h-4 text-brand" />,
-  text_input: <FileText className="w-4 h-4 text-info" />,
-  speaker_parser: <Users className="w-4 h-4 text-brand" />,
-  voice_assigner: <UserCheck className="w-4 h-4 text-brand" />,
-  synthesizer: <Cpu className="w-4 h-4 text-success" />,
-  audio_filter: <Sliders className="w-4 h-4 text-brand" />,
-  audio_merge: <Layers className="w-4 h-4 text-info" />,
-  output_sink: <Save className="w-4 h-4 text-danger" />,
-  asr_transcriber: <Headphones className="w-4 h-4 text-brand" />,
-  diarization: <UserCheck className="w-4 h-4 text-info" />,
-  document_chunker: <FileText className="w-4 h-4 text-info" />,
-  audio_time_stretch: <Clock className="w-4 h-4 text-brand" />,
-  audio_mux: <Film className="w-4 h-4 text-danger" />,
-  watermark: <ShieldCheck className="w-4 h-4 text-success" />,
-  voice_conversion: <Wand2 className="w-4 h-4 text-brand" />,
+  character_voice: <Mic className="w-4 h-4 text-content-secondary" />,
+  text_input: <FileText className="w-4 h-4 text-content-secondary" />,
+  speaker_parser: <Users className="w-4 h-4 text-content-secondary" />,
+  voice_assigner: <UserCheck className="w-4 h-4 text-content-secondary" />,
+  audio_merge: <Layers className="w-4 h-4 text-content-secondary" />,
+  synthesizer: <Cpu className="w-4 h-4 text-content-secondary" />,
+  audio_filter: <Sliders className="w-4 h-4 text-content-secondary" />,
+  document_chunker: <FileText className="w-4 h-4 text-content-secondary" />,
+  asr_transcriber: <Headphones className="w-4 h-4 text-content-secondary" />,
+  diarization: <Users className="w-4 h-4 text-content-secondary" />,
+  output_sink: <Save className="w-4 h-4 text-content-secondary" />,
+  audio_time_stretch: <Clock className="w-4 h-4 text-content-secondary" />,
+  audio_mux: <Film className="w-4 h-4 text-content-secondary" />,
+  watermark: <ShieldCheck className="w-4 h-4 text-content-secondary" />,
+  voice_conversion: <ArrowRightLeft className="w-4 h-4 text-content-secondary" />,
 };
 
 const nodeCategoryLabels: Record<string, string> = {
-  character_voice: 'Character',
-  text_input: 'Ingestion',
-  speaker_parser: 'Analysis',
+  character_voice: 'Voice Input',
+  text_input: 'Script Input',
+  speaker_parser: 'Parsing',
   voice_assigner: 'Routing',
-  synthesizer: 'Synthesis',
-  audio_filter: 'DSP Filter',
-  audio_merge: 'Mastering',
-  output_sink: 'Output Sink',
-  asr_transcriber: 'Audio Ingestion',
-  diarization: 'Audio Analysis',
-  document_chunker: 'Preprocessing',
-  audio_time_stretch: 'DSP Warp',
-  audio_mux: 'Video Dubbing',
+  audio_merge: 'Assembly',
+  synthesizer: 'TTS Engine',
+  audio_filter: 'Mastering',
+  document_chunker: 'Preprocess',
+  asr_transcriber: 'Transcription',
+  diarization: 'Transcription',
+  output_sink: 'Output',
+  audio_time_stretch: 'Time & Pitch',
+  audio_mux: 'Encoding',
   watermark: 'Provenance',
   voice_conversion: 'Voice Morph',
 };
@@ -99,23 +98,23 @@ export const NodeCard: React.FC<NodeCardProps> = ({
   const isDisabled = !!node.disabled;
 
   let borderStyle = 'border-line hover:border-line-strong';
-  let shadowStyle = 'shadow-xl';
+  let shadowStyle = 'shadow-lg';
 
   if (isSelected) {
-    borderStyle = 'border-brand ring-2 ring-brand/80';
-    shadowStyle = 'shadow-2xl shadow-brand/30';
+    borderStyle = 'border-brand';
+    shadowStyle = 'shadow-lg';
   } else if (isRunning) {
-    borderStyle = 'border-brand ring-2 ring-brand/60 animate-pulse';
-    shadowStyle = 'shadow-2xl shadow-brand/30';
+    borderStyle = 'border-brand';
+    shadowStyle = 'shadow-lg';
   } else if (isSuccess) {
-    borderStyle = 'border-success/90 ring-1 ring-success/40';
-    shadowStyle = 'shadow-xl shadow-success/10';
+    borderStyle = 'border-success/70';
+    shadowStyle = 'shadow-lg';
   } else if (isError) {
-    borderStyle = 'border-danger ring-2 ring-danger/40';
-    shadowStyle = 'shadow-xl shadow-danger/20';
+    borderStyle = 'border-danger';
+    shadowStyle = 'shadow-lg';
   } else if (isWaiting) {
-    borderStyle = 'border-brand/80 border-dashed ring-1 ring-brand/30';
-    shadowStyle = 'shadow-lg shadow-brand/10';
+    borderStyle = 'border-line-strong border-dashed';
+    shadowStyle = 'shadow-lg';
   }
 
   return (
@@ -142,14 +141,14 @@ export const NodeCard: React.FC<NodeCardProps> = ({
         }
         onSelect(node.id, e.shiftKey || e.ctrlKey || e.metaKey);
       }}
-      className={`node-card-interactive absolute w-64 rounded-xl bg-surface border cursor-grab active:cursor-grabbing select-none transition-[border-color,box-shadow,opacity] duration-150 ${borderStyle} ${shadowStyle} ${
+      className={`node-card-interactive absolute w-64 rounded-lg bg-surface border cursor-grab active:cursor-grabbing select-none transition-[border-color,box-shadow,opacity] duration-150 ${borderStyle} ${shadowStyle} ${
         isDisabled ? 'opacity-40 grayscale-[40%]' : ''
       } ${isSelected ? 'z-30' : isRunning ? 'z-40' : 'z-20'} group/card`}
     >
-      {/* Explicit Selection Indicator Ring & Corner Badge (n8n Style) */}
+      {/* Selection indicator */}
       {isSelected && (
-        <div className="absolute -inset-1.5 rounded-2xl border-2 border-brand ring-4 ring-brand/25 pointer-events-none z-50 shadow-[0_0_25px_rgba(245,158,11,0.45)]">
-          <div className="absolute -top-3 -right-2 bg-brand text-ink-1000 text-2xs font-mono font-bold px-1.5 py-0.5 rounded-full shadow-md flex items-center space-x-1">
+        <div className="absolute -inset-1 rounded-[10px] border border-brand pointer-events-none z-50">
+          <div className="absolute -top-2.5 -right-1.5 bg-brand text-ink-1000 text-2xs font-mono font-semibold px-1.5 py-0.5 rounded-sm flex items-center">
             <span>Selected</span>
           </div>
         </div>
@@ -162,14 +161,14 @@ export const NodeCard: React.FC<NodeCardProps> = ({
         }}
         className={`absolute -left-3.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-surface border-2 transition-all duration-150 cursor-pointer z-30 group/inport flex items-center justify-center ${
           isConnectingTarget
-            ? 'border-brand ring-4 ring-brand/40 scale-125 animate-pulse shadow-[0_0_16px_rgba(245,158,11,0.8)]'
-            : 'border-info hover:border-brand hover:scale-125 shadow-lg'
+            ? 'border-brand scale-125'
+            : 'border-line-strong hover:border-content-secondary hover:scale-110'
         }`}
         title="Input port (drop wire here)"
       >
         <div
           className={`w-2 h-2 rounded-full transition-colors ${
-            isConnectingTarget ? 'bg-brand' : 'bg-info group-hover/inport:bg-brand'
+            isConnectingTarget ? 'bg-brand' : 'bg-line-strong group-hover/inport:bg-brand'
           }`}
         />
       </div>
@@ -180,20 +179,20 @@ export const NodeCard: React.FC<NodeCardProps> = ({
           e.stopPropagation();
           onConnectStart?.(node.id, e);
         }}
-        className="absolute -right-3.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-surface border-2 border-success hover:border-brand hover:scale-125 flex items-center justify-center shadow-lg transition-transform cursor-crosshair z-30 group/outport"
+        className="absolute -right-3.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-surface border-2 border-line-strong hover:border-content-secondary hover:scale-110 flex items-center justify-center transition-all cursor-crosshair z-30 group/outport"
         title="Output port (drag to connect next node)"
       >
-        <div className="w-2 h-2 rounded-full bg-success group-hover/outport:bg-brand transition-colors" />
+        <div className="w-2 h-2 rounded-full bg-line-strong group-hover/outport:bg-content-secondary transition-colors" />
       </div>
 
       {/* Card Header */}
-      <div className="flex items-center justify-between p-3 border-b border-line bg-app rounded-t-xl">
+      <div className="flex items-center justify-between p-3 border-b border-line bg-well rounded-t-lg">
         <div className="flex items-center space-x-2 min-w-0">
           <div className="p-1 rounded bg-elevated border border-line shrink-0">
-            {nodeIcons[node.node_type] || <Cpu className="w-4 h-4 text-gray-400" />}
+            {nodeIcons[node.node_type] || <Cpu className="w-4 h-4 text-content-muted" />}
           </div>
           <div className="min-w-0">
-            <span className="text-2xs font-mono tracking-wider text-content-secondary block truncate">
+            <span className="text-2xs font-mono text-content-muted block truncate">
               {nodeCategoryLabels[node.node_type] || 'Node'}
             </span>
             <div className="flex items-center space-x-1.5">
@@ -205,7 +204,7 @@ export const NodeCard: React.FC<NodeCardProps> = ({
                 {node.name}
               </h2>
               {isDisabled && (
-                <span className="text-2xs font-mono px-1 rounded bg-brand/15 text-brand border border-brand/30 font-semibold shrink-0">
+                <span className="text-2xs font-mono px-1 rounded bg-elevated text-content-muted border border-line font-semibold shrink-0">
                   Bypass
                 </span>
               )}
@@ -224,7 +223,7 @@ export const NodeCard: React.FC<NodeCardProps> = ({
                 onTestStep(node.id);
               }}
               disabled={isRunning}
-              className="p-1 rounded text-content-secondary hover:text-brand hover:bg-elevated opacity-0 group-hover/card:opacity-100 transition-all"
+              className="p-1 rounded text-content-secondary hover:text-content hover:bg-elevated opacity-0 group-hover/card:opacity-100 transition-all"
               title="Test this step (single-node run)"
             >
               <Play className="w-3.5 h-3.5" />
@@ -240,7 +239,7 @@ export const NodeCard: React.FC<NodeCardProps> = ({
                 onToggleDisable(node.id);
               }}
               className={`p-1 rounded hover:bg-elevated transition-colors ${
-                isDisabled ? 'text-brand' : 'text-content-muted hover:text-content opacity-0 group-hover/card:opacity-100'
+                isDisabled ? 'text-content-secondary' : 'text-content-muted hover:text-content opacity-0 group-hover/card:opacity-100'
               }`}
               title={isDisabled ? 'Enable node' : 'Disable node (bypass)'}
             >
@@ -255,7 +254,7 @@ export const NodeCard: React.FC<NodeCardProps> = ({
                 e.stopPropagation();
                 onDuplicate(node.id);
               }}
-              className="text-content-muted hover:text-brand p-1 rounded hover:bg-elevated transition-colors"
+              className="text-content-muted hover:text-content p-1 rounded hover:bg-elevated transition-colors"
               title="Duplicate node (Ctrl+D)"
             >
               <Copy className="w-3.5 h-3.5" />
@@ -278,39 +277,39 @@ export const NodeCard: React.FC<NodeCardProps> = ({
 
       {/* Execution status indicator badge */}
       {isWaiting && (
-        <div className="bg-brand/10 border-b border-brand/20 px-3 py-1 flex items-center justify-between text-2xs font-mono text-brand">
+        <div className="bg-elevated border-b border-line px-3 py-1 flex items-center justify-between text-2xs font-mono text-content-secondary">
           <div className="flex items-center space-x-1.5">
-            <span className="w-2 h-2 rounded-full bg-brand animate-ping inline-block" />
+            <span className="w-1.5 h-1.5 rounded-full bg-content-muted inline-block" />
             <span>Waiting in queue...</span>
           </div>
-            <span className="text-2xs tracking-wider font-semibold opacity-70">Queued</span>
+          <span className="opacity-70">Queued</span>
         </div>
       )}
 
       {isRunning && (
-        <div className="bg-brand/15 border-b border-brand/30 px-3 py-1 flex items-center justify-between text-2xs font-mono text-brand">
+        <div className="bg-elevated border-b border-line px-3 py-1 flex items-center justify-between text-2xs font-mono text-content">
           <div className="flex items-center space-x-1.5">
             <Loader2 className="w-3 h-3 animate-spin text-brand" />
             <span>Processing...</span>
           </div>
-            <span className="text-2xs tracking-wider font-semibold">Active</span>
+          <span>Active</span>
         </div>
       )}
 
       {isSuccess && (
-        <div className="bg-success/10 border-b border-success/25 px-3 py-1 flex items-center justify-between text-2xs font-mono text-success">
+        <div className="bg-elevated border-b border-line px-3 py-1 flex items-center justify-between text-2xs font-mono text-content-secondary">
           <div className="flex items-center space-x-1.5">
-            <CheckCircle2 className="w-3 h-3 text-success" />
-            <span>Success</span>
+            <span className="w-1.5 h-1.5 rounded-full bg-success" />
+            <span className="text-success">Success</span>
           </div>
           <span>{executionState?.latencyMs ? `${executionState.latencyMs}ms` : 'Done'}</span>
         </div>
       )}
 
       {isError && (
-        <div className="bg-danger/15 border-b border-danger/30 px-3 py-1 flex items-center justify-between text-2xs font-mono text-danger">
+        <div className="bg-danger/10 border-b border-danger/30 px-3 py-1 flex items-center justify-between text-2xs font-mono text-danger">
           <div className="flex items-center space-x-1.5">
-            <AlertCircle className="w-3 h-3 text-danger" />
+            <AlertCircle className="w-3 h-3" />
             <span className="truncate max-w-[150px]">{executionState?.message || 'Execution Error'}</span>
           </div>
         </div>
@@ -320,15 +319,15 @@ export const NodeCard: React.FC<NodeCardProps> = ({
       <div className="p-3 text-xs font-mono text-content-secondary space-y-1">
         {node.node_type === 'character_voice' && (
           <div className="space-y-1">
-            <div className="flex items-center justify-between text-2xs">
-              <span className="font-semibold text-brand truncate max-w-[120px]">
+            <div className="flex items-center justify-between text-2xs gap-2">
+              <span className="font-semibold text-content truncate max-w-[120px]">
                 {node.params.character_name || 'Character'}
               </span>
-                <span className="text-2xs text-info bg-info/50 px-1.5 py-0.5 rounded border border-info/50 truncate max-w-[90px]">
+              <span className="text-2xs text-content-muted bg-well px-1.5 py-0.5 rounded border border-line truncate max-w-[90px]">
                 {node.params.voice_id ? node.params.voice_id.split('-').slice(-1)[0] : 'Voice'}
               </span>
             </div>
-              <p className="line-clamp-2 text-content font-sans text-xs italic">
+            <p className="line-clamp-2 text-content-secondary font-sans text-xs italic">
               "{node.params.text || 'No dialogue entered'}"
             </p>
           </div>
@@ -341,93 +340,93 @@ export const NodeCard: React.FC<NodeCardProps> = ({
         {node.node_type === 'voice_assigner' && (
           <div className="text-2xs">
             <span>Default: </span>
-            <span className="text-brand truncate block">{node.params.default_voice || 'en-US-AriaNeural'}</span>
+            <span className="text-content truncate block">{node.params.default_voice || 'en-US-AriaNeural'}</span>
           </div>
         )}
         {node.node_type === 'audio_merge' && (
           <div className="text-2xs">
             <span>Pause Gap: </span>
-            <span className="text-info">{node.params.pause_ms || 150}ms</span>
+            <span className="text-content">{node.params.pause_ms || 150}ms</span>
           </div>
         )}
         {node.node_type === 'audio_filter' && (
           <div className="text-2xs">
             <span>Peak Limit: </span>
-            <span className="text-success">{((node.params.normalize_peak || 0.95) * 100).toFixed(0)}%</span>
+            <span className="text-content">{((node.params.normalize_peak || 0.95) * 100).toFixed(0)}%</span>
           </div>
         )}
         {node.node_type === 'synthesizer' && (
-          <div className="text-2xs text-success flex items-center justify-between">
+          <div className="text-2xs text-content-secondary flex items-center justify-between">
             <span>Neural Fast Path</span>
-              <span className="text-2xs text-content-muted">{(node.params.speed || 1.0).toFixed(1)}x</span>
+            <span className="text-content-muted">{(node.params.speed || 1.0).toFixed(1)}x</span>
           </div>
         )}
         {node.node_type === 'output_sink' && (
-          <div className="text-2xs text-danger">
+          <div className="text-2xs">
             <span>Container: </span>
-            <span>WAV / 24kHz</span>
+            <span className="text-content">WAV / 24kHz</span>
           </div>
         )}
         {node.node_type === 'asr_transcriber' && (
-          <div className="text-2xs text-brand">
+          <div className="text-2xs">
             <span>Engine: </span>
-            <span>Whisper Large-v3</span>
+            <span className="text-content">Whisper Large-v3</span>
           </div>
         )}
         {node.node_type === 'diarization' && (
-          <div className="text-2xs text-info">
+          <div className="text-2xs">
             <span>Diarizer: </span>
-            <span>PyAnnote Neural</span>
+            <span className="text-content">PyAnnote Neural</span>
           </div>
         )}
         {node.node_type === 'document_chunker' && (
-          <div className="text-2xs text-info">
+          <div className="text-2xs">
             <span>Max Chunk: </span>
-            <span>{node.params.chunk_size || 500} words</span>
+            <span className="text-content">{node.params.chunk_size || 500} words</span>
           </div>
         )}
         {node.node_type === 'audio_time_stretch' && (
           <div className="space-y-0.5 text-2xs">
-            <div className="flex items-center justify-between text-brand">
+            <div className="flex items-center justify-between text-content-secondary">
               <span>Stretch Ratio:</span>
-                <span className="font-mono text-2xs text-brand font-bold">
+              <span className="font-mono text-content">
                 {(node.params.stretch_ratio ?? node.params.speed_ratio ?? 1.0).toFixed(2)}x
               </span>
             </div>
-              <div className="flex items-center justify-between text-content-secondary text-2xs font-mono">
+            <div className="flex items-center justify-between text-content-muted font-mono">
               <span>Pitch Mode:</span>
               <span>{node.params.preserve_pitch !== false ? 'WSOLA Lock' : 'Resample'}</span>
             </div>
           </div>
         )}
         {node.node_type === 'audio_mux' && (
-          <div className="text-2xs text-danger">
+          <div className="text-2xs">
             <span>Muxer: </span>
-            <span>FFmpeg Stream Copy</span>
+            <span className="text-content">FFmpeg Stream Copy</span>
           </div>
         )}
         {node.node_type === 'watermark' && (
           <div className="space-y-0.5 text-2xs">
-            <div className="flex items-center justify-between text-success">
+            <div className="flex items-center justify-between text-content-secondary">
               <span>Provenance:</span>
-                <span className="font-mono text-2xs text-success font-bold">
+              <span className="font-mono text-content">
                 0x{((node.params.payload || 0x5658) as number).toString(16).toUpperCase()} (VX)
               </span>
             </div>
-              <div className="text-2xs text-content-secondary font-mono">
+            <div className="text-content-muted font-mono">
               Spread-Spectrum Invisible Embed
             </div>
           </div>
         )}
         {node.node_type === 'voice_conversion' && (
           <div className="space-y-0.5 text-2xs">
-            <div className="flex items-center justify-between text-brand">
+            <div className="flex items-center justify-between text-content-secondary">
               <span>Pitch Shift:</span>
-                <span className="font-mono text-2xs text-brand font-bold">
+              <span className="font-mono text-content">
                 {node.params.pitch_shift_semitones || 0} st
               </span>
             </div>
-              <div className="flex items-center justify-between text-content-secondary text-2xs font-mono">
+            <div className="flex items-center justify-between text-content-muted font-mono">
               <span>Warmth:</span>
               <span>{((node.params.timbre_warmth || 0.5) * 100).toFixed(0)}%</span>
             </div>

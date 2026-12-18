@@ -129,23 +129,23 @@ export const Navigation: React.FC<NavigationProps> = ({
             : isDrawer
             ? 'gap-2.5 px-2.5'
             : 'justify-center lg:justify-start lg:gap-2.5 px-0 lg:px-2.5'
-        } h-8 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+        } h-7 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
           isActive
             ? 'bg-elevated text-content'
-            : 'text-content-muted hover:text-content hover:bg-elevated/50'
+            : 'text-content-muted hover:text-content hover:bg-elevated/60'
         }`}
       >
         {isActive && (
           <span
-            className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r bg-brand"
+            className="absolute left-0 top-1 bottom-1 w-[2px] rounded-r bg-brand"
             aria-hidden
           />
         )}
         <Icon
-          className={`w-4 h-4 shrink-0 ${
+          className={`w-[15px] h-[15px] shrink-0 ${
             isActive ? 'text-brand' : 'text-content-muted group-hover:text-content-secondary'
           }`}
-          strokeWidth={2}
+          strokeWidth={1.75}
         />
         {!hideLabelsDesktop && (
           <span className={`truncate ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>{label}</span>
@@ -170,29 +170,20 @@ export const Navigation: React.FC<NavigationProps> = ({
         {/* Top brand + collapse */}
         <div className="flex flex-col min-h-0 flex-1">
           <div
-            className={`min-h-[52px] px-2.5 lg:px-3 py-2 border-b border-line flex items-center ${
-              collapsed && !isDrawer
-                ? 'justify-center'
-                : isDrawer
-                ? 'justify-between'
-                : 'justify-center lg:justify-between'
-            } shrink-0`}
+            className={`min-h-[52px] px-3 py-2 border-b border-line flex items-center shrink-0 ${
+              collapsed && !isDrawer ? 'justify-center' : 'justify-between gap-2'
+            }`}
           >
-            {!isDesktop && showDesktopLabels && (
-              <div className={isDrawer ? 'block' : 'hidden lg:block'}>
-                <Logo size={24} />
+            {(!collapsed || isDrawer) && (
+              <div className="min-w-0">
+                <Logo size={22} />
               </div>
-            )}
-            {isDesktop && showDesktopLabels && (
-              <span className={`vf-label text-content-muted ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
-                Workspace
-              </span>
             )}
             {!isDrawer && (
               <button
                 type="button"
                 onClick={toggleCollapsed}
-                className="vf-icon-btn w-7 h-7 hidden lg:inline-flex"
+                className="vf-icon-btn w-7 h-7 hidden lg:inline-flex shrink-0"
                 aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
                 title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
               >
@@ -207,7 +198,7 @@ export const Navigation: React.FC<NavigationProps> = ({
               <button
                 type="button"
                 onClick={onCloseMobile}
-                className="vf-icon-btn w-7 h-7"
+                className="vf-icon-btn w-7 h-7 shrink-0"
                 aria-label="Close navigation"
               >
                 <X className="w-4 h-4" />
@@ -216,7 +207,7 @@ export const Navigation: React.FC<NavigationProps> = ({
           </div>
 
           {/* Grouped nav */}
-          <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-5 vf-scroll">
+          <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-4 vf-scroll">
             <div className="space-y-1">
               {showDesktopLabels && (
                 <div className={`px-2.5 pb-1 vf-label ${isDrawer ? 'block' : 'hidden lg:block'}`}>
@@ -252,10 +243,10 @@ export const Navigation: React.FC<NavigationProps> = ({
                   : isDrawer
                   ? 'gap-2.5 px-2.5'
                   : 'justify-center lg:justify-start lg:gap-2.5 px-0 lg:px-2.5'
-              } h-8 rounded-lg text-xs font-medium text-content-muted hover:text-content hover:bg-elevated transition-colors`}
+              } h-7 rounded-md text-xs font-medium text-content-muted hover:text-content hover:bg-elevated/60 transition-colors`}
               title="Configure local neural runtime or remote connection"
             >
-              <SlidersHorizontal className="w-4 h-4 text-success shrink-0" strokeWidth={2} />
+              <SlidersHorizontal className="w-[15px] h-[15px] text-content-muted shrink-0" strokeWidth={1.75} />
               {showDesktopLabels && (
                 <span className={`truncate ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
                   Runtime Setup
@@ -277,10 +268,10 @@ export const Navigation: React.FC<NavigationProps> = ({
                 : isDrawer
                 ? 'gap-2.5 px-2.5'
                 : 'justify-center lg:justify-start lg:gap-2.5 px-0 lg:px-2.5'
-            } h-8 rounded-lg text-xs font-medium text-content-muted hover:text-content hover:bg-elevated transition-colors`}
+            } h-7 rounded-md text-xs font-medium text-content-muted hover:text-content hover:bg-elevated/60 transition-colors`}
             title="Interactive API reference"
           >
-            <Activity className="w-4 h-4 text-brand shrink-0" strokeWidth={2} />
+            <Activity className="w-[15px] h-[15px] text-content-muted shrink-0" strokeWidth={1.75} />
             {showDesktopLabels && (
               <span className={`truncate ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
                 API Docs
@@ -301,10 +292,10 @@ export const Navigation: React.FC<NavigationProps> = ({
                   : isDrawer
                   ? 'justify-between px-2.5'
                   : 'justify-center lg:justify-between px-0 lg:px-2.5'
-              } h-8 rounded-lg text-xs font-medium border transition-colors ${
+              } h-7 rounded-md text-xs font-medium border transition-colors ${
                 updateInfo?.update_available
                   ? 'vf-tint-brand'
-                  : 'border-transparent text-content-muted hover:text-content hover:bg-elevated'
+                  : 'border-transparent text-content-muted hover:text-content hover:bg-elevated/60'
               }`}
               title={
                 updateInfo?.update_available
@@ -314,10 +305,10 @@ export const Navigation: React.FC<NavigationProps> = ({
             >
               <span className="flex items-center gap-2.5 min-w-0">
                 <ArrowUpCircle
-                  className={`w-4 h-4 shrink-0 ${
+                  className={`w-[15px] h-[15px] shrink-0 ${
                     updateInfo?.update_available ? 'text-brand' : 'text-content-muted'
                   }`}
-                  strokeWidth={2}
+                  strokeWidth={1.75}
                 />
                 {showDesktopLabels && (
                   <span className={`truncate ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
@@ -386,7 +377,7 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
   const engineCount = hardware?.registered_engines?.length ?? 0;
 
   return (
-    <header className="h-11 shrink-0 border-b border-line bg-surface/90 backdrop-blur-sm px-3 sm:px-4 flex items-center justify-between gap-3 select-none relative z-20">
+    <header className="h-11 shrink-0 border-b border-line bg-surface px-3 sm:px-4 flex items-center justify-between gap-3 select-none relative z-20">
       {/* Left: mobile drawer + breadcrumb */}
       <div className="flex items-center gap-2 min-w-0">
         {onOpenMobileNav && (
@@ -409,7 +400,7 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('hardware')}
-          className="hidden lg:inline-flex items-center gap-1.5 h-6 px-2 rounded-md hover:bg-elevated text-2xs text-content-muted hover:text-content transition-colors vf-tnum"
+          className="hidden lg:inline-flex items-center gap-1.5 h-6 px-2 rounded hover:bg-elevated text-2xs font-mono text-content-muted hover:text-content transition-colors vf-tnum"
           title="Inspect host hardware & active engines"
         >
           <span
@@ -427,7 +418,7 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
           <button
             type="button"
             onClick={onOpenCommandPalette}
-            className="flex items-center gap-2 h-8 px-2.5 rounded-lg bg-ink-900 border border-line text-xs text-content-muted hover:text-content hover:border-line-strong transition-colors"
+            className="flex items-center gap-2 h-7 px-2.5 rounded-md bg-well border border-line text-xs text-content-muted hover:text-content hover:border-line-strong transition-colors"
             title="Open Command Palette (Ctrl+K)"
           >
             <Search className="w-3.5 h-3.5 shrink-0" />
@@ -443,7 +434,7 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
             type="button"
             onClick={onToggleDictation}
             aria-pressed={isDictationOpen}
-            className={`flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors ${
+            className={`flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium whitespace-nowrap border transition-colors ${
               isDictationOpen
                 ? 'vf-tint-danger'
                 : 'bg-elevated border-line text-content-secondary hover:text-content hover:border-line-strong'
@@ -451,7 +442,7 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
             title="Push-to-talk dictation (Ctrl+Shift+D)"
           >
             <Mic
-              className={`w-3.5 h-3.5 ${isDictationOpen ? 'text-danger' : 'text-brand'}`}
+              className={`w-3.5 h-3.5 ${isDictationOpen ? 'text-danger' : 'text-content-secondary'}`}
               strokeWidth={2}
             />
             <span className="hidden sm:inline">Dictate</span>

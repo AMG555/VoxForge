@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   Mic,
   Square,
-  Sparkles,
   Copy,
   Check,
   Trash2,
@@ -470,11 +469,11 @@ export const DictationBar: React.FC<DictationBarProps> = ({
 
   return (
     <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 w-full max-w-2xl px-4 animate-in fade-in slide-in-from-bottom-4 duration-200">
-      <div className="bg-surface backdrop-blur-md border border-line rounded-2xl shadow-2xl p-5 text-content">
+      <div className="bg-surface border border-line-strong rounded-lg shadow-xl p-5 text-content">
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-line">
           <div className="flex items-center space-x-2.5">
-            <div className={`p-1.5 rounded-lg ${isRecording ? 'bg-danger/20 text-danger animate-pulse' : 'bg-brand/10 text-brand'}`}>
+            <div className={`p-1.5 rounded-md border border-line ${isRecording ? 'bg-danger/10 text-danger' : 'bg-elevated text-content-secondary'}`}>
               <Mic className="w-4 h-4" />
             </div>
             <div>
@@ -504,15 +503,15 @@ export const DictationBar: React.FC<DictationBarProps> = ({
         </div>
 
         {/* Live Audio Monitor & Controls */}
-        <div className="mt-4 flex items-center justify-between bg-app px-4 py-3 rounded-xl border border-line">
+        <div className="mt-4 flex items-center justify-between bg-well px-4 py-3 rounded-lg border border-line">
           <div className="flex items-center space-x-4">
             <button
               onClick={isRecording ? stopRecording : startRecording}
               disabled={isProcessing}
-              className={`flex items-center space-x-2 px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-lg ${
+              className={`vf-btn h-8 px-4 ${
                 isRecording
-                  ? 'bg-danger hover:bg-danger text-content animate-pulse'
-                  : 'bg-brand hover:bg-brand text-ink-1000'
+                  ? 'vf-tint-danger text-danger'
+                  : 'vf-btn-primary'
               }`}
             >
               {isRecording ? (
@@ -543,23 +542,23 @@ export const DictationBar: React.FC<DictationBarProps> = ({
           </div>
 
           {/* Quick Refinement Toggles */}
-          <div className="flex items-center space-x-3 text-xs font-mono">
-            <label className="flex items-center space-x-1.5 cursor-pointer text-content-secondary hover:text-content">
+          <div className="flex items-center space-x-3 text-xs font-mono shrink-0">
+            <label className="flex items-center space-x-1.5 cursor-pointer text-content-secondary hover:text-content whitespace-nowrap">
               <input
                 type="checkbox"
                 checked={removeFillers}
                 onChange={(e) => setRemoveFillers(e.target.checked)}
-                className="rounded border-line-strong bg-elevated text-brand focus:ring-0"
+                className="rounded border-line-strong bg-elevated accent-brand focus:ring-0"
               />
               <span>Strip Um/Uh</span>
             </label>
 
-              <label className="flex items-center space-x-1.5 cursor-pointer text-content-secondary hover:text-content">
+              <label className="flex items-center space-x-1.5 cursor-pointer text-content-secondary hover:text-content whitespace-nowrap">
               <input
                 type="checkbox"
                 checked={fixRepetitions}
                 onChange={(e) => setFixRepetitions(e.target.checked)}
-                className="rounded border-line-strong bg-elevated text-brand focus:ring-0"
+                className="rounded border-line-strong bg-elevated accent-brand focus:ring-0"
               />
               <span>Anti-Loop</span>
             </label>
@@ -567,9 +566,9 @@ export const DictationBar: React.FC<DictationBarProps> = ({
             <button
               type="button"
               onClick={() => setAecEnabled(!aecEnabled)}
-              className={`flex items-center space-x-1 px-2 py-0.5 rounded text-2xs font-mono border transition-colors ${
+              className={`flex items-center space-x-1 px-2 py-0.5 rounded text-2xs font-mono border transition-colors whitespace-nowrap shrink-0 ${
                 aecEnabled
-                  ? 'bg-success/10 text-success border-success/30'
+                  ? 'bg-elevated text-content border-line-strong'
                   : 'bg-surface text-content-muted border-line'
               }`}
               title="Acoustic Echo Cancellation: eliminates feedback from speakers"
@@ -612,10 +611,10 @@ export const DictationBar: React.FC<DictationBarProps> = ({
         <div className="mt-4 space-y-2">
           <div className="flex items-center justify-between text-2xs text-content-secondary font-mono">
             <span className="flex items-center space-x-1 text-content">
-              <Sparkles className="w-3.5 h-3.5 text-brand" />
+              <CheckCircle2 className="w-3.5 h-3.5 text-content-muted" />
               <span>Transcript &amp; Cleanup Draft:</span>
               {removedCount > 0 && (
-                <span className="text-2xs text-success bg-success/10 px-1.5 py-0.5 rounded border border-success/20">
+                <span className="vf-chip text-2xs font-mono">
                   Cleaned {removedCount} fillers/loops
                 </span>
               )}
@@ -627,7 +626,7 @@ export const DictationBar: React.FC<DictationBarProps> = ({
             rows={3}
             value={refinedTranscript || rawTranscript}
             onChange={(e) => setRefinedTranscript(e.target.value)}
-            className="w-full bg-app p-3.5 rounded-xl border border-line focus:border-brand focus:outline-none text-sm text-content leading-relaxed font-sans resize-none"
+            className="vf-input w-full p-3.5 text-sm text-content leading-relaxed font-sans resize-none h-auto"
             placeholder="Speak with Push-to-Talk above, or paste/type rough speech text here and click Clean Fillers..."
           />
 
@@ -638,9 +637,9 @@ export const DictationBar: React.FC<DictationBarProps> = ({
                 type="button"
                 onClick={handleManualRefine}
                 disabled={isProcessing || !(refinedTranscript || rawTranscript).trim()}
-                className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-success/15 hover:bg-success/25 disabled:opacity-40 text-success border border-success/30 text-xs font-medium transition-colors"
+                className="vf-btn h-7 px-2.5 disabled:opacity-40"
               >
-                <Sparkles className="w-3.5 h-3.5" />
+                <CheckCircle2 className="w-3.5 h-3.5" />
                 <span>Clean Fillers</span>
               </button>
 
@@ -648,7 +647,7 @@ export const DictationBar: React.FC<DictationBarProps> = ({
                 type="button"
                 onClick={handleCopy}
                 disabled={!(refinedTranscript || rawTranscript).trim()}
-                className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-brand/10 hover:bg-brand/20 disabled:opacity-40 text-brand border border-brand/30 text-xs font-medium transition-colors"
+                className="vf-btn h-7 px-2.5 disabled:opacity-40"
               >
                 {copied ? <Check className="w-3.5 h-3.5 text-success" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>{copied ? 'Copied!' : 'Copy'}</span>
@@ -670,7 +669,7 @@ export const DictationBar: React.FC<DictationBarProps> = ({
             <button
               type="button"
               onClick={handleClear}
-              className="text-content-secondary hover:text-danger p-1.5 rounded-lg hover:bg-elevated transition-colors"
+              className="vf-icon-btn h-7 w-7 text-content-muted hover:text-danger"
               title="Clear transcript"
               aria-label="Clear transcript"
             >

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowUpDown, Globe2, Search, Sparkles } from 'lucide-react';
+import { ArrowUpDown, FileText, Globe2, Search } from 'lucide-react';
 import {
   ALL_646_LANGUAGES,
   DetectedLanguage,
@@ -135,7 +135,7 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
             aria-label="Prompt and output language"
             value={selectedLanguageCode}
             onChange={(e) => onSelectLanguage(e.target.value)}
-            className="h-8 bg-surface border border-line rounded-lg px-2.5 text-xs text-content-secondary hover:border-line-strong focus:border-brand focus:outline-none cursor-pointer max-w-full sm:max-w-[230px]"
+            className="h-8 bg-well border border-line rounded-md px-2.5 text-xs text-content-secondary hover:border-line-strong focus:border-line-strong focus:outline-none cursor-pointer max-w-full sm:max-w-[230px]"
             title="Choose output language manually or keep on Auto-Detect"
           >
             {filteredLanguages.map((lang) => (
@@ -148,7 +148,7 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
           <button
             type="button"
             onClick={() => setShowAllPicker((prev) => !prev)}
-            className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-mono border transition-colors ${
+            className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-mono border transition-colors ${
               showAllPicker || regionFilter !== 'all' || langFilter.trim() !== '' || langSort !== 'recommended'
                 ? 'vf-tint-brand'
                 : 'bg-app border-line text-content-muted hover:text-content hover:border-line-strong'
@@ -161,7 +161,7 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
           </button>
 
           <span
-            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-app border border-line text-2xs font-mono text-content-secondary"
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md bg-well border border-line text-2xs font-mono text-content-secondary"
             title={
               selectedLanguageCode === 'AUTO'
                 ? `Detected from the text typed above (${Math.round(detectedLang.confidence * 100)}% confidence)`
@@ -191,7 +191,7 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
             </span>
           ) : (
             <label
-              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-app border border-line text-2xs text-content-secondary hover:border-line-strong cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md bg-well border border-line text-2xs text-content-secondary hover:border-line-strong cursor-pointer whitespace-nowrap"
               title="Automatically match preset voice when typing another language"
             >
               <input
@@ -211,7 +211,7 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
               className="vf-btn h-8 text-2xs whitespace-nowrap"
               title={`Load native sample script for ${selectedVoiceLanguage || 'selected voice'}`}
             >
-              <Sparkles className="w-3.5 h-3.5 text-brand" />
+              <FileText className="w-3.5 h-3.5 text-content-muted" />
               <span>Sample</span>
             </button>
           )}
@@ -219,7 +219,7 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
       </div>
 
       {showAllPicker && (
-        <div className="space-y-2 bg-ink-900 border border-line rounded-lg px-2.5 py-2">
+        <div className="space-y-2 bg-well border border-line rounded-md px-2.5 py-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="relative flex-1 min-w-0 sm:min-w-[200px] max-w-sm">
               <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-content-muted" />
@@ -229,7 +229,7 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
                 value={langFilter}
                 onChange={(e) => setLangFilter(e.target.value)}
                 placeholder="Filter 646 languages (e.g. Malayalam, Yoruba, arb)…"
-                className="w-full h-8 bg-surface border border-line rounded-lg pl-8 pr-3 text-xs text-content placeholder-content-muted focus:border-brand focus:outline-none"
+                className="vf-input h-8 pl-8 pr-3 text-xs"
               />
             </div>
 
@@ -238,7 +238,7 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
                 aria-label="Sort languages"
                 value={langSort}
                 onChange={(e) => setLangSort(e.target.value as LanguageSortMode)}
-                className="h-8 bg-surface border border-line rounded-lg px-2 text-2xs font-mono text-content-secondary hover:border-line-strong focus:border-brand focus:outline-none cursor-pointer"
+                className="h-8 bg-well border border-line rounded-md px-2 text-2xs font-mono text-content-secondary hover:border-line-strong focus:border-line-strong focus:outline-none cursor-pointer"
                 title="Sort languages list"
               >
                 <option value="recommended" className="bg-surface text-content">Sort: Curated</option>

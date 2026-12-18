@@ -187,7 +187,7 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({ audioElement, 
       ctx2d.clearRect(0, 0, width, height);
 
       // Background grid line
-      ctx2d.strokeStyle = '#1E293B';
+      ctx2d.strokeStyle = '#26262A';
       ctx2d.lineWidth = 1;
       ctx2d.beginPath();
       ctx2d.moveTo(0, height / 2);
@@ -203,9 +203,9 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({ audioElement, 
 
           // One gradient per frame instead of one per bar.
           const gradient = ctx2d.createLinearGradient(0, height, 0, 0);
-          gradient.addColorStop(0, '#D97706');
+          gradient.addColorStop(0, '#B45309');
           gradient.addColorStop(0.65, '#F5A623');
-          gradient.addColorStop(1, '#FDE68A');
+          gradient.addColorStop(1, '#FFBC58');
           ctx2d.fillStyle = gradient;
 
           for (let i = 0; i < bufferLength; i++) {
@@ -253,7 +253,7 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({ audioElement, 
         }
         if (dur > 0) {
           const px = progress * width;
-          ctx2d.strokeStyle = '#F8FAFC';
+          ctx2d.strokeStyle = '#F2F2F3';
           ctx2d.lineWidth = 1.25;
           ctx2d.beginPath();
           ctx2d.moveTo(px, 4);

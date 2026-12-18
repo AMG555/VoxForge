@@ -333,11 +333,11 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
       aria-modal="true"
       aria-label="Software update manager"
     >
-      <div className="w-full max-w-xl bg-surface border border-line rounded-xl shadow-2xl overflow-hidden text-content vf-modal-enter">
+      <div className="w-full max-w-xl bg-surface border border-line-strong rounded-lg shadow-xl overflow-hidden text-content vf-modal-enter">
         {/* Header */}
         <div className="px-5 py-4 bg-app border-b border-line flex items-center justify-between">
           <div className="flex items-center space-x-3">
-            <div className="p-2 rounded-lg bg-brand/10 border border-brand/30 text-brand">
+            <div className="p-2 rounded-md bg-elevated border border-line text-content-secondary">
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
@@ -376,7 +376,7 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
               <div className="text-2xs text-content-muted">Available Version</div>
               <div
                 className={`text-base font-semibold font-mono vf-tnum mt-1 ${
-                  hasUpdate ? 'text-brand' : 'text-success'
+                  hasUpdate ? 'text-content' : 'text-content-secondary'
                 }`}
               >
                 {updateInfo?.latest_version ? `v${latestVersion}` : 'Unavailable'}
@@ -405,15 +405,15 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
           )}
 
           {updateInfo?.error && (
-            <div className="bg-brand/10 border border-brand/30 rounded-lg p-3 flex items-start space-x-2 text-xs font-mono text-brand">
-              <AlertTriangle className="w-4 h-4 text-brand shrink-0 mt-0.5" />
+            <div className="bg-well border border-line rounded-lg p-3 flex items-start space-x-2 text-xs font-mono text-content-secondary">
+              <AlertTriangle className="w-4 h-4 text-caution shrink-0 mt-0.5" />
               <span>{updateInfo.error}</span>
             </div>
           )}
 
           {liveProgress && (
             <div
-              className="relative overflow-hidden bg-brand/[0.06] border border-brand/35 rounded-lg p-3.5 space-y-3"
+              className="relative overflow-hidden bg-well border border-line rounded-lg p-3.5 space-y-3"
               role="status"
               aria-live="polite"
               aria-busy="true"
@@ -422,10 +422,10 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
               <div className="relative flex items-start space-x-3">
                 <div className="relative shrink-0">
                   <span
-                    className="absolute inset-0 rounded-full bg-brand/35 vf-update-halo"
+                    className="absolute inset-0 rounded-full bg-brand/20 vf-update-halo"
                     aria-hidden="true"
                   />
-                  <div className="relative w-9 h-9 rounded-full border border-brand/50 bg-ink-1000/80 flex items-center justify-center text-brand">
+                  <div className="relative w-9 h-9 rounded-full border border-line-strong bg-surface flex items-center justify-center text-brand">
                     {currentPhase === 'restarting' ? (
                       <RotateCcw className="w-4 h-4 animate-spin" />
                     ) : currentPhase === 'verifying' ? (
@@ -439,10 +439,10 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-2xs font-mono uppercase tracking-wider text-brand/90">
+                    <span className="text-2xs font-mono uppercase tracking-wider text-content-secondary">
                       {phaseLabel}
                     </span>
-                    <span className="text-2xs font-mono vf-tnum text-brand">
+                    <span className="text-2xs font-mono vf-tnum text-content">
                       {progressPercent != null
                         ? `${Math.round(progressPercent)}%`
                         : 'In progress'}
@@ -505,7 +505,7 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
                       <div
                         className={`flex items-center space-x-1 text-2xs font-mono ${
                           state === 'done'
-                            ? 'text-brand'
+                            ? 'text-content-secondary'
                             : state === 'active'
                             ? 'text-content'
                             : 'text-content-muted/70'
@@ -514,7 +514,7 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
                         {state === 'done' ? (
                           <Check className="w-2.5 h-2.5 shrink-0" />
                         ) : state === 'active' ? (
-                          <Loader2 className="w-2.5 h-2.5 shrink-0 animate-spin text-brand" />
+                          <Loader2 className="w-2.5 h-2.5 shrink-0 animate-spin text-content-muted" />
                         ) : (
                           <span className="w-1.5 h-1.5 rounded-full bg-content-muted/30 shrink-0" />
                         )}
@@ -538,9 +538,9 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
           )}
 
           {showSuccessCard && (
-            <div className="bg-success/10 border border-success/30 rounded-lg p-3.5 space-y-2">
-              <div className="flex items-center space-x-2 text-xs font-mono font-bold text-success">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <div className="bg-well border border-line rounded-lg p-3.5 space-y-2">
+              <div className="flex items-center space-x-2 text-xs font-mono font-semibold text-content">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-success" />
                 <span>{restartPhase || applyResult?.message}</span>
               </div>
               {applyResult?.sha256 && (
@@ -552,7 +552,7 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
                 <button
                   type="button"
                   onClick={handleRestartFallback}
-                  className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded bg-success hover:bg-success text-ink-1000 text-xs font-mono font-bold transition-colors"
+                  className="vf-btn vf-btn-primary h-8 px-3 text-xs font-mono"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Restart Now</span>
@@ -573,11 +573,11 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
             </div>
             <div className="flex items-center justify-between font-mono text-xs">
               <span className="text-content font-semibold">{updateInfo?.asset_name || 'voxforge'}</span>
-              <span className="text-success text-2xs">Signed &amp; Verified</span>
+              <span className="text-content-secondary text-2xs">Signed &amp; Verified</span>
             </div>
             {updateInfo?.checksum_sha256 && (
               <div className="text-2xs font-mono text-content-muted bg-surface px-2.5 py-1.5 rounded border border-line break-all">
-                SHA-256: <span className="text-success">{updateInfo.checksum_sha256}</span>
+                SHA-256: <span className="text-content">{updateInfo.checksum_sha256}</span>
               </div>
             )}
           </div>
@@ -606,7 +606,7 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
             disabled={isChecking || isApplying || isRestarting}
             className="vf-btn"
           >
-            <RefreshCw className={`w-3.5 h-3.5 text-brand ${isChecking ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 text-content-muted ${isChecking ? 'animate-spin' : ''}`} />
             <span>{isChecking ? 'Checking…' : 'Check Now'}</span>
           </button>
 
