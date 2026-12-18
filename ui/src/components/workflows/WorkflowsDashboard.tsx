@@ -31,6 +31,8 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
   const [editNameInput, setEditNameInput] = useState('');
   const [showImportModal, setShowImportModal] = useState(false);
   const [importJsonInput, setImportJsonInput] = useState('');
+  const [importError, setImportError] = useState<string | null>(null);
+  const importFileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [notice, setNotice] = useState<{ text: string; type: 'info' | 'error' } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -38,7 +40,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
     setWorkflows(WorkflowStorage.getWorkflows());
   };
 
-  const categories = ['All', 'Dialogue', 'Podcast', 'Radio', 'Video Dubbing', 'General'];
+  const categories = ['All', 'Dialogue', 'Podcast', 'Comms', 'Video Dubbing', 'General'];
 
   const filteredWorkflows = workflows.filter((w) => {
     const matchesSearch =
@@ -96,6 +98,11 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
   };
 
   const handleImportJson = () => {
+    setImportError(null);
+    if (!importJsonInput.trim()) {
+      setImportError('Paste workflow JSON or upload a .json file first.');
+      return;
+    }
     try {
       const parsed = JSON.parse(importJsonInput.trim());
       if (parsed && Array.isArray(parsed.nodes)) {
@@ -104,7 +111,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
           ...parsed,
           id: freshId,
           name: parsed.name ? `${parsed.name} (Imported)` : 'Imported Workflow',
-          category: parsed.category || 'General',
+          category: parsed.category === 'Radio' ? 'Comms' : parsed.category || 'General',
           tags: parsed.tags || ['imported'],
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
@@ -116,12 +123,27 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
         refreshList();
         setShowImportModal(false);
         setImportJsonInput('');
+        setImportError(null);
         onOpenWorkflow(freshId);
       } else {
-        setNotice({ text: 'Invalid workflow JSON structure. Must contain a "nodes" array.', type: 'error' });
+        setImportError('Invalid workflow JSON structure: expected a top-level "nodes" array.');
       }
     } catch (e: any) {
-      setNotice({ text: `Failed to parse JSON: ${e.message}`, type: 'error' });
+      setImportError(`Failed to parse JSON: ${e?.message || 'syntax error'}`);
+    }
+  };
+
+  const handleImportFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const content = await file.text();
+      setImportJsonInput(content);
+      setImportError(null);
+    } catch (err: any) {
+      setImportError(`Failed reading file: ${err?.message || 'unknown error'}`);
+    } finally {
+      e.target.value = '';
     }
   };
 
@@ -155,7 +177,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
       id: 'template-video',
       title: 'Video Dubbing & Mux',
       description: 'Whisper ASR, diarization, neural translation, time-stretch, and FFmpeg muxing.',
-      nodeCount: 7,
+      nodeCount: 8,
       action: () => {
         const found = workflows.find((w) => w.id === 'preset-dubbing');
         if (found) onOpenWorkflow(found.id);
@@ -181,7 +203,11 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
 
           <div className="flex items-center gap-2 shrink-0">
             <button
-              onClick={() => setShowImportModal(true)}
+              type="button"
+              onClick={() => {
+                setImportError(null);
+                setShowImportModal(true);
+              }}
               className="vf-btn h-8"
               title="Import a workflow from JSON"
             >
@@ -260,14 +286,15 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
         {/* Library: filter bar + table */}
         <section className="space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-5 h-8" role="tablist" aria-label="Workflow category">
+            <div className="flex items-center gap-4 h-8 overflow-x-auto vf-scroll shrink-0" role="tablist" aria-label="Workflow category">
               {categories.map((cat) => (
                 <button
                   key={cat}
+                  type="button"
                   role="tab"
                   aria-selected={selectedCategory === cat}
                   onClick={() => setSelectedCategory(cat)}
-                  className={`vf-tab ${selectedCategory === cat ? 'is-active' : ''}`}
+                  className={`vf-tab whitespace-nowrap shrink-0 ${selectedCategory === cat ? 'is-active' : ''}`}
                 >
                   {cat}
                 </button>
@@ -314,8 +341,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
                 filteredWorkflows.map((w) => (
                   <div
                     key={w.id}
-                    onClick={() => onOpenWorkflow(w.id)}
-                    className="group grid grid-cols-12 gap-3 px-4 py-2.5 items-center hover:bg-elevated/50 transition-colors cursor-pointer"
+                    className="group grid grid-cols-12 gap-3 px-4 py-2.5 items-center hover:bg-elevated/50 transition-colors"
                   >
                     {/* Name & description */}
                     <div className="col-span-7 sm:col-span-5 flex items-center gap-2.5 min-w-0">
@@ -323,12 +349,10 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
 
                       <div className="min-w-0 flex-1">
                         {editingId === w.id ? (
-                          <div
-                            className="flex items-center gap-1"
-                            onClick={(e) => e.stopPropagation()}
-                          >
+                          <div className="flex items-center gap-1">
                             <input
                               type="text"
+                              aria-label="Rename workflow"
                               value={editNameInput}
                               onChange={(e) => setEditNameInput(e.target.value)}
                               onKeyDown={(e) => {
@@ -339,6 +363,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
                               className="vf-input w-full h-7 px-2 text-xs"
                             />
                             <button
+                              type="button"
                               onClick={(e) => saveEditing(w.id, e)}
                               className="p-1 text-content-secondary hover:text-content"
                               aria-label="Save name"
@@ -348,27 +373,38 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
                           </div>
                         ) : (
                           <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-medium text-content truncate">
-                              {w.name}
-                            </span>
                             <button
+                              type="button"
+                              onClick={() => onOpenWorkflow(w.id)}
+                              className="text-xs font-medium text-content hover:text-brand transition-colors truncate text-left"
+                            >
+                              {w.name}
+                            </button>
+                            <button
+                              type="button"
                               onClick={(e) => startEditing(w, e)}
-                              className="p-0.5 rounded text-content-muted hover:text-content opacity-0 group-hover:opacity-100 transition-opacity"
+                              className="p-0.5 rounded text-content-muted hover:text-content transition-colors shrink-0"
                               title="Rename workflow"
+                              aria-label={`Rename ${w.name}`}
                             >
                               <Edit2 className="w-3 h-3" />
                             </button>
                           </div>
                         )}
-                        <p className="text-2xs text-content-muted truncate">
-                          {w.description || `${w.nodes.length} stage audio processing network`}
-                        </p>
+                        <div className="flex items-center gap-1.5 mt-0.5 overflow-hidden">
+                          <span className="text-2xs font-mono text-content-muted truncate">
+                            {w.nodes.slice(0, 3).map((n) => n.name).join(' -> ')}
+                            {w.nodes.length > 3 ? ` +${w.nodes.length - 3}` : ''}
+                          </span>
+                        </div>
                       </div>
                     </div>
 
                     {/* Category */}
                     <div className="col-span-3 sm:col-span-2 hidden sm:flex items-center">
-                      <span className="text-xs text-content-secondary truncate">{w.category || 'General'}</span>
+                      <span className="text-xs text-content-secondary truncate">
+                        {(w.category as string) === 'Radio' ? 'Comms' : w.category || 'General'}
+                      </span>
                     </div>
 
                     {/* Nodes & structure */}
@@ -386,10 +422,8 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
                     {/* Actions */}
                     <div className="col-span-5 sm:col-span-2 flex items-center justify-end gap-0.5">
                       <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenWorkflow(w.id);
-                        }}
+                        type="button"
+                        onClick={() => onOpenWorkflow(w.id)}
                         className="vf-btn h-7 px-2.5 text-2xs"
                         title="Open in canvas"
                       >
@@ -397,29 +431,35 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
                       </button>
 
                       <button
+                        type="button"
                         onClick={(e) => handleDuplicate(w.id, e)}
-                        className="hidden sm:inline-flex p-1.5 rounded-md hover:bg-elevated text-content-muted hover:text-content transition-colors"
+                        className="p-1.5 rounded-md hover:bg-elevated text-content-muted hover:text-content transition-colors"
                         title="Duplicate workflow"
+                        aria-label={`Duplicate ${w.name}`}
                       >
                         <Copy className="w-3.5 h-3.5" />
                       </button>
 
                       <button
+                        type="button"
                         onClick={(e) => handleExport(w, e)}
-                        className="hidden sm:inline-flex p-1.5 rounded-md hover:bg-elevated text-content-muted hover:text-content transition-colors"
+                        className="p-1.5 rounded-md hover:bg-elevated text-content-muted hover:text-content transition-colors"
                         title="Export JSON"
+                        aria-label={`Export ${w.name}`}
                       >
                         <Download className="w-3.5 h-3.5" />
                       </button>
 
                       <button
+                        type="button"
                         onClick={(e) => handleDelete(w.id, w.name, e)}
                         className={`p-1.5 rounded-md hover:bg-elevated transition-colors ${
                           confirmDeleteId === w.id
-                            ? 'text-danger bg-danger/10'
+                            ? 'vf-tint-danger'
                             : 'text-content-muted hover:text-danger'
                         }`}
-                        title="Delete workflow"
+                        title={confirmDeleteId === w.id ? 'Click again to confirm deletion' : 'Delete workflow'}
+                        aria-label={`Delete ${w.name}`}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -459,17 +499,43 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
             </div>
 
             <div className="p-4 flex-1 overflow-y-auto vf-scroll space-y-3">
-              <p className="text-xs text-content-secondary">
-                Paste exported workflow DAG JSON with node configurations and connections.
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-content-secondary">
+                  Paste workflow DAG JSON or upload an exported <code className="text-content">.json</code> file.
+                </p>
+                <input
+                  ref={importFileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleImportFileUpload}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => importFileInputRef.current?.click()}
+                  className="vf-btn h-7 px-2.5 text-2xs"
+                >
+                  <Upload className="w-3 h-3" />
+                  <span>Choose file</span>
+                </button>
+              </div>
               <textarea
                 rows={9}
+                aria-label="Workflow JSON input"
                 value={importJsonInput}
-                onChange={(e) => setImportJsonInput(e.target.value)}
+                onChange={(e) => {
+                  setImportJsonInput(e.target.value);
+                  if (importError) setImportError(null);
+                }}
                 placeholder="Paste exported workflow JSON here..."
                 className="vf-input font-mono text-xs resize-none leading-relaxed"
                 autoFocus
               />
+              {importError && (
+                <div role="alert" className="p-2.5 rounded vf-tint-danger text-xs font-mono">
+                  {importError}
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2 px-4 h-14 border-t border-line shrink-0 bg-ink-900">

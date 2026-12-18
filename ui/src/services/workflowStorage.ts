@@ -12,7 +12,7 @@ export interface StickyNoteData {
 
 export interface StoredWorkflow extends PipelineDefinition {
   tags?: string[];
-  category?: 'Podcast' | 'Dialogue' | 'Comms' | 'Radio' | 'Video Dubbing' | 'General';
+  category?: 'Podcast' | 'Dialogue' | 'Comms' | 'Video Dubbing' | 'General';
   sticky_notes?: StickyNoteData[];
   is_active?: boolean;
 }
@@ -146,15 +146,17 @@ const DEFAULT_PRESETS: StoredWorkflow[] = [
         name: 'Studio DSP Mastering',
         node_type: 'audio_filter',
         params: {
-          trim_silence: true,
-          enable_eq: true,
-          eq_low_gain_db: 1.5,
-          eq_mid_gain_db: 2.0,
-          eq_high_gain_db: 1.5,
-          enable_compressor: true,
-          compressor_threshold_db: -16.0,
-          compressor_ratio: 3.0,
-          normalize: true,
+          normalize_peak: 0.95,
+          silence_trim: { threshold_dbfs: -45, padding_ms: 30 },
+          eq: { low_gain_db: 1.5, mid_gain_db: 2.0, high_gain_db: 1.5 },
+          compressor: {
+            threshold_dbfs: -16.0,
+            ratio: 3.0,
+            attack_ms: 15,
+            release_ms: 100,
+            makeup_gain_db: 2.0,
+          },
+          limiter: { ceiling_dbfs: -0.5 },
         },
         position: { x: 1340, y: 120 },
       },
@@ -251,13 +253,17 @@ const DEFAULT_PRESETS: StoredWorkflow[] = [
         name: 'Studio DSP Mastering',
         node_type: 'audio_filter',
         params: {
-          trim_silence: true,
-          enable_eq: true,
-          eq_low_gain_db: 1.0,
-          eq_high_gain_db: 2.0,
-          enable_compressor: true,
-          compressor_threshold_db: -16.0,
-          normalize: true,
+          normalize_peak: 0.95,
+          silence_trim: { threshold_dbfs: -45, padding_ms: 30 },
+          eq: { low_gain_db: 1.0, mid_gain_db: 0.5, high_gain_db: 2.0 },
+          compressor: {
+            threshold_dbfs: -16.0,
+            ratio: 3.0,
+            attack_ms: 15,
+            release_ms: 100,
+            makeup_gain_db: 2.0,
+          },
+          limiter: { ceiling_dbfs: -0.5 },
         },
         position: { x: 740, y: 260 },
       },

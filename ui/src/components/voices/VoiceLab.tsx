@@ -1,29 +1,19 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
   Play,
-  Pause,
   Loader2,
-  Search,
   Upload,
   X,
   Mic,
   Square,
-  RotateCcw,
   CheckCircle2,
   AlertTriangle,
   Key,
   Layers,
   Check,
-  Sliders,
-  Globe,
-  Radio,
   Activity,
   SlidersHorizontal,
   Download,
-  FolderDown,
-  Save,
-  Trash2,
-  Plus,
   FileUp,
   ArrowRightLeft,
   BookA,
@@ -38,6 +28,11 @@ import {
   ChevronDown,
   ChevronUp,
   RefreshCw,
+  Plus,
+  Trash2,
+  Globe,
+  Radio,
+  RotateCcw,
 } from 'lucide-react';
 import { HardwareInfo, RuntimeEndpointStatus, RuntimeStatusResponse, Voice } from '../../types';
 import { isTauriRuntime, openExternalUrl } from '../../services/desktopBridge';
@@ -50,10 +45,22 @@ import {
   getFitBadgeClasses,
 } from '../../services/engineMetadata';
 import { AudioVisualizer } from '../common/AudioVisualizer';
+import {
+  StudioAudioDeck,
+  StudioFader,
+  StudioSelect,
+  StudioSelectOption,
+  StudioSwitch,
+  VuMeter,
+} from '../common/StudioControls';
 import { PronunciationModal } from './PronunciationModal';
 import { VoiceTipsModal } from './VoiceTipsModal';
 import { ManuscriptModal } from './ManuscriptModal';
 import { LanguageDialectBar } from './LanguageDialectBar';
+import { VoiceRoster, VoiceSortMode } from './VoiceRoster';
+import { VoiceDesignModal } from './VoiceDesignModal';
+import { VoiceBlendModal } from './VoiceBlendModal';
+import { VoiceMasteringRack } from './VoiceMasteringRack';
 import {
   AudioProcessor,
   AudioQualityAssessment,
@@ -61,7 +68,6 @@ import {
   DEFAULT_STUDIO_MASTERING,
 } from '../../services/audioProcessor';
 import {
-  MULTILINGUAL_SLANG_PRESETS,
   SlangPreset,
 } from '../../services/slangPresets';
 import {
@@ -84,6 +90,7 @@ import {
 import {
   transliterateToNativeScript,
 } from '../../services/transliterateService';
+import { generateCryptoSafeId, isCustomVoice } from '../../utils/voiceHelpers';
 
 export interface VoiceTake {
   id: string;
@@ -136,28 +143,35 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   );
   const [inspectorTab, setInspectorTab] = useState<'controls' | 'takes'>('controls');
   const [showToolsMenu, setShowToolsMenu] = useState<boolean>(false);
+  const toolsMenuRef = useRef<HTMLDivElement | null>(null);
   const [showEmotionTags, setShowEmotionTags] = useState<boolean>(false);
   const [voiceRosterFilter, setVoiceRosterFilter] = useState<'all' | 'cloned' | 'neural' | 'offline'>('all');
   const [voiceLangFilter, setVoiceLangFilter] = useState<string>('all');
-  const [voiceSortBy, setVoiceSortBy] = useState<'recommended' | 'fidelity' | 'az' | 'za' | 'language'>('recommended');
+  const [voiceSortBy, setVoiceSortBy] = useState<VoiceSortMode>('recommended');
   const [localVoices, setLocalVoices] = useState<Voice[]>(voices);
   useEffect(() => {
     setLocalVoices(voices);
   }, [voices]);
 
-  const isCustomVoice = (v: Voice) =>
-    v.tags?.some((t) => ['cloned', 'designed', 'imported', 'custom', 'blended'].includes(t)) ||
-    v.id.startsWith('cloned-') ||
-    v.id.startsWith('qwen3-cloned-') ||
-    v.id.startsWith('designed-') ||
-    v.id.startsWith('persona-') ||
-    v.id.startsWith('custom-') ||
-    v.id.startsWith('blended-') ||
-    v.id.startsWith('qwen3-blended-');
+  useEffect(() => {
+    if (!showToolsMenu) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (toolsMenuRef.current && !toolsMenuRef.current.contains(e.target as Node)) {
+        setShowToolsMenu(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowToolsMenu(false);
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showToolsMenu]);
 
-  const handleDeleteCustomVoice = (voiceId: string, voiceName: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!window.confirm(`Delete custom voice profile "${voiceName}"?`)) return;
+  const handleDeleteCustomVoice = (voiceId: string) => {
     setLocalVoices((prev) => prev.filter((v) => v.id !== voiceId));
     if (selectedVoiceId === voiceId) {
       setSelectedVoiceId('en-US-AriaNeural');
@@ -391,6 +405,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [stsSpeed, setStsSpeed] = useState<number>(1.0);
   const [stsConvertedUrl, setStsConvertedUrl] = useState<string | null>(null);
   const stsMediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const stsAudioRef = useRef<HTMLAudioElement | null>(null);
   const stsChunksRef = useRef<Blob[]>([]);
   const stsTimerRef = useRef<any>(null);
   const stsFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -880,7 +895,6 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [cloneCaptureStyle, setCloneCaptureStyle] = useState<'guided' | 'freeform'>('guided');
   const [calibrationScriptIdx, setCalibrationScriptIdx] = useState<number>(0);
   const [calibrationTranscriptSynced, setCalibrationTranscriptSynced] = useState<boolean>(false);
-  const [showCloneLangSearch, setShowCloneLangSearch] = useState<boolean>(false);
   const [showCloneTranscriptEditor, setShowCloneTranscriptEditor] = useState<boolean>(false);
   const [showCloneAdvanced, setShowCloneAdvanced] = useState<boolean>(false);
   const [cloneSourceUrl, setCloneSourceUrl] = useState<string>('');
@@ -980,8 +994,6 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     }
   };
 
-  const [languageSearchTerm, setLanguageSearchTerm] = useState<string>('');
-  // Multi-sample additional reference audio for enhanced embedding accuracy
   const [additionalSamples, setAdditionalSamples] = useState<{ id: string; name: string; base64: string }[]>([]);
   const additionalSampleInputRef = useRef<HTMLInputElement | null>(null);
   // Refine voice state
@@ -994,8 +1006,6 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [recordingSeconds, setRecordingSeconds] = useState<number>(0);
   const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
   const [isPreviewPlaying, setIsPreviewPlaying] = useState<boolean>(false);
-  const [previewCurrentTime, setPreviewCurrentTime] = useState<number>(0);
-  const [previewDuration, setPreviewDuration] = useState<number>(0);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [micDevices, setMicDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedMicDeviceId, setSelectedMicDeviceId] = useState<string>('');
@@ -1233,7 +1243,6 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       previewAudioRef.current.load();
     }
     setIsPreviewPlaying(false);
-    setPreviewCurrentTime(0);
   }, [recordedAudioUrl]);
 
   // The recorder owns recordedAudioUrl and stsAudioUrl exclusively, so each revokes
@@ -1360,8 +1369,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     localVoices[0] ||
     voices[0];
 
-  const isRouterConfigured = Boolean(apiKeyInput.trim() && routerModelInput.trim());
-  const canGenerate = selectedVoice?.engine_id !== 'openai-router' || isRouterConfigured;
+  const hasLocalRouterOverride = Boolean(apiKeyInput.trim() && routerModelInput.trim());
+  const canGenerate = true;
 
   const handleCancelGenerate = () => {
     if (synthAbortRef.current) {
@@ -1906,7 +1915,6 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           }
           const url = URL.createObjectURL(result.wavBlob);
           setRecordedAudioUrl(url);
-          setPreviewDuration(result.metrics.durationSeconds);
           armCloneReferenceDetection();
           setCloneAudioBase64(result.wavBase64);
           assessReferenceClip(result.wavBase64);
@@ -1922,7 +1930,6 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           if (recordedAudioUrl) URL.revokeObjectURL(recordedAudioUrl);
           const url = URL.createObjectURL(rawBlob);
           setRecordedAudioUrl(url);
-          setPreviewDuration(recordingSecondsRef.current);
           const reader = new FileReader();
           reader.onloadend = () => {
             const base64data = reader.result;
@@ -1994,8 +2001,6 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     }
     armCloneReferenceDetection();
     setRecordedAudioUrl(null);
-    setPreviewCurrentTime(0);
-    setPreviewDuration(0);
     setPreviewError(null);
     setIsPreviewPlaying(false);
     setCloneAudioBase64('');
@@ -2091,7 +2096,6 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         const result = await AudioProcessor.preprocessForCloning(file);
         if (recordedAudioUrl) URL.revokeObjectURL(recordedAudioUrl);
         setRecordedAudioUrl(URL.createObjectURL(result.wavBlob));
-        setPreviewDuration(result.metrics.durationSeconds);
         armCloneReferenceDetection();
         setCloneAudioBase64(result.wavBase64);
         assessReferenceClip(result.wavBase64);
@@ -2144,7 +2148,6 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         const result = await AudioProcessor.preprocessForCloning(rawBlob);
         if (recordedAudioUrl) URL.revokeObjectURL(recordedAudioUrl);
         setRecordedAudioUrl(URL.createObjectURL(result.wavBlob));
-        setPreviewDuration(result.metrics.durationSeconds);
         armCloneReferenceDetection();
         setCloneAudioBase64(result.wavBase64);
         assessReferenceClip(result.wavBase64);
@@ -2228,7 +2231,6 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       setCloneLanguage('AUTO');
       setCalibrationScriptIdx(0);
       setCalibrationTranscriptSynced(false);
-      setLanguageSearchTerm('');
       setAdditionalSamples([]);
       resetRecording();
     } catch (err: any) {
@@ -2417,7 +2419,6 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       const demo = await AudioProcessor.createDemoReferenceSample(type);
       if (recordedAudioUrl) URL.revokeObjectURL(recordedAudioUrl);
       setRecordedAudioUrl(URL.createObjectURL(demo.wavBlob));
-      setPreviewDuration(demo.metrics.durationSeconds);
       armCloneReferenceDetection();
       setCloneAudioBase64(demo.wavBase64);
       assessReferenceClip(demo.wavBase64);
@@ -2481,214 +2482,43 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
   return (
     <div className="flex-1 flex min-h-0 overflow-hidden bg-app relative">
-      {/* Mobile backdrop for Voice Roster */}
       {showVoiceRoster && (
         <div
-          className="fixed inset-0 z-30 bg-ink-1000/75 backdrop-blur-sm md:hidden"
+          className="fixed inset-0 z-30 bg-ink-1000/80 backdrop-blur-sm md:hidden"
           onClick={() => setShowVoiceRoster(false)}
           aria-hidden
         />
       )}
 
-      {/* Voices List Sidebar */}
-      <aside
-        className={`${
-          showVoiceRoster
-            ? 'fixed inset-y-0 left-0 z-40 w-[min(280px,85vw)] flex shadow-elev2'
-            : 'hidden'
-        } md:static md:z-auto md:flex md:w-[224px] lg:w-[244px] md:shadow-none shrink-0 border-r border-line bg-surface flex-col h-full select-none`}
-      >
-        <div className="p-3 border-b border-line space-y-2.5">
-          <button
-            type="button"
-            onClick={openCloneModalClean}
-            className="vf-btn vf-btn-primary w-full justify-center h-8 text-xs"
-            title="Clone a new voice from microphone, file, or URL"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Clone new voice</span>
-          </button>
+      <input
+        ref={personaFileInputRef}
+        type="file"
+        accept=".voxpersona,.json"
+        onChange={handleImportPersonaFile}
+        className="hidden"
+      />
 
-          <div className="grid grid-cols-3 gap-1.5 text-2xs">
-            <button
-              type="button"
-              onClick={() => setShowDesignModal(true)}
-              className="flex items-center justify-center gap-1 h-7 rounded-md bg-app hover:bg-elevated border border-line text-content-secondary hover:text-content font-medium transition-colors"
-              title="Design synthetic voice from prompt"
-            >
-              <SlidersHorizontal className="w-3 h-3 text-content-muted shrink-0" />
-              <span>Design</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowBlendModal(true)}
-              className="flex items-center justify-center gap-1 h-7 rounded-md bg-app hover:bg-elevated border border-line text-content-secondary hover:text-content font-medium transition-colors"
-              title="Blend two voice profiles"
-            >
-              <ArrowRightLeft className="w-3 h-3 text-content-muted shrink-0" />
-              <span>Blend</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => personaFileInputRef.current?.click()}
-              className="flex items-center justify-center gap-1 h-7 rounded-md bg-app hover:bg-elevated border border-line text-content-secondary hover:text-content font-medium transition-colors"
-              title="Import .voxpersona bundle"
-            >
-              <FolderDown className="w-3 h-3 shrink-0" />
-              <span>Import</span>
-            </button>
-          </div>
-
-          <input
-            ref={personaFileInputRef}
-            type="file"
-            accept=".voxpersona,.json"
-            onChange={handleImportPersonaFile}
-            className="hidden"
-          />
-
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-content-muted" />
-            <input
-              type="text"
-              aria-label="Search voices and languages"
-              placeholder="Search voices, languages…"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="vf-input h-8 pl-8 pr-3 text-xs"
-            />
-          </div>
-
-          <div className="grid grid-cols-4 gap-0.5 bg-ink-900 p-0.5 rounded-lg border border-line text-2xs">
-            {(
-              [
-                { id: 'all', label: 'All' },
-                { id: 'cloned', label: 'Cloned' },
-                { id: 'neural', label: 'Neural' },
-                { id: 'offline', label: 'Local' },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setVoiceRosterFilter(tab.id)}
-                className={`py-1 rounded-md font-medium transition-colors ${
-                  voiceRosterFilter === tab.id
-                    ? 'bg-elevated text-content'
-                    : 'text-content-muted hover:text-content-secondary'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-2 gap-1.5 text-2xs">
-            <select
-              aria-label="Filter voices by language"
-              value={voiceLangFilter}
-              onChange={(e) => setVoiceLangFilter(e.target.value)}
-              className="h-7 bg-well border border-line rounded-md px-1.5 font-mono text-content-secondary hover:border-line-strong focus:border-line-strong focus:outline-none cursor-pointer truncate"
-              title="Filter voices by language"
-            >
-              <option value="all" className="bg-surface text-content">All langs</option>
-              {availableVoiceLanguages.map((langCode) => (
-                <option key={langCode} value={langCode} className="bg-surface text-content">
-                  {langCode}
-                </option>
-              ))}
-            </select>
-
-            <select
-              aria-label="Sort voices"
-              value={voiceSortBy}
-              onChange={(e) => setVoiceSortBy(e.target.value as any)}
-              className="h-7 bg-well border border-line rounded-md px-1.5 font-mono text-content-secondary hover:border-line-strong focus:border-line-strong focus:outline-none cursor-pointer truncate"
-              title="Sort voices"
-            >
-              <option value="recommended" className="bg-surface text-content">Recommended</option>
-              <option value="fidelity" className="bg-surface text-content">Max Quality</option>
-              <option value="az" className="bg-surface text-content">Name (A–Z)</option>
-              <option value="za" className="bg-surface text-content">Name (Z–A)</option>
-              <option value="language" className="bg-surface text-content">Language</option>
-            </select>
-          </div>
-        </div>
-
-          <div tabIndex={0} aria-label="Voice library list" className="flex-1 overflow-y-auto divide-y divide-line/60 pb-6 vf-scroll">
-          {filteredVoices.length === 0 ? (
-            <div className="p-4 text-center space-y-2.5">
-              <p className="text-xs text-content-muted">
-                {voiceRosterFilter === 'cloned' ? 'No cloned voices yet.' : 'No matching voices found.'}
-              </p>
-              {voiceRosterFilter === 'cloned' && (
-                <button
-                  type="button"
-                  onClick={openCloneModalClean}
-                  className="vf-btn vf-btn-primary h-7 text-2xs mx-auto"
-                >
-                  <Mic className="w-3 h-3" />
-                  <span>Clone Voice</span>
-                </button>
-              )}
-            </div>
-          ) : (
-            filteredVoices.map((voice) => {
-            const selected = selectedVoiceId === voice.id;
-            return (
-            <div
-              key={voice.id}
-              onClick={() => handleSelectVoice(voice)}
-              className={`px-3 py-1.5 cursor-pointer transition-colors relative group border-l-2 ${
-                selected
-                  ? 'bg-elevated border-brand'
-                  : 'border-transparent hover:bg-elevated/45'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-1.5">
-                <h4
-                  title={voice.name}
-                  className={`text-xs truncate flex-1 ${selected ? 'text-content font-semibold' : 'text-content-secondary group-hover:text-content'}`}
-                >
-                  {voice.name}
-                </h4>
-                <div className="flex items-center gap-1 shrink-0">
-                  <span className="text-2xs font-mono text-content-muted vf-tnum">
-                    {languageLabel(voice.language)}
-                  </span>
-                  {isCustomVoice(voice) && (
-                    <button
-                      type="button"
-                      onClick={(e) => handleDeleteCustomVoice(voice.id, voice.name, e)}
-                      className="p-1 rounded text-content-muted hover:text-danger hover:bg-danger/15 transition-colors opacity-0 group-hover:opacity-100"
-                      title="Delete custom voice profile"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="flex items-center justify-between mt-0.5 text-2xs text-content-muted">
-                <span className="truncate flex items-center gap-1" title={`${voice.engine_id} · ${voice.id}`}>
-                  <span className="truncate">
-                    {ENGINE_REFERENCE_MAP[voice.engine_id]?.name || voice.engine_id}
-                  </span>
-                  {(voice.id.toLowerCase().includes('x_low') || voice.id.toLowerCase().endsWith('-low')) && (
-                    <span className="px-1 rounded bg-app border border-line text-2xs text-content-muted">compact</span>
-                  )}
-                </span>
-                {isCustomVoice(voice) && voice.similarity_score !== undefined && (
-                  <span className={`font-mono vf-tnum ${voice.similarity_score >= 0.85 ? 'text-success' : 'text-content-muted'}`}>
-                    {(voice.similarity_score * 100).toFixed(0)}% match
-                  </span>
-                )}
-              </div>
-            </div>
-            );
-          })
-          )}
-        </div>
-      </aside>
+      <VoiceRoster
+        showMobileDrawer={showVoiceRoster}
+        onCloseMobileDrawer={() => setShowVoiceRoster(false)}
+        filteredVoices={filteredVoices}
+        selectedVoiceId={selectedVoiceId}
+        onSelectVoice={handleSelectVoice}
+        onDeleteCustomVoice={handleDeleteCustomVoice}
+        onOpenClone={openCloneModalClean}
+        onOpenDesign={() => setShowDesignModal(true)}
+        onOpenBlend={() => setShowBlendModal(true)}
+        onTriggerImport={() => personaFileInputRef.current?.click()}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        rosterFilter={voiceRosterFilter}
+        onRosterFilterChange={setVoiceRosterFilter}
+        langFilter={voiceLangFilter}
+        onLangFilterChange={setVoiceLangFilter}
+        availableLanguages={availableVoiceLanguages}
+        sortBy={voiceSortBy}
+        onSortByChange={setVoiceSortBy}
+      />
 
       {/* Synthesis Playground */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
@@ -2736,7 +2566,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             <button
               type="button"
               onClick={openCloneModalClean}
-              className="vf-btn h-8 px-2.5"
+              className="vf-btn h-8 px-2.5 md:hidden"
               title="Open Voice Cloning Studio"
             >
               <Mic className="w-3.5 h-3.5" />
@@ -2769,11 +2599,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             </div>
 
             {/* Studio Tools Menu (Lexicon, Manuscript, Presets, Persona, Tips, Refine) */}
-            <div className="relative">
+            <div className="relative" ref={toolsMenuRef}>
               <button
                 type="button"
                 onClick={() => setShowToolsMenu((v) => !v)}
                 aria-expanded={showToolsMenu}
+                aria-haspopup="menu"
                 className="vf-btn h-8"
               >
                 <span>Tools</span>
@@ -2781,8 +2612,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               </button>
               {showToolsMenu && (
                 <div
-                  className="absolute right-0 mt-1.5 w-56 rounded-lg bg-surface border border-line-strong shadow-elev2 p-1.5 space-y-0.5 z-50"
-                  onMouseLeave={() => setShowToolsMenu(false)}
+                  role="menu"
+                  className="absolute right-0 mt-1.5 w-56 rounded-md bg-surface border border-line-strong shadow-elev2 p-1.5 space-y-0.5 z-50"
                 >
                   <button
                     type="button"
@@ -2985,53 +2816,49 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               )}
 
           {studioPlaygroundMode === 'sts' ? (
-            <div className="p-5 rounded-lg bg-surface border border-line space-y-5 animate-in fade-in duration-200">
-              <div className="flex items-center justify-between border-b border-line pb-3">
-                <div className="flex items-center space-x-2.5">
-                  <span className="p-2 rounded-lg bg-elevated text-content border border-line">
-                    <ArrowRightLeft className="w-5 h-5" />
+            <div className="p-4 sm:p-5 rounded-md bg-surface border border-line space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="p-1.5 rounded bg-elevated text-content border border-line shrink-0">
+                    <ArrowRightLeft className="w-4 h-4" />
                   </span>
-                  <div>
-                    <h3 className="text-sm font-bold text-content tracking-wider font-mono">
-                      Voice Changer Studio (Speech-to-Speech)
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-content">
+                      Voice Changer (Speech-to-Speech)
                     </h3>
-                      <p className="text-xs text-content-secondary mt-0.5">
-                      Record or upload speech to convert timbre and vocal characteristics into <strong>{selectedVoice?.name || 'Selected Voice'}</strong>.
+                    <p className="text-xs text-content-secondary mt-0.5 truncate">
+                      Record or upload speech to convert into <strong>{selectedVoice?.name || 'Selected Voice'}</strong>.
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center space-x-2">
-                  <span className="px-2.5 py-1 rounded-full bg-elevated border border-line text-content text-2xs font-mono font-medium">
-                    Zero-Latency Pipeline
-                  </span>
-                </div>
+                <span className="vf-chip font-mono shrink-0">Server conversion</span>
               </div>
 
               {/* Step 1: Input Audio */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {/* Microphone Recording Card */}
-                <div className="p-4 rounded-lg bg-surface border border-line flex flex-col justify-between space-y-3">
+                <div className="p-4 rounded-md bg-well border border-line flex flex-col justify-between gap-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-content font-mono flex items-center gap-1.5">
-                      <Mic className="w-4 h-4 text-content" />
-                      <span>Live Microphone Input</span>
+                    <span className="text-xs font-semibold text-content flex items-center gap-1.5">
+                      <Mic className="w-3.5 h-3.5 text-content-muted" />
+                      <span>Microphone Input</span>
                     </span>
                     {stsIsRecording && (
-                      <span className="flex items-center space-x-1.5 text-danger text-xs font-mono font-bold animate-pulse">
+                      <span className="flex items-center gap-1.5 text-danger text-xs font-mono font-semibold vf-tnum">
                         <span className="w-2 h-2 rounded-full bg-danger" />
                         <span>00:{stsRecordingDuration.toString().padStart(2, '0')}</span>
                       </span>
                     )}
                   </div>
 
-                  <div className="flex items-center justify-center py-2">
+                  <div className="flex items-center justify-center py-1.5">
                     {stsIsRecording ? (
                       <button
                         type="button"
                         onClick={handleStopStsRecording}
                         className="vf-btn vf-tint-danger h-8 px-4 text-xs"
                       >
-                        <Square className="w-4 h-4 fill-white" />
+                        <Square className="w-3.5 h-3.5 fill-current" />
                         <span>Stop Recording</span>
                       </button>
                     ) : (
@@ -3040,34 +2867,34 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         onClick={handleStartStsRecording}
                         className="vf-btn vf-btn-primary h-8 px-4 text-xs"
                       >
-                        <Mic className="w-4 h-4" />
+                        <Mic className="w-3.5 h-3.5" />
                         <span>Record Microphone</span>
                       </button>
                     )}
                   </div>
 
-                    <p className="text-2xs text-content-muted text-center font-mono">
-                    Speak naturally. Speech pauses and dynamics are preserved.
+                  <p className="text-2xs text-content-muted text-center">
+                    Speech pauses and timing dynamics are preserved.
                   </p>
                 </div>
 
                 {/* File Upload Card */}
-                <div className="p-4 rounded-lg bg-surface border border-line flex flex-col justify-between space-y-3">
+                <div className="p-4 rounded-md bg-well border border-line flex flex-col justify-between gap-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-content font-mono flex items-center gap-1.5">
-                      <Upload className="w-4 h-4 text-content-secondary" />
+                    <span className="text-xs font-semibold text-content flex items-center gap-1.5">
+                      <Upload className="w-3.5 h-3.5 text-content-muted" />
                       <span>Audio File Input</span>
                     </span>
-                      <span className="text-2xs text-content-muted font-mono">WAV, MP3, OGG, WEBM</span>
+                    <span className="text-2xs text-content-muted font-mono">WAV, MP3, OGG, WEBM</span>
                   </div>
 
-                  <div className="flex items-center justify-center py-2">
+                  <div className="flex items-center justify-center py-1.5">
                     <button
                       type="button"
                       onClick={() => stsFileInputRef.current?.click()}
                       className="vf-btn h-8 px-4 text-xs"
                     >
-                      <FileUp className="w-4 h-4 text-content-secondary" />
+                      <FileUp className="w-3.5 h-3.5 text-content-secondary" />
                       <span>Select Audio File</span>
                     </button>
                     <input
@@ -3079,56 +2906,52 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     />
                   </div>
 
-                    <p className="text-2xs text-content-muted text-center font-mono truncate">
+                  <p className="text-2xs text-content-muted text-center font-mono truncate">
                     {stsInputFileName || 'No input audio loaded yet'}
                   </p>
                 </div>
               </div>
 
-              {/* Input Audio Preview Player */}
+              {/* Input Audio Preview Deck */}
               {stsAudioUrl && (
-                <div className="p-3 bg-surface rounded-lg border border-line flex items-center justify-between gap-3">
-                  <div className="flex items-center space-x-2.5 truncate max-w-sm">
-                    <span className="w-2 h-2 rounded-full bg-brand" />
-                    <span className="text-xs text-content font-mono truncate">{stsInputFileName}</span>
-                  </div>
-                    <audio controls src={stsAudioUrl} className="h-8 w-64 rounded bg-app" />
+                <div className="space-y-1.5">
+                  <audio ref={stsAudioRef} src={stsAudioUrl} className="hidden" preload="metadata" />
+                  <StudioAudioDeck
+                    audioElement={stsAudioRef.current}
+                    src={stsAudioUrl}
+                    label={stsInputFileName || 'Source recording'}
+                    meta="Source input"
+                    compact
+                  />
                 </div>
               )}
 
               {/* Controls: Speed & Tempo */}
-              <div className="p-4 bg-surface rounded-lg border border-line grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-mono">
-                <div>
-                  <div className="flex justify-between text-content-secondary mb-1">
-                    <span>Target Voice Playback Speed:</span>
-                    <strong className="text-content">{stsSpeed.toFixed(2)}x</strong>
-                  </div>
-                  <input
-                    type="range"
-                    min="0.6"
-                    max="1.8"
-                    step="0.05"
-                    value={stsSpeed}
-                    onChange={(e) => setStsSpeed(parseFloat(e.target.value))}
-                    className="w-full accent-brand"
-                  />
-                </div>
+              <div className="p-3.5 bg-well rounded-md border border-line grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+                <StudioFader
+                  label="Playback speed"
+                  min={0.6}
+                  max={1.8}
+                  step={0.05}
+                  defaultValue={1.0}
+                  value={stsSpeed}
+                  onChange={setStsSpeed}
+                  valueDisplay={`${stsSpeed.toFixed(2)}x`}
+                />
 
-                <div className="flex items-center justify-between sm:justify-end sm:space-x-4">
-                  <label className="flex items-center space-x-2 text-content-secondary cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={stsPreserveTempo}
-                      onChange={(e) => setStsPreserveTempo(e.target.checked)}
-                      className="accent-brand w-4 h-4"
-                    />
-                    <span>Preserve Natural Speech Tempo</span>
-                  </label>
+                <div className="flex items-center sm:justify-end">
+                  <StudioSwitch
+                    checked={stsPreserveTempo}
+                    onChange={setStsPreserveTempo}
+                    label="Preserve natural tempo"
+                    description="Keep original pacing and breath intervals"
+                    size="sm"
+                  />
                 </div>
               </div>
 
               {/* Action Button */}
-              <div className="flex items-center space-x-3 pt-2">
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
                 <button
                   type="button"
                   onClick={handleConvertVoice}
@@ -3138,12 +2961,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   {stsIsConverting ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Converting Voice via Neural STS...</span>
+                      <span>Converting voice…</span>
                     </>
                   ) : (
                     <>
                       <ArrowRightLeft className="w-4 h-4" />
-                      <span>Convert Voice to {selectedVoice?.name || 'Target Voice'}</span>
+                      <span>Convert voice to {selectedVoice?.name || 'Target Voice'}</span>
                     </>
                   )}
                 </button>
@@ -3159,18 +2982,26 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 )}
               </div>
               {stsError && (
-                <div className="p-3 rounded-lg bg-danger/10 border border-danger/30 text-danger text-xs flex items-center justify-between">
-                  <div className="flex items-center space-x-2">
+                <div className="p-3 rounded-md bg-danger/10 border border-danger/30 text-danger text-xs flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
                     <AlertTriangle className="w-4 h-4 text-danger shrink-0" />
-                    <span>{stsError}</span>
+                    <span className="truncate">{stsError}</span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setStsError(null)}
-                    className="text-danger/70 hover:text-danger p-1"
+                    aria-label="Dismiss error"
+                    className="text-danger/70 hover:text-danger p-1 shrink-0"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
+                </div>
+              )}
+
+              {stsConvertedUrl && audioUrl && (
+                <div className="pt-2 border-t border-line space-y-2">
+                  <span className="vf-label block">Converted Output Monitor</span>
+                  <AudioVisualizer audioElement={audioRef.current} isPlaying={isPlaying} />
                 </div>
               )}
             </div>
@@ -3332,36 +3163,38 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           )}
 
           {selectedVoice?.engine_id === 'openai-router' && (
-            <div className="p-4 rounded-lg bg-well border border-line space-y-3.5 text-xs">
+            <div className="p-4 rounded-md bg-well border border-line space-y-3.5 text-xs">
               <div className="flex items-center justify-between border-b border-line pb-2">
-                <div className="flex items-center space-x-2 text-content-secondary font-semibold">
+                <div className="flex items-center gap-2 text-content-secondary font-semibold">
                   <Key className="w-4 h-4" />
-                  <span>External Router Platform & Credentials</span>
+                  <span>External Router Platform &amp; Credentials</span>
                 </div>
-                  <span className="text-2xs font-mono text-content-muted">Stored in browser</span>
+                <span className="text-2xs font-mono text-content-muted">Browser override</span>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-2xs font-mono text-content-secondary mb-1">
                     Router Provider
                   </label>
-                  <select
+                  <StudioSelect
+                    aria-label="Router Provider"
                     value={routerProvider}
-                    onChange={(e) => handleProviderChange(e.target.value as any)}
-                    className="vf-input w-full h-8 px-2.5 text-xs font-mono cursor-pointer"
-                  >
-                    <option value="openrouter">OpenRouter (openrouter.ai)</option>
-                    <option value="openai">OpenAI Direct (api.openai.com)</option>
-                    <option value="groq">Groq Cloud (api.groq.com)</option>
-                    <option value="together">Together AI (together.xyz)</option>
-                    <option value="custom">Custom Server / Local URL</option>
-                  </select>
+                    onChange={(v) => handleProviderChange(v as 'openrouter' | 'openai' | 'groq' | 'together' | 'custom')}
+                    options={[
+                      { value: 'openrouter', label: 'OpenRouter (openrouter.ai)' },
+                      { value: 'openai', label: 'OpenAI Direct (api.openai.com)' },
+                      { value: 'groq', label: 'Groq Cloud (api.groq.com)' },
+                      { value: 'together', label: 'Together AI (together.xyz)' },
+                      { value: 'custom', label: 'Custom Server / Local URL' },
+                    ]}
+                    searchable={false}
+                  />
                 </div>
 
                 <div>
                   <label className="block text-2xs font-mono text-content-secondary mb-1">
-                    Exact Model ID *
+                    Model ID (optional with server env)
                   </label>
                   <input
                     type="text"
@@ -3376,7 +3209,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               {routerProvider === 'custom' && (
                 <div>
                   <label className="block text-2xs font-mono text-content-secondary mb-1">
-                    Custom Base URL *
+                    Custom Base URL
                   </label>
                   <input
                     type="text"
@@ -3390,9 +3223,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
               <div>
                 <label className="block text-2xs font-mono text-content-secondary mb-1">
-                  API Key / Bearer Token *
+                  API Key / Bearer Token (optional if set on server)
                 </label>
-                <div className="flex items-center space-x-2">
+                <div className="flex items-center gap-2">
                   <input
                     type="password"
                     placeholder={
@@ -3406,28 +3239,28 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     }
                     value={apiKeyInput}
                     onChange={(e) => setApiKeyInput(e.target.value)}
-                    className="vf-input flex-1 h-7 px-3 text-xs font-mono"
+                    className="vf-input flex-1 h-8 px-3 text-xs font-mono"
                   />
                   <button
+                    type="button"
                     onClick={handleSaveRouterConfig}
-                    className="vf-btn h-7 px-3 text-2xs"
+                    className="vf-btn h-8 px-3 text-2xs"
                   >
                     {keySaved ? (
                       <>
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Saved!</span>
+                        <Check className="w-3.5 h-3.5 text-success" />
+                        <span>Saved</span>
                       </>
                     ) : (
-                      <span>Save Config</span>
+                      <span>Save override</span>
                     )}
                   </button>
                 </div>
               </div>
 
-              {!isRouterConfigured && (
-                <div className="p-2.5 rounded bg-elevated border border-line text-content text-2xs font-mono flex items-center space-x-2">
-                  <AlertTriangle className="w-4 h-4 text-content shrink-0" />
-                  <span>Enter API key and exact Model ID to enable external neural synthesis.</span>
+              {!hasLocalRouterOverride && (
+                <div className="p-2 rounded bg-surface border border-line text-content-secondary text-2xs font-mono">
+                  Requests forward to server router settings (<code className="text-content">--router-url</code> / <code className="text-content">VOXFORGE_ROUTER_API_KEY</code>) unless overridden above.
                 </div>
               )}
             </div>
@@ -3504,15 +3337,15 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         <ArrowRightLeft className="w-3 h-3" />
                         <span>Transliterate</span>
                       </button>
-                      <label className="inline-flex items-center gap-1 text-2xs font-mono text-content-secondary cursor-pointer px-2 h-7 rounded-md bg-ink-900 border border-line">
-                        <input
-                          type="checkbox"
+                      <div className="px-2 h-7 rounded border border-line bg-ink-900 flex items-center">
+                        <StudioSwitch
                           checked={autoTransliterateOnSynth}
-                          onChange={(e) => setAutoTransliterateOnSynth(e.target.checked)}
-                          className="accent-brand w-3 h-3"
+                          onChange={setAutoTransliterateOnSynth}
+                          size="sm"
+                          label="Auto"
+                          aria-label="Auto transliterate on synthesis"
                         />
-                        <span>Auto</span>
-                      </label>
+                      </div>
                     </>
                   )}
 
@@ -3987,584 +3820,31 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             </div>
           </div>
 
-          {/* Pro Studio Mastering Rack & Multilingual Cadence Humanizer */}
           {studioMode && (
-            <div className="rounded-lg bg-ink-900 border border-line overflow-hidden transition-all animate-in fade-in duration-200">
-              {/* Rack Header Tabs */}
-              <div className="bg-surface border-b border-line px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center space-x-2">
-                  <div className="p-1 rounded bg-elevated border border-line text-content-muted">
-                    <Radio className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 className="text-xs font-semibold text-content flex items-center space-x-2">
-                      <span>VoxForge Pro Studio mastering rack</span>
-                        <span className="px-1.5 py-0.5 rounded text-2xs font-mono bg-elevated text-content-secondary border border-line">
-                        DSP 24kHz
-                      </span>
-                    </h3>
-                      <p className="text-2xs text-content-secondary font-mono">
-                      Analog harmonics, 4-band parametric EQ, acoustic convolution & multilingual humanizer
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center space-x-2">
-                  <div className="vf-segment" role="tablist" aria-label="Studio processing">
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={activeStudioTab === 'mastering'}
-                      onClick={() => setActiveStudioTab('mastering')}
-                      className={`vf-segment-item font-mono ${activeStudioTab === 'mastering' ? 'is-active' : ''}`}
-                    >
-                      <SlidersHorizontal className="w-3.5 h-3.5" />
-                      <span>Analog warmth &amp; EQ</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={activeStudioTab === 'slang'}
-                      onClick={() => setActiveStudioTab('slang')}
-                      className={`vf-segment-item font-mono ${activeStudioTab === 'slang' ? 'is-active' : ''}`}
-                    >
-                      <Globe className="w-3.5 h-3.5" />
-                      <span>Slang ({MULTILINGUAL_SLANG_PRESETS.length})</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={activeStudioTab === 'presets'}
-                      onClick={() => setActiveStudioTab('presets')}
-                      className={`vf-segment-item font-mono ${activeStudioTab === 'presets' ? 'is-active' : ''}`}
-                    >
-                      <FolderDown className="w-3.5 h-3.5" />
-                      <span>Presets ({customPresets.length})</span>
-                    </button>
-                  </div>
-
-                    <label className="flex items-center space-x-1.5 text-xs font-mono cursor-pointer px-2 py-1 rounded bg-app border border-line text-content-secondary">
-                    <input
-                      type="checkbox"
-                      checked={studioConfig.enabled}
-                      onChange={(e) =>
-                        setStudioConfig((prev) => ({ ...prev, enabled: e.target.checked }))
-                      }
-                      className="accent-brand w-3.5 h-3.5"
-                    />
-                    <span>Master DSP: <strong className={studioConfig.enabled ? 'text-content' : 'text-content-muted'}>{studioConfig.enabled ? 'Active' : 'Bypass'}</strong></span>
-                  </label>
-                </div>
-              </div>
-
-              {/* Tab 1: Analog Warmth & Mastering DSP */}
-              {activeStudioTab === 'mastering' && (
-                <div className="p-4 space-y-4">
-                  {/* Quick Preset Bar */}
-                  <div className="flex items-center justify-between bg-surface p-2.5 rounded-lg border border-line text-xs">
-                    <span className="text-2xs font-mono text-content-secondary flex items-center space-x-1">
-                      <Sliders className="w-3 h-3 text-content-muted" />
-                      <span>Master presets:</span>
-                    </span>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          applyMasteringPreset('intimate');
-                          setInstruct('intimate close-mic narration with warm chest clarity');
-                        }}
-                        className="px-2.5 py-1 rounded bg-elevated hover:bg-elevated text-content border border-line text-2xs font-mono transition-colors"
-                        title="Apply +3.5 dB low warmth, -1.5 dB harshness dip, and -4.5 dB close-mic air contour"
-                      >
-                        Close-Mic Intimate
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applyMasteringPreset('podcast')}
-                        className="px-2.5 py-1 rounded bg-elevated hover:bg-elevated text-content-secondary hover:text-content border border-line text-2xs font-mono transition-colors"
-                      >
-                        Warm Podcast
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applyMasteringPreset('radio')}
-                        className="px-2.5 py-1 rounded bg-elevated hover:bg-elevated text-content-secondary hover:text-content border border-line text-2xs font-mono transition-colors"
-                      >
-                        Broadcast DJ
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applyMasteringPreset('audiophile')}
-                        className="px-2.5 py-1 rounded bg-elevated hover:bg-elevated text-content-secondary hover:text-content border border-line text-2xs font-mono transition-colors"
-                      >
-                        Audiophile Crisp
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applyMasteringPreset('flat')}
-                        className="px-2.5 py-1 rounded bg-elevated hover:bg-line text-content-secondary hover:text-content border border-line text-2xs font-mono transition-colors"
-                      >
-                        Reset Flat
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Parameter Sliders Grid */}
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                    {/* Tube Warmth Saturation */}
-                    <div className="bg-surface p-3 rounded-lg border border-line space-y-2">
-                      <div className="flex justify-between text-xs font-mono">
-                        <span className="text-content-secondary">Tube Warmth</span>
-                        <span className="text-content font-bold">{studioConfig.tubeDrive}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min="0"
-                        max="100"
-                        step="1"
-                        value={studioConfig.tubeDrive}
-                        onChange={(e) =>
-                          setStudioConfig((prev) => ({
-                            ...prev,
-                            tubeDrive: parseInt(e.target.value, 10),
-                          }))
-                        }
-                        className="w-full accent-brand cursor-pointer"
-                      />
-                      <p className="text-2xs text-content-muted font-mono leading-tight">
-                        Analog 2nd/3rd harmonics & soft-clipping tape drive
-                      </p>
-                    </div>
-
-                    {/* De-Esser */}
-                    <div className="bg-surface p-3 rounded-lg border border-line space-y-2">
-                      <div className="flex justify-between text-xs font-mono">
-                        <span className="text-content-secondary">De-Esser (6.5kHz)</span>
-                        <span className="text-content-secondary font-bold">{studioConfig.deEsserStrength}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min="0"
-                        max="100"
-                        step="1"
-                        value={studioConfig.deEsserStrength}
-                        onChange={(e) =>
-                          setStudioConfig((prev) => ({
-                            ...prev,
-                            deEsserStrength: parseInt(e.target.value, 10),
-                          }))
-                        }
-                        className="w-full accent-brand cursor-pointer"
-                      />
-                      <p className="text-2xs text-content-muted font-mono leading-tight">
-                        Attenuates harsh sibilants and mic clicks
-                      </p>
-                    </div>
-
-                    {/* Room Reverb Simulator */}
-                    <div className="bg-surface p-3 rounded-lg border border-line space-y-2">
-                      <div className="flex justify-between text-xs font-mono">
-                        <span className="text-content-secondary">Acoustic Room</span>
-                        <span className="text-content font-bold">{studioConfig.reverbMix}%</span>
-                      </div>
-                      <select
-                        value={studioConfig.roomReverb}
-                        onChange={(e) =>
-                          setStudioConfig((prev) => ({
-                            ...prev,
-                            roomReverb: e.target.value as any,
-                          }))
-                        }
-                        className="w-full bg-app border border-line rounded px-2 py-1 text-xs text-content font-mono cursor-pointer"
-                      >
-                        <option value="dry">Dry Booth (Anechoic)</option>
-                        <option value="booth">Vocal Booth (Short)</option>
-                        <option value="podcast">Podcast Studio</option>
-                        <option value="broadcast">Live Broadcast Room</option>
-                        <option value="hall">Scoring Hall (Lush)</option>
-                      </select>
-                      <input
-                        type="range"
-                        min="0"
-                        max="40"
-                        step="1"
-                        value={studioConfig.reverbMix}
-                        onChange={(e) =>
-                          setStudioConfig((prev) => ({
-                            ...prev,
-                            reverbMix: parseInt(e.target.value, 10),
-                          }))
-                        }
-                        className="w-full accent-brand cursor-pointer"
-                      />
-                    </div>
-
-                    {/* Compressor & Limiter */}
-                    <div className="bg-surface p-3 rounded-lg border border-line space-y-2">
-                      <div className="flex justify-between text-xs font-mono">
-                        <span className="text-content-secondary">Broadcast Limiter</span>
-                        <span className="text-content font-semibold">{studioConfig.compressorRatio}:1</span>
-                      </div>
-                      <input
-                        type="range"
-                        min="1"
-                        max="8"
-                        step="0.5"
-                        value={studioConfig.compressorRatio}
-                        onChange={(e) =>
-                          setStudioConfig((prev) => ({
-                            ...prev,
-                            compressorRatio: parseFloat(e.target.value),
-                          }))
-                        }
-                        className="w-full accent-brand cursor-pointer"
-                      />
-                      <div className="flex justify-between text-2xs text-content-muted font-mono">
-                        <span>Makeup: +{studioConfig.makeupGainDb}dB</span>
-                        <span>Rumble: 80Hz Cut</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 4-Band Parametric Mastering EQ */}
-                  <div className="bg-surface p-3 rounded-lg border border-line space-y-3">
-                    <div className="flex items-center justify-between text-xs font-mono">
-                      <span className="text-content-secondary font-semibold flex items-center space-x-1.5">
-                        <Activity className="w-3.5 h-3.5 text-content" />
-                        <span>4-Band Parametric Mastering Equalizer</span>
-                      </span>
-                        <span className="text-2xs text-content-secondary bg-elevated px-2 py-0.5 rounded border border-line">
-                        80Hz High-Pass Active
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-4">
-                      <div>
-                        <div className="flex justify-between text-2xs font-mono mb-1">
-                          <span className="text-content-secondary">Low Warmth (120Hz)</span>
-                          <span className="text-content">
-                            {studioConfig.lowWarmthGainDb > 0 ? `+${studioConfig.lowWarmthGainDb}` : studioConfig.lowWarmthGainDb} dB
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min="-6"
-                          max="10"
-                          step="0.5"
-                          value={studioConfig.lowWarmthGainDb}
-                          onChange={(e) =>
-                            setStudioConfig((prev) => ({
-                              ...prev,
-                              lowWarmthGainDb: parseFloat(e.target.value),
-                            }))
-                          }
-                          className="w-full accent-brand cursor-pointer"
-                        />
-                        <span className="text-2xs text-content-muted font-mono">Chest resonance</span>
-                      </div>
-
-                      <div>
-                        <div className="flex justify-between text-2xs font-mono mb-1">
-                          <span className="text-content-secondary">Mid Presence (1.2kHz)</span>
-                          <span className="text-content">
-                            {studioConfig.midPresenceGainDb > 0 ? `+${studioConfig.midPresenceGainDb}` : studioConfig.midPresenceGainDb} dB
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min="-6"
-                          max="10"
-                          step="0.5"
-                          value={studioConfig.midPresenceGainDb}
-                          onChange={(e) =>
-                            setStudioConfig((prev) => ({
-                              ...prev,
-                              midPresenceGainDb: parseFloat(e.target.value),
-                            }))
-                          }
-                          className="w-full accent-brand cursor-pointer"
-                        />
-                        <span className="text-2xs text-content-muted font-mono">Vocal intelligibility</span>
-                      </div>
-
-                      <div>
-                        <div className="flex justify-between text-2xs font-mono mb-1">
-                          <span className="text-content-secondary">High Air (10kHz)</span>
-                          <span className="text-content">
-                            {studioConfig.highAirGainDb > 0 ? `+${studioConfig.highAirGainDb}` : studioConfig.highAirGainDb} dB
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min="-6"
-                          max="10"
-                          step="0.5"
-                          value={studioConfig.highAirGainDb}
-                          onChange={(e) =>
-                            setStudioConfig((prev) => ({
-                              ...prev,
-                              highAirGainDb: parseFloat(e.target.value),
-                            }))
-                          }
-                          className="w-full accent-brand cursor-pointer"
-                        />
-                        <span className="text-2xs text-content-muted font-mono">Sheen & breath fidelity</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Tab 2: Multilingual Slang & Human Cadence */}
-              {activeStudioTab === 'slang' && (
-                <div className="p-4 space-y-4">
-                  {/* Human Cadence Micro-Pause Option */}
-                  <div className="flex items-start justify-between bg-surface p-3 rounded-lg border border-line">
-                    <div className="space-y-1">
-                      <div className="flex items-center space-x-2">
-                        <input
-                          type="checkbox"
-                          id="humanizeCadenceCheck"
-                          checked={humanizeCadence}
-                          onChange={(e) => setHumanizeCadence(e.target.checked)}
-                          className="accent-brand w-4 h-4 cursor-pointer mt-0.5"
-                        />
-                        <label
-                          htmlFor="humanizeCadenceCheck"
-                          className="text-xs font-bold text-content cursor-pointer"
-                        >
-                          Conversational Cadence & Micro-Pause Humanizer
-                        </label>
-                      </div>
-                        <p className="text-2xs text-content-secondary leading-relaxed pl-6">
-                        Eliminates rigid robotic monotony by synthesizing natural breath points, micro-pauses at conjunctions (and, but, because), and natural sentence cadence.
-                      </p>
-                    </div>
-                      <span className="text-2xs font-mono px-2 py-0.5 rounded bg-elevated text-content border border-line shrink-0">
-                      Anti-Robotic
-                    </span>
-                  </div>
-
-                  {/* Slang Dialect Cards Grid */}
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-mono text-content-secondary font-semibold">
-                        Global Slang & Dialect Presets (Click to Apply)
-                      </span>
-                        <span className="text-2xs text-content-muted font-mono">
-                        10 Languages Supported
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-64 overflow-y-auto pr-1">
-                      {MULTILINGUAL_SLANG_PRESETS.map((preset) => {
-                        const isSelected = selectedSlangId === preset.id;
-                        return (
-                          <div
-                            key={preset.id}
-                            onClick={() => handleApplySlangPreset(preset)}
-                            className={`p-3 rounded-lg border text-left cursor-pointer transition-all ${
-                              isSelected
-                                ? 'bg-elevated border-line'
-                                : 'bg-surface border-line hover:border-line-strong hover:bg-surface-2'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between mb-1">
-                              <div className="flex items-center space-x-1.5">
-                                <span className="text-base">{preset.flag}</span>
-                                <span className="text-xs font-bold text-content">{preset.dialect}</span>
-                              </div>
-                                <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-app text-content-secondary border border-line">
-                                {preset.langCode}
-                              </span>
-                            </div>
-
-                              <p className="text-2xs text-content-secondary line-clamp-2 italic mb-1.5">
-                              "{preset.sampleText}"
-                            </p>
-
-                              <div className="flex items-center justify-between text-2xs font-mono text-content-muted">
-                              <span>{preset.cadenceHints}</span>
-                              <span className="text-content font-semibold">
-                                {preset.speed}x / {preset.pitch > 0 ? `+${preset.pitch}` : preset.pitch}st
-                              </span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Tab 3: Custom Presets & Upload */}
-              {activeStudioTab === 'presets' && (
-                <div className="p-4 space-y-4">
-                  {/* Upload Dropzone */}
-                  <div
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      setIsDraggingPreset(true);
-                    }}
-                    onDragLeave={() => setIsDraggingPreset(false)}
-                    onDrop={handlePresetDrop}
-                    onClick={() => presetFileInputRef.current?.click()}
-                    className={`p-6 rounded-lg border-2 border-dashed text-center cursor-pointer transition-all ${
-                      isDraggingPreset
-                        ? 'border-line-strong bg-elevated'
-                        : 'border-line bg-surface hover:border-line-strong hover:bg-elevated'
-                    }`}
-                  >
-                    <div className="flex flex-col items-center justify-center space-y-2">
-                      <div className="p-2.5 rounded-full bg-elevated border border-line text-content-secondary">
-                        <FileUp className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <div className="text-xs font-bold text-content flex items-center justify-center space-x-1.5">
-                          <span>Drop custom voice preset file here or click to browse</span>
-                            <span className="px-1.5 py-0.5 rounded text-2xs font-mono bg-elevated text-content-secondary border border-line">
-                            .json / .voxpreset
-                          </span>
-                        </div>
-                          <p className="text-2xs text-content-secondary mt-1 max-w-md mx-auto">
-                          Upload complete studio presets containing voice ID, speed, pitch, analog warmth, 4-band mastering EQ, and acoustic reverb settings.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Save Current Configuration Row */}
-                  <div className="bg-surface p-3 rounded-lg border border-line flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center space-x-2">
-                      <Save className="w-4 h-4 text-content shrink-0" />
-                      <span className="text-xs font-semibold text-content">Save Current Setup:</span>
-                    </div>
-                    <div className="flex-1 flex items-center space-x-2 min-w-0 sm:min-w-[240px]">
-                      <input
-                        type="text"
-                        value={newPresetName}
-                        onChange={(e) => setNewPresetName(e.target.value)}
-                        placeholder="Preset Name (e.g. My Warm Podcast Studio)"
-                        className="vf-input flex-1 h-7 px-3 text-xs font-mono"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleSaveCurrentPreset}
-                        className="vf-btn vf-btn-primary h-8 px-3 text-xs font-mono shrink-0"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Save Preset</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Presets List */}
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-mono text-content-secondary font-semibold flex items-center space-x-1.5">
-                        <FolderDown className="w-3.5 h-3.5 text-content-secondary" />
-                        <span>Saved & Uploaded Presets ({customPresets.length})</span>
-                      </span>
-                        <span className="text-2xs text-content-muted font-mono">
-                        Stored in browser & ready for export
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-72 overflow-y-auto pr-1">
-                      {customPresets.map((preset) => {
-                        const isActive = activePresetId === preset.id;
-                        return (
-                          <div
-                            key={preset.id}
-                            className={`p-3.5 rounded-lg border text-left transition-all ${
-                              isActive
-                                ? 'bg-elevated border-line '
-                                : 'bg-surface border-line hover:border-line-strong hover:bg-surface-2'
-                            }`}
-                          >
-                            <div className="flex items-start justify-between gap-2 mb-1.5">
-                              <div>
-                                <h4 className="text-xs font-bold text-content flex items-center space-x-1.5">
-                                  <span>{preset.name}</span>
-                                  {isActive && (
-                                    <span className="vf-chip vf-chip-amber text-2xs font-mono">
-                                      ACTIVE
-                                    </span>
-                                  )}
-                                </h4>
-                                  <p className="text-2xs text-content-secondary font-mono mt-0.5">
-                                  Voice: {preset.voiceName || preset.voiceId} ({preset.language || 'en-US'})
-                                </p>
-                              </div>
-                                <span className="text-2xs font-mono text-content-muted shrink-0">
-                                {preset.author || 'User'}
-                              </span>
-                            </div>
-
-                            {preset.description && (
-                              <p className="text-2xs text-content-secondary line-clamp-1 mb-2">
-                                {preset.description}
-                              </p>
-                            )}
-
-                            {/* Preset parameter badges */}
-                            <div className="flex flex-wrap gap-1 mb-3">
-                              <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-app text-content border border-line">
-                                Warmth: {preset.studioConfig?.tubeDrive ?? 35}%
-                              </span>
-                                <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-app text-content border border-line">
-                                Room: {preset.studioConfig?.roomReverb || 'booth'}
-                              </span>
-                                <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-app text-content border border-line">
-                                Speed: {preset.speed}x
-                              </span>
-                                <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-app text-content-secondary border border-line">
-                                Pitch: {preset.pitch > 0 ? `+${preset.pitch}` : preset.pitch}st
-                              </span>
-                            </div>
-
-                            {/* Action Buttons */}
-                            <div className="flex items-center justify-between border-t border-line pt-2 text-xs font-mono">
-                              <button
-                                type="button"
-                                onClick={() => handleApplyCustomPreset(preset)}
-                                className={`px-2.5 py-1 rounded text-2xs font-semibold transition-colors flex items-center space-x-1 ${
-                                  isActive
-                                    ? 'bg-brand text-ink-1000'
-                                    : 'bg-elevated text-content-secondary hover:bg-line hover:text-content border border-line'
-                                }`}
-                              >
-                                <Play className="w-3 h-3 fill-current" />
-                                <span>{isActive ? 'Loaded' : 'Load Preset'}</span>
-                              </button>
-
-                              <div className="flex items-center space-x-1.5">
-                                <button
-                                  type="button"
-                                  onClick={(e) => handleExportPreset(preset, e)}
-                                  className="p-1.5 rounded hover:bg-line text-content-secondary hover:text-content transition-colors"
-                                  title="Export & download preset as .json"
-                                >
-                                  <Download className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={(e) => handleDeletePreset(preset.id, e)}
-                                  className="p-1.5 rounded hover:bg-danger/20 text-content-muted hover:text-danger transition-colors"
-                                  title="Delete preset"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
+            <VoiceMasteringRack
+              activeTab={activeStudioTab}
+              onTabChange={setActiveStudioTab}
+              studioConfig={studioConfig}
+              onConfigChange={setStudioConfig}
+              onApplyPreset={applyMasteringPreset}
+              onSetInstruct={setInstruct}
+              humanizeCadence={humanizeCadence}
+              onHumanizeCadenceChange={setHumanizeCadence}
+              selectedSlangId={selectedSlangId}
+              onApplySlangPreset={handleApplySlangPreset}
+              customPresets={customPresets}
+              activePresetId={activePresetId}
+              isDraggingPreset={isDraggingPreset}
+              onDraggingPresetChange={setIsDraggingPreset}
+              onPresetDrop={handlePresetDrop}
+              onOpenPresetBrowser={() => presetFileInputRef.current?.click()}
+              newPresetName={newPresetName}
+              onNewPresetNameChange={setNewPresetName}
+              onSavePreset={handleSaveCurrentPreset}
+              onApplyCustomPreset={handleApplyCustomPreset}
+              onExportPreset={handleExportPreset}
+              onDeletePreset={handleDeletePreset}
+            />
           )}
 
           <div className="space-y-4">
@@ -4640,33 +3920,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             )}
 
           {!audioUrl && takes.length === 0 && (
-            <div className="mt-3 rounded-lg border border-line bg-well overflow-hidden">
-              <div className="px-3 h-8 border-b border-line flex items-center justify-between gap-2 bg-ink-900">
-                <span className="text-2xs font-mono text-content-muted">Output monitor</span>
-                <span className="vf-status text-2xs">
-                  <span className="vf-status-dot bg-content-muted" />
-                  <span className="font-mono">Idle</span>
-                </span>
-              </div>
-              <div className="px-4 py-7 flex flex-col items-center text-center">
-                <div className="flex items-end gap-1 h-6 mb-2.5" aria-hidden="true">
-                  {[0.35, 0.7, 0.45, 0.9, 0.55, 0.75, 0.3].map((h, i) => (
-                    <span
-                      key={i}
-                      className="w-1 rounded-sm bg-line-strong"
-                      style={{ height: `${Math.round(h * 24)}px` }}
-                    />
-                  ))}
-                </div>
-                <p className="text-xs font-medium text-content-secondary">No take rendered</p>
-                <p className="text-2xs text-content-muted max-w-sm leading-relaxed mt-1">
-                  Pick a voice, write the script, then press{' '}
-                  <kbd className="px-1 py-0.5 rounded border border-line bg-ink-900 font-mono text-2xs">Ctrl</kbd>
-                  {' + '}
-                  <kbd className="px-1 py-0.5 rounded border border-line bg-ink-900 font-mono text-2xs">Enter</kbd>{' '}
-                  or click <span className="text-content-secondary">Generate audio</span>.
-                </p>
-              </div>
+            <div className="px-3 py-2 rounded-md border border-line bg-well flex flex-wrap items-center justify-between gap-2 text-2xs text-content-muted">
+              <span>
+                Write text above and click <strong className="text-content-secondary">Generate Audio</strong> or press{' '}
+                <kbd className="px-1 py-0.5 rounded border border-line bg-surface font-mono">Ctrl</kbd>+
+                <kbd className="px-1 py-0.5 rounded border border-line bg-surface font-mono">Enter</kbd>.
+              </span>
+              <span className="font-mono">Standby</span>
             </div>
           )}
 
@@ -4703,17 +3963,20 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         Signal Health Diagnostic Report
                       </span>
                     </div>
-                    <div className="flex items-center space-x-2">
-                      <span className={`text-2xs font-mono px-2 py-0.5 rounded font-semibold ${
-                        signalReport.is_clean
-                          ? 'bg-elevated text-content border border-line'
-                          : 'bg-elevated text-content border border-line'
-                      }`}>
-                        {signalReport.is_clean ? '✓ CLEAN SIGNAL' : `⚠ ${signalReport.warnings_count} ANOMALIES`}
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`vf-chip font-mono ${
+                          signalReport.is_clean ? 'vf-chip-success' : 'vf-tint-danger'
+                        }`}
+                      >
+                        {signalReport.is_clean
+                          ? 'Clean signal'
+                          : `${signalReport.warnings_count} anomalies`}
                       </span>
                       <button
                         type="button"
                         onClick={() => setSignalReport(null)}
+                        aria-label="Close diagnostic report"
                         className="text-content-muted hover:text-content p-1"
                       >
                         <X className="w-3 h-3" />
@@ -4774,7 +4037,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     </div>
                   ) : (
                     <p className="text-2xs text-content-secondary font-mono">
-                      ✓ No clipping runs, no prolonged digital silence holes, no sudden dynamic jumps detected.
+                      No clipping runs, prolonged silence holes, or sudden level jumps detected.
                     </p>
                   )}
                 </div>
@@ -4881,20 +4144,19 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 </div>
               )}
 
-              {/* VoxForge Live Karaoke Teleprompter */}
+              {/* Synchronized Teleprompter */}
               {spokenPrompt && (
-                <div className="p-4 rounded-lg bg-surface border border-line space-y-3 animate-in fade-in duration-200">
+                <div className="p-4 rounded-md bg-surface border border-line space-y-3">
                   <div className="flex items-center justify-between border-b border-line pb-2.5">
-                    <div className="flex items-center space-x-2">
-                      <span className="relative flex h-2.5 w-2.5">
-                        {isPlaying && (
-                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand opacity-75"></span>
-                        )}
-                        <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-brand"></span>
-                      </span>
-                        <span className="text-xs font-semibold text-content font-mono tracking-wider flex items-center gap-1.5">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`inline-block rounded-full h-2 w-2 ${
+                          isPlaying ? 'bg-brand' : 'bg-content-muted'
+                        }`}
+                      />
+                      <span className="text-xs font-semibold text-content flex items-center gap-1.5">
                         <Activity className="w-3.5 h-3.5 text-content-muted" />
-                        <span>VoxForge Live Karaoke Teleprompter</span>
+                        <span>Synchronized Teleprompter</span>
                       </span>
                     </div>
                       <div className="flex items-center space-x-3 text-2xs font-mono text-content-secondary">
@@ -4940,40 +4202,60 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     </div>
                   )}
 
-                    <div className="flex flex-wrap gap-1.5 p-3 rounded-lg bg-app border border-elevated max-h-48 overflow-y-auto leading-relaxed select-none">
+                    <div className="flex flex-wrap gap-1.5 p-3 rounded-md bg-well border border-line max-h-48 overflow-y-auto leading-relaxed select-none vf-scroll">
                     {(() => {
-                      const words = spokenPrompt.trim().split(/\s+/);
-                      const activeIdx = teleprompterDuration > 0
-                        ? Math.min(words.length - 1, Math.floor(teleprompterProgress * words.length))
-                        : -1;
+                      const tokens = spokenPrompt.trim().split(/\s+/).filter(Boolean);
+                      const weights = tokens.map((tok) => {
+                        if (/^\[[^\]]+\]$/.test(tok)) return 1.5; // cue tag has light duration
+                        const cleanLen = tok.replace(/[.,!?;:—–"']/g, '').length;
+                        const punctPause = /[.!?]$/.test(tok) ? 4.5 : /[,;:]$/.test(tok) ? 2.5 : 0;
+                        return Math.max(1.5, cleanLen) + 2 + punctPause;
+                      });
+                      const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+                      let acc = 0;
+                      const spans = tokens.map((word, idx) => {
+                        const startRatio = acc / totalWeight;
+                        acc += weights[idx];
+                        const endRatio = acc / totalWeight;
+                        return { word, idx, startRatio, endRatio };
+                      });
+                      const activeIdx =
+                        teleprompterDuration > 0
+                          ? spans.findIndex(
+                              (s) =>
+                                teleprompterProgress >= s.startRatio &&
+                                teleprompterProgress <= s.endRatio
+                            )
+                          : -1;
 
-                      return words.map((word, idx) => {
-                        const isPast = isPlaying && idx < activeIdx;
+                      return spans.map(({ word, idx, startRatio }) => {
+                        const isPast = isPlaying && activeIdx >= 0 && idx < activeIdx;
                         const isCurrent = isPlaying && idx === activeIdx;
 
                         return (
-                          <span
+                          <button
                             key={`${word}-${idx}`}
+                            type="button"
                             onClick={() => {
                               if (audioRef.current && teleprompterDuration > 0) {
-                                const targetTime = (idx / words.length) * teleprompterDuration;
+                                const targetTime = startRatio * teleprompterDuration;
                                 audioRef.current.currentTime = targetTime;
                                 if (audioRef.current.paused) {
                                   audioRef.current.play().catch((e) => console.warn('Audio playback failed', e));
                                 }
                               }
                             }}
-                            className={`cursor-pointer px-1.5 py-0.5 rounded text-sm transition-all duration-150 ${
+                            className={`px-1.5 py-0.5 rounded text-sm transition-colors duration-100 text-left ${
                               isCurrent
-                              ? 'bg-brand text-ink-1000 font-bold scale-110 z-10'
+                                ? 'bg-brand text-ink-1000 font-semibold'
                                 : isPast
-                                ? 'text-content font-semibold hover:underline'
+                                ? 'text-content font-medium hover:underline'
                                 : 'text-content-secondary hover:text-content hover:bg-elevated'
                             }`}
-                            title={`Jump to word ${idx + 1} (${((idx / words.length) * teleprompterDuration).toFixed(1)}s)`}
+                            title={`Jump to "${word}" (${(startRatio * teleprompterDuration).toFixed(1)}s)`}
                           >
                             {word}
-                          </span>
+                          </button>
                         );
                       });
                     })()}
@@ -5081,48 +4363,46 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               </div>
 
               {/* Rate & Pitch */}
-              <div className="space-y-3.5 pt-4 border-t border-line">
+              <div className="space-y-3 pt-4 border-t border-line">
                 <span className="vf-label block">Cadence &amp; Pitch</span>
-                <div>
-                  <div className="flex justify-between text-xs mb-1">
-                    <span className="text-content-secondary">Speaking rate</span>
-                    <span className="font-mono text-content vf-tnum">{speed.toFixed(2)}x</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0.5"
-                    max="2.0"
-                    step="0.05"
-                    aria-label="Speaking rate"
-                    value={speed}
-                    onChange={(e) => setSpeed(parseFloat(e.target.value))}
-                    className="w-full accent-brand cursor-pointer"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-xs mb-1">
-                    <span className="text-content-secondary">Pitch shift</span>
-                    <span className="font-mono text-content vf-tnum">
-                      {pitch > 0 ? `+${pitch}` : pitch} st
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min="-12"
-                    max="12"
-                    step="0.5"
-                    aria-label="Pitch shift"
-                    value={pitch}
-                    onChange={(e) => setPitch(parseFloat(e.target.value))}
-                    className="w-full accent-brand cursor-pointer"
-                  />
-                </div>
+                <StudioFader
+                  label="Speaking rate"
+                  min={0.5}
+                  max={2.0}
+                  step={0.05}
+                  defaultValue={1.0}
+                  value={speed}
+                  onChange={setSpeed}
+                  valueDisplay={`${speed.toFixed(2)}x`}
+                  compact
+                />
+                <StudioFader
+                  label="Pitch shift"
+                  min={-12}
+                  max={12}
+                  step={0.5}
+                  defaultValue={0}
+                  value={pitch}
+                  onChange={setPitch}
+                  valueDisplay={`${pitch > 0 ? `+${pitch}` : pitch} st`}
+                  compact
+                />
               </div>
 
               {/* Quality & Seed */}
               <div className="space-y-3 pt-4 border-t border-line">
                 <span className="vf-label block">Output &amp; Seed</span>
+                <StudioFader
+                  label="Refinement steps"
+                  min={8}
+                  max={64}
+                  step={4}
+                  defaultValue={24}
+                  value={refinementSteps}
+                  onChange={setRefinementSteps}
+                  valueDisplay={`${refinementSteps} steps`}
+                  compact
+                />
                 <div className="grid grid-cols-3 gap-0.5 bg-ink-900 p-0.5 rounded-md border border-line">
                   {[
                     { bits: 16, label: '16-bit' },
@@ -5177,77 +4457,62 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               {/* Neural Synthesis Options (forwarded to sidecar) */}
               <div className="space-y-2.5 pt-4 border-t border-line">
                 <span className="vf-label block">Neural Engine Options</span>
-                <div className="space-y-1.5 text-2xs">
-                  <label className="flex items-center justify-between gap-2 cursor-pointer">
-                    <span className="text-content-secondary">Split long text into sentences</span>
-                    <input
-                      type="checkbox"
-                      checked={splitSentences}
-                      onChange={(e) => setSplitSentences(e.target.checked)}
-                      className="accent-brand w-3.5 h-3.5"
-                    />
-                  </label>
+                <div className="space-y-2 text-2xs">
+                  <StudioSwitch
+                    checked={splitSentences}
+                    onChange={setSplitSentences}
+                    label="Split long text into sentences"
+                    size="sm"
+                  />
                   <div className={splitSentences ? '' : 'opacity-40 pointer-events-none'}>
-                    <div className="flex justify-between text-content-muted font-mono mb-1">
-                      <span>Sentence pause</span>
-                      <span className="text-content">{sentencePauseMs} ms</span>
-                    </div>
-                    <input
-                      type="range"
+                    <StudioFader
+                      label="Sentence pause"
                       min={0}
                       max={1000}
                       step={20}
-                      aria-label="Sentence pause milliseconds"
+                      defaultValue={180}
                       value={sentencePauseMs}
-                      onChange={(e) => setSentencePauseMs(Number(e.target.value))}
-                      className="w-full accent-brand cursor-pointer"
+                      onChange={setSentencePauseMs}
+                      valueDisplay={`${sentencePauseMs} ms`}
+                      compact
                     />
                   </div>
-                  <label className="flex items-center justify-between gap-2 cursor-pointer">
-                    <span className="text-content-secondary">Preprocess reference prompt</span>
-                    <input
-                      type="checkbox"
-                      checked={preprocessPrompt}
-                      onChange={(e) => setPreprocessPrompt(e.target.checked)}
-                      className="accent-brand w-3.5 h-3.5"
-                    />
-                  </label>
-                  <label className="flex items-center justify-between gap-2 cursor-pointer">
-                    <span className="text-content-secondary">Isolate vocals on reference (Demucs)</span>
-                    <input
-                      type="checkbox"
-                      checked={isolateVocals}
-                      onChange={(e) => setIsolateVocals(e.target.checked)}
-                      className="accent-brand w-3.5 h-3.5"
-                    />
-                  </label>
+                  <StudioSwitch
+                    checked={preprocessPrompt}
+                    onChange={setPreprocessPrompt}
+                    label="Preprocess reference prompt"
+                    size="sm"
+                  />
+                  <StudioSwitch
+                    checked={isolateVocals}
+                    onChange={setIsolateVocals}
+                    label="Isolate vocals on reference (Demucs)"
+                    size="sm"
+                  />
                   {isolateVocals && runtimeStatus && !runtimeStatus.python_packages?.demucs && (
-                    <div className="text-2xs text-content font-mono leading-snug">
-                      Demucs is not installed — the reference clip will be used unchanged.
+                    <div className="text-2xs text-content-muted font-mono leading-snug">
+                      Demucs is not installed — reference clip will be used as-is.
                     </div>
                   )}
-                  <label className="flex items-center justify-between gap-2 cursor-pointer">
-                    <span className="text-content-secondary">Neural mastering</span>
-                    <input
-                      type="checkbox"
-                      checked={neuralMastering}
-                      onChange={(e) => setNeuralMastering(e.target.checked)}
-                      className="accent-brand w-3.5 h-3.5"
-                    />
-                  </label>
+                  <StudioSwitch
+                    checked={neuralMastering}
+                    onChange={setNeuralMastering}
+                    label="Neural mastering"
+                    size="sm"
+                  />
                   <div className={neuralMastering ? '' : 'opacity-40 pointer-events-none'}>
-                    <label className="block text-content-muted mb-1" htmlFor="neuralMasteringProfile">
-                      Mastering profile
-                    </label>
-                    <select
-                      id="neuralMasteringProfile"
+                    <span className="block text-2xs text-content-muted mb-1">Mastering profile</span>
+                    <StudioSelect
+                      aria-label="Mastering profile"
+                      size="sm"
+                      searchable={false}
                       value={masteringProfile}
-                      onChange={(e) => setMasteringProfile(e.target.value as 'broadcast' | 'intimate')}
-                      className="vf-input w-full h-7 px-2 text-2xs"
-                    >
-                      <option value="broadcast">Broadcast (clear, full-bodied)</option>
-                      <option value="intimate">Intimate (close-mic, warm)</option>
-                    </select>
+                      onChange={(val) => setMasteringProfile(val as 'broadcast' | 'intimate')}
+                      options={[
+                        { value: 'broadcast', label: 'Broadcast (clear, full-bodied)' },
+                        { value: 'intimate', label: 'Intimate (close-mic, warm)' },
+                      ]}
+                    />
                   </div>
                 </div>
               </div>
@@ -5403,7 +4668,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       </div>
 
       {/* Sticky Docked Transport & Output Deck */}
-      <div className="shrink-0 border-t border-line bg-surface/95 backdrop-blur-sm px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 z-10">
+      <div className="shrink-0 border-t border-line bg-surface px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2.5 z-10">
         <div className="flex items-center gap-2 text-2xs font-mono text-content-muted vf-tnum">
           {isGenerating ? (
             <span className="inline-flex items-center gap-2 text-content">
@@ -5427,72 +4692,84 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           )}
         </div>
 
+        <audio
+          ref={audioRef}
+          src={audioUrl || undefined}
+          onPlay={() => setIsPlaying(true)}
+          onPause={() => setIsPlaying(false)}
+          onEnded={() => setIsPlaying(false)}
+          onTimeUpdate={(e) => {
+            const el = e.currentTarget;
+            if (el.duration && el.duration > 0) {
+              setTeleprompterProgress(el.currentTime / el.duration);
+              setTeleprompterCurrentTime(el.currentTime);
+              setTeleprompterDuration(el.duration);
+            }
+          }}
+          onLoadedMetadata={(e) => {
+            setTeleprompterDuration(e.currentTarget.duration);
+          }}
+          className="hidden"
+        />
+
         {audioUrl ? (
-          <div className="basis-full sm:basis-auto flex-1 flex flex-wrap items-center justify-between sm:justify-end gap-2 min-w-0 sm:min-w-[260px]">
-            <audio
-              ref={audioRef}
-              controls
+          <div className="basis-full sm:basis-auto flex-1 flex items-center justify-end min-w-0 sm:min-w-[300px]">
+            <StudioAudioDeck
+              audioElement={audioRef.current}
               src={audioUrl}
-              onPlay={() => setIsPlaying(true)}
-              onPause={() => setIsPlaying(false)}
-              onEnded={() => setIsPlaying(false)}
-              onTimeUpdate={(e) => {
-                const el = e.currentTarget;
-                if (el.duration && el.duration > 0) {
-                  setTeleprompterProgress(el.currentTime / el.duration);
-                  setTeleprompterCurrentTime(el.currentTime);
-                  setTeleprompterDuration(el.duration);
-                }
-              }}
-              onLoadedMetadata={(e) => {
-                setTeleprompterDuration(e.currentTarget.duration);
-              }}
-              className="h-8 basis-full sm:basis-auto sm:flex-1 w-full sm:w-auto max-w-md rounded bg-ink-900 min-w-0 sm:min-w-[220px]"
-            />
-            {Boolean(
-              selectedVoice?.tags?.includes('cloned') ||
-                selectedVoice?.id?.startsWith('cloned-') ||
-                selectedVoice?.id?.startsWith('qwen3-cloned-') ||
-                (selectedVoice as any)?.is_cloned
-            ) && (
-              <button
-                type="button"
-                onClick={handleVerifyVoice}
-                disabled={isVerifyingVoice}
-                className="vf-btn vf-tint-brand h-8 text-2xs"
-                title="Audit biometric accuracy against reference voice recording"
-              >
-                {isVerifyingVoice ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                )}
-                <span>{isVerifyingVoice ? 'Auditing…' : 'Audit Match'}</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() =>
-                lastSynthesizedBlob &&
-                handleCheckAudio(lastSynthesizedBlob, activeTakeId || 'active')
+              isPlaying={isPlaying}
+              compact
+              className="flex-1 max-w-2xl"
+              downloadName={`voxforge-${(selectedVoice?.name || 'output').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.wav`}
+              actions={
+                <>
+                  {Boolean(
+                    selectedVoice?.tags?.includes('cloned') ||
+                      selectedVoice?.id?.startsWith('cloned-') ||
+                      selectedVoice?.id?.startsWith('qwen3-cloned-') ||
+                      (selectedVoice as any)?.is_cloned
+                  ) && (
+                    <button
+                      type="button"
+                      onClick={handleVerifyVoice}
+                      disabled={isVerifyingVoice}
+                      className="vf-btn vf-tint-brand h-7 text-2xs"
+                      title="Audit biometric accuracy against reference voice recording"
+                    >
+                      {isVerifyingVoice ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="w-3 h-3" />
+                      )}
+                      <span>{isVerifyingVoice ? 'Auditing…' : 'Audit Match'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      lastSynthesizedBlob &&
+                      handleCheckAudio(lastSynthesizedBlob, activeTakeId || 'active')
+                    }
+                    disabled={!lastSynthesizedBlob || isScanningSignal}
+                    className={`vf-btn h-7 text-2xs ${
+                      signalReport && activeSignalTakeId === (activeTakeId || 'active')
+                        ? signalReport.is_clean
+                          ? 'vf-chip-success'
+                          : 'vf-tint-danger'
+                        : ''
+                    }`}
+                    title="Run acoustic signal diagnostics (clipping, silence, volume jumps, DC offset)"
+                  >
+                    {isScanningSignal && activeSignalTakeId === (activeTakeId || 'active') ? (
+                      <Loader2 className="w-3 h-3 animate-spin text-content" />
+                    ) : (
+                      <ShieldCheck className="w-3 h-3" />
+                    )}
+                    <span>Check Audio</span>
+                  </button>
+                </>
               }
-              disabled={!lastSynthesizedBlob || isScanningSignal}
-              className={`vf-btn h-8 text-2xs ${
-                signalReport && activeSignalTakeId === (activeTakeId || 'active')
-                  ? signalReport.is_clean
-                    ? 'vf-chip-success'
-                    : 'vf-tint-brand'
-                  : ''
-              }`}
-              title="Run acoustic signal diagnostics (clipping, silence, volume jumps, DC offset)"
-            >
-              {isScanningSignal && activeSignalTakeId === (activeTakeId || 'active') ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-content" />
-              ) : (
-                <ShieldCheck className="w-3.5 h-3.5" />
-              )}
-              <span>Check Audio</span>
-            </button>
+            />
           </div>
         ) : (
           <div className="text-2xs font-mono text-content-muted hidden sm:block">
@@ -5592,27 +4869,16 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     </div>
 
                     <div className="sm:col-span-4">
-                      <div className="flex items-center justify-between mb-1">
-                        <label htmlFor="vox-clone-lang-select" className="block text-2xs font-semibold text-content-secondary">
-                          Language ({ALL_646_LANGUAGES.length})
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => setShowCloneLangSearch((v) => !v)}
-                          className={`inline-flex items-center gap-1 text-2xs font-mono transition-colors ${
-                            showCloneLangSearch || languageSearchTerm ? 'text-content' : 'text-content-muted hover:text-content'
-                          }`}
-                          aria-expanded={showCloneLangSearch}
-                        >
-                          <Search className="w-3 h-3" />
-                          <span>Filter</span>
-                        </button>
-                      </div>
-                      <select
+                      <label htmlFor="vox-clone-lang-select" className="block text-2xs font-semibold text-content-secondary mb-1">
+                        Language ({ALL_646_LANGUAGES.length})
+                      </label>
+                      <StudioSelect
                         id="vox-clone-lang-select"
+                        aria-label="Reference language"
                         value={cloneLanguage}
-                        onChange={(e) => {
-                          const nextLanguage = e.target.value;
+                        searchable
+                        searchPlaceholder="Filter 646 languages…"
+                        onChange={(nextLanguage) => {
                           cloneDetectionAbortRef.current?.abort();
                           cloneDetectionAbortRef.current = null;
                           cloneDetectionSeqRef.current += 1;
@@ -5626,34 +4892,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                           setCloneLanguage(nextLanguage);
                           setCalibrationScriptIdx(0);
                         }}
-                        className="vf-input w-full h-9 px-2.5 text-xs font-mono"
-                      >
-                        {ALL_646_LANGUAGES.filter((lang) =>
-                          !languageSearchTerm ||
-                          lang.name.toLowerCase().includes(languageSearchTerm.toLowerCase()) ||
-                          lang.code.toLowerCase().includes(languageSearchTerm.toLowerCase())
-                        ).map((lang) => (
-                          <option key={lang.code} value={lang.code}>
-                            {lang.flag} {lang.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  {(showCloneLangSearch || languageSearchTerm) && (
-                    <div className="relative">
-                      <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-content-muted" />
-                      <input
-                        type="text"
-                        aria-label="Filter languages"
-                        value={languageSearchTerm}
-                        onChange={(e) => setLanguageSearchTerm(e.target.value)}
-                        placeholder="Filter 646 languages (Malayalam, Hindi, Arabic, Japanese…)"
-                        className="vf-input w-full h-8 pl-8 pr-3 text-xs"
+                        options={ALL_646_LANGUAGES.map((lang): StudioSelectOption<string> => ({
+                          value: lang.code,
+                          label: lang.name,
+                          badge: lang.code,
+                        }))}
                       />
                     </div>
-                  )}
+                  </div>
 
                   {isDetectingCloneLanguage && (
                     <div className="flex items-center gap-1.5 text-2xs font-mono text-content" role="status">
@@ -5886,31 +5132,32 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
                       {!recordedAudioUrl && micDevices.length > 0 && (
                         <div className="flex items-center gap-2">
-                          <label htmlFor="vox-mic-device" className="text-2xs font-mono text-content-secondary shrink-0">
-                            Mic:
-                          </label>
-                          <select
+                          <span className="text-2xs font-mono text-content-secondary shrink-0">Mic:</span>
+                          <StudioSelect
                             id="vox-mic-device"
+                            aria-label="Microphone device"
+                            size="sm"
+                            searchable={false}
                             value={selectedMicDeviceId}
-                            onChange={(e) => setSelectedMicDeviceId(e.target.value)}
+                            onChange={setSelectedMicDeviceId}
                             disabled={isRecording}
-                            className="vf-input flex-1 min-w-0 h-7 px-2.5 text-2xs font-mono disabled:opacity-50"
-                          >
-                            <option value="">System Default Microphone</option>
-                            {micDevices.map((d, idx) => (
-                              <option key={d.deviceId || `mic-${idx}`} value={d.deviceId}>
-                                {d.label || `Microphone ${idx + 1}`}
-                              </option>
-                            ))}
-                          </select>
+                            className="flex-1 min-w-0"
+                            options={[
+                              { value: '', label: 'System Default Microphone' },
+                              ...micDevices.map((d, idx) => ({
+                                value: d.deviceId,
+                                label: d.label || `Microphone ${idx + 1}`,
+                              })),
+                            ]}
+                          />
                         </div>
                       )}
 
                       {isRecording ? (
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-line/70">
-                          <div className="flex-1 space-y-1.5 min-w-0">
+                          <div className="flex-1 space-y-2 min-w-0">
                             <div className="flex items-center gap-2 font-mono text-xs font-bold">
-                              <span className="flex items-center gap-1.5 text-danger animate-pulse">
+                              <span className="flex items-center gap-1.5 text-danger vf-tnum">
                                 <span className="w-2 h-2 rounded-full bg-danger" />
                                 <span>00:{recordingSeconds.toString().padStart(2, '0')} / 00:20</span>
                               </span>
@@ -5928,27 +5175,20 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                                   : 'Keep speaking (8–15s)…'}
                               </span>
                             </div>
-                            <div className="grid grid-cols-2 gap-2">
-                              <div className="h-1.5 bg-surface border border-line rounded-full overflow-hidden relative">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-center">
+                              <div className="h-2.5 bg-well border border-line rounded-[3px] overflow-hidden relative">
                                 <div
                                   className="absolute inset-y-0 bg-success/20 border-x border-success/40"
                                   style={{ left: '40%', width: '50%' }}
                                 />
                                 <div
-                                  className={`h-full transition-all duration-300 rounded-full relative z-10 ${
+                                  className={`h-full transition-all duration-300 relative z-10 ${
                                     recordingSeconds >= 8 ? 'bg-success' : 'bg-brand'
                                   }`}
                                   style={{ width: `${Math.min(100, (recordingSeconds / 20) * 100)}%` }}
                                 />
                               </div>
-                              <div className="h-1.5 bg-surface border border-line rounded-full overflow-hidden">
-                                <div
-                                  className={`h-full transition-all duration-75 rounded-full ${
-                                    micLevel > 75 ? 'bg-danger' : micLevel > 15 ? 'bg-success' : 'bg-brand'
-                                  }`}
-                                  style={{ width: `${Math.max(4, micLevel)}%` }}
-                                />
-                              </div>
+                              <VuMeter level={micLevel / 100} label="In" showDbScale />
                             </div>
                             {micSilentWarning && (
                               <p className="text-2xs text-content font-mono">
@@ -6064,128 +5304,26 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         </button>
                       </div>
 
-                      <div className="flex items-center space-x-3">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const audioEl = previewAudioRef.current;
-                            if (!audioEl) return;
-                            setPreviewError(null);
-                            if (isPreviewPlaying) {
-                              audioEl.pause();
-                              setIsPreviewPlaying(false);
-                            } else {
-                              if (
-                                audioEl.ended ||
-                                (Number.isFinite(audioEl.duration) &&
-                                  audioEl.duration > 0 &&
-                                  audioEl.currentTime >= audioEl.duration - 0.05)
-                              ) {
-                                audioEl.currentTime = 0;
-                              }
-                              audioEl
-                                .play()
-                                .then(() => setIsPreviewPlaying(true))
-                                .catch((err) => {
-                                  setIsPreviewPlaying(false);
-                                  setPreviewError(err?.message || 'Unable to play reference preview.');
-                                });
-                            }
-                          }}
-                          className="w-8 h-8 rounded-md bg-brand hover:brightness-110 text-ink-1000 flex items-center justify-center transition-colors shrink-0"
-                          title={isPreviewPlaying ? 'Pause preview' : 'Play audio preview'}
-                        >
-                          {isPreviewPlaying ? (
-                            <Pause className="w-4 h-4 fill-black" />
-                          ) : (
-                            <Play className="w-4 h-4 fill-black ml-0.5" />
-                          )}
-                        </button>
+                      <audio
+                        ref={previewAudioRef}
+                        src={recordedAudioUrl}
+                        preload="metadata"
+                        onPlay={() => setIsPreviewPlaying(true)}
+                        onPause={() => setIsPreviewPlaying(false)}
+                        onEnded={() => setIsPreviewPlaying(false)}
+                        onError={() => {
+                          setIsPreviewPlaying(false);
+                          setPreviewError('Browser could not decode this audio preview format.');
+                        }}
+                        className="hidden"
+                      />
 
-                        <div className="flex-1 space-y-1">
-                          <div
-                            onClick={(e) => {
-                              const el = previewAudioRef.current;
-                              const dur =
-                                previewDuration > 0 && Number.isFinite(previewDuration)
-                                  ? previewDuration
-                                  : audioQuality?.durationSeconds || recordingSeconds || 0;
-                              if (!el || dur <= 0) return;
-                              const rect = e.currentTarget.getBoundingClientRect();
-                              const clickPos = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                              el.currentTime = clickPos * dur;
-                              setPreviewCurrentTime(clickPos * dur);
-                            }}
-                            className="h-2 w-full bg-app hover:bg-elevated rounded-full overflow-hidden cursor-pointer relative transition-colors"
-                          >
-                            <div
-                              className="h-full bg-brand rounded-full transition-all"
-                              style={{
-                                width: `${(() => {
-                                  const dur =
-                                    previewDuration > 0 && Number.isFinite(previewDuration)
-                                      ? previewDuration
-                                      : audioQuality?.durationSeconds || recordingSeconds || 0;
-                                  return dur > 0 ? Math.min(100, (previewCurrentTime / dur) * 100) : 0;
-                                })()}%`,
-                              }}
-                            />
-                          </div>
-                          <div className="flex items-center justify-between text-2xs font-mono text-content-secondary">
-                            <span className="text-content font-medium">
-                              {Math.floor(previewCurrentTime / 60)}:
-                              {Math.floor(previewCurrentTime % 60)
-                                .toString()
-                                .padStart(2, '0')}
-                            </span>
-                            <span>
-                              {(() => {
-                                const dur =
-                                  previewDuration > 0 && Number.isFinite(previewDuration)
-                                    ? previewDuration
-                                    : audioQuality?.durationSeconds || recordingSeconds || 0;
-                                return `${Math.floor(dur / 60)}:${Math.floor(dur % 60)
-                                  .toString()
-                                  .padStart(2, '0')}`;
-                              })()}
-                            </span>
-                          </div>
-                        </div>
-
-                        <audio
-                          ref={previewAudioRef}
-                          src={recordedAudioUrl}
-                          preload="metadata"
-                          onPlay={() => setIsPreviewPlaying(true)}
-                          onPause={() => setIsPreviewPlaying(false)}
-                          onEnded={() => {
-                            setIsPreviewPlaying(false);
-                            setPreviewCurrentTime(0);
-                          }}
-                          onTimeUpdate={(e) => {
-                            setPreviewCurrentTime(e.currentTarget.currentTime);
-                          }}
-                          onLoadedMetadata={(e) => {
-                            const d = e.currentTarget.duration;
-                            if (Number.isFinite(d) && d > 0) {
-                              setPreviewDuration(d);
-                            } else if (audioQuality?.durationSeconds) {
-                              setPreviewDuration(audioQuality.durationSeconds);
-                            }
-                          }}
-                          onDurationChange={(e) => {
-                            const d = e.currentTarget.duration;
-                            if (Number.isFinite(d) && d > 0) {
-                              setPreviewDuration(d);
-                            }
-                          }}
-                          onError={() => {
-                            setIsPreviewPlaying(false);
-                            setPreviewError('Browser could not decode this audio preview format.');
-                          }}
-                          className="hidden"
-                        />
-                      </div>
+                      <StudioAudioDeck
+                        audioElement={previewAudioRef.current}
+                        src={recordedAudioUrl}
+                        isPlaying={isPreviewPlaying}
+                        compact
+                      />
 
                       {previewError && (
                         <div className="text-2xs text-danger font-mono">
@@ -6372,21 +5510,16 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         </div>
                       </div>
 
-                      <div>
-                        <div className="flex justify-between text-2xs text-content-muted mb-1 font-mono">
-                          <span>Custom Steps</span>
-                          <span className="text-content font-semibold">{refinementSteps} steps</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={8}
-                          max={64}
-                          step={4}
-                          value={refinementSteps}
-                          onChange={(e) => setRefinementSteps(Number(e.target.value))}
-                          className="w-full accent-brand h-1.5 bg-line rounded-lg appearance-none cursor-pointer"
-                        />
-                      </div>
+                      <StudioFader
+                        label="Custom steps"
+                        min={8}
+                        max={64}
+                        step={4}
+                        defaultValue={24}
+                        value={refinementSteps}
+                        onChange={setRefinementSteps}
+                        valueDisplay={`${refinementSteps} steps`}
+                      />
 
                       <div>
                         <label className="block text-2xs text-content-secondary font-semibold mb-1">
@@ -6471,27 +5604,27 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         const result = await AudioProcessor.preprocessForCloning(file);
                         setAdditionalSamples((prev) => [
                           ...prev,
-                          { id: crypto.randomUUID(), name: file.name, base64: result.wavBase64 },
+                          { id: generateCryptoSafeId('clip'), name: file.name, base64: result.wavBase64 },
                         ]);
                       } catch {
                         const reader = new FileReader();
                         reader.onloadend = () => {
                           const r = reader.result;
                           if (typeof r !== 'string') {
-                            flashToast(`Could not read ${file.name}. Try another clip.`, true);
+                            setCloneError(`Could not read ${file.name}. Try another clip.`);
                             return;
                           }
                           const b64 = r.includes(',') ? r.split(',')[1] : r;
                           if (!b64) {
-                            flashToast(`${file.name} is empty. Choose a clip with speech.`, true);
+                            setCloneError(`${file.name} is empty. Choose a clip with speech.`);
                             return;
                           }
                           setAdditionalSamples((prev) => [
                             ...prev,
-                            { id: crypto.randomUUID(), name: file.name, base64: b64 },
+                            { id: generateCryptoSafeId('clip'), name: file.name, base64: b64 },
                           ]);
                         };
-                        reader.onerror = () => flashToast(`Could not read ${file.name}. Try another clip.`, true);
+                        reader.onerror = () => setCloneError(`Could not read ${file.name}. Try another clip.`);
                         reader.readAsDataURL(file);
                       }
                       if (e.target) e.target.value = '';
@@ -6573,488 +5706,43 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         </div>
       )}
 
-      {/* Voice Design Studio Modal */}
-      {showDesignModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/75 backdrop-blur-sm p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Voice Design Studio"
-        >
-          <div className="bg-surface border border-line-strong rounded-lg w-full max-w-xl overflow-hidden shadow-xl animate-in fade-in zoom-in duration-150 max-h-[90vh] flex flex-col">
-            <div className="p-4 border-b border-line flex items-center justify-between shrink-0 bg-ink-900">
-              <div className="flex items-center space-x-2">
-                <div className="p-1.5 rounded-md bg-elevated border border-line text-content-muted">
-                  <SlidersHorizontal className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-content">Voice Design Studio</h3>
-                    <p className="text-2xs text-content-secondary font-mono">Synthesize 512-D neural acoustic embedding from text & 5-axis Director AI</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowDesignModal(false)}
-                className="p-1 rounded-lg text-content-muted hover:text-content hover:bg-elevated transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+      <VoiceDesignModal
+        isOpen={showDesignModal}
+        onClose={() => setShowDesignModal(false)}
+        prompt={designPrompt}
+        onPromptChange={setDesignPrompt}
+        name={designName}
+        onNameChange={setDesignName}
+        gender={designGender}
+        onGenderChange={setDesignGender}
+        language={designLanguage}
+        onLanguageChange={setDesignLanguage}
+        director={designDirector}
+        onDirectorChange={setDesignDirector}
+        status={designStatus}
+        isDesigning={isDesigning}
+        onSubmit={handleDesignSubmit}
+      />
 
-            <form id="voice-design-form" onSubmit={handleDesignSubmit} className="p-5 space-y-4 overflow-y-auto flex-1">
-              <div>
-                <label className="block text-xs font-semibold text-content-secondary mb-1.5">
-                  Natural Language Voice Description <span className="text-content">*</span>
-                </label>
-                <textarea
-                  dir="auto"
-                  rows={3}
-                  value={designPrompt}
-                  onChange={(e) => setDesignPrompt(e.target.value)}
-                  placeholder="e.g. Warm, soothing British podcast narrator with slight chest resonance and calm, intimate cadence"
-                  className="vf-input w-full h-auto p-2.5 text-xs resize-none"
-                  required
-                />
-                <div className="flex flex-wrap gap-1.5 mt-2">
-                  {[
-                    'Deep warm baritone podcast host',
-                    'Crisp authoritative news anchor',
-                    'Intimate whispered storytelling ASMR',
-                    'Raspy cynical detective noir',
-                    'Cheerful energetic youth host',
-                    'Wise weathered elder philosopher',
-                  ].map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setDesignPrompt(preset)}
-                      className="px-2 py-0.5 rounded text-2xs font-mono bg-surface-2 hover:bg-elevated text-content-secondary hover:text-content border border-line transition-colors"
-                    >
-                      {preset}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-content-secondary mb-1.5">Voice Name (Optional)</label>
-                  <input
-                    type="text"
-                    value={designName}
-                    onChange={(e) => setDesignName(e.target.value)}
-                    placeholder="e.g. Aurelius Storyteller"
-                    className="vf-input w-full h-8 px-3 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-content-secondary mb-1.5">Vocal Gender</label>
-                  <select
-                    value={designGender}
-                    onChange={(e) => setDesignGender(e.target.value as any)}
-                    className="vf-input w-full h-8 px-3 text-xs"
-                  >
-                    <option value="male">Male Archetypes</option>
-                    <option value="female">Female Archetypes</option>
-                    <option value="neutral">Neutral / Balanced</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-content-secondary mb-1.5">Language</label>
-                  <select
-                    value={designLanguage}
-                    onChange={(e) => setDesignLanguage(e.target.value)}
-                    className="vf-input w-full h-8 px-3 text-xs"
-                  >
-                    <option value="en-US">English (US)</option>
-                    <option value="en-GB">English (UK)</option>
-                    <option value="ml-IN">Malayalam (ML)</option>
-                    <option value="hi-IN">Hindi (HI)</option>
-                    <option value="ta-IN">Tamil (TA)</option>
-                    <option value="te-IN">Telugu (TE)</option>
-                    <option value="de-DE">German (DE)</option>
-                    <option value="fr-FR">French (FR)</option>
-                    <option value="es-ES">Spanish (ES)</option>
-                    <option value="ja-JP">Japanese (JA)</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Director AI 5-Axis Taxonomic Sliders */}
-              <div className="p-3.5 bg-well rounded-lg border border-line space-y-3 font-mono text-xs">
-                <div className="flex items-center justify-between border-b border-elevated pb-1.5">
-                  <span className="text-2xs font-bold text-content tracking-wider flex items-center gap-1.5">
-                    <Sliders className="w-3.5 h-3.5" />
-                    <span>Director AI 5-Axis Taxonomy</span>
-                  </span>
-                    <span className="text-2xs text-content-muted">Latent Bias Modifiers</span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <div className="flex justify-between text-2xs text-content-secondary mb-0.5">
-                      <span>Energy:</span>
-                      <strong className={designDirector.energy >= 0 ? 'text-content' : 'text-content-secondary'}>
-                        {designDirector.energy > 0 ? `+${designDirector.energy.toFixed(2)}` : designDirector.energy.toFixed(2)}
-                      </strong>
-                    </div>
-                    <input
-                      type="range"
-                      min="-1.0"
-                      max="1.0"
-                      step="0.05"
-                      value={designDirector.energy}
-                      onChange={(e) => setDesignDirector((prev) => ({ ...prev, energy: parseFloat(e.target.value) }))}
-                      className="w-full accent-brand"
-                    />
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-2xs text-content-secondary mb-0.5">
-                      <span>Pace / Tempo:</span>
-                      <strong className={designDirector.pace >= 0 ? 'text-content' : 'text-content-secondary'}>
-                        {designDirector.pace > 0 ? `+${designDirector.pace.toFixed(2)}` : designDirector.pace.toFixed(2)}
-                      </strong>
-                    </div>
-                    <input
-                      type="range"
-                      min="-1.0"
-                      max="1.0"
-                      step="0.05"
-                      value={designDirector.pace}
-                      onChange={(e) => setDesignDirector((prev) => ({ ...prev, pace: parseFloat(e.target.value) }))}
-                      className="w-full accent-brand"
-                    />
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-2xs text-content-secondary mb-0.5">
-                      <span>Intimacy:</span>
-                      <strong className={designDirector.intimacy >= 0 ? 'text-content' : 'text-content-secondary'}>
-                        {designDirector.intimacy > 0 ? `+${designDirector.intimacy.toFixed(2)}` : designDirector.intimacy.toFixed(2)}
-                      </strong>
-                    </div>
-                    <input
-                      type="range"
-                      min="-1.0"
-                      max="1.0"
-                      step="0.05"
-                      value={designDirector.intimacy}
-                      onChange={(e) => setDesignDirector((prev) => ({ ...prev, intimacy: parseFloat(e.target.value) }))}
-                      className="w-full accent-brand"
-                    />
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-2xs text-content-secondary mb-0.5">
-                      <span>Formality:</span>
-                      <strong className={designDirector.formality >= 0 ? 'text-content' : 'text-content-secondary'}>
-                        {designDirector.formality > 0 ? `+${designDirector.formality.toFixed(2)}` : designDirector.formality.toFixed(2)}
-                      </strong>
-                    </div>
-                    <input
-                      type="range"
-                      min="-1.0"
-                      max="1.0"
-                      step="0.05"
-                      value={designDirector.formality}
-                      onChange={(e) => setDesignDirector((prev) => ({ ...prev, formality: parseFloat(e.target.value) }))}
-                      className="w-full accent-brand"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {designStatus && (
-                <div className="p-2.5 rounded bg-elevated border border-line text-content text-xs font-mono">
-                  {designStatus}
-                </div>
-              )}
-            </form>
-
-            {/* Sticky Action Footer */}
-            <div className="p-4 border-t border-line bg-ink-900 shrink-0 flex items-center justify-end space-x-3">
-              <button
-                type="button"
-                onClick={() => setShowDesignModal(false)}
-                className="vf-btn h-8 px-3"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                form="voice-design-form"
-                disabled={isDesigning || !designPrompt.trim()}
-                className="vf-btn vf-btn-primary h-8 px-4 text-xs disabled:opacity-50"
-              >
-                {isDesigning ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Synthesizing Archetypes...</span>
-                  </>
-                ) : (
-                  <>
-                    <Sliders className="w-3.5 h-3.5" />
-                    <span>Synthesize voice</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Voice Blend Studio Modal */}
-      {showBlendModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/75 backdrop-blur-sm p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Voice Blend Studio"
-        >
-          <div className="bg-surface border border-line-strong rounded-lg w-full max-w-xl overflow-hidden shadow-xl animate-in fade-in zoom-in duration-150 max-h-[90vh] flex flex-col">
-            <div className="p-4 border-b border-line flex items-center justify-between shrink-0 bg-ink-900">
-              <div className="flex items-center space-x-2">
-                <div className="p-1.5 rounded-lg bg-success/10 border border-success/20 text-success">
-                  <ArrowRightLeft className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-content">Voice Blend Studio</h3>
-                    <p className="text-2xs text-content-secondary font-mono">
-                    Interpolate 512-D neural speaker embeddings between two voice profiles
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowBlendModal(false)}
-                className="p-1 rounded-lg text-content-muted hover:text-content hover:bg-elevated transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form id="voice-blend-form" onSubmit={handleBlendSubmit} className="p-5 space-y-4 overflow-y-auto flex-1">
-              {/* Check if at least 2 custom voices exist */}
-              {localVoices.filter(isCustomVoice).length < 2 && (
-                <div className="p-4 rounded-lg bg-elevated border border-line text-content text-xs space-y-2">
-                  <div className="flex items-center space-x-2 font-semibold">
-                    <AlertTriangle className="w-4 h-4 text-content shrink-0" />
-                    <span>Two or more custom profiles required</span>
-                  </div>
-                    <p className="text-content-secondary leading-relaxed">
-                    Voice blending interpolates continuous acoustic speaker embeddings between custom voices. Please
-                    clone or design at least two custom voice profiles first, or import a .voxpersona bundle.
-                  </p>
-                </div>
-              )}
-
-              {/* Hybrid Voice Name */}
-              <div>
-                <label className="block text-xs font-semibold text-content-secondary mb-1.5">
-                  Blended Persona Name <span className="text-success">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={blendName}
-                  onChange={(e) => setBlendName(e.target.value)}
-                  placeholder="e.g. Silas & Sarah Hybrid"
-                  className="vf-input w-full h-8 px-2.5 text-xs"
-                  required
-                />
-              </div>
-
-              {/* Parent Voice Selectors */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-content-secondary mb-1.5">
-                    Parent Voice A <span className="text-success">*</span>
-                  </label>
-                  <select
-                    value={blendVoiceA}
-                    onChange={(e) => setBlendVoiceA(e.target.value)}
-                    className="vf-input w-full h-8 px-2.5 text-xs font-mono"
-                    required
-                  >
-                    <option value="" disabled>Select Voice A</option>
-                    {localVoices.filter(isCustomVoice).map((v) => (
-                      <option key={`blend-a-${v.id}`} value={v.id}>
-                        {v.name} ({languageLabel(v.language)})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-content-secondary mb-1.5">
-                    Parent Voice B <span className="text-success">*</span>
-                  </label>
-                  <select
-                    value={blendVoiceB}
-                    onChange={(e) => setBlendVoiceB(e.target.value)}
-                    className="vf-input w-full h-8 px-2.5 text-xs font-mono"
-                    required
-                  >
-                    <option value="" disabled>Select Voice B</option>
-                    {localVoices.filter(isCustomVoice).map((v) => (
-                      <option key={`blend-b-${v.id}`} value={v.id}>
-                        {v.name} ({languageLabel(v.language)})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Interpolation Weight Slider */}
-              <div className="p-3.5 rounded-lg bg-ink-900 border border-line space-y-3">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-content-secondary">Interpolation Balance</span>
-                  <span className="font-mono text-content font-semibold">
-                    {((1 - blendWeightB) * 100).toFixed(0)}% A / {(blendWeightB * 100).toFixed(0)}% B
-                  </span>
-                </div>
-
-                {/* Visual Ratio Bar */}
-                <div className="h-2 w-full bg-elevated rounded-full overflow-hidden flex">
-                  <div
-                  className="h-full bg-content-muted transition-all duration-150"
-                    style={{ width: `${(1 - blendWeightB) * 100}%` }}
-                    title={`Voice A: ${((1 - blendWeightB) * 100).toFixed(0)}%`}
-                  />
-                  <div
-                  className="h-full bg-brand transition-all duration-150"
-                    style={{ width: `${blendWeightB * 100}%` }}
-                    title={`Voice B: ${(blendWeightB * 100).toFixed(0)}%`}
-                  />
-                </div>
-
-                <input
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.05"
-                  value={blendWeightB}
-                  onChange={(e) => setBlendWeightB(parseFloat(e.target.value))}
-                  className="w-full accent-brand cursor-pointer"
-                />
-
-                {/* Quick Preset Buttons */}
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setBlendWeightB(0.25)}
-                    className={`px-2 py-1 rounded text-2xs font-mono transition-colors ${
-                      blendWeightB === 0.25
-                        ? 'bg-elevated text-content border border-line'
-                        : 'bg-surface-2 text-content-secondary hover:text-content border border-line'
-                    }`}
-                  >
-                    75% A / 25% B
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBlendWeightB(0.5)}
-                    className={`px-2 py-1 rounded text-2xs font-mono transition-colors ${
-                      blendWeightB === 0.5
-                        ? 'bg-elevated text-content border border-line'
-                        : 'bg-surface-2 text-content-secondary hover:text-content border border-line'
-                    }`}
-                  >
-                    50% / 50% (Balanced)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBlendWeightB(0.75)}
-                    className={`px-2 py-1 rounded text-2xs font-mono transition-colors ${
-                      blendWeightB === 0.75
-                        ? 'bg-elevated text-content border border-line'
-                        : 'bg-surface-2 text-content-secondary hover:text-content border border-line'
-                    }`}
-                  >
-                    25% A / 75% B
-                  </button>
-                </div>
-              </div>
-
-              {/* Description */}
-              <div>
-                <label className="block text-xs font-semibold text-content-secondary mb-1.5">
-                  Description / Notes <span className="text-content-muted font-normal">(optional)</span>
-                </label>
-                <input
-                  type="text"
-                  value={blendDescription}
-                  onChange={(e) => setBlendDescription(e.target.value)}
-                  placeholder="e.g. Blended archetype for corporate tech narration"
-                  className="vf-input w-full h-8 px-2.5 text-xs"
-                />
-              </div>
-
-              {/* Status & Results */}
-              {blendStatus && (
-                <div
-                  className={`p-3 rounded-lg text-xs font-mono flex items-center space-x-2 ${
-                    blendStatus.includes('failed')
-                      ? 'bg-danger/10 border border-danger/20 text-danger'
-                      : 'bg-success/10 border border-success/20 text-success'
-                  }`}
-                >
-                  {blendStatus.includes('failed') ? (
-                    <AlertTriangle className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  )}
-                  <span>{blendStatus}</span>
-                </div>
-              )}
-
-              {blendResultMetrics && (
-                <div className="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-ink-900 border border-line text-2xs font-mono">
-                  <div className="text-content-secondary">
-                    Sim to Voice A: <span className="text-success font-bold">{(blendResultMetrics.simA * 100).toFixed(1)}%</span>
-                  </div>
-                    <div className="text-content-secondary">
-                    Sim to Voice B: <span className="text-success font-bold">{(blendResultMetrics.simB * 100).toFixed(1)}%</span>
-                  </div>
-                </div>
-              )}
-            </form>
-
-            {/* Sticky Action Footer */}
-            <div className="p-4 border-t border-line bg-ink-900 shrink-0 flex items-center justify-end space-x-3">
-              <button
-                type="button"
-                onClick={() => setShowBlendModal(false)}
-                className="vf-btn h-8 px-3"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                form="voice-blend-form"
-                disabled={
-                  isBlending ||
-                  !blendName.trim() ||
-                  !blendVoiceA ||
-                  !blendVoiceB ||
-                  blendVoiceA === blendVoiceB ||
-                  localVoices.filter(isCustomVoice).length < 2
-                }
-                className="vf-btn vf-btn-primary h-8 px-4 text-xs disabled:opacity-50"
-              >
-                {isBlending ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Interpolating Embeddings...</span>
-                  </>
-                ) : (
-                  <>
-                    <ArrowRightLeft className="w-3.5 h-3.5" />
-                    <span>Blend Profiles</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <VoiceBlendModal
+        isOpen={showBlendModal}
+        onClose={() => setShowBlendModal(false)}
+        customVoices={localVoices.filter(isCustomVoice)}
+        blendName={blendName}
+        onBlendNameChange={setBlendName}
+        voiceA={blendVoiceA}
+        onVoiceAChange={setBlendVoiceA}
+        voiceB={blendVoiceB}
+        onVoiceBChange={setBlendVoiceB}
+        weightB={blendWeightB}
+        onWeightBChange={setBlendWeightB}
+        description={blendDescription}
+        onDescriptionChange={setBlendDescription}
+        status={blendStatus}
+        metrics={blendResultMetrics}
+        isBlending={isBlending}
+        onSubmit={handleBlendSubmit}
+      />
 
       {/* Pronunciation Lexicon Modal */}
       <PronunciationModal

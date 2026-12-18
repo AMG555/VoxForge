@@ -14,6 +14,7 @@ import { WorkflowStorage } from './services/workflowStorage';
 import { useAppDispatch } from './store';
 import { useGetSetupStatusQuery, useSaveSetupConfigMutation } from './store/setupApi';
 import { setWizardOpen } from './store/setupSlice';
+import { isCustomVoice, isServerBackedClone } from './utils/voiceHelpers';
 
 function dedupeVoices(list: Voice[]): Voice[] {
   const seen = new Set<string>();
@@ -25,19 +26,6 @@ function dedupeVoices(list: Voice[]): Voice[] {
     }
   }
   return out;
-}
-
-// Cloned voice profiles are persisted server-side and are returned by
-// `GET /v1/voices`. A clone cached in localStorage from an earlier session or a
-// different machine must not stay selectable once the server has answered
-// without it: synthesizing it would silently fall back to a different speaker.
-// Designed/persona/imported voices are client-side constructs, so they are kept.
-function isServerBackedClone(v: Voice): boolean {
-  return (
-    v.tags?.includes('cloned') === true ||
-    v.id.startsWith('qwen3-cloned-') ||
-    v.id.startsWith('cloned-')
-  );
 }
 
 // Non-default panels are code-split so the initial bundle only carries the
@@ -77,7 +65,7 @@ export const App: React.FC = () => {
     const fromHash = window.location.hash.replace(/^#\/?/, '').split('/')[0];
     return fromHash && Object.prototype.hasOwnProperty.call(TAB_META, fromHash)
       ? (fromHash as TabId)
-      : 'workflows';
+      : 'voices';
   });
   const [activeWorkflowId, setActiveWorkflowId] = useState<string>(() => WorkflowStorage.getActiveWorkflowId());
   const [hardware, setHardware] = useState<HardwareInfo | null>(null);
@@ -364,14 +352,6 @@ export const App: React.FC = () => {
       });
   }, []);
 
-  const isCustomVoice = (v: Voice) =>
-    v.tags?.some((t) => ['cloned', 'designed', 'imported', 'custom'].includes(t)) ||
-    v.id.startsWith('cloned-') ||
-    v.id.startsWith('qwen3-cloned-') ||
-    v.id.startsWith('designed-') ||
-    v.id.startsWith('persona-') ||
-    v.id.startsWith('custom-');
-
   // Persist custom voices as a side effect of state, never inside the setVoices
   // updater (React can invoke updaters more than once, which would double-write,
   // and StrictMode double-invokes effects on mount). The length guard makes the
@@ -394,6 +374,9 @@ export const App: React.FC = () => {
 
   const handleVoiceDeleted = (voiceId: string) => {
     setVoices((prev) => prev.filter((v) => v.id !== voiceId));
+    api.deleteVoiceProfile(voiceId).catch((err) => {
+      console.warn('Server voice profile delete skipped or failed:', err);
+    });
   };
 
   const handleOpenWorkflow = (id: string) => {

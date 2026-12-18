@@ -1,13 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowUpDown, FileText, Globe2, Search } from 'lucide-react';
+import { FileText, Filter, Globe2 } from 'lucide-react';
 import {
   ALL_646_LANGUAGES,
   DetectedLanguage,
   LanguageOption,
   REGIONAL_DIALECTS,
-  SUPPORTED_LANGUAGES,
   normalizeLanguageCode,
 } from '../../services/languageDetector';
+import { StudioSelect, StudioSelectOption, StudioSwitch } from '../common/StudioControls';
 
 export type LanguageSortMode = 'recommended' | 'az' | 'za' | 'code' | 'native';
 export type LanguageRegionFilter = 'all' | 'indic' | 'european' | 'asian' | 'middle_east' | 'romanized';
@@ -62,9 +62,16 @@ interface LanguageDialectBarProps {
   selectedVoiceLanguage?: string;
 }
 
+const SORT_OPTIONS: StudioSelectOption<LanguageSortMode>[] = [
+  { value: 'recommended', label: 'Sort: Curated' },
+  { value: 'az', label: 'Sort: A–Z' },
+  { value: 'za', label: 'Sort: Z–A' },
+  { value: 'code', label: 'Sort: ISO Code' },
+  { value: 'native', label: 'Sort: Native Script' },
+];
+
 /**
- * Compact 1-line language, 646-language filter/sort, and accent selector bar.
- * Keeps the synthesis stage uncluttered while exposing cross-lingual & regional sorting on demand.
+ * Single-step searchable 646-language selector + compact region filter + dialect strip.
  */
 export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
   selectedLanguageCode,
@@ -76,8 +83,7 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
   onLoadSample,
   selectedVoiceLanguage,
 }) => {
-  const [showAllPicker, setShowAllPicker] = useState(false);
-  const [langFilter, setLangFilter] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
   const [langSort, setLangSort] = useState<LanguageSortMode>('recommended');
   const [regionFilter, setRegionFilter] = useState<LanguageRegionFilter>('all');
 
@@ -88,21 +94,13 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
 
   const regionalOptions = REGIONAL_DIALECTS[effectiveBase] || [];
 
-  const filteredLanguages = useMemo(() => {
-    const q = langFilter.trim().toLowerCase();
-    const basePool = showAllPicker || q || regionFilter !== 'all' ? ALL_646_LANGUAGES : SUPPORTED_LANGUAGES;
-    const matched = basePool.filter((lang) => {
+  const languageOptions: StudioSelectOption<string>[] = useMemo(() => {
+    const matched = ALL_646_LANGUAGES.filter((lang) => {
       if (lang.code === 'AUTO') return true;
-      if (q && !lang.name.toLowerCase().includes(q) && !lang.code.toLowerCase().includes(q)) {
-        return false;
-      }
-      if (regionFilter !== 'all' && classifyLanguageRegion(lang) !== regionFilter) {
-        return false;
-      }
+      if (regionFilter !== 'all' && classifyLanguageRegion(lang) !== regionFilter) return false;
       return true;
     });
 
-    // Always keep the active selection selectable
     if (selectedLanguageCode !== 'AUTO' && !matched.some((l) => l.code === selectedLanguageCode)) {
       const current = ALL_646_LANGUAGES.find((l) => l.code === selectedLanguageCode);
       if (current) matched.push(current);
@@ -110,78 +108,76 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
 
     const autoItem = matched.find((l) => l.code === 'AUTO');
     const rest = matched.filter((l) => l.code !== 'AUTO');
-    if (langSort === 'az') {
-      rest.sort((a, b) => a.name.localeCompare(b.name));
-    } else if (langSort === 'za') {
-      rest.sort((a, b) => b.name.localeCompare(a.name));
-    } else if (langSort === 'code') {
-      rest.sort((a, b) => a.code.localeCompare(b.code));
-    } else if (langSort === 'native') {
-      rest.sort((a, b) => {
-        const na = a.nativeScript ? 0 : 1;
-        const nb = b.nativeScript ? 0 : 1;
-        return na - nb || a.name.localeCompare(b.name);
-      });
+    if (langSort === 'az') rest.sort((a, b) => a.name.localeCompare(b.name));
+    else if (langSort === 'za') rest.sort((a, b) => b.name.localeCompare(a.name));
+    else if (langSort === 'code') rest.sort((a, b) => a.code.localeCompare(b.code));
+    else if (langSort === 'native') {
+      rest.sort((a, b) => (a.nativeScript ? 0 : 1) - (b.nativeScript ? 0 : 1) || a.name.localeCompare(b.name));
     }
-    return autoItem ? [autoItem, ...rest] : rest;
-  }, [showAllPicker, langFilter, langSort, regionFilter, selectedLanguageCode]);
+
+    const ordered = autoItem ? [autoItem, ...rest] : rest;
+    return ordered.map((l) => ({
+      value: l.code,
+      label: l.code === 'AUTO' ? 'Auto-detect language' : `${l.name}`,
+      badge: l.code === 'AUTO' ? 'AUTO' : l.code,
+      keywords: `${l.code} ${l.name} ${l.nativeScript || ''}`,
+    }));
+  }, [langSort, regionFilter, selectedLanguageCode]);
+
+  const nonAutoCount = Math.max(0, languageOptions.filter((o) => o.value !== 'AUTO').length);
+  const filtersModified = regionFilter !== 'all' || langSort !== 'recommended';
 
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <select
+        <div className="flex flex-wrap items-center gap-2 min-w-0 basis-full sm:basis-auto sm:flex-1">
+          <StudioSelect
             id="vox-target-lang-select"
             aria-label="Prompt and output language"
             value={selectedLanguageCode}
-            onChange={(e) => onSelectLanguage(e.target.value)}
-            className="h-8 bg-well border border-line rounded-md px-2.5 text-xs text-content-secondary hover:border-line-strong focus:border-line-strong focus:outline-none cursor-pointer max-w-full sm:max-w-[230px]"
-            title="Choose output language manually or keep on Auto-Detect"
-          >
-            {filteredLanguages.map((lang) => (
-              <option key={lang.code} value={lang.code} className="bg-surface text-content">
-                {lang.flag} {lang.name}
-              </option>
-            ))}
-          </select>
+            onChange={onSelectLanguage}
+            options={languageOptions}
+            searchable
+            searchPlaceholder={`Search ${nonAutoCount} languages or ISO codes…`}
+            renderLeading={<Globe2 className="w-3.5 h-3.5 text-content-muted" />}
+            className="w-full min-w-[220px] sm:min-w-0 sm:w-[264px]"
+          />
 
           <button
             type="button"
-            onClick={() => setShowAllPicker((prev) => !prev)}
-            className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-mono border transition-colors ${
-              showAllPicker || regionFilter !== 'all' || langFilter.trim() !== '' || langSort !== 'recommended'
-                ? 'vf-tint-brand'
-                : 'bg-app border-line text-content-muted hover:text-content hover:border-line-strong'
+            onClick={() => setShowFilters((v) => !v)}
+            aria-expanded={showFilters}
+            title="Filter by region, script, or accent dialect"
+            className={`vf-btn h-8 px-2.5 text-xs ${
+              showFilters || filtersModified ? 'vf-tint-brand' : ''
             }`}
-            aria-expanded={showAllPicker}
-            title="Sort and filter all 646 languages by region or accent"
           >
-            <Globe2 className="w-3.5 h-3.5" />
-            <span>All 646 languages</span>
+            <Filter className="w-3.5 h-3.5" />
+            <span>{regionFilter === 'all' ? 'Region' : regionFilter.replace('_', ' ')}</span>
           </button>
 
           <span
-            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md bg-well border border-line text-2xs font-mono text-content-secondary"
+            className="vf-status h-8 px-2.5 rounded-md bg-well border border-line text-xs"
             title={
               selectedLanguageCode === 'AUTO'
-                ? `Detected from the text typed above (${Math.round(detectedLang.confidence * 100)}% confidence)`
-                : `Output language is pinned manually; the text reads as ${detectedLang.name}`
+                ? `Detected from script (${Math.round(detectedLang.confidence * 100)}% confidence)`
+                : `Pinned output language; detected script: ${detectedLang.name}`
             }
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-success shrink-0" />
+            <span className="vf-status-dot text-success" />
             <span className="text-content-muted">
               {selectedLanguageCode === 'AUTO' ? 'Detected' : 'Pinned'}
             </span>
-            <span className="text-content font-medium truncate max-w-[125px]">{detectedLang.name}</span>
+            <span className="text-content font-medium truncate max-w-[150px]">{detectedLang.name}</span>
             {selectedLanguageCode === 'AUTO' && (
-              <span className="text-content-muted">
+              <span className="font-mono text-2xs text-content-muted vf-tnum">
                 {Math.round(detectedLang.confidence * 100)}%
               </span>
             )}
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           {isClonedVoiceSelected ? (
             <span
               className="vf-chip vf-chip-amber h-7 text-2xs font-mono"
@@ -190,25 +186,24 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
               Cross-lingual
             </span>
           ) : (
-            <label
-              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md bg-well border border-line text-2xs text-content-secondary hover:border-line-strong cursor-pointer whitespace-nowrap"
+            <div
+              className="h-8 px-2.5 rounded-md bg-well border border-line flex items-center"
               title="Automatically match preset voice when typing another language"
             >
-              <input
-                type="checkbox"
+              <StudioSwitch
+                size="sm"
                 checked={autoMatchVoice}
-                onChange={(e) => onToggleAutoMatchVoice(e.target.checked)}
-                className="accent-brand w-3 h-3"
+                onChange={onToggleAutoMatchVoice}
+                label="Auto-match"
               />
-              <span>Auto-match</span>
-            </label>
+            </div>
           )}
 
           {onLoadSample && (
             <button
               type="button"
               onClick={onLoadSample}
-              className="vf-btn h-8 text-2xs whitespace-nowrap"
+              className="vf-btn h-8 text-xs"
               title={`Load native sample script for ${selectedVoiceLanguage || 'selected voice'}`}
             >
               <FileText className="w-3.5 h-3.5 text-content-muted" />
@@ -218,81 +213,46 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
         </div>
       </div>
 
-      {showAllPicker && (
-        <div className="space-y-2 bg-well border border-line rounded-md px-2.5 py-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="relative flex-1 min-w-0 sm:min-w-[200px] max-w-sm">
-              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-content-muted" />
-              <input
-                type="text"
-                aria-label="Filter 646 languages"
-                value={langFilter}
-                onChange={(e) => setLangFilter(e.target.value)}
-                placeholder="Filter 646 languages (e.g. Malayalam, Yoruba, arb)…"
-                className="vf-input h-8 pl-8 pr-3 text-xs"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                aria-label="Sort languages"
-                value={langSort}
-                onChange={(e) => setLangSort(e.target.value as LanguageSortMode)}
-                className="h-8 bg-well border border-line rounded-md px-2 text-2xs font-mono text-content-secondary hover:border-line-strong focus:border-line-strong focus:outline-none cursor-pointer"
-                title="Sort languages list"
+      {(showFilters || regionalOptions.length > 0 && showFilters) && (
+        <div className="bg-well border border-line rounded-md px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1">
+            {(
+              [
+                { id: 'all', label: 'All regions' },
+                { id: 'indic', label: 'Indic' },
+                { id: 'romanized', label: 'Romanized' },
+                { id: 'european', label: 'European' },
+                { id: 'asian', label: 'Asian' },
+                { id: 'middle_east', label: 'Middle East' },
+              ] as const
+            ).map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => setRegionFilter(r.id)}
+                className={`px-2 h-6 rounded text-2xs border transition-colors ${
+                  regionFilter === r.id
+                    ? 'vf-tint-brand font-medium'
+                    : 'bg-surface border-line text-content-muted hover:text-content'
+                }`}
               >
-                <option value="recommended" className="bg-surface text-content">Sort: Curated</option>
-                <option value="az" className="bg-surface text-content">Sort: A–Z</option>
-                <option value="za" className="bg-surface text-content">Sort: Z–A</option>
-                <option value="code" className="bg-surface text-content">Sort: Code</option>
-                <option value="native" className="bg-surface text-content">Sort: Native Script</option>
-              </select>
-              <div className="flex items-center gap-1 text-2xs font-mono text-content-muted">
-                <ArrowUpDown className="w-3 h-3" />
-                <span>{Math.max(0, filteredLanguages.length - 1)} langs</span>
-              </div>
-            </div>
+                {r.label}
+              </button>
+            ))}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1">
-              {(
-                [
-                  { id: 'all', label: 'All regions' },
-                  { id: 'indic', label: 'Indic' },
-                  { id: 'romanized', label: 'Romanized' },
-                  { id: 'european', label: 'European' },
-                  { id: 'asian', label: 'Asian' },
-                  { id: 'middle_east', label: 'Middle East' },
-                ] as const
-              ).map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => setRegionFilter(r.id)}
-                  className={`px-2 h-7 rounded-md text-2xs font-mono border transition-colors ${
-                    regionFilter === r.id
-                      ? 'vf-tint-brand font-semibold'
-                      : 'bg-surface border-line text-content-muted hover:text-content'
-                  }`}
-                >
-                  {r.label}
-                </button>
-              ))}
-            </div>
-
+          <div className="flex flex-wrap items-center gap-2">
             {regionalOptions.length > 0 && (
               <div className="flex flex-wrap items-center gap-1">
-                <span className="text-2xs font-mono text-content-muted mr-1">Accent:</span>
+                <span className="text-2xs text-content-muted mr-0.5">Accent:</span>
                 {regionalOptions.map((opt) => {
-                  const isSelected =
-                    selectedLanguageCode.toLowerCase() === opt.code.toLowerCase();
+                  const isSelected = selectedLanguageCode.toLowerCase() === opt.code.toLowerCase();
                   return (
                     <button
                       key={opt.code}
                       type="button"
                       onClick={() => onSelectLanguage(opt.code)}
-                      className={`px-2 h-7 rounded-md text-2xs font-mono border transition-colors ${
+                      className={`px-2 h-6 rounded text-2xs font-mono border transition-colors ${
                         isSelected
                           ? 'vf-tint-brand font-semibold'
                           : 'bg-surface border-line text-content-muted hover:text-content'
@@ -304,6 +264,15 @@ export const LanguageDialectBar: React.FC<LanguageDialectBarProps> = ({
                 })}
               </div>
             )}
+            <StudioSelect
+              aria-label="Sort languages"
+              value={langSort}
+              onChange={setLangSort}
+              options={SORT_OPTIONS}
+              searchable={false}
+              size="sm"
+              className="w-36"
+            />
           </div>
         </div>
       )}

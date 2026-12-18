@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, BookA, Plus, Trash2, CheckCircle2, RefreshCw, Upload, Download, Copy, AlertCircle } from 'lucide-react';
 import { api } from '../../services/api';
+import { StudioSelect, StudioSwitch } from '../common/StudioControls';
 
 interface PronunciationModalProps {
   isOpen: boolean;
@@ -360,24 +361,24 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
                 <Upload className="w-3.5 h-3.5" />
                 <span>Choose file</span>
               </button>
-              <select
+              <StudioSelect
                 aria-label="Lexicon format"
+                size="sm"
+                searchable={false}
                 value={importFormat}
-                onChange={(e) => setImportFormat(e.target.value as 'pls' | 'json')}
-                className="vf-input h-7 px-2 text-content"
-              >
-                <option value="pls">PLS (XML)</option>
-                <option value="json">JSON</option>
-              </select>
-              <label className="flex items-center space-x-1.5 text-2xs text-content-secondary cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={importReplace}
-                  onChange={(e) => setImportReplace(e.target.checked)}
-                  className="accent-brand"
-                />
-                <span>Replace all entries</span>
-              </label>
+                onChange={(v) => setImportFormat(v as 'pls' | 'json')}
+                className="w-28"
+                options={[
+                  { value: 'pls', label: 'PLS (XML)' },
+                  { value: 'json', label: 'JSON' },
+                ]}
+              />
+              <StudioSwitch
+                size="sm"
+                checked={importReplace}
+                onChange={setImportReplace}
+                label="Replace all entries"
+              />
             </div>
             <textarea
               value={importText}

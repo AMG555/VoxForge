@@ -948,8 +948,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         return;
       }
 
-      // Tab or /: Open Add Node command palette
-      if ((e.key === 'Tab' || e.key === '/') && !e.ctrlKey && !e.metaKey) {
+      // /: Open Add Node command palette (never hijack standard Tab focus navigation)
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         setShowAddMenu((prev) => !prev);
         return;
@@ -1277,7 +1277,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     }
 
     if (dragNodeState) {
-      pushHistory(pipeline);
+      pushHistory(pipelineRef.current);
     }
 
     if (dragNoteState) {
@@ -1655,7 +1655,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             id: parsed.id || `wf-${Date.now()}`,
             name: (parsed.name || file.name.replace(/\.[^/.]+$/, '')).slice(0, 100),
             description: (parsed.description || 'Imported workflow').slice(0, 500),
-            category: parsed.category || 'General',
+            category: parsed.category === 'Radio' ? 'Comms' : parsed.category || 'General',
             tags: Array.isArray(parsed.tags) ? parsed.tags.slice(0, 10) : ['imported'],
             nodes: parsed.nodes,
             edges: parsed.edges || [],
@@ -1694,9 +1694,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       <div className="flex-1 flex flex-col h-full bg-app relative overflow-hidden">
         {/* Screen title for assistive tech; the canvas has no visible page heading. */}
         <h1 className="sr-only">Pipeline Canvas</h1>
-        {/* Top Multi-Tab Workflow Bar (like in n8n and VSCode) */}
-        <div className="h-10 border-b border-line bg-well px-2 flex items-center justify-between z-20 overflow-x-auto">
-          <div className="flex items-center space-x-1 min-w-0">
+        {/* Consolidated Top Workflow Tab Strip + Workstation Bar */}
+        <div className="h-9 border-b border-line bg-well px-2 flex items-center justify-between gap-2 z-20 overflow-x-auto vf-scroll shrink-0">
+          <div className="flex items-center gap-1 min-w-0">
             {openTabs.map((tabId) => {
               const tabWf = WorkflowStorage.getWorkflows().find((w) => w.id === tabId) || {
                 id: tabId,
@@ -1708,20 +1708,22 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                 <div
                   key={tabId}
                   onClick={() => handleSelectWorkflow(tabId)}
-                  className={`group/tab flex items-center space-x-1.5 px-3 py-1.5 rounded-t-lg border-t-2 text-xs font-mono cursor-pointer transition-colors ${
+                  className={`flex items-center gap-1.5 px-2.5 h-7 rounded border text-xs font-mono cursor-pointer transition-colors ${
                     isTabActive
-                    ? 'bg-surface border-brand text-content font-semibold'
-                    : 'border-transparent text-content-secondary hover:bg-elevated hover:text-content'
+                      ? 'bg-surface border-line-strong text-content font-semibold'
+                      : 'border-transparent text-content-secondary hover:bg-elevated hover:text-content'
                   }`}
                 >
                   <span className="truncate max-w-[140px]">{tabWf.name}</span>
                   {isTabActive && isDirty && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-brand" title="Unsaved changes" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-brand shrink-0" title="Unsaved changes" />
                   )}
                   {openTabs.length > 1 && (
                     <button
+                      type="button"
                       onClick={(e) => handleCloseTab(e, tabId)}
-                      className="p-0.5 rounded hover:bg-content/10 text-content-muted hover:text-content opacity-0 group-hover/tab:opacity-100 transition-opacity"
+                      aria-label={`Close ${tabWf.name} tab`}
+                      className="p-0.5 rounded hover:bg-elevated text-content-muted hover:text-content transition-colors shrink-0"
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -1731,34 +1733,36 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             })}
 
             <button
+              type="button"
               onClick={handleCreateNewWorkflow}
-              className="p-1.5 rounded text-content-muted hover:text-content hover:bg-elevated transition-colors"
+              className="p-1 rounded text-content-muted hover:text-content hover:bg-elevated transition-colors shrink-0"
               title="Create new workflow tab"
+              aria-label="New workflow tab"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          <div className="flex items-center space-x-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
+              type="button"
               onClick={() => setShowManagerModal(true)}
-              className="flex items-center space-x-1 px-2 py-1 rounded bg-elevated hover:bg-line text-content-secondary hover:text-content text-2xs font-mono border border-line transition-colors"
+              className="vf-btn h-7 px-2 text-2xs font-mono"
             >
               <FolderOpen className="w-3 h-3 text-content-muted" />
               <span>Projects</span>
             </button>
 
             <button
+              type="button"
               onClick={handleSaveWorkflow}
-              className={`flex items-center space-x-1.5 px-3 py-1 rounded text-xs font-mono font-semibold transition-colors ${
-                isDirty
-                  ? 'bg-brand text-ink-1000 hover:bg-brand'
-                  : 'bg-elevated text-content-secondary hover:text-content border border-line'
+              className={`vf-btn h-7 px-2.5 text-2xs font-mono ${
+                isDirty ? 'vf-btn-primary' : ''
               }`}
               title="Save workflow (Ctrl+S)"
             >
-              <Save className="w-3.5 h-3.5" />
-              <span>{isDirty ? 'Save (●)' : 'Saved'}</span>
+              <Save className="w-3 h-3" />
+              <span>{isDirty ? 'Save' : 'Saved'}</span>
             </button>
           </div>
         </div>
@@ -1917,7 +1921,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
                     <div className="px-2 py-1 text-2xs font-semibold text-content-muted tracking-wider border-b border-line flex items-center justify-between">
                     <span>Studio DAG Nodes</span>
-                      <span className="text-2xs text-content-muted">Tab to open</span>
+                      <span className="text-2xs text-content-muted">/ to open</span>
                   </div>
 
                   <div className="overflow-y-auto space-y-1 mt-1 max-h-72">
@@ -2104,9 +2108,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                 const fromPos = getNodePos(fromNode);
                 const toPos = getNodePos(toNode);
                 const x1 = fromPos.x + 256;
-                const y1 = fromPos.y + 55;
+                const y1 = fromPos.y + 27;
                 const x2 = toPos.x;
-                const y2 = toPos.y + 55;
+                const y2 = toPos.y + 27;
 
                 const dx = Math.max(Math.abs(x2 - x1) * 0.5, 45);
                 const pathData = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
@@ -2177,7 +2181,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                 if (!fromNode) return null;
                 const pos = getNodePos(fromNode);
                 const x1 = pos.x + 256;
-                const y1 = pos.y + 55;
+                const y1 = pos.y + 27;
                 const x2 = pointerCanvasPos.x;
                 const y2 = pointerCanvasPos.y;
                 const dx = Math.max(Math.abs(x2 - x1) * 0.5, 30);
@@ -2317,78 +2321,70 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             />
 
             {/* Zoom Controls HUD */}
-            <div className="flex items-center bg-surface border border-line rounded-lg shadow-xl p-1 space-x-1">
+            <div className="flex items-center bg-surface border border-line rounded-md shadow-elev2 p-1 gap-1">
               <button
+                type="button"
                 onClick={handleZoomIn}
                 className="p-1.5 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
                 title="Zoom In"
+                aria-label="Zoom In"
               >
-                <ZoomIn className="w-4 h-4" />
+                <ZoomIn className="w-3.5 h-3.5" />
               </button>
-              {/* Zoom Slider */}
-              <input
-                type="range"
-                min="25"
-                max="250"
-                value={Math.round(zoom * 100)}
-                onChange={(e) => {
-                  const newZoom = Number(e.target.value) / 100;
-                  const rect = canvasContainerRef.current?.getBoundingClientRect();
-                  const mouseX = rect ? rect.width / 2 : 300;
-                  const mouseY = rect ? rect.height / 2 : 250;
-                  const newPanX = mouseX - (mouseX - pan.x) * (newZoom / zoom);
-                  const newPanY = mouseY - (mouseY - pan.y) * (newZoom / zoom);
-                  setZoom(Number(newZoom.toFixed(2)));
-                  setPan({ x: Math.round(newPanX), y: Math.round(newPanY) });
-                }}
-                className="w-16 h-1 accent-brand bg-line rounded cursor-pointer mx-1"
-                aria-label="Canvas zoom level"
-                title={`Zoom Slider: ${Math.round(zoom * 100)}%`}
-              />
-              {/* Prominent Zoom Out Button */}
               <button
+                type="button"
                 onClick={handleZoomOut}
                 className="p-1.5 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
-                title="Zoom Out (Button)"
+                title="Zoom Out"
+                aria-label="Zoom Out"
               >
-                <ZoomOut className="w-4 h-4" />
+                <ZoomOut className="w-3.5 h-3.5" />
               </button>
               <button
+                type="button"
                 onClick={handleResetZoom}
-                className="px-2 py-1 rounded hover:bg-elevated text-2xs font-mono text-content-secondary hover:text-content transition-colors"
+                className="px-2 py-1 rounded hover:bg-elevated text-2xs font-mono vf-tnum text-content-secondary hover:text-content transition-colors"
                 title="Reset to 100%"
               >
                 {Math.round(zoom * 100)}%
               </button>
-                <div className="w-px h-4 bg-line" />
+              <div className="w-px h-4 bg-line" />
               <button
+                type="button"
                 onClick={handleFitToView}
                 className="p-1.5 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
                 title="Fit to Screen"
+                aria-label="Fit workflow to screen"
               >
-                <Maximize2 className="w-4 h-4" />
+                <Maximize2 className="w-3.5 h-3.5" />
               </button>
               <button
+                type="button"
                 onClick={handleResetZoom}
                 className="p-1.5 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
                 title="Center Origin"
+                aria-label="Center origin"
               >
-                <RotateCcw className="w-4 h-4" />
+                <RotateCcw className="w-3.5 h-3.5" />
               </button>
-                <div className="w-px h-4 bg-line" />
+              <div className="w-px h-4 bg-line" />
               <button
+                type="button"
                 onClick={handleAutoLayout}
                 className="p-1.5 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
                 title="Auto-Layout DAG (Shift+Alt+L)"
+                aria-label="Auto-layout DAG"
               >
-                <LayoutGrid className="w-4 h-4" />
+                <LayoutGrid className="w-3.5 h-3.5" />
               </button>
               <button
+                type="button"
                 onClick={() => setShowShortcutsModal(true)}
                 className="p-1.5 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
                 title="Keyboard Shortcuts Guide (?)"
+                aria-label="Keyboard shortcuts"
               >
-                <HelpCircle className="w-4 h-4" />
+                <HelpCircle className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
@@ -2661,7 +2657,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       {selectedNodeIds.size > 1 && (
         <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center space-x-3 px-4 py-2 rounded-lg bg-surface border border-line-strong shadow-xl animate-in fade-in slide-in-from-bottom-3 duration-150 text-xs font-mono text-content">
           <div className="flex items-center space-x-2">
-            <span className="w-2 h-2 rounded-full bg-brand animate-ping" />
+            <span className="w-2 h-2 rounded-full bg-brand" />
             <span className="font-semibold text-content">{selectedNodeIds.size} nodes selected</span>
           </div>
             <div className="h-4 w-px bg-line" />

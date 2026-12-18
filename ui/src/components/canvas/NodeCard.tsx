@@ -141,25 +141,17 @@ export const NodeCard: React.FC<NodeCardProps> = ({
         }
         onSelect(node.id, e.shiftKey || e.ctrlKey || e.metaKey);
       }}
-      className={`node-card-interactive absolute w-64 rounded-lg bg-surface border cursor-grab active:cursor-grabbing select-none transition-[border-color,box-shadow,opacity] duration-150 ${borderStyle} ${shadowStyle} ${
+      className={`node-card-interactive absolute w-64 rounded-md bg-surface border cursor-grab active:cursor-grabbing select-none transition-[border-color,box-shadow,opacity] duration-150 ${borderStyle} ${shadowStyle} ${
         isDisabled ? 'opacity-40 grayscale-[40%]' : ''
-      } ${isSelected ? 'z-30' : isRunning ? 'z-40' : 'z-20'} group/card`}
+      } ${isSelected ? 'ring-1 ring-brand z-30' : isRunning ? 'z-40' : 'z-20'} group/card`}
     >
-      {/* Selection indicator */}
-      {isSelected && (
-        <div className="absolute -inset-1 rounded-[10px] border border-brand pointer-events-none z-50">
-          <div className="absolute -top-2.5 -right-1.5 bg-brand text-ink-1000 text-2xs font-mono font-semibold px-1.5 py-0.5 rounded-sm flex items-center">
-            <span>Selected</span>
-          </div>
-        </div>
-      )}
-      {/* Input port connector (left) */}
+      {/* Fixed shoulder Input port connector (left, exact y + 27 anchor matching edges) */}
       <div
         onPointerUp={(e) => {
           e.stopPropagation();
           onConnectEnd?.(node.id);
         }}
-        className={`absolute -left-3.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-surface border-2 transition-all duration-150 cursor-pointer z-30 group/inport flex items-center justify-center ${
+        className={`absolute -left-3 top-[27px] -translate-y-1/2 w-5 h-5 rounded-full bg-surface border-2 transition-all duration-150 cursor-pointer z-30 group/inport flex items-center justify-center ${
           isConnectingTarget
             ? 'border-brand scale-125'
             : 'border-line-strong hover:border-content-secondary hover:scale-110'
@@ -167,26 +159,26 @@ export const NodeCard: React.FC<NodeCardProps> = ({
         title="Input port (drop wire here)"
       >
         <div
-          className={`w-2 h-2 rounded-full transition-colors ${
+          className={`w-1.5 h-1.5 rounded-full transition-colors ${
             isConnectingTarget ? 'bg-brand' : 'bg-line-strong group-hover/inport:bg-brand'
           }`}
         />
       </div>
 
-      {/* Output port connector (right) */}
+      {/* Fixed shoulder Output port connector (right, exact y + 27 anchor matching edges) */}
       <div
         onPointerDown={(e) => {
           e.stopPropagation();
           onConnectStart?.(node.id, e);
         }}
-        className="absolute -right-3.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-surface border-2 border-line-strong hover:border-content-secondary hover:scale-110 flex items-center justify-center transition-all cursor-crosshair z-30 group/outport"
+        className="absolute -right-3 top-[27px] -translate-y-1/2 w-5 h-5 rounded-full bg-surface border-2 border-line-strong hover:border-content-secondary hover:scale-110 flex items-center justify-center transition-all cursor-crosshair z-30 group/outport"
         title="Output port (drag to connect next node)"
       >
-        <div className="w-2 h-2 rounded-full bg-line-strong group-hover/outport:bg-content-secondary transition-colors" />
+        <div className="w-1.5 h-1.5 rounded-full bg-line-strong group-hover/outport:bg-content-secondary transition-colors" />
       </div>
 
       {/* Card Header */}
-      <div className="flex items-center justify-between p-3 border-b border-line bg-well rounded-t-lg">
+      <div className="flex items-center justify-between h-[54px] px-3 py-2 border-b border-line bg-well rounded-t-md">
         <div className="flex items-center space-x-2 min-w-0">
           <div className="p-1 rounded bg-elevated border border-line shrink-0">
             {nodeIcons[node.node_type] || <Cpu className="w-4 h-4 text-content-muted" />}
@@ -214,7 +206,7 @@ export const NodeCard: React.FC<NodeCardProps> = ({
 
         {/* Quick action controls */}
         <div className="flex items-center space-x-0.5">
-          {/* Test step play button on hover */}
+          {/* Test step play button */}
           {onTestStep && !isDisabled && (
             <button
               type="button"
@@ -223,8 +215,9 @@ export const NodeCard: React.FC<NodeCardProps> = ({
                 onTestStep(node.id);
               }}
               disabled={isRunning}
-              className="p-1 rounded text-content-secondary hover:text-content hover:bg-elevated opacity-0 group-hover/card:opacity-100 transition-all"
+              className="p-1 rounded text-content-muted hover:text-content hover:bg-elevated transition-colors"
               title="Test this step (single-node run)"
+              aria-label={`Run step ${node.name}`}
             >
               <Play className="w-3.5 h-3.5" />
             </button>
@@ -239,9 +232,10 @@ export const NodeCard: React.FC<NodeCardProps> = ({
                 onToggleDisable(node.id);
               }}
               className={`p-1 rounded hover:bg-elevated transition-colors ${
-                isDisabled ? 'text-content-secondary' : 'text-content-muted hover:text-content opacity-0 group-hover/card:opacity-100'
+                isDisabled ? 'text-content-secondary' : 'text-content-muted hover:text-content'
               }`}
               title={isDisabled ? 'Enable node' : 'Disable node (bypass)'}
+              aria-label={isDisabled ? `Enable ${node.name}` : `Disable ${node.name}`}
             >
               {isDisabled ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
             </button>
@@ -356,33 +350,33 @@ export const NodeCard: React.FC<NodeCardProps> = ({
           </div>
         )}
         {node.node_type === 'synthesizer' && (
-          <div className="text-2xs text-content-secondary flex items-center justify-between">
-            <span>Neural Fast Path</span>
-            <span className="text-content-muted">{(node.params.speed || 1.0).toFixed(1)}x</span>
+          <div className="text-2xs text-content-secondary flex items-center justify-between gap-2">
+            <span className="truncate">{node.params.voice || 'Default Voice'}</span>
+            <span className="text-content-muted shrink-0">{(node.params.speed ?? 1.0).toFixed(2)}x</span>
           </div>
         )}
         {node.node_type === 'output_sink' && (
-          <div className="text-2xs">
-            <span>Container: </span>
-            <span className="text-content">WAV / 24kHz</span>
+          <div className="text-2xs flex items-center justify-between">
+            <span>Container:</span>
+            <span className="text-content">{String(node.params.format || 'WAV').toUpperCase()} / 24kHz</span>
           </div>
         )}
         {node.node_type === 'asr_transcriber' && (
-          <div className="text-2xs">
-            <span>Engine: </span>
-            <span className="text-content">Whisper Large-v3</span>
+          <div className="text-2xs flex items-center justify-between gap-2">
+            <span className="truncate">{node.params.model || 'whisper-large-v3'}</span>
+            <span className="text-content-muted uppercase shrink-0">{node.params.language || 'auto'}</span>
           </div>
         )}
         {node.node_type === 'diarization' && (
-          <div className="text-2xs">
-            <span>Diarizer: </span>
-            <span className="text-content">PyAnnote Neural</span>
+          <div className="text-2xs flex items-center justify-between">
+            <span>Max Speakers:</span>
+            <span className="text-content">{node.params.max_speakers ?? 4}</span>
           </div>
         )}
         {node.node_type === 'document_chunker' && (
-          <div className="text-2xs">
-            <span>Max Chunk: </span>
-            <span className="text-content">{node.params.chunk_size || 500} words</span>
+          <div className="text-2xs flex items-center justify-between">
+            <span>Max Chunk:</span>
+            <span className="text-content">{node.params.max_chunk_chars ?? node.params.chunk_size ?? 600} chars</span>
           </div>
         )}
         {node.node_type === 'audio_time_stretch' && (

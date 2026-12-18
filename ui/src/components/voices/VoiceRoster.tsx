@@ -1,0 +1,302 @@
+import React, { useState } from 'react';
+import { ArrowRightLeft, FolderDown, Mic, Plus, Search, SlidersHorizontal, Trash2, Check, X } from 'lucide-react';
+import { Voice } from '../../types';
+import { compactEngineCode, isCustomVoice } from '../../utils/voiceHelpers';
+import { StudioSelect, StudioSelectOption } from '../common/StudioControls';
+
+export type VoiceSortMode = 'recommended' | 'fidelity' | 'az' | 'za' | 'language';
+
+interface VoiceRosterProps {
+  showMobileDrawer: boolean;
+  onCloseMobileDrawer: () => void;
+  filteredVoices: Voice[];
+  selectedVoiceId: string;
+  onSelectVoice: (voice: Voice) => void;
+  onDeleteCustomVoice: (voiceId: string) => void;
+  onOpenClone: () => void;
+  onOpenDesign: () => void;
+  onOpenBlend: () => void;
+  onTriggerImport: () => void;
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
+  rosterFilter: 'all' | 'cloned' | 'neural' | 'offline';
+  onRosterFilterChange: (f: 'all' | 'cloned' | 'neural' | 'offline') => void;
+  langFilter: string;
+  onLangFilterChange: (lang: string) => void;
+  availableLanguages: string[];
+  sortBy: VoiceSortMode;
+  onSortByChange: (s: VoiceSortMode) => void;
+}
+
+const SORT_OPTIONS: StudioSelectOption<VoiceSortMode>[] = [
+  { value: 'recommended', label: 'Best Fit' },
+  { value: 'fidelity', label: 'Max Quality' },
+  { value: 'az', label: 'Name (A–Z)' },
+  { value: 'za', label: 'Name (Z–A)' },
+  { value: 'language', label: 'Language' },
+];
+
+export const VoiceRoster: React.FC<VoiceRosterProps> = ({
+  showMobileDrawer,
+  onCloseMobileDrawer,
+  filteredVoices,
+  selectedVoiceId,
+  onSelectVoice,
+  onDeleteCustomVoice,
+  onOpenClone,
+  onOpenDesign,
+  onOpenBlend,
+  onTriggerImport,
+  searchQuery,
+  onSearchChange,
+  rosterFilter,
+  onRosterFilterChange,
+  langFilter,
+  onLangFilterChange,
+  availableLanguages,
+  sortBy,
+  onSortByChange,
+}) => {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const langOptions: StudioSelectOption<string>[] = [
+    { value: 'all', label: 'All langs' },
+    ...availableLanguages.map((code) => ({ value: code, label: code })),
+  ];
+
+  return (
+    <aside
+      aria-label="Voice directory"
+      className={`${
+        showMobileDrawer
+          ? 'fixed inset-y-0 left-0 z-40 w-[min(284px,86vw)] flex shadow-elev2'
+          : 'hidden'
+      } md:static md:z-auto md:flex md:w-[232px] lg:w-[252px] md:shadow-none shrink-0 border-r border-line bg-surface flex-col h-full select-none`}
+    >
+      <div className="p-3 border-b border-line space-y-2">
+        <button
+          type="button"
+          onClick={onOpenClone}
+          className="vf-btn vf-btn-primary w-full justify-center h-8 text-xs"
+          title="Clone a new voice from microphone, file, or URL"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>Clone voice</span>
+        </button>
+
+        <div className="grid grid-cols-3 gap-1 text-2xs">
+          <button
+            type="button"
+            onClick={onOpenDesign}
+            className="vf-btn h-7 px-1.5 justify-center text-2xs"
+            title="Design synthetic voice from prompt"
+          >
+            <SlidersHorizontal className="w-3 h-3 text-content-muted shrink-0" />
+            <span>Design</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenBlend}
+            className="vf-btn h-7 px-1.5 justify-center text-2xs"
+            title="Blend two voice profiles"
+          >
+            <ArrowRightLeft className="w-3 h-3 text-content-muted shrink-0" />
+            <span>Blend</span>
+          </button>
+          <button
+            type="button"
+            onClick={onTriggerImport}
+            className="vf-btn h-7 px-1.5 justify-center text-2xs"
+            title="Import .voxpersona bundle"
+          >
+            <FolderDown className="w-3 h-3 text-content-muted shrink-0" />
+            <span>Import</span>
+          </button>
+        </div>
+
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-content-muted pointer-events-none" />
+          <input
+            type="text"
+            aria-label="Search voices and languages"
+            placeholder="Filter voices…"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            className="vf-input h-8 pl-8 pr-3 text-xs"
+          />
+        </div>
+
+        <div className="vf-segment w-full grid grid-cols-4" role="tablist" aria-label="Voice category">
+          {(
+            [
+              { id: 'all', label: 'All' },
+              { id: 'cloned', label: 'Cloned' },
+              { id: 'neural', label: 'Neural' },
+              { id: 'offline', label: 'Local' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={rosterFilter === tab.id}
+              onClick={() => onRosterFilterChange(tab.id)}
+              className={`vf-segment-item justify-center px-1 text-2xs ${
+                rosterFilter === tab.id ? 'is-active' : ''
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <StudioSelect
+            aria-label="Filter voices by language"
+            value={langFilter}
+            onChange={onLangFilterChange}
+            options={langOptions}
+            size="sm"
+            searchPlaceholder="Code e.g. ml-IN"
+          />
+          <StudioSelect
+            aria-label="Sort voices"
+            value={sortBy}
+            onChange={onSortByChange}
+            options={SORT_OPTIONS}
+            searchable={false}
+            size="sm"
+          />
+        </div>
+      </div>
+
+      <div
+        role="listbox"
+        aria-label="Voice library list"
+        className="flex-1 overflow-y-auto divide-y divide-line/50 pb-6 vf-scroll"
+      >
+        {filteredVoices.length === 0 ? (
+          <div className="p-5 text-center space-y-2.5">
+            <p className="text-xs text-content-muted">
+              {rosterFilter === 'cloned' ? 'No cloned voices yet.' : 'No matching voices found.'}
+            </p>
+            {rosterFilter === 'cloned' && (
+              <button
+                type="button"
+                onClick={onOpenClone}
+                className="vf-btn vf-btn-primary h-7 text-2xs mx-auto"
+              >
+                <Mic className="w-3 h-3" />
+                <span>Clone Voice</span>
+              </button>
+            )}
+          </div>
+        ) : (
+          filteredVoices.map((voice) => {
+            const selected = selectedVoiceId === voice.id;
+            const custom = isCustomVoice(voice);
+            const isConfirming = confirmDeleteId === voice.id;
+            const engineTag = compactEngineCode(voice.engine_id);
+            const isLow =
+              voice.id.toLowerCase().includes('x_low') || voice.id.toLowerCase().endsWith('-low');
+
+            return (
+              <div
+                key={voice.id}
+                className={`relative group border-l-2 transition-colors ${
+                  selected ? 'bg-elevated border-brand' : 'border-transparent hover:bg-elevated/45'
+                }`}
+              >
+                <div className="flex items-center gap-1 px-2.5 py-2">
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    onClick={() => {
+                      onSelectVoice(voice);
+                      onCloseMobileDrawer();
+                    }}
+                    className="flex-1 min-w-0 text-left focus-visible:outline-none"
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span
+                        title={voice.name}
+                        className={`text-xs truncate ${
+                          selected
+                            ? 'text-content font-semibold'
+                            : 'text-content-secondary group-hover:text-content'
+                        }`}
+                      >
+                        {voice.name}
+                      </span>
+                      <span className="text-2xs font-mono text-content-muted vf-tnum shrink-0">
+                        {!voice.language || voice.language.toUpperCase() === 'AUTO'
+                          ? 'AUTO'
+                          : voice.language}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-1.5 mt-0.5 text-2xs text-content-muted">
+                      <span className="font-mono">{engineTag}</span>
+                      <span className="flex items-center gap-1.5 shrink-0">
+                        {isLow && <span className="text-content-muted">compact</span>}
+                        {custom && voice.similarity_score !== undefined && (
+                          <span
+                            className={`font-mono vf-tnum ${
+                              voice.similarity_score >= 0.85 ? 'text-success' : 'text-content-muted'
+                            }`}
+                          >
+                            {(voice.similarity_score * 100).toFixed(0)}%
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  </button>
+
+                  {custom && (
+                    <div className="shrink-0 flex items-center">
+                      {isConfirming ? (
+                        <div className="flex items-center gap-0.5 bg-surface border border-line-strong rounded p-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmDeleteId(null);
+                              onDeleteCustomVoice(voice.id);
+                            }}
+                            aria-label={`Confirm delete ${voice.name}`}
+                            title="Confirm delete"
+                            className="p-1 rounded text-danger hover:bg-danger/15"
+                          >
+                            <Check className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            aria-label="Cancel delete"
+                            title="Cancel delete"
+                            className="p-1 rounded text-content-muted hover:text-content"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(voice.id)}
+                          aria-label={`Delete custom voice ${voice.name}`}
+                          title="Delete custom voice profile"
+                          className="vf-icon-btn w-6 h-6 text-content-muted hover:text-danger opacity-70 group-hover:opacity-100 focus-visible:opacity-100"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </aside>
+  );
+};

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Play,
   Pause,
@@ -10,9 +10,20 @@ import {
   Layers,
   FileAudio,
   Square,
+  Edit3,
+  Check,
+  X,
 } from 'lucide-react';
 import { Voice } from '../../types';
 import { api, isAbortError } from '../../services/api';
+import {
+  StudioAudioDeck,
+  StudioFader,
+  StudioSelect,
+  StudioSelectOption,
+  VuMeter,
+} from '../common/StudioControls';
+import { decodePeakEnvelope, formatTimecode, generateCryptoSafeId } from '../../utils/voiceHelpers';
 
 export interface TimelineClip {
   id: string;
@@ -192,12 +203,34 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   const [playingClipId, setPlayingClipId] = useState<string | null>(null);
   const [newClipText, setNewClipText] = useState<string>('');
   const [activeTrackIdForAdd, setActiveTrackIdForAdd] = useState<string>(tracks[0]?.id || '');
+  const [clipWaveforms, setClipWaveforms] = useState<Record<string, number[]>>({});
+  const [editingClip, setEditingClip] = useState<{
+    trackId: string;
+    clipId: string;
+    text: string;
+    startSec: string;
+  } | null>(null);
   const [draggedClip, setDraggedClip] = useState<{
     trackId: string;
     clipId: string;
     startX: number;
     initialStartSec: number;
   } | null>(null);
+
+  const ensureClipWaveform = useCallback(async (clipId: string, blob?: Blob) => {
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    try {
+      const peaks = await decodePeakEnvelope(url, 32);
+      if (peaks) {
+        setClipWaveforms((prev) => ({ ...prev, [clipId]: Array.from(peaks) }));
+      }
+    } catch {
+      // Waveform decode is progressive enhancement only
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }, []);
 
   const playheadIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const masterAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -356,7 +389,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     }
   };
 
-  const handleAuditionSingleClip = async (trackVoiceId: string, clip: TimelineClip) => {
+  const handleAuditionSingleClip = async (track: TimelineTrack, clip: TimelineClip) => {
     if (clipAudioRef.current) {
       clipAudioRef.current.pause();
       clipAudioRef.current = null;
@@ -370,19 +403,33 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       }
     }
     setPlayingClipId(clip.id);
-    setTimelineStatus({ text: `Synthesizing clip (${trackVoiceId})...` });
+    setTimelineStatus({ text: `Synthesizing clip (${track.name})…` });
     try {
       let blob = clip.audioBlob;
       if (!blob) {
         blob = await api.synthesizeDirect({
           input: clip.text,
-          voice: clip.voiceId || trackVoiceId,
+          voice: clip.voiceId || track.voiceId,
           speed: 1.0,
         });
+        setTracks((prev) =>
+          prev.map((t) =>
+            t.id === track.id
+              ? {
+                  ...t,
+                  clips: t.clips.map((c) =>
+                    c.id === clip.id ? { ...c, audioBlob: blob, isSynthesized: true } : c
+                  ),
+                }
+              : t
+          )
+        );
       }
+      void ensureClipWaveform(clip.id, blob);
       const clipUrl = URL.createObjectURL(blob);
       clipAudioUrlRef.current = clipUrl;
       const audio = new Audio(clipUrl);
+      audio.volume = Math.max(0, Math.min(1, track.volume));
       clipAudioRef.current = audio;
       audio.onended = () => {
         setPlayingClipId(null);
@@ -397,12 +444,41 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     }
   };
 
+  const handleSaveClipEdit = () => {
+    if (!editingClip) return;
+    const trimmed = editingClip.text.trim();
+    if (!trimmed) return;
+    const nextStart = Math.max(0, Math.round((parseFloat(editingClip.startSec) || 0) * 10) / 10);
+    setTracks((prev) =>
+      prev.map((t) =>
+        t.id === editingClip.trackId
+          ? {
+              ...t,
+              clips: t.clips.map((c) =>
+                c.id === editingClip.clipId
+                  ? {
+                      ...c,
+                      text: trimmed,
+                      startSec: nextStart,
+                      audioBlob: c.text === trimmed ? c.audioBlob : undefined,
+                      isSynthesized: c.text === trimmed ? c.isSynthesized : false,
+                    }
+                  : c
+              ),
+            }
+          : t
+      )
+    );
+    setIsMasterDirty(true);
+    setEditingClip(null);
+  };
+
   const handleAddTrack = () => {
     const newIdx = tracks.length + 1;
     const color = DEFAULT_TRACK_COLORS[tracks.length % DEFAULT_TRACK_COLORS.length];
     const pool = usableVoices.length > 0 ? usableVoices : voices;
     const newTrack: TimelineTrack = {
-      id: `track-${Date.now()}`,
+      id: generateCryptoSafeId('track'),
       name: `Speaker ${newIdx}`,
       voiceId: pickReadyDefaultVoice(pool, 'en-US-JennyNeural', tracks.length),
       color,
@@ -439,7 +515,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     );
 
     const newClip: TimelineClip = {
-      id: `clip-${Date.now()}`,
+      id: generateCryptoSafeId('clip'),
       startSec: Math.round(latestEnd * 10) / 10,
       durationSec: Math.round(estimatedDuration * 10) / 10,
       text: newClipText.trim(),
@@ -555,7 +631,6 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       const renderedBuffer = await mixCtx.startRendering();
       const wavBlob = audioBufferToWav(renderedBuffer);
 
-      // Update clip durations & cached audio blobs cleanly
       const cacheMap = new Map(
         decodedClips.map((d) => [d.clip.id, { blob: d.blob, dur: d.buffer.duration }])
       );
@@ -575,6 +650,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
           }),
         }))
       );
+
+      for (const d of decodedClips) {
+        void ensureClipWaveform(d.clip.id, d.blob);
+      }
 
       if (masterAudioUrl) URL.revokeObjectURL(masterAudioUrl);
       const url = URL.createObjectURL(wavBlob);
@@ -601,52 +680,73 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     }
   };
 
+  const voiceOptions: StudioSelectOption<string>[] = (usableVoices.length > 0 ? usableVoices : voices).map((v) => ({
+    value: v.id,
+    label: v.name,
+    badge: v.language,
+    keywords: `${v.engine_id} ${v.language}`,
+  }));
+
+  const trackSelectOptions: StudioSelectOption<string>[] = tracks.map((t) => ({
+    value: t.id,
+    label: t.name,
+  }));
+
+  const formatPanLabel = (pan: number) => {
+    if (Math.abs(pan) < 0.05) return 'C';
+    return pan < 0 ? `L${Math.round(Math.abs(pan) * 100)}` : `R${Math.round(pan * 100)}`;
+  };
+
   return (
     <div className="flex-1 flex flex-col h-full bg-app text-content select-none overflow-hidden">
       {/* Master Transport Toolbar */}
-      <div className="min-h-[56px] py-2 border-b border-line bg-surface px-3 sm:px-4 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
+      <div className="min-h-[52px] py-2 border-b border-line bg-surface px-3 sm:px-4 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
         <div className="flex flex-wrap items-center gap-2.5 sm:gap-4 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="p-1.5 rounded-md border border-line bg-elevated text-content-secondary shrink-0">
+            <div className="p-1.5 rounded bg-elevated border border-line text-content-muted shrink-0">
               <Layers className="w-4 h-4" />
             </div>
-              <div className="min-w-0">
-                <h1 className="text-xs font-bold text-content flex items-center gap-2">
-                  <span className="whitespace-nowrap">Stories timeline</span>
-                    <span className="vf-chip">Multi-track</span>
+            <div className="min-w-0">
+              <h1 className="text-sm font-semibold text-content flex items-center gap-2">
+                <span className="whitespace-nowrap">Stories timeline</span>
+                <span className="vf-chip font-mono">Multi-track</span>
               </h1>
-                <p className="text-2xs text-content-secondary truncate">
-                  Multi-speaker dialogue editor, podcast sequencer &amp; master audio bounce
+              <p className="text-2xs text-content-secondary truncate hidden sm:block">
+                Multi-speaker dialogue sequencer, panning &amp; stereo WAV mixdown
               </p>
             </div>
           </div>
 
           {/* Transport Controls */}
-          <div className="flex items-center gap-2 bg-well px-2.5 py-1 rounded-md border border-line shrink-0">
+          <div className="flex items-center gap-2 bg-well px-2.5 py-1 rounded border border-line shrink-0">
             <button
+              type="button"
               onClick={handleToggleTransportPlay}
               disabled={isRenderingMaster}
               className="p-1.5 rounded bg-brand hover:brightness-110 text-ink-1000 transition-[filter] disabled:opacity-50"
               title={isPlaying ? 'Pause' : 'Play multi-track mix'}
+              aria-label={isPlaying ? 'Pause timeline mix' : 'Play timeline mix'}
             >
               {isPlaying ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
             </button>
             <button
+              type="button"
               onClick={() => {
                 setIsPlaying(false);
                 setCurrentTimeSec(0);
               }}
               className="p-1.5 rounded text-content-secondary hover:text-content hover:bg-elevated transition-colors"
               title="Return to zero"
+              aria-label="Return playhead to zero"
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
 
-              <div className="flex items-center gap-1.5 pl-2 text-xs text-content font-mono border-l border-line vf-tnum">
-                <Clock className="w-3.5 h-3.5 text-content-muted" />
-              <span>{Math.floor(currentTimeSec / 60).toString().padStart(2, '0')}:{(currentTimeSec % 60).toFixed(1).padStart(4, '0')}</span>
-                <span className="text-content-muted">/</span>
-                  <span className="text-content-secondary">{Math.floor(totalDurationSec / 60).toString().padStart(2, '0')}:{(totalDurationSec % 60).toFixed(0).padStart(2, '0')}</span>
+            <div className="flex items-center gap-1.5 pl-2 text-xs text-content font-mono border-l border-line vf-tnum">
+              <Clock className="w-3.5 h-3.5 text-content-muted" />
+              <span>{formatTimecode(currentTimeSec)}</span>
+              <span className="text-content-muted">/</span>
+              <span className="text-content-secondary">{formatTimecode(totalDurationSec)}</span>
             </div>
           </div>
         </div>
@@ -656,32 +756,34 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
           <div className="hidden sm:flex items-center gap-1 text-xs text-content-secondary vf-tnum">
             <span>Zoom</span>
             <button
+              type="button"
               onClick={() => setZoomPxPerSec((z) => Math.max(25, z - 10))}
-              className="w-6 h-6 flex items-center justify-center rounded-md bg-elevated hover:bg-line text-content border border-line transition-colors"
+              aria-label="Zoom out timeline"
+              className="w-6 h-6 flex items-center justify-center rounded bg-elevated hover:bg-line text-content border border-line transition-colors"
             >
-            −
+              -
             </button>
-              <span className="w-9 text-center">{zoomPxPerSec}px</span>
+            <span className="w-9 text-center font-mono text-2xs">{zoomPxPerSec}px</span>
             <button
+              type="button"
               onClick={() => setZoomPxPerSec((z) => Math.min(90, z + 10))}
-              className="w-6 h-6 flex items-center justify-center rounded-md bg-elevated hover:bg-line text-content border border-line transition-colors"
+              aria-label="Zoom in timeline"
+              className="w-6 h-6 flex items-center justify-center rounded bg-elevated hover:bg-line text-content border border-line transition-colors"
             >
               +
             </button>
           </div>
 
-          <button
-            onClick={handleAddTrack}
-            className="vf-btn whitespace-nowrap"
-          >
+          <button type="button" onClick={handleAddTrack} className="vf-btn h-8 whitespace-nowrap">
             <Plus className="w-3.5 h-3.5 text-content-muted" />
             <span>Add track</span>
           </button>
 
           <button
+            type="button"
             onClick={() => void handleRenderMaster()}
             disabled={isRenderingMaster}
-            className="vf-btn vf-btn-primary whitespace-nowrap"
+            className="vf-btn vf-btn-primary h-8 whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
             <span>{isRenderingMaster ? 'Bouncing master…' : 'Export master WAV'}</span>
@@ -690,52 +792,27 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
             <button
               type="button"
               onClick={handleCancelRender}
-              className="vf-btn vf-tint-danger h-7 px-3"
+              className="vf-btn vf-tint-danger h-8 px-3"
             >
               <Square className="w-3 h-3 fill-current" />
               <span>Cancel</span>
             </button>
           )}
-
-          {masterAudioUrl && (
-            <div className="flex items-center space-x-1.5">
-              <button
-                type="button"
-                onClick={toggleAuditionMaster}
-                className="vf-btn h-7 px-2.5 font-mono"
-                title={isAuditioningMaster ? 'Pause Master Audition' : 'Audition Master Mix'}
-              >
-                {isAuditioningMaster ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
-                <span>{isAuditioningMaster ? 'Pause' : 'Audition'}</span>
-              </button>
-              <a
-                href={masterAudioUrl}
-                download="voxforge_stories_master_mix.wav"
-                className="vf-icon-btn h-7 w-7 border border-line hover:border-line-strong"
-                title="Download Master Mix"
-              >
-                <Download className="w-4 h-4" />
-              </a>
-            </div>
-          )}
         </div>
       </div>
 
       {/* Clip Addition Quick Bar */}
-      <div className="px-4 py-2.5 bg-well border-b border-line flex flex-wrap items-center gap-2.5">
-        <span className="text-xs font-mono text-content-secondary shrink-0">Insert Dialogue Line:</span>
-        <select
+      <div className="px-3 sm:px-4 py-2 bg-well border-b border-line flex flex-wrap items-center gap-2">
+        <span className="text-2xs font-mono text-content-secondary shrink-0">Insert Line:</span>
+        <StudioSelect
           aria-label="Track to insert the dialogue line into"
           value={activeTrackIdForAdd}
-          onChange={(e) => setActiveTrackIdForAdd(e.target.value)}
-          className="vf-input h-8 px-2.5 text-xs font-mono"
-        >
-          {tracks.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
-        </select>
+          onChange={setActiveTrackIdForAdd}
+          options={trackSelectOptions}
+          searchable={false}
+          size="sm"
+          className="w-40 sm:w-44"
+        />
         <input
           type="text"
           aria-label="Dialogue line to add"
@@ -744,22 +821,21 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
           onKeyDown={(e) => {
             if (e.key === 'Enter') handleAddClip(activeTrackIdForAdd);
           }}
-          placeholder="Type dialogue line to place at current cursor position..."
-          className="vf-input flex-1 min-w-[140px] sm:min-w-[200px] h-8 px-3 text-xs font-mono"
+          placeholder="Type dialogue line to place at playhead or track end…"
+          className="vf-input flex-1 min-w-[160px] h-8 px-3 text-xs"
         />
         <button
+          type="button"
           onClick={() => handleAddClip(activeTrackIdForAdd)}
-          className="vf-btn h-8 px-3 font-mono"
+          className="vf-btn h-8 px-3 text-xs shrink-0"
         >
           <Plus className="w-3 h-3" />
-          <span>Add to Track</span>
+          <span>Add Clip</span>
         </button>
         {timelineStatus && (
           <span
-          className={`text-2xs font-mono px-2.5 py-1 rounded border ${
-              timelineStatus.isError
-                ? 'bg-danger/10 text-danger border-danger/30'
-                : 'bg-success/10 text-success border-success/30'
+            className={`vf-chip font-mono ${
+              timelineStatus.isError ? 'vf-tint-danger' : 'vf-chip-success'
             }`}
           >
             {timelineStatus.text}
@@ -767,282 +843,390 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         )}
       </div>
 
-      {/* Main Multi-Track DAW Workspace */}
-      <div className="flex-1 flex overflow-hidden">
-        {/* Track Headers (Left Column) */}
-        <div className="w-40 sm:w-56 md:w-64 lg:w-72 border-r border-line bg-surface flex flex-col shrink-0 select-none">
-          {/* Ruler spacer */}
-          <div className="h-7 border-b border-line bg-well px-3 flex items-center vf-label">
-            Track assignments
-          </div>
-
-            <div className="flex-1 overflow-y-auto divide-y divide-line">
-            {tracks.map((track) => (
-              <div key={track.id} className="h-28 p-3 flex flex-col justify-between bg-surface">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0 flex-1">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: track.color }}
-                    />
-                    <input
-                      type="text"
-                      aria-label="Track name"
-                      value={track.name}
-                      onChange={(e) =>
-                        setTracks((prev) =>
-                          prev.map((t) => (t.id === track.id ? { ...t, name: e.target.value } : t))
-                        )
-                      }
-                      className="bg-transparent text-xs font-semibold text-content focus:outline-none w-full min-w-0"
-                    />
-                  </div>
-                  <button
-                    onClick={() => handleDeleteTrack(track.id)}
-                    className="text-content-muted hover:text-danger transition-colors p-1"
-                    title="Delete Track"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                </div>
-
-                {/* Character Voice Dropdown */}
-                <div>
-                  <select
-                    aria-label="Track voice"
-                    value={track.voiceId}
-                    onChange={(e) => {
-                      const nextVoice = e.target.value;
-                      setTracks((prev) =>
-                        prev.map((t) =>
-                          t.id === track.id
-                            ? {
-                                ...t,
-                                voiceId: nextVoice,
-                                clips: t.clips.map((c) => ({
-                                  ...c,
-                                  voiceId: nextVoice,
-                                  audioBlob: undefined,
-                                  isSynthesized: false,
-                                })),
-                              }
-                            : t
-                        )
-                      );
-                      setIsMasterDirty(true);
-                    }}
-                    className="vf-input h-7 px-2 text-2xs font-mono text-content-secondary"
-                  >
-                    {(usableVoices.length > 0 ? usableVoices : voices).map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name} ({v.language})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Volume, Pan, Mute, Solo */}
-                <div className="flex items-center justify-between gap-2 text-2xs font-mono">
-                  <div className="flex items-center space-x-1">
-                    <button
-                      onClick={() =>
-                        setTracks((prev) =>
-                          prev.map((t) =>
-                            t.id === track.id ? { ...t, isMuted: !t.isMuted } : t
-                          )
-                        )
-                      }
-                      className={`px-1.5 py-0.5 rounded font-bold transition-colors ${
-                        track.isMuted
-                          ? 'bg-danger text-content'
-                          : 'bg-elevated text-content-secondary hover:text-content'
-                      }`}
-                      title="Mute"
-                    >
-                      M
-                    </button>
-                    <button
-                      onClick={() =>
-                        setTracks((prev) =>
-                          prev.map((t) =>
-                            t.id === track.id ? { ...t, isSoloed: !t.isSoloed } : t
-                          )
-                        )
-                      }
-                      className={`px-1.5 py-0.5 rounded font-bold transition-colors ${
-                        track.isSoloed
-                          ? 'bg-brand text-ink-1000'
-                          : 'bg-elevated text-content-secondary hover:text-content'
-                      }`}
-                      title="Solo"
-                    >
-                      S
-                    </button>
-                  </div>
-
-                    <div className="flex items-center space-x-1.5 text-content-muted">
-                    <span>Vol</span>
-                    <input
-                      type="range"
-                      min="0"
-                      max="1"
-                      step="0.05"
-                      aria-label="Track volume"
-                      value={track.volume}
-                      onChange={(e) =>
-                        setTracks((prev) =>
-                          prev.map((t) =>
-                            t.id === track.id ? { ...t, volume: parseFloat(e.target.value) } : t
-                          )
-                        )
-                      }
-                      className="w-14 sm:w-20 lg:w-24 accent-brand cursor-pointer"
-                    />
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Timeline Tracks Grid (Right Column) */}
-        <div className="flex-1 flex flex-col overflow-x-auto overflow-y-auto bg-app relative">
-          {/* Time Ruler */}
-          <div
-          className="h-7 border-b border-line bg-well relative flex shrink-0 cursor-pointer"
-            onClick={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              const clickX = e.clientX - rect.left;
-              setCurrentTimeSec(Math.max(0, clickX / zoomPxPerSec));
+      {/* Inline Clip Editor Bar */}
+      {editingClip && (
+        <div className="px-3 sm:px-4 py-2 bg-surface border-b border-brand/40 flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-2xs font-mono text-brand shrink-0">Editing clip</span>
+          <input
+            type="text"
+            aria-label="Edit clip dialogue"
+            value={editingClip.text}
+            onChange={(e) => setEditingClip({ ...editingClip, text: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') handleSaveClipEdit();
+              if (e.key === 'Escape') setEditingClip(null);
             }}
-            style={{ width: `${totalDurationSec * zoomPxPerSec}px` }}
-          >
-            {Array.from({ length: Math.ceil(totalDurationSec / 2) }).map((_, i) => {
-              const sec = i * 2;
+            className="vf-input flex-1 min-w-[180px] h-7 text-xs"
+          />
+          <label className="flex items-center gap-1 text-2xs font-mono text-content-muted">
+            <span>Start (s)</span>
+            <input
+              type="number"
+              step="0.1"
+              min="0"
+              value={editingClip.startSec}
+              onChange={(e) => setEditingClip({ ...editingClip, startSec: e.target.value })}
+              className="vf-input w-16 h-7 px-1.5 text-2xs font-mono vf-tnum"
+            />
+          </label>
+          <button type="button" onClick={handleSaveClipEdit} className="vf-btn vf-btn-primary h-7 px-2.5 text-2xs">
+            <Check className="w-3 h-3" />
+            <span>Apply</span>
+          </button>
+          <button type="button" onClick={() => setEditingClip(null)} className="vf-btn h-7 px-2 text-2xs">
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      )}
+
+      {/* Unified Scroll DAW Matrix: Single X/Y scroll guarantees headers and lanes stay locked */}
+      <div className="flex-1 overflow-auto bg-app relative vf-scroll">
+        <div
+          className="min-w-full flex flex-col relative"
+          style={{ width: `${Math.max(900, 268 + totalDurationSec * zoomPxPerSec)}px` }}
+        >
+          {/* Sticky Top Header Row */}
+          <div className="sticky top-0 z-30 flex h-7 border-b border-line bg-well shrink-0">
+            <div className="sticky left-0 z-40 w-52 sm:w-64 lg:w-72 shrink-0 border-r border-line bg-surface px-3 flex items-center justify-between">
+              <span className="vf-label">Track console</span>
+              <span className="text-2xs font-mono text-content-muted vf-tnum">{tracks.length} tracks</span>
+            </div>
+            <div
+              className="relative flex-1 cursor-pointer bg-well"
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const clickX = e.clientX - rect.left;
+                setCurrentTimeSec(Math.max(0, clickX / zoomPxPerSec));
+              }}
+              style={{ width: `${totalDurationSec * zoomPxPerSec}px` }}
+            >
+              {Array.from({ length: Math.ceil(totalDurationSec / 2) }).map((_, i) => {
+                const sec = i * 2;
+                return (
+                  <div
+                    key={sec}
+                    className="absolute top-0 bottom-0 border-l border-line pl-1 text-2xs font-mono text-content-muted vf-tnum flex items-center"
+                    style={{ left: `${sec * zoomPxPerSec}px` }}
+                  >
+                    {sec}s
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Breakpoint-aligned Playhead Needle Overlay */}
+          <div className="pointer-events-none absolute top-7 bottom-0 left-52 sm:left-64 lg:left-72 right-0 z-20 overflow-hidden">
+            <div
+              className="absolute top-0 bottom-0 w-0.5 bg-brand"
+              style={{ left: `${currentTimeSec * zoomPxPerSec}px` }}
+            />
+          </div>
+
+          {/* Track Rows (Sticky Left Console + Right Clip Lane) */}
+          <div className="relative divide-y divide-line">
+            {tracks.map((track) => {
+              const anySoloed = tracks.some((t) => t.isSoloed);
+              const isInactive = anySoloed ? !track.isSoloed || track.isMuted : track.isMuted;
+              const isTrackActiveNow =
+                (isPlaying && !isInactive && track.clips.some((c) => currentTimeSec >= c.startSec && currentTimeSec <= c.startSec + c.durationSec)) ||
+                track.clips.some((c) => c.id === playingClipId);
+              const meterDrive = isTrackActiveNow ? track.volume * 0.82 : isInactive ? 0 : track.clips.some((c) => c.isSynthesized) ? 0.14 : 0;
+
               return (
-                <div
-                  key={sec}
-                  className="absolute top-0 bottom-0 border-l border-line pl-1 text-2xs font-mono text-content-muted"
-                  style={{ left: `${sec * zoomPxPerSec}px` }}
-                >
-                  {Math.floor(sec / 60)}:{(sec % 60).toString().padStart(2, '0')}s
+                <div key={track.id} className="flex min-h-[132px]">
+                  {/* Sticky Track Console Strip */}
+                  <div className="sticky left-0 z-20 w-52 sm:w-64 lg:w-72 shrink-0 border-r border-line bg-surface p-2.5 flex flex-col justify-between gap-2">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: track.color }}
+                        />
+                        <input
+                          type="text"
+                          aria-label="Track name"
+                          value={track.name}
+                          onChange={(e) =>
+                            setTracks((prev) =>
+                              prev.map((t) => (t.id === track.id ? { ...t, name: e.target.value } : t))
+                            )
+                          }
+                          className="bg-transparent text-xs font-semibold text-content focus:outline-none w-full min-w-0"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteTrack(track.id)}
+                        className="text-content-muted hover:text-danger transition-colors p-1 shrink-0"
+                        title="Delete Track"
+                        aria-label={`Delete ${track.name}`}
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+
+                    <StudioSelect
+                      aria-label={`Voice for ${track.name}`}
+                      size="sm"
+                      searchable
+                      searchPlaceholder="Filter voices…"
+                      value={track.voiceId}
+                      options={voiceOptions}
+                      onChange={(nextVoice) => {
+                        setTracks((prev) =>
+                          prev.map((t) =>
+                            t.id === track.id
+                              ? {
+                                  ...t,
+                                  voiceId: nextVoice,
+                                  clips: t.clips.map((c) => ({
+                                    ...c,
+                                    voiceId: nextVoice,
+                                    audioBlob: undefined,
+                                    isSynthesized: false,
+                                  })),
+                                }
+                              : t
+                          )
+                        );
+                        setIsMasterDirty(true);
+                      }}
+                    />
+
+                    <div className="grid grid-cols-[auto_1fr_1fr] items-center gap-2">
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setTracks((prev) =>
+                              prev.map((t) =>
+                                t.id === track.id ? { ...t, isMuted: !t.isMuted } : t
+                              )
+                            )
+                          }
+                          className={`px-1.5 py-0.5 rounded text-2xs font-mono font-bold transition-colors border ${
+                            track.isMuted
+                              ? 'vf-tint-danger'
+                              : 'bg-elevated border-line text-content-secondary hover:text-content'
+                          }`}
+                          title="Mute"
+                          aria-pressed={track.isMuted}
+                        >
+                          M
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setTracks((prev) =>
+                              prev.map((t) =>
+                                t.id === track.id ? { ...t, isSoloed: !t.isSoloed } : t
+                              )
+                            )
+                          }
+                          className={`px-1.5 py-0.5 rounded text-2xs font-mono font-bold transition-colors border ${
+                            track.isSoloed
+                              ? 'bg-brand border-brand text-ink-1000'
+                              : 'bg-elevated border-line text-content-secondary hover:text-content'
+                          }`}
+                          title="Solo"
+                          aria-pressed={track.isSoloed}
+                        >
+                          S
+                        </button>
+                      </div>
+
+                      <StudioFader
+                        compact
+                        label="Vol"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        defaultValue={0.85}
+                        value={track.volume}
+                        valueDisplay={`${Math.round(track.volume * 100)}%`}
+                        onChange={(vol) => {
+                          setTracks((prev) =>
+                            prev.map((t) => (t.id === track.id ? { ...t, volume: vol } : t))
+                          );
+                          setIsMasterDirty(true);
+                        }}
+                      />
+
+                      <StudioFader
+                        compact
+                        label="Pan"
+                        min={-1}
+                        max={1}
+                        step={0.05}
+                        defaultValue={0}
+                        value={track.pan}
+                        valueDisplay={formatPanLabel(track.pan)}
+                        onChange={(pan) => {
+                          setTracks((prev) =>
+                            prev.map((t) => (t.id === track.id ? { ...t, pan } : t))
+                          );
+                          setIsMasterDirty(true);
+                        }}
+                      />
+                    </div>
+
+                    <VuMeter level={meterDrive} segments={14} />
+                  </div>
+
+                  {/* Clip Lane */}
+                  <div
+                    className={`relative flex-1 bg-app hover:bg-well/40 transition-opacity ${
+                      isInactive ? 'opacity-40' : ''
+                    }`}
+                    style={{ width: `${totalDurationSec * zoomPxPerSec}px` }}
+                  >
+                    {track.clips.map((clip) => {
+                      const clipLeft = clip.startSec * zoomPxPerSec;
+                      const clipWidth = Math.max(64, clip.durationSec * zoomPxPerSec);
+                      const peaks = clipWaveforms[clip.id];
+
+                      return (
+                        <div
+                          key={clip.id}
+                          onMouseDown={(e) => {
+                            e.stopPropagation();
+                            setDraggedClip({
+                              trackId: track.id,
+                              clipId: clip.id,
+                              startX: e.clientX,
+                              initialStartSec: clip.startSec,
+                            });
+                          }}
+                          className={`absolute top-2 bottom-2 rounded-md border bg-surface px-2 py-1.5 flex flex-col justify-between overflow-hidden transition-colors cursor-grab active:cursor-grabbing ${
+                            draggedClip?.clipId === clip.id
+                              ? 'ring-1 ring-brand border-brand z-20'
+                              : playingClipId === clip.id
+                              ? 'border-brand-strong'
+                              : 'border-line hover:border-line-strong'
+                          }`}
+                          style={{
+                            left: `${clipLeft}px`,
+                            width: `${clipWidth}px`,
+                          }}
+                        >
+                          <div className="flex items-center justify-between gap-1 text-2xs font-mono">
+                            <span className="font-semibold truncate text-content vf-tnum">
+                              {clip.startSec.toFixed(1)}s · {clip.durationSec.toFixed(1)}s
+                            </span>
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                onMouseDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleAuditionSingleClip(track, clip);
+                                }}
+                                aria-label={`Play clip ${clip.id}`}
+                                className={`p-0.5 rounded transition-colors ${
+                                  playingClipId === clip.id
+                                    ? 'text-success'
+                                    : 'text-content-muted hover:text-content'
+                                }`}
+                                title="Play Clip"
+                              >
+                                {playingClipId === clip.id ? (
+                                  <Pause className="w-3 h-3 fill-current" />
+                                ) : (
+                                  <Play className="w-3 h-3 fill-current" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onMouseDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEditingClip({
+                                    trackId: track.id,
+                                    clipId: clip.id,
+                                    text: clip.text,
+                                    startSec: String(clip.startSec),
+                                  });
+                                }}
+                                aria-label={`Edit clip ${clip.id}`}
+                                className="p-0.5 rounded text-content-muted hover:text-content transition-colors"
+                                title="Edit Line"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onMouseDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeleteClip(track.id, clip.id);
+                                }}
+                                aria-label={`Delete clip ${clip.id}`}
+                                className="p-0.5 rounded text-content-muted hover:text-danger transition-colors"
+                                title="Remove Line"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {peaks ? (
+                            <div className="flex items-end gap-[2px] h-5 my-0.5 px-0.5" aria-hidden="true">
+                              {peaks.map((pk, idx) => (
+                                <span
+                                  key={idx}
+                                  className="flex-1 bg-brand/70 rounded-[1px]"
+                                  style={{ height: `${Math.max(15, Math.round(pk * 100))}%` }}
+                                />
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-2xs text-content-secondary line-clamp-2 leading-tight">
+                              {clip.text}
+                            </p>
+                          )}
+
+                          <div className="flex items-center justify-between text-2xs font-mono text-content-muted gap-1">
+                            <span className="truncate">
+                              {peaks ? clip.text : voices.find((v) => v.id === clip.voiceId)?.name || 'Voice'}
+                            </span>
+                            <FileAudio className="w-3 h-3 shrink-0 text-content-muted" />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               );
             })}
           </div>
-
-          {/* Playhead Scrubber Needle */}
-          <div
-            className="absolute top-0 bottom-0 w-0.5 bg-brand z-30 pointer-events-none transition-transform"
-            style={{
-              transform: `translateX(${currentTimeSec * zoomPxPerSec}px)`,
-            }}
-          >
-          <div className="w-2.5 h-2.5 bg-brand rotate-45 -ml-1 -mt-1" />
-          </div>
-
-          {/* Tracks Lanes */}
-          <div
-          className="flex-1 divide-y divide-elevated"
-            style={{ width: `${totalDurationSec * zoomPxPerSec}px` }}
-          >
-            {tracks.map((track) => {
-              const anySoloed = tracks.some((t) => t.isSoloed);
-              const isInactive = anySoloed ? (!track.isSoloed || track.isMuted) : track.isMuted;
-              return (
-              <div
-                key={track.id}
-                className={`h-28 relative bg-app hover:bg-well transition-opacity ${
-                  isInactive ? 'opacity-40' : ''
-                }`}
-              >
-                {/* Clips in Lane */}
-                {track.clips.map((clip) => {
-                  const clipLeft = clip.startSec * zoomPxPerSec;
-                  const clipWidth = Math.max(80, clip.durationSec * zoomPxPerSec);
-                  return (
-                    <div
-                      key={clip.id}
-                      onMouseDown={(e) => {
-                        e.stopPropagation();
-                        setDraggedClip({
-                          trackId: track.id,
-                          clipId: clip.id,
-                          startX: e.clientX,
-                          initialStartSec: clip.startSec,
-                        });
-                      }}
-                      className={`absolute top-2 bottom-2 rounded-md border bg-surface p-2 flex flex-col justify-between overflow-hidden transition-colors cursor-grab active:cursor-grabbing group select-none ${
-                        draggedClip?.clipId === clip.id
-                          ? 'ring-2 ring-brand border-brand z-20'
-                          : playingClipId === clip.id
-                          ? 'border-brand-strong'
-                          : 'border-line hover:border-line-strong'
-                      }`}
-                      style={{
-                        left: `${clipLeft}px`,
-                        width: `${clipWidth}px`,
-                      }}
-                    >
-                    <div className="flex items-center justify-between text-2xs font-mono">
-                        <span className="font-semibold truncate text-content font-mono">
-                          {clip.durationSec.toFixed(1)}s
-                        </span>
-                        <div className="flex items-center space-x-0.5">
-                          <button
-                            type="button"
-                            onMouseDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleAuditionSingleClip(track.voiceId, clip);
-                            }}
-                            className={`p-0.5 rounded transition-colors ${
-                              playingClipId === clip.id
-                                ? 'text-success'
-                                : 'text-content-secondary hover:text-content opacity-0 group-hover:opacity-100'
-                            }`}
-                            title="Play Clip"
-                          >
-                            {playingClipId === clip.id ? (
-                              <Pause className="w-3 h-3 fill-current" />
-                            ) : (
-                              <Play className="w-3 h-3 fill-current" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            onMouseDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDeleteClip(track.id, clip.id);
-                            }}
-                            className="text-content-muted hover:text-danger opacity-0 group-hover:opacity-100 transition-opacity p-0.5"
-                            title="Remove Line"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        </div>
-                      </div>
-
-                        <p className="text-2xs text-content line-clamp-2 leading-tight">
-                        {clip.text}
-                      </p>
-
-                        <div className="flex items-center justify-between text-2xs font-mono text-content-muted">
-                        <span className="truncate">
-                          {voices.find((v) => v.id === clip.voiceId)?.name || 'Voice'}
-                        </span>
-                        <FileAudio className="w-3 h-3 shrink-0 text-content-muted" />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            );
-          })}
-          </div>
         </div>
       </div>
+
+      {/* Master Mix Deck Bar */}
+      {masterAudioUrl && (
+        <div className="shrink-0 border-t border-line bg-surface px-3 sm:px-4 py-2">
+          <audio ref={masterAudioRef} src={masterAudioUrl} className="hidden" preload="metadata" />
+          <StudioAudioDeck
+            audioElement={masterAudioRef.current}
+            src={masterAudioUrl}
+            isPlaying={isAuditioningMaster}
+            label="Master Mix"
+            meta={isMasterDirty ? 'Changes pending re-bounce' : 'Rendered 24kHz Stereo WAV'}
+            downloadName="voxforge_stories_master_mix.wav"
+            compact
+            actions={
+              <button
+                type="button"
+                onClick={toggleAuditionMaster}
+                className="vf-btn h-7 px-2.5 text-2xs font-mono"
+              >
+                {isAuditioningMaster ? 'Pause mix' : 'Audition mix'}
+              </button>
+            }
+          />
+        </div>
+      )}
     </div>
   );
 };

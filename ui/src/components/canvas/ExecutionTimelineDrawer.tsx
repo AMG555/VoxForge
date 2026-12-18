@@ -2,17 +2,15 @@ import React, { useState } from 'react';
 import {
   ChevronUp,
   ChevronDown,
-  Play,
   CheckCircle2,
   Clock,
-  Download,
   Volume2,
-  Square,
   Activity,
   X,
 } from 'lucide-react';
 import { NodeExecutionState } from '../../types';
 import { AudioVisualizer } from '../common/AudioVisualizer';
+import { StudioAudioDeck } from '../common/StudioControls';
 
 interface ExecutionTimelineDrawerProps {
   isOpen: boolean;
@@ -45,28 +43,28 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
 
   return (
     <div
-    className={`absolute bottom-0 left-0 right-0 z-40 bg-surface border-t border-line shadow-xl transition-all duration-300 font-mono text-xs select-none ${
+      className={`shrink-0 bg-surface border-t border-line font-mono text-xs select-none transition-all duration-200 ${
         isExpanded ? 'h-56' : 'h-10'
       }`}
     >
       {/* Header bar */}
       <div
         onClick={() => setIsExpanded((prev) => !prev)}
-        className="h-10 px-5 border-b border-line flex items-center justify-between cursor-pointer hover:bg-elevated transition-colors"
+        className="h-10 px-4 border-b border-line flex items-center justify-between cursor-pointer hover:bg-elevated transition-colors"
       >
-        <div className="flex items-center space-x-3">
-          <div className="flex items-center space-x-1.5 text-content font-semibold text-xs tracking-wider">
-            <Activity className="w-3.5 h-3.5 text-content-muted" />
-            <span>Execution Telemetry & Master Flow</span>
+        <div className="flex items-center space-x-3 min-w-0">
+          <div className="flex items-center space-x-1.5 text-content font-semibold text-xs">
+            <Activity className="w-3.5 h-3.5 text-content-muted shrink-0" />
+            <span className="truncate">Execution Telemetry</span>
           </div>
 
-            <div className="flex items-center space-x-2 text-2xs text-content-secondary">
-            <span>•</span>
+          <div className="flex items-center space-x-2 text-2xs text-content-secondary vf-tnum shrink-0">
+            <span>·</span>
             <span className="flex items-center space-x-1">
               <Clock className="w-3 h-3 text-content-muted" />
-              <span>{totalTimeMs}ms total runtime</span>
+              <span>{totalTimeMs}ms</span>
             </span>
-            <span>•</span>
+            <span>·</span>
             <span className="flex items-center space-x-1 text-content-secondary">
               <CheckCircle2 className="w-3 h-3" />
               <span>
@@ -76,37 +74,29 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
           </div>
         </div>
 
-        <div className="flex items-center space-x-2">
-          {audioUrl && (
-            <a
-              href={audioUrl}
-              download="voxforge-master-output.wav"
-              onClick={(e) => e.stopPropagation()}
-              className="flex items-center space-x-1 px-2 py-1 rounded bg-elevated hover:bg-line text-content-secondary hover:text-content text-2xs transition-colors"
-            >
-              <Download className="w-3 h-3 text-content-muted" />
-              <span>Download Master WAV</span>
-            </a>
-          )}
-
+        <div className="flex items-center space-x-1.5 shrink-0">
           <button
+            type="button"
             onClick={(e) => {
               e.stopPropagation();
               setIsExpanded((prev) => !prev);
             }}
             className="p-1 rounded text-content-secondary hover:text-content"
             title={isExpanded ? 'Collapse Drawer' : 'Expand Drawer'}
+            aria-label={isExpanded ? 'Collapse drawer' : 'Expand drawer'}
           >
             {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
           </button>
 
           <button
+            type="button"
             onClick={(e) => {
               e.stopPropagation();
               onClose();
             }}
             className="p-1 rounded text-content-secondary hover:text-danger"
             title="Close Drawer"
+            aria-label="Close telemetry drawer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -115,12 +105,10 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
 
       {/* Expanded body */}
       {isExpanded && (
-        <div className="p-4 h-[calc(100%-2.5rem)] flex items-stretch gap-5 overflow-hidden">
+        <div className="p-3 sm:p-4 h-[calc(100%-2.5rem)] flex flex-col md:flex-row items-stretch gap-4 overflow-hidden">
           {/* Left: Step-by-step Gantt Timeline */}
-          <div className="flex-1 overflow-y-auto space-y-2 pr-2">
-            <div className="text-2xs font-semibold text-content-muted tracking-wider mb-1">
-              Stage Progression & Latencies
-            </div>
+          <div className="flex-1 overflow-y-auto space-y-1.5 pr-1 vf-scroll min-w-0">
+            <div className="vf-label mb-1">Stage progression &amp; latencies</div>
 
             {stages.map((stage, idx) => {
               const status = stage.state?.status || 'idle';
@@ -185,60 +173,34 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
 
           {/* Right: Master Output Audio Telemetry */}
           {audioUrl && (
-            <div className="w-96 flex flex-col space-y-2.5 border-l border-line pl-5">
+            <div className="md:w-96 flex flex-col gap-2 md:border-l border-line md:pl-4 shrink-0">
               <div className="flex items-center justify-between">
-                <span className="text-2xs font-semibold text-content-muted uppercase tracking-wider flex items-center gap-1.5">
+                <span className="vf-label flex items-center gap-1.5">
                   <Volume2 className="w-3.5 h-3.5" />
-                  <span>Master Broadcast Audio</span>
+                  <span>Master Audio Output</span>
                 </span>
-                  <span className="text-2xs text-content-muted">RIFF WAV 24kHz</span>
+                <span className="text-2xs text-content-muted">RIFF WAV 24kHz</span>
               </div>
 
-              <div className="flex items-center space-x-2">
-                <button
-                  onClick={() => {
-                    if (!audioRef.current) return;
-                    if (isPlaying) {
-                      audioRef.current.pause();
-                      setIsPlaying(false);
-                    } else {
-                      audioRef.current.currentTime = 0;
-                      audioRef.current.play().catch(console.error);
-                      setIsPlaying(true);
-                    }
-                  }}
-                  className="vf-btn vf-btn-primary h-7 px-3 shrink-0"
-                >
-                  {isPlaying ? (
-                    <>
-                      <Square className="w-3.5 h-3.5 fill-black" />
-                      <span>Pause</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="w-3.5 h-3.5 fill-black" />
-                      <span>Play Master</span>
-                    </>
-                  )}
-                </button>
+              <audio
+                ref={audioRef as any}
+                src={audioUrl}
+                onPlay={() => setIsPlaying(true)}
+                onPause={() => setIsPlaying(false)}
+                onEnded={() => setIsPlaying(false)}
+                className="hidden"
+              />
 
-                <audio
-                  ref={audioRef as any}
-                  controls
-                  src={audioUrl}
-                  onPlay={() => setIsPlaying(true)}
-                  onPause={() => setIsPlaying(false)}
-                  onEnded={() => setIsPlaying(false)}
-                  className="flex-1 h-8 rounded bg-app"
-                />
-              </div>
+              <StudioAudioDeck
+                audioElement={audioRef.current}
+                src={audioUrl}
+                isPlaying={isPlaying}
+                downloadName="voxforge-master-output.wav"
+                compact
+              />
 
-              {/* Real-time Spectrum dock */}
               <div className="flex-1 min-h-0">
-                <AudioVisualizer
-                  audioElement={audioRef.current}
-                  isPlaying={isPlaying}
-                />
+                <AudioVisualizer audioElement={audioRef.current} isPlaying={isPlaying} />
               </div>
             </div>
           )}
