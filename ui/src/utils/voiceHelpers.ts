@@ -1,6 +1,7 @@
 import { Voice } from '../types';
 
-export function isCustomVoice(v: Voice): boolean {
+export function isCustomVoice(v: Voice | null | undefined): boolean {
+  if (!v) return false;
   return (
     Boolean(v.tags?.some((t) => ['cloned', 'designed', 'blended', 'imported', 'custom'].includes(t))) ||
     v.id.startsWith('cloned-') ||

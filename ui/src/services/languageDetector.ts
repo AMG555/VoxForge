@@ -262,7 +262,9 @@ export const REGIONAL_DIALECTS: Record<string, Array<{ code: string; label: stri
 
 const MACRO_ISO_MAP: Record<string, string> = {
   arb: 'ar', arz: 'ar', acm: 'ar', apc: 'ar', ary: 'ar', ajp: 'ar', aeb: 'ar', apd: 'ar',
-  cmn: 'zh', zho: 'zh', yue: 'zh', wuu: 'zh',
+  cmn: 'zh', zho: 'zh', wuu: 'zh',
+  jw: 'jv', jav: 'jv', tl: 'fil', tgl: 'fil',
+  no: 'nb', nor: 'nb', nob: 'nb', nno: 'nn', msa: 'ms', zsm: 'ms', sun: 'su',
   mal: 'ml', hin: 'hi', tam: 'ta', tel: 'te', kan: 'kn', ben: 'bn',
   urd: 'ur', npi: 'ne', nep: 'ne', jpn: 'ja', kor: 'ko', fra: 'fr', fre: 'fr',
   deu: 'de', ger: 'de', spa: 'es', por: 'pt', rus: 'ru', ita: 'it', nld: 'nl', dut: 'nl',
@@ -292,7 +294,6 @@ export const DETECTED_LANGUAGE_REGIONS: Record<string, string> = {
   pa: 'pa-IN',
   ur: 'ur-IN',
   or: 'or-IN',
-  as: 'as-IN',
   ne: 'ne-NP',
   si: 'si-LK',
   my: 'my-MM',
@@ -354,6 +355,22 @@ export const DETECTED_LANGUAGE_REGIONS: Record<string, string> = {
   ka: 'ka-GE',
   hy: 'hy-AM',
   am: 'am-ET',
+  be: 'be-BY',
+  bs: 'bs-BA',
+  fil: 'fil-PH',
+  ht: 'ht-HT',
+  jv: 'jv-ID',
+  ky: 'ky-KG',
+  mk: 'mk-MK',
+  ms: 'ms-MY',
+  mt: 'mt-MT',
+  ps: 'ps-AF',
+  qu: 'qu-PE',
+  sq: 'sq-AL',
+  su: 'su-ID',
+  tk: 'tk-TM',
+  wuu: 'wuu-CN',
+  yue: 'yue-CN',
 };
 
 const DISPLAY_LANGUAGE_ALIASES: Record<string, string> = {
@@ -363,6 +380,7 @@ const DISPLAY_LANGUAGE_ALIASES: Record<string, string> = {
   'european portuguese': 'pt-PT',
   'chinese (simplified)': 'zh-CN',
   'chinese (traditional)': 'zh-TW',
+  'chinese (hong kong)': 'zh-HK',
 };
 
 export function normalizeLanguageCode(code?: string): string {
@@ -381,9 +399,15 @@ export function normalizeLanguageCode(code?: string): string {
     const region = parts[1];
     if (region === 'latn') return base;
     if (base === 'zh' && (region === 'hans' || region === 'cn' || region === 'sg')) {
+      if (region === 'cn' && parts[2] === 'liaoning') {
+        return 'zh-CN-liaoning';
+      }
       return `${base}-CN`;
     }
-    if (base === 'zh' && (region === 'hant' || region === 'tw' || region === 'hk')) {
+    if (base === 'zh' && region === 'hk') {
+      return 'zh-HK';
+    }
+    if (base === 'zh' && (region === 'hant' || region === 'tw')) {
       return `${base}-TW`;
     }
     if (region.length === 2) return `${base}-${region.toUpperCase()}`;

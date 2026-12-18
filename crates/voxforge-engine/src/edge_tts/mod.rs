@@ -77,9 +77,39 @@ pub fn normalize_edge_voice_id(voice_id: &str) -> String {
         "es-EC-AndresNeural" => "es-EC-LuisNeural".to_string(),
         "ca-ES-AlbaNeural" => "ca-ES-JoanaNeural".to_string(),
         "zu-ZA-ThandekileNeural" => "zu-ZA-ThembaNeural".to_string(),
-        // Edge-TTS does not publish pa-IN neural voices; fall back to closest Indic Hindi neural voices.
+        // Edge-TTS does not publish live voices for these locales; map every
+        // retired voice ID to a verified live neural fallback instead of
+        // letting Edge-TTS return an empty audio stream.
         "pa-IN-VaaniNeural" => "hi-IN-SwaraNeural".to_string(),
         "pa-IN-OjasNeural" => "hi-IN-MadhurNeural".to_string(),
+        "or-IN-SukantNeural" => "bn-IN-BashkarNeural".to_string(),
+        "or-IN-SubhasiniNeural" => "bn-IN-TanishaaNeural".to_string(),
+        "mn-CN-NaranbaatarNeural" => "mn-MN-BataaNeural".to_string(),
+        "mn-CN-YesuiNeural" => "mn-MN-YesuiNeural".to_string(),
+        "be-BY-NikolayNeural" => "ru-RU-DmitryNeural".to_string(),
+        "be-BY-YanaNeural" => "ru-RU-SvetlanaNeural".to_string(),
+        "ky-KG-IshenbekNeural" => "kk-KZ-DauletNeural".to_string(),
+        "ky-KG-AizatNeural" => "kk-KZ-AigulNeural".to_string(),
+        "tk-TM-AgabekNeural" => "tr-TR-AhmetNeural".to_string(),
+        "tk-TM-EzzatNeural" => "tr-TR-EmelNeural".to_string(),
+        "hy-AM-HaykNeural" => "ka-GE-GiorgiNeural".to_string(),
+        "hy-AM-AnahitNeural" => "ka-GE-EkaNeural".to_string(),
+        "yo-NG-IsiolaNeural" => "en-NG-AbeoNeural".to_string(),
+        "yo-NG-EzinneNeural" => "en-NG-EzinneNeural".to_string(),
+        "ig-NG-EchewuNeural" => "en-NG-AbeoNeural".to_string(),
+        "ig-NG-EzinneNeural" => "en-NG-EzinneNeural".to_string(),
+        "ha-NG-OmaruNeural" => "en-NG-AbeoNeural".to_string(),
+        "ha-NG-HalimaNeural" => "en-NG-EzinneNeural".to_string(),
+        "eu-ES-AitorNeural" => "es-ES-AlvaroNeural".to_string(),
+        "eu-ES-AinhoaNeural" => "es-ES-ElviraNeural".to_string(),
+        "ht-HT-RamaNeural" => "fr-FR-YvesNeural".to_string(),
+        "ht-HT-KellyNeural" => "fr-FR-YvetteNeural".to_string(),
+        "qu-PE-NinanNeural" => "es-PE-AlexNeural".to_string(),
+        "qu-PE-ChuraNeural" => "es-PE-CamilaNeural".to_string(),
+        "wuu-CN-YunzheNeural" => "zh-CN-YunxiNeural".to_string(),
+        "wuu-CN-XiaotongNeural" => "zh-CN-XiaoxiaoNeural".to_string(),
+        "yue-CN-YunSongNeural" => "zh-HK-WanLungNeural".to_string(),
+        "yue-CN-XiaoMinNeural" => "zh-HK-HiuGaaiNeural".to_string(),
         other => other.to_string(),
     }
 }
@@ -890,6 +920,25 @@ mod tests {
             normalize_edge_voice_id("pa-IN-VaaniNeural"),
             "hi-IN-SwaraNeural"
         );
+        let retired_fallbacks = [
+            ("or-IN-SukantNeural", "bn-IN-BashkarNeural"),
+            ("mn-CN-NaranbaatarNeural", "mn-MN-BataaNeural"),
+            ("be-BY-NikolayNeural", "ru-RU-DmitryNeural"),
+            ("ky-KG-IshenbekNeural", "kk-KZ-DauletNeural"),
+            ("tk-TM-AgabekNeural", "tr-TR-AhmetNeural"),
+            ("hy-AM-HaykNeural", "ka-GE-GiorgiNeural"),
+            ("yo-NG-IsiolaNeural", "en-NG-AbeoNeural"),
+            ("ig-NG-EchewuNeural", "en-NG-AbeoNeural"),
+            ("ha-NG-OmaruNeural", "en-NG-AbeoNeural"),
+            ("eu-ES-AitorNeural", "es-ES-AlvaroNeural"),
+            ("ht-HT-RamaNeural", "fr-FR-YvesNeural"),
+            ("qu-PE-NinanNeural", "es-PE-AlexNeural"),
+            ("wuu-CN-YunzheNeural", "zh-CN-YunxiNeural"),
+            ("yue-CN-YunSongNeural", "zh-HK-WanLungNeural"),
+        ];
+        for (retired, live) in retired_fallbacks {
+            assert_eq!(normalize_edge_voice_id(retired), live, "{retired}");
+        }
         assert_eq!(
             normalize_edge_voice_id("en-US-AriaNeural"),
             "en-US-AriaNeural"

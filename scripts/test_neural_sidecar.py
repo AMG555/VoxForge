@@ -1626,3 +1626,310 @@ def test_ensure_whisper_tokenizer_files_copies_cached_tokenizer(monkeypatch, tmp
     assert sidecar._ensure_whisper_tokenizer_files(model_dir, local_files_only=True) is True
     assert (model_dir / "tokenizer.json").is_file()
     assert (model_dir / "preprocessor_config.json").is_file()
+
+# ---------------------------------------------------------------------------
+# All-language catalog, normalization, script validation, and ASR routing
+# ---------------------------------------------------------------------------
+
+
+_SCRIPT_SAMPLES = {
+    "latin": "Hello world",
+    "malayalam": "നമസ്കാരം ലോകം",
+    "devanagari": "नमस्ते दुनिया",
+    "tamil": "வணக்கம் உலகம்",
+    "telugu": "నమస్కారం ప్రపంచం",
+    "kannada": "ನಮಸ್ಕಾರ ಪ್ರಪಂಚ",
+    "bengali": "নমস্কার বিশ্ব",
+    "gujarati": "નમસ્તે દુનિયા",
+    "gurmukhi": "ਸਤ ਸ੍ਰੀ ਅਕਾਲ ਦੁਨੀਆ",
+    "odia": "ନମସ୍କାର ବିଶ୍ୱ",
+    "sinhala": "ආයුබෝවන් ලෝකය",
+    "arabic": "مرحبا بالعالم",
+    "cyrillic": "Привет мир",
+    "cjk": "你好世界",
+    "kana": "こんにちは世界",
+    "hangul": "안녕하세요 세계",
+    "greek": "Γεια σου κόσμε",
+    "hebrew": "שלום עולם",
+    "thai": "สวัสดีชาวโลก",
+    "lao": "ສະບາຍດີຊາວໂລກ",
+    "myanmar": "မင်္ဂလာပါကမ္ဘာလောက",
+    "khmer": "សួស្តីពិភពលោក",
+    "tibetan": "བཀྲ་ཤིས་བདེ་ལེགས",
+    "georgian": "გამარჯობა მსოფლიო",
+    "armenian": "Բարև աշխարհ",
+    "ethiopic": "ሰላም ዓለም",
+}
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+def _rust_edge_table():
+    import re
+
+    source = (_repo_root() / "crates" / "voxforge-engine" / "src" / "qwen3.rs").read_text(
+        encoding="utf-8"
+    )
+    start = source.find("pub(crate) static EDGE_TTS_LANG_TABLE")
+    end = source.find("];", start)
+    assert start >= 0 and end > start
+    return re.findall(
+        r'\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,?\s*\)',
+        source[start:end],
+    )
+
+
+def _ui_language_source():
+    return (
+        _repo_root() / "ui" / "src" / "services" / "languageDetector.ts"
+    ).read_text(encoding="utf-8")
+
+
+def test_language_catalog_and_script_tables_cover_all_edge_locales():
+    import re
+
+    rows = _rust_edge_table()
+    locales = [row[0] for row in rows]
+    assert len(rows) == 151
+    assert len(set(locales)) == 151
+
+    bases = {loc.split("-")[0] for loc in locales}
+    assert bases <= set(sidecar._LANG_SCRIPT)
+    for lang_scripts in sidecar._LANG_SCRIPT.values():
+        assert lang_scripts
+        assert set(lang_scripts) <= set(sidecar._SCRIPT_PATTERNS)
+    assert "or" in sidecar._LANG_SCRIPT and sidecar._LANG_SCRIPT["or"] == ("odia",)
+    assert "be" in sidecar._LANG_SCRIPT and "hy" in sidecar._LANG_SCRIPT
+
+    ui_source = _ui_language_source()
+    start = ui_source.find("export const SUPPORTED_LANGUAGES")
+    end = ui_source.find("export const ALL_646_LANGUAGES")
+    ui_codes = set(re.findall(r"code: '([^']+)'", ui_source[start:end]))
+    assert ui_codes - {"AUTO", "hi-Latn", "ml-Latn", "ta-Latn"} == set(locales)
+
+    region_start = ui_source.find("export const DETECTED_LANGUAGE_REGIONS")
+    region_end = ui_source.find("const DISPLAY_LANGUAGE_ALIASES")
+    ui_regions = dict(
+        re.findall(r"([a-z]+):\s*'([^']+)'", ui_source[region_start:region_end])
+    )
+    assert bases <= set(ui_regions)
+    assert set(ui_regions.values()) <= ui_codes
+
+    catalog = sidecar.load_languages_catalog()
+    catalog_ids = [entry["id"] for entry in catalog]
+    assert len(catalog_ids) == 646
+    assert len(set(catalog_ids)) == 646
+    json_ids = [
+        entry["id"]
+        for entry in json.loads(
+            (_repo_root() / "ui" / "src" / "constants" / "languages646.json").read_text(
+                encoding="utf-8"
+            )
+        )
+    ]
+    assert json_ids == catalog_ids
+    tsv_ids = [
+        line.split("\t")[0]
+        for line in (_repo_root() / "data" / "lang_id_name_map.tsv")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip() and not line.startswith("language_id\t")
+    ]
+    assert tsv_ids == catalog_ids
+
+    try:
+        from omnivoice.utils.lang_map import LANG_IDS
+    except Exception:
+        LANG_IDS = None
+    if LANG_IDS is not None:
+        assert set(LANG_IDS) == set(catalog_ids)
+
+        class FakeOmniVoiceModel:
+            pass
+
+        FakeOmniVoiceModel.__module__ = "omnivoice.fake"
+        model = FakeOmniVoiceModel()
+        valid_ids = set(LANG_IDS)
+        for locale in locales:
+            normalized = sidecar.normalize_language_code(locale)
+            resolved = sidecar._resolve_omnivoice_language(normalized, model)
+            assert resolved in valid_ids, (locale, normalized, resolved)
+        for language_id in catalog_ids:
+            normalized = sidecar.normalize_language_code(language_id)
+            resolved = sidecar._resolve_omnivoice_language(normalized, model)
+            assert resolved in valid_ids, (language_id, normalized, resolved)
+
+
+def test_normalize_language_code_aliases_variants_and_locale_integrity():
+    assert sidecar.normalize_language_code("jw") == "jv"
+    assert sidecar.normalize_language_code("tl") == "fil"
+    assert sidecar.normalize_language_code("no") == "nb"
+    assert sidecar.normalize_language_code("nor") == "nb"
+    assert sidecar.normalize_language_code("msa") == "ms"
+    assert sidecar.normalize_language_code("sun") == "su"
+    assert sidecar.normalize_language_code("yue-CN") == "yue-CN"
+    assert sidecar.normalize_language_code("zh-HK") == "zh-HK"
+    assert sidecar.normalize_language_code("zh-CN-liaoning") == "zh-CN-liaoning"
+    assert sidecar.normalize_language_code("Chinese (Hong Kong)") == "zh-HK"
+    assert sidecar.normalize_language_code("en-HK") == "en-HK"
+    assert sidecar.normalize_language_code("en-Hant") == "en-hant"
+    assert sidecar.normalize_language_code("arb") == "ar"
+    assert sidecar.normalize_language_code("wuu") == "zh"
+
+
+def test_validate_auto_transcript_script_matrix_for_every_language():
+    char_based = set(sidecar._CHAR_BASED_SCRIPTS)
+    for lang, scripts in sidecar._LANG_SCRIPT.items():
+        primary = scripts[0]
+        sample = _SCRIPT_SAMPLES[primary]
+        if lang == "ja":
+            sample = _SCRIPT_SAMPLES["kana"]
+        ok, reason = sidecar.validate_auto_transcript(sample, lang, None)
+        assert ok == sample, (lang, scripts, reason)
+        if primary in char_based:
+            ok_dur, reason_dur = sidecar.validate_auto_transcript(sample, lang, 3.0)
+            assert ok_dur == sample, (lang, reason_dur)
+        if "latin" not in scripts:
+            wrong, wrong_reason = sidecar.validate_auto_transcript("Hello world", lang, None)
+            assert wrong is None, lang
+            assert "script" in (wrong_reason or ""), (lang, wrong_reason)
+        else:
+            ok_latin, latin_reason = sidecar.validate_auto_transcript("Hello world", lang, None)
+            assert ok_latin == "Hello world", (lang, latin_reason)
+
+    # Odia was previously absent from both pattern tables and accepted Latin.
+    assert sidecar.validate_auto_transcript("ନମସ୍କାର ବିଶ୍ୱ", "or-IN", None)[0] == "ନମସ୍କାର ବିଶ୍ୱ"
+    assert sidecar.validate_auto_transcript("Namaskara", "or-IN", None)[0] is None
+
+
+def test_whisper_hint_mapping_covers_aliases_and_unsupported_bases():
+    assert sidecar._map_whisper_language_code(None) is None
+    assert sidecar._map_whisper_language_code("AUTO") is None
+    assert sidecar._map_whisper_language_code("en-US") == "en"
+    assert sidecar._map_whisper_language_code("ml-IN") == "ml"
+    assert sidecar._map_whisper_language_code("fil-PH") == "tl"
+    assert sidecar._map_whisper_language_code("jv-ID") == "jw"
+    assert sidecar._map_whisper_language_code("nb-NO") == "no"
+    assert sidecar._map_whisper_language_code("no") == "no"
+    assert sidecar._map_whisper_language_code("zh-HK") == "yue"
+    assert sidecar._map_whisper_language_code("or-IN") is None
+    assert sidecar._map_whisper_language_code("qu-PE") is None
+    assert sidecar._map_whisper_language_code("su-ID") is None
+    assert sidecar._map_whisper_language_code("wuu-CN") is None
+    assert sidecar._map_whisper_language_code("ig-NG") is None
+
+
+def test_faster_whisper_receives_mapped_hints_and_auto_detects_unsupported(monkeypatch):
+    for language, expected in [
+        ("fil-PH", "tl"),
+        ("jv-ID", "jw"),
+        ("nb-NO", "no"),
+        ("zh-HK", "yue"),
+        ("en-US", "en"),
+    ]:
+        captured = {}
+
+        class FakeModel:
+            def transcribe(self, _path, **kwargs):
+                captured.update(kwargs)
+                return [type("Seg", (), {"text": " Hello world "})()], None
+
+        monkeypatch.setattr(
+            sidecar, "_load_whisper_asr", lambda *_a, **_k: ("faster_whisper", FakeModel())
+        )
+        monkeypatch.setattr(sidecar, "_release_implicit_asr", lambda: None)
+        text = sidecar.transcribe_reference_audio(
+            "ref.wav", language=language, release_after=True
+        )
+        assert text == "Hello world"
+        assert captured.get("language") == expected, language
+
+    calls = {}
+
+    class DetectingModel:
+        def detect_language(self, audio):
+            calls["detect"] = True
+            return ("en", 0.93, {"en": 0.93})
+
+        def transcribe(self, _path, **kwargs):
+            calls.update(kwargs)
+            return [type("Seg", (), {"text": " Hello world "})()], None
+
+    monkeypatch.setattr(
+        sidecar, "_decode_wav_to_asr_audio", lambda _p: sidecar.np.zeros(1600, dtype=sidecar.np.float32)
+    )
+    monkeypatch.setattr(
+        sidecar, "_load_whisper_asr", lambda *_a, **_k: ("faster_whisper", DetectingModel())
+    )
+    monkeypatch.setattr(sidecar, "_release_implicit_asr", lambda: None)
+    text = sidecar.transcribe_reference_audio("ref.wav", language="or-IN", release_after=True)
+    assert text == "Hello world"
+    assert calls.get("detect") is True
+    assert calls.get("language") == "en"
+    assert sidecar._get_last_asr_detection() == ("en", 0.93)
+
+
+def test_openai_whisper_maps_supported_hints_and_omits_unsupported(monkeypatch):
+    captured = {}
+
+    class FakeWhisperModel:
+        device = "cpu"
+
+        def transcribe(self, _path, **kwargs):
+            captured.update(kwargs)
+            return {"text": "Hello world.", "language": "en", "segments": []}
+
+    monkeypatch.setattr(
+        sidecar, "_load_whisper_asr", lambda *_a, **_k: ("whisper", FakeWhisperModel())
+    )
+    monkeypatch.setattr(sidecar, "_release_implicit_asr", lambda: None)
+    assert sidecar.transcribe_reference_audio(
+        "ref.wav", language="fil-PH", release_after=True
+    ) == "Hello world."
+    assert captured.get("language") == "tl"
+
+    captured.clear()
+
+    class FakeWhisperModelNoHint:
+        device = "cpu"
+
+        def transcribe(self, _path, **kwargs):
+            captured.update(kwargs)
+            return {"text": "Hello world.", "language": "en", "segments": []}
+
+    monkeypatch.setattr(
+        sidecar,
+        "_load_whisper_asr",
+        lambda *_a, **_k: ("whisper", FakeWhisperModelNoHint()),
+    )
+    assert sidecar.transcribe_reference_audio(
+        "ref.wav", language="or-IN", release_after=True
+    ) == "Hello world."
+    assert "language" not in captured
+
+
+def test_faster_whisper_transcribes_decoded_array_instead_of_path(monkeypatch):
+    captured = {}
+
+    class FakeModel:
+        def transcribe(self, audio, **kwargs):
+            captured["audio"] = audio
+            return [type("Seg", (), {"text": " Hello world "})()], None
+
+    monkeypatch.setattr(
+        sidecar,
+        "_decode_wav_to_asr_audio",
+        lambda _p: sidecar.np.zeros(1600, dtype=sidecar.np.float32),
+    )
+    monkeypatch.setattr(
+        sidecar, "_load_whisper_asr", lambda *_a, **_k: ("faster_whisper", FakeModel())
+    )
+    monkeypatch.setattr(sidecar, "_release_implicit_asr", lambda: None)
+    text = sidecar.transcribe_reference_audio(
+        "ref.wav", language="en-US", release_after=True
+    )
+    assert text == "Hello world"
+    assert isinstance(captured.get("audio"), sidecar.np.ndarray)
+

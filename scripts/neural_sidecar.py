@@ -293,8 +293,18 @@ _MACROLANGUAGE_MAP: Dict[str, str] = {
     "apd": "ar",
     "cmn": "zh",
     "zho": "zh",
-    "yue": "zh",
     "wuu": "zh",
+    "jw": "jv",
+    "jav": "jv",
+    "tl": "fil",
+    "tgl": "fil",
+    "no": "nb",
+    "nor": "nb",
+    "nob": "nb",
+    "nno": "nn",
+    "msa": "ms",
+    "zsm": "ms",
+    "sun": "su",
     "mal": "ml",
     "hin": "hi",
     "tam": "ta",
@@ -357,6 +367,7 @@ _VARIANT_NAME_MAP: Dict[str, str] = {
     "european portuguese": "pt-PT",
     "chinese (simplified)": "zh-CN",
     "chinese (traditional)": "zh-TW",
+    "chinese (hong kong)": "zh-HK",
     "ml-latn": "ml",
     "hi-latn": "hi",
     "ta-latn": "ta",
@@ -386,10 +397,15 @@ def normalize_language_code(lang: Optional[str]) -> str:
         region = parts[1]
         if region == "latn":
             return base
-        if region in ("hans", "cn", "sg"):
-            return f"{base}-CN"
-        if region in ("hant", "tw", "hk"):
-            return f"{base}-TW"
+        if base == "zh":
+            if region in ("hans", "cn", "sg"):
+                if region == "cn" and len(parts) >= 3 and parts[2] == "liaoning":
+                    return "zh-CN-liaoning"
+                return "zh-CN"
+            if region == "hk":
+                return "zh-HK"
+            if region in ("hant", "tw"):
+                return "zh-TW"
         if len(region) == 2:
             return f"{base}-{region.upper()}"
         return f"{base}-{region}"
@@ -416,15 +432,46 @@ _SCRIPT_PATTERNS: Dict[str, re.Pattern] = {
     "bengali": re.compile(r"[\u0980-\u09FF]"),
     "gujarati": re.compile(r"[\u0A80-\u0AFF]"),
     "gurmukhi": re.compile(r"[\u0A00-\u0A7F]"),
-    "arabic": re.compile(r"[\u0600-\u06FF\u0750-\u077F]"),
+    "odia": re.compile(r"[\u0B00-\u0B7F]"),
+    "sinhala": re.compile(r"[\u0D80-\u0DFF]"),
+    "arabic": re.compile(r"[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF]"),
     "cyrillic": re.compile(r"[\u0400-\u04FF]"),
-    "cjk": re.compile(r"[\u4E00-\u9FFF]"),
-    "kana": re.compile(r"[\u3040-\u30FF]"),
+    "cjk": re.compile(r"[\u4E00-\u9FFF\u3400-\u4DBF]"),
+    "kana": re.compile(r"[\u3040-\u30FF\u31F0-\u31FF]"),
     "hangul": re.compile(r"[\uAC00-\uD7AF\u1100-\u11FF]"),
     "greek": re.compile(r"[\u0370-\u03FF]"),
     "hebrew": re.compile(r"[\u0590-\u05FF]"),
     "thai": re.compile(r"[\u0E00-\u0E7F]"),
+    "lao": re.compile(r"[\u0E80-\u0EFF]"),
+    "myanmar": re.compile(r"[\u1000-\u109F]"),
+    "khmer": re.compile(r"[\u1780-\u17FF]"),
+    "tibetan": re.compile(r"[\u0F00-\u0FFF]"),
+    "georgian": re.compile(r"[\u10A0-\u10FF]"),
+    "armenian": re.compile(r"[\u0530-\u058F]"),
+    "ethiopic": re.compile(r"[\u1200-\u137F]"),
 }
+
+# Scripts written without reliable word spaces; pacing is measured in characters.
+_CHAR_BASED_SCRIPTS: Tuple[str, ...] = (
+    "cjk",
+    "kana",
+    "thai",
+    "lao",
+    "myanmar",
+    "khmer",
+    "tibetan",
+)
+
+_LATIN_SCRIPT_LANGS = (
+    "en", "fr", "de", "es", "pt", "it", "nl", "sv", "da", "nb", "nn",
+    "fi", "pl", "cs", "sk", "hu", "ro", "tr", "vi", "id", "ms", "fil",
+    "sw", "ca", "hr", "bs", "sl", "lt", "lv", "et", "is", "ga", "cy",
+    "eu", "gl", "af", "zu", "ha", "yo", "ig", "so", "sq", "mt", "az",
+    "uz", "tk", "jv", "su", "ht", "qu", "br", "fo", "haw", "la", "lb",
+    "ln", "mg", "mi", "oc", "sn",
+)
+_CYRILLIC_SCRIPT_LANGS = ("ru", "uk", "bg", "sr", "be", "mk", "kk", "ky", "mn", "tt", "ba", "tg")
+_ARABIC_SCRIPT_LANGS = ("ar", "fa", "ur", "ps", "sd", "ug")
 
 _LANG_SCRIPT: Dict[str, Tuple[str, ...]] = {
     "ml": ("malayalam",),
@@ -439,47 +486,74 @@ _LANG_SCRIPT: Dict[str, Tuple[str, ...]] = {
     "as": ("bengali",),
     "gu": ("gujarati",),
     "pa": ("gurmukhi",),
-    "ar": ("arabic",),
-    "fa": ("arabic",),
-    "ur": ("arabic",),
-    "ru": ("cyrillic",),
-    "uk": ("cyrillic",),
-    "bg": ("cyrillic",),
-    "sr": ("cyrillic",),
+    "or": ("odia",),
+    "si": ("sinhala",),
+    "my": ("myanmar",),
+    "km": ("khmer",),
+    "lo": ("lao",),
+    "bo": ("tibetan",),
     "zh": ("cjk",),
+    "yue": ("cjk",),
+    "wuu": ("cjk",),
     "ja": ("kana", "cjk"),
     "ko": ("hangul",),
     "el": ("greek",),
     "he": ("hebrew",),
     "yi": ("hebrew",),
     "th": ("thai",),
-    "en": ("latin",),
-    "fr": ("latin",),
-    "de": ("latin",),
-    "es": ("latin",),
-    "pt": ("latin",),
-    "it": ("latin",),
-    "nl": ("latin",),
-    "sv": ("latin",),
-    "da": ("latin",),
-    "no": ("latin",),
-    "nb": ("latin",),
-    "nn": ("latin",),
-    "fi": ("latin",),
-    "pl": ("latin",),
-    "cs": ("latin",),
-    "sk": ("latin",),
-    "hu": ("latin",),
-    "ro": ("latin",),
-    "tr": ("latin",),
-    "vi": ("latin",),
-    "id": ("latin",),
-    "ms": ("latin",),
-    "tl": ("latin",),
-    "sw": ("latin",),
-    "ca": ("latin",),
-    "hr": ("latin",),
+    "ka": ("georgian",),
+    "hy": ("armenian",),
+    "am": ("ethiopic",),
+    **{lang: ("cyrillic",) for lang in _CYRILLIC_SCRIPT_LANGS},
+    **{lang: ("arabic",) for lang in _ARABIC_SCRIPT_LANGS},
+    **{lang: ("latin",) for lang in _LATIN_SCRIPT_LANGS},
 }
+
+# Whisper's language table is not identical to BCP-47 / OmniVoice. Map aliases
+# and return None for unsupported bases so Whisper auto-detects instead of
+# raising on an unknown hint.
+_WHISPER_ALIASES: Dict[str, str] = {
+    "jv": "jw",
+    "fil": "tl",
+    "nb": "no",
+}
+_WHISPER_UNSUPPORTED: frozenset = frozenset(
+    {
+        "ga", "ig", "ky", "or", "qu", "su", "wuu", "zu",
+    }
+)
+_WHISPER_SUPPORTED_BASES: frozenset = frozenset(
+    {
+        "af", "am", "ar", "as", "az", "ba", "be", "bg", "bn", "bo", "br",
+        "bs", "ca", "cs", "cy", "da", "de", "el", "en", "es", "et", "eu",
+        "fa", "fi", "fo", "fr", "gl", "gu", "ha", "haw", "he", "hi", "hr",
+        "ht", "hu", "hy", "id", "is", "it", "ja", "jw", "ka", "kk", "km",
+        "kn", "ko", "la", "lb", "ln", "lo", "lt", "lv", "mg", "mi", "mk",
+        "ml", "mn", "mr", "ms", "mt", "my", "ne", "nl", "nn", "no", "oc",
+        "pa", "pl", "ps", "pt", "ro", "ru", "sa", "sd", "si", "sk", "sl",
+        "sn", "so", "sq", "sr", "sv", "sw", "ta", "te", "tg", "th", "tk",
+        "tl", "tr", "tt", "uk", "ur", "uz", "vi", "yi", "yo", "zh", "yue",
+    }
+)
+
+
+def _map_whisper_language_code(language: Optional[str]) -> Optional[str]:
+    """Return a Whisper-valid language hint, or None when Whisper must auto-detect."""
+    if not language or str(language).strip().upper() == "AUTO":
+        return None
+    lower = str(language).strip().lower().replace("_", "-")
+    raw_base = lower.split("-")[0]
+    # Wu Chinese has no Whisper code (normalization collapses wuu -> zh); keep
+    # explicit Wu hints on auto-detect instead of forcing Mandarin decoding.
+    if raw_base == "wuu":
+        return None
+    if lower.startswith("zh-hk"):
+        return "yue" if "yue" in _WHISPER_SUPPORTED_BASES else None
+    base = normalize_language_code(language).split("-")[0].lower()
+    if not base or base in _WHISPER_UNSUPPORTED:
+        return None
+    mapped = _WHISPER_ALIASES.get(base, base)
+    return mapped if mapped in _WHISPER_SUPPORTED_BASES else None
 
 _HALLUCINATION_PREFIX_RE = re.compile(
     r"^(?:"
@@ -526,7 +600,7 @@ def validate_auto_transcript(
 
     tokens = [t.strip(".,!?;:\"'()[]{}") for t in cleaned.split()]
     tokens = [t for t in tokens if t]
-    if not tokens and _count_script_chars(cleaned, ("cjk", "kana", "thai")) == 0:
+    if not tokens and _count_script_chars(cleaned, _CHAR_BASED_SCRIPTS) == 0:
         return None, "transcript contained no words"
 
     if len(tokens) >= 6:
@@ -548,11 +622,7 @@ def validate_auto_transcript(
         # Character-based scripts (CJK/Thai) have no word spaces; everything
         # else is word-based. Require plausible pacing for both so a 1-word
         # Whisper hallucination on a multi-second clip is always rejected.
-        char_based_units = (
-            _count_script_chars(cleaned, ("cjk", "kana"))
-            or _count_script_chars(cleaned, ("thai",))
-            or 0
-        )
+        char_based_units = _count_script_chars(cleaned, _CHAR_BASED_SCRIPTS)
         if char_based_units > 0 and " " not in cleaned:
             unit_count = char_based_units
             min_units = max(2, int(audio_duration_s * 1.5))
@@ -1590,14 +1660,15 @@ def transcribe_reference_audio(
 ) -> Optional[str]:
     """Transcribe a reference WAV file so zero-shot diffusion has aligned conditioning text."""
     _clear_last_asr_detection()
-    lang_hint = None
-    if language and language.upper() != "AUTO":
-        lang_hint = normalize_language_code(language).split("-")[0]
+    requested_base = None
+    if language and str(language).strip().upper() != "AUTO":
+        requested_base = normalize_language_code(language).split("-")[0].lower()
+    lang_hint = _map_whisper_language_code(language)
 
     # Explicit Malayalam reference always uses the fine-tuned chunked model
     # directly. Loading the general Whisper first would waste a model download
     # and still produce Devanagari/Tamil gibberish for Malayalam audio.
-    if lang_hint == "ml":
+    if requested_base == "ml":
         ml_model = _load_malayalam_asr(local_files_only=True)
         if ml_model is None:
             ml_model = _load_malayalam_asr(local_files_only=False)
@@ -1647,9 +1718,7 @@ def transcribe_reference_audio(
             needs_detection = lang_hint is None and callable(
                 getattr(model, "detect_language", None)
             )
-            audio_16k: Optional[np.ndarray] = None
-            if lang_hint == "ml" or needs_detection:
-                audio_16k = _decode_wav_to_asr_audio(wav_path)
+            audio_16k: Optional[np.ndarray] = _decode_wav_to_asr_audio(wav_path)
             if needs_detection and audio_16k is not None and audio_16k.size > 0:
                 try:
                     det = _call_faster_detect_language(model, audio_16k)
@@ -1695,7 +1764,15 @@ def transcribe_reference_audio(
             kw: Dict[str, Any] = {"beam_size": 3, "vad_filter": True}
             if effective_lang:
                 kw["language"] = effective_lang
-            segments, info = model.transcribe(wav_path, **kw)
+            # Pass decoded 16 kHz samples instead of a path so faster-whisper
+            # never falls back to PyAV decoding (newer PyAV releases reject
+            # the metadata_errors kwarg used by faster-whisper's decode_audio).
+            transcribe_input: Any = (
+                audio_16k
+                if audio_16k is not None and audio_16k.size > 0
+                else wav_path
+            )
+            segments, info = model.transcribe(transcribe_input, **kw)
             if not lang_hint and not detected_lang and info is not None:
                 _set_last_asr_detection(
                     getattr(info, "language", None),
@@ -3368,6 +3445,20 @@ def load_languages_catalog() -> List[Dict[str, Any]]:
     return []
 
 
+# OmniVoice uses a 646-entry Flavor/ISO catalog that omits several BCP-47
+# macro codes. Resolve those to the closest concrete catalog ID; `su` has no
+# Sundanese entry, so fall back to Indonesian (the national language of the
+# same speech community) rather than passing an unknown ID to the model.
+_OMNIVOICE_BASE_FALLBACKS: Dict[str, str] = {
+    "ar": "arb",
+    "ne": "npi",
+    "or": "ory",
+    "qu": "quy",
+    "wuu": "zh",
+    "su": "id",
+}
+
+
 def _resolve_omnivoice_language(language: str, model: Any) -> Optional[str]:
     """Map normalized BCP-47 tags like 'ml-IN' to OmniVoice LANG_IDS codes ('ml') when using real OmniVoice."""
     mod = getattr(type(model), "__module__", "")
@@ -3378,12 +3469,21 @@ def _resolve_omnivoice_language(language: str, model: Any) -> Optional[str]:
 
         if language in LANG_IDS:
             return language
-        base = language.split("-")[0]
-        if base in LANG_IDS:
-            return base
         lower = language.lower()
         if lower in LANG_NAME_TO_ID:
             return LANG_NAME_TO_ID[lower]
+        base = lower.split("-")[0]
+        if lower.startswith("zh-hk"):
+            return "yue" if "yue" in LANG_IDS else "zh"
+        if base in LANG_IDS:
+            return base
+        fallback = _OMNIVOICE_BASE_FALLBACKS.get(base)
+        if fallback and fallback in LANG_IDS:
+            return fallback
+        log.warning(
+            "OmniVoice has no catalog entry for language '%s'; leaving unchanged",
+            language,
+        )
     except Exception as exc:
         log.warning("Failed resolving OmniVoice language '%s': %s", language, exc)
     return language

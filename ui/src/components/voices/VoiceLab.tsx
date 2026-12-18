@@ -1381,6 +1381,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
   const handleGenerate = async () => {
     if (!text.trim() || !canGenerate) return;
+    if (!selectedVoice) {
+      setSynthError('No voice is available yet. Wait for the voice roster to load, then try again.');
+      return;
+    }
     synthAbortRef.current?.abort();
     const controller = new AbortController();
     synthAbortRef.current = controller;

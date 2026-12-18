@@ -2007,9 +2007,15 @@ impl Qwen3TtsEngine {
                     pitch: clause_pitch,
                     format: request.format,
                 };
-                if let Ok(c) = edge.synthesize(&req).await {
-                    chunks.push(c);
-                }
+                let c = edge.synthesize(&req).await.map_err(|e| {
+                    VoxForgeError::Engine(format!(
+                        "Cloned synthesis failed for sentence {} of {}: {}",
+                        idx + 1,
+                        clause_total,
+                        e
+                    ))
+                })?;
+                chunks.push(c);
             }
             if chunks.is_empty() {
                 let synth_req = SynthesisRequest {
@@ -2402,11 +2408,13 @@ pub(crate) static EDGE_TTS_LANG_TABLE: &[(&str, &str, &str)] = &[
     ("bn-IN", "bn-IN-BashkarNeural", "bn-IN-TanishaaNeural"),
     ("bn-BD", "bn-BD-PradeepNeural", "bn-BD-NabanitaNeural"),
     ("gu-IN", "gu-IN-NiranjanNeural", "gu-IN-DhwaniNeural"),
-    ("pa-IN", "pa-IN-OjasNeural", "pa-IN-VaaniNeural"),
+    // Edge-TTS has no live pa-IN voice; use live Hindi neural fallbacks.
+    ("pa-IN", "hi-IN-MadhurNeural", "hi-IN-SwaraNeural"),
     ("mr-IN", "mr-IN-ManoharNeural", "mr-IN-AarohiNeural"),
     ("ur-IN", "ur-IN-SalmanNeural", "ur-IN-GulNeural"),
     ("ur-PK", "ur-PK-AsadNeural", "ur-PK-UzmaNeural"),
-    ("or-IN", "or-IN-SukantNeural", "or-IN-SubhasiniNeural"),
+    // Edge-TTS has no live or-IN voice; use live Bengali neural fallbacks.
+    ("or-IN", "bn-IN-BashkarNeural", "bn-IN-TanishaaNeural"),
     ("ne-NP", "ne-NP-SagarNeural", "ne-NP-HemkalaNeural"),
     ("si-LK", "si-LK-SameeraNeural", "si-LK-ThiliniNeural"),
     ("my-MM", "my-MM-ThihaNeural", "my-MM-NilarNeural"),
@@ -2418,7 +2426,8 @@ pub(crate) static EDGE_TTS_LANG_TABLE: &[(&str, &str, &str)] = &[
     ("zh-TW", "zh-TW-YunJheNeural", "zh-TW-HsiaoChenNeural"),
     ("zh-HK", "zh-HK-WanLungNeural", "zh-HK-HiuGaaiNeural"),
     ("ko-KR", "ko-KR-InJoonNeural", "ko-KR-SunHiNeural"),
-    ("mn-CN", "mn-CN-NaranbaatarNeural", "mn-CN-YesuiNeural"),
+    // mn-CN voices are retired; mn-MN is live and speaks the same Cyrillic Mongolian.
+    ("mn-CN", "mn-MN-BataaNeural", "mn-MN-YesuiNeural"),
     ("mn-MN", "mn-MN-BataaNeural", "mn-MN-YesuiNeural"),
     // ── Southeast Asian ───────────────────────────────────────────────────
     ("id-ID", "id-ID-ArdiNeural", "id-ID-GadisNeural"),
@@ -2528,15 +2537,18 @@ pub(crate) static EDGE_TTS_LANG_TABLE: &[(&str, &str, &str)] = &[
     // ── Eastern Europe / Former Soviet ────────────────────────────────────
     ("ru-RU", "ru-RU-DmitryNeural", "ru-RU-SvetlanaNeural"),
     ("uk-UA", "uk-UA-OstapNeural", "uk-UA-PolinaNeural"),
-    ("be-BY", "be-BY-NikolayNeural", "be-BY-YanaNeural"),
+    // be-BY voices are retired; use live Russian neural fallbacks (Cyrillic).
+    ("be-BY", "ru-RU-DmitryNeural", "ru-RU-SvetlanaNeural"),
     ("az-AZ", "az-AZ-BabekNeural", "az-AZ-BanuNeural"),
     ("kk-KZ", "kk-KZ-DauletNeural", "kk-KZ-AigulNeural"),
-    ("ky-KG", "ky-KG-IshenbekNeural", "ky-KG-AizatNeural"),
+    // ky-KG voices are retired; live Kazakh neural voices render Kyrgyz Cyrillic.
+    ("ky-KG", "kk-KZ-DauletNeural", "kk-KZ-AigulNeural"),
     ("uz-UZ", "uz-UZ-SardorNeural", "uz-UZ-MadinaNeural"),
-    ("tk-TM", "tk-TM-AgabekNeural", "tk-TM-EzzatNeural"),
+    // tk-TM voices are retired; live Turkish neural voices render Turkmen Latin.
+    ("tk-TM", "tr-TR-AhmetNeural", "tr-TR-EmelNeural"),
     ("ka-GE", "ka-GE-GiorgiNeural", "ka-GE-EkaNeural"),
-    ("hy-AM", "hy-AM-HaykNeural", "hy-AM-AnahitNeural"),
-    ("az-AZ", "az-AZ-BabekNeural", "az-AZ-BanuNeural"),
+    // hy-AM voices are retired; fall back to the live Georgian regional voices.
+    ("hy-AM", "ka-GE-GiorgiNeural", "ka-GE-EkaNeural"),
     // ── Africa ────────────────────────────────────────────────────────────
     ("af-ZA", "af-ZA-WillemNeural", "af-ZA-AdriNeural"),
     ("sw-KE", "sw-KE-RafikiNeural", "sw-KE-ZuriNeural"),
@@ -2544,19 +2556,27 @@ pub(crate) static EDGE_TTS_LANG_TABLE: &[(&str, &str, &str)] = &[
     ("am-ET", "am-ET-AmehaNeural", "am-ET-MekdesNeural"),
     ("so-SO", "so-SO-MuuseNeural", "so-SO-UbaxNeural"),
     ("zu-ZA", "zu-ZA-ThembaNeural", "zu-ZA-ThandoNeural"),
-    ("yo-NG", "yo-NG-IsiolaNeural", "yo-NG-EzinneNeural"),
-    ("ig-NG", "ig-NG-EchewuNeural", "ig-NG-EzinneNeural"),
-    ("ha-NG", "ha-NG-OmaruNeural", "ha-NG-HalimaNeural"),
+    // yo-NG voices are retired; live Nigerian English voices render Yoruba Latin.
+    ("yo-NG", "en-NG-AbeoNeural", "en-NG-EzinneNeural"),
+    // ig-NG voices are retired; live Nigerian English voices render Igbo Latin.
+    ("ig-NG", "en-NG-AbeoNeural", "en-NG-EzinneNeural"),
+    // ha-NG voices are retired; live Nigerian English voices render Hausa Latin.
+    ("ha-NG", "en-NG-AbeoNeural", "en-NG-EzinneNeural"),
     ("ps-AF", "ps-AF-GulNawazNeural", "ps-AF-LatifaNeural"),
     // ── Americas (additional) ─────────────────────────────────────────────
     ("gl-ES", "gl-ES-RoiNeural", "gl-ES-SabelaNeural"),
     ("ca-ES", "ca-ES-EnricNeural", "ca-ES-JoanaNeural"),
-    ("eu-ES", "eu-ES-AitorNeural", "eu-ES-AinhoaNeural"),
-    ("ht-HT", "ht-HT-RamaNeural", "ht-HT-KellyNeural"),
-    ("qu-PE", "qu-PE-NinanNeural", "qu-PE-ChuraNeural"),
+    // eu-ES voices are retired; live Spanish neural voices render Basque Latin.
+    ("eu-ES", "es-ES-AlvaroNeural", "es-ES-ElviraNeural"),
+    // ht-HT voices are retired; live French neural voices render Haitian Creole Latin.
+    ("ht-HT", "fr-FR-YvesNeural", "fr-FR-YvetteNeural"),
+    // qu-PE voices are retired; live Peruvian Spanish voices render Quechua Latin.
+    ("qu-PE", "es-PE-AlexNeural", "es-PE-CamilaNeural"),
     // ── Pacific ───────────────────────────────────────────────────────────
-    ("wuu-CN", "wuu-CN-YunzheNeural", "wuu-CN-XiaotongNeural"),
-    ("yue-CN", "yue-CN-YunSongNeural", "yue-CN-XiaoMinNeural"),
+    // wuu-CN voices are retired; live Mandarin neural voices render Wu Chinese.
+    ("wuu-CN", "zh-CN-YunxiNeural", "zh-CN-XiaoxiaoNeural"),
+    // yue-CN voices are retired; live Cantonese zh-HK voices render Yue Chinese.
+    ("yue-CN", "zh-HK-WanLungNeural", "zh-HK-HiuGaaiNeural"),
     (
         "zh-CN-liaoning",
         "zh-CN-liaoning-XiaobeiNeural",
@@ -2585,6 +2605,7 @@ pub fn is_valid_language_code(lang: &str) -> bool {
             | "european portuguese"
             | "chinese (simplified)"
             | "chinese (traditional)"
+            | "chinese (hong kong)"
     ) {
         return true;
     }
@@ -2614,6 +2635,7 @@ pub fn normalize_language_code(lang: &str) -> String {
         "portuguese (portugal)" | "european portuguese" => return "pt-PT".to_string(),
         "chinese (simplified)" => return "zh-CN".to_string(),
         "chinese (traditional)" => return "zh-TW".to_string(),
+        "chinese (hong kong)" => return "zh-HK".to_string(),
         "ml-latn" => return "ml".to_string(),
         "hi-latn" => return "hi".to_string(),
         "ta-latn" => return "ta".to_string(),
@@ -2623,7 +2645,13 @@ pub fn normalize_language_code(lang: &str) -> String {
     fn map_macro(code: &str) -> &str {
         match code {
             "arb" | "arz" | "acm" | "apc" | "ary" | "ajp" | "aeb" | "apd" => "ar",
-            "cmn" | "zho" | "yue" | "wuu" => "zh",
+            "cmn" | "zho" | "wuu" => "zh",
+            "jw" | "jav" => "jv",
+            "tl" | "tgl" => "fil",
+            "no" | "nor" | "nob" => "nb",
+            "nno" => "nn",
+            "msa" | "zsm" => "ms",
+            "sun" => "su",
             "mal" => "ml",
             "hin" => "hi",
             "tam" => "ta",
@@ -2679,9 +2707,15 @@ pub fn normalize_language_code(lang: &str) -> String {
             return base.to_string();
         }
         if base == "zh" && matches!(region, "hans" | "cn" | "sg") {
+            if region == "cn" && parts.get(2) == Some(&"liaoning") {
+                return "zh-CN-liaoning".to_string();
+            }
             return format!("{base}-CN");
         }
-        if base == "zh" && matches!(region, "hant" | "tw" | "hk") {
+        if base == "zh" && region == "hk" {
+            return "zh-HK".to_string();
+        }
+        if base == "zh" && matches!(region, "hant" | "tw") {
             return format!("{base}-TW");
         }
         if region.len() == 2 {
@@ -2735,7 +2769,6 @@ pub fn normalize_detected_language_code(lang: &str) -> String {
         "pa" => "pa-IN",
         "ur" => "ur-IN",
         "or" => "or-IN",
-        "as" => "as-IN",
         "ne" => "ne-NP",
         "si" => "si-LK",
         "my" => "my-MM",
@@ -2793,6 +2826,22 @@ pub fn normalize_detected_language_code(lang: &str) -> String {
         "kk" => "kk-KZ",
         "uz" => "uz-UZ",
         "az" => "az-AZ",
+        "be" => "be-BY",
+        "bs" => "bs-BA",
+        "fil" => "fil-PH",
+        "ht" => "ht-HT",
+        "jv" => "jv-ID",
+        "ky" => "ky-KG",
+        "mk" => "mk-MK",
+        "ms" => "ms-MY",
+        "mt" => "mt-MT",
+        "ps" => "ps-AF",
+        "qu" => "qu-PE",
+        "sq" => "sq-AL",
+        "su" => "su-ID",
+        "tk" => "tk-TM",
+        "wuu" => "wuu-CN",
+        "yue" => "yue-CN",
         "ka" => "ka-GE",
         "hy" => "hy-AM",
         "am" => "am-ET",
@@ -2957,11 +3006,11 @@ fn resolve_cloned_target_language(request: &ClonedSynthesisRequest) -> String {
 /// Detect which Unicode script block dominates the text.
 /// Returns a BCP-47 script-based language code or empty string if Latin/unknown.
 pub fn detect_script_lang(text: &str) -> &'static str {
-    let mut counts = [0u32; 23];
+    let mut counts = [0u32; 24];
     // 0=ml, 1=hi, 2=ta, 3=te, 4=kn, 5=bn, 6=gu, 7=pa,
     // 8=ar, 9=ja, 10=zh, 11=ko, 12=si, 13=km, 14=lo, 15=my,
     // 16=ru(Cyrillic), 17=el(Greek), 18=he(Hebrew), 19=th(Thai),
-    // 20=ka(Georgian), 21=hy(Armenian), 22=am(Ethiopic)
+    // 20=ka(Georgian), 21=hy(Armenian), 22=am(Ethiopic), 23=or(Odia)
     for c in text.chars() {
         let cp = c as u32;
         match cp {
@@ -2988,6 +3037,7 @@ pub fn detect_script_lang(text: &str) -> &'static str {
             0x10A0..=0x10FF => counts[20] += 1,
             0x0530..=0x058F => counts[21] += 1,
             0x1200..=0x137F => counts[22] += 1,
+            0x0B00..=0x0B7F => counts[23] += 1,
             _ => {}
         }
     }
@@ -3024,6 +3074,7 @@ pub fn detect_script_lang(text: &str) -> &'static str {
         20 => "ka",
         21 => "hy",
         22 => "am",
+        23 => "or",
         _ => "",
     }
 }
@@ -3659,6 +3710,77 @@ mod tests {
         assert_eq!(normalize_detected_language_code("ind"), "id-ID");
         assert_eq!(normalize_detected_language_code("aeb"), "ar-SA");
         assert_eq!(normalize_detected_language_code("wuu"), "zh-CN");
+        assert_eq!(normalize_detected_language_code("jw"), "jv-ID");
+        assert_eq!(normalize_detected_language_code("tl"), "fil-PH");
+        assert_eq!(normalize_detected_language_code("no"), "nb-NO");
+        assert_eq!(normalize_detected_language_code("yue"), "yue-CN");
+        assert_eq!(normalize_detected_language_code("be"), "be-BY");
+        assert_eq!(normalize_detected_language_code("hy"), "hy-AM");
+    }
+
+    #[test]
+    fn test_language_matrix_edge_table_scripts_and_detection_parity() {
+        let mut seen = std::collections::HashSet::new();
+        for &(locale, male, female) in EDGE_TTS_LANG_TABLE {
+            assert!(
+                seen.insert(locale),
+                "duplicate locale in EDGE_TTS_LANG_TABLE: {locale}"
+            );
+            assert!(!male.is_empty() && !female.is_empty());
+            let base = locale.split('-').next().unwrap_or(locale);
+            let detected = normalize_detected_language_code(base);
+            assert!(
+                EDGE_TTS_LANG_TABLE.iter().any(|&(l, _, _)| l == detected),
+                "detected language {detected} for base {base} is missing from EDGE_TTS_LANG_TABLE"
+            );
+            assert_eq!(
+                resolve_cross_lingual_base_voice(Some(&Gender::Male), "", locale),
+                male,
+                "male voice resolution mismatch for {locale}"
+            );
+            assert_eq!(
+                resolve_cross_lingual_base_voice(Some(&Gender::Female), "", locale),
+                female,
+                "female voice resolution mismatch for {locale}"
+            );
+        }
+        assert_eq!(seen.len(), 151);
+
+        let script_samples = [
+            ("നമസ്കാരം", "ml"),
+            ("नमस्ते", "hi"),
+            ("வணக்கம்", "ta"),
+            ("నమస్కారం", "te"),
+            ("ನಮಸ್ಕಾರ", "kn"),
+            ("নমস্কার", "bn"),
+            ("નમસ્તે", "gu"),
+            ("ਸਤ ਸ੍ਰੀ ਅਕਾਲ", "pa"),
+            ("ନମସ୍କାର", "or"),
+            ("ආයුබෝවන්", "si"),
+            ("مرحبا", "ar"),
+            ("Привет", "ru"),
+            ("こんにちは", "ja"),
+            ("你好", "zh"),
+            ("안녕하세요", "ko"),
+            ("Γεια σου", "el"),
+            ("שלום", "he"),
+            ("สวัสดี", "th"),
+            ("ສະບາຍດີ", "lo"),
+            ("မင်္ဂလာပါ", "my"),
+            ("សួស្តី", "km"),
+            ("გამარჯობა", "ka"),
+            ("Բարև", "hy"),
+            ("ሰላም", "am"),
+        ];
+        for (sample, expected) in script_samples {
+            let detected = detect_script_lang(sample);
+            assert_eq!(detected, expected, "script detection failed for {sample}");
+            let locale = normalize_detected_language_code(detected);
+            assert!(
+                EDGE_TTS_LANG_TABLE.iter().any(|&(l, _, _)| l == locale),
+                "script language {detected} resolved to unsupported locale {locale}"
+            );
+        }
     }
 
     #[test]
@@ -3675,6 +3797,15 @@ mod tests {
         assert_eq!(normalize_language_code("en_gb"), "en-GB");
         assert_eq!(normalize_language_code("en-HK"), "en-HK");
         assert_eq!(normalize_language_code("de-CH"), "de-CH");
+        assert_eq!(normalize_language_code("jw"), "jv");
+        assert_eq!(normalize_language_code("tl"), "fil");
+        assert_eq!(normalize_language_code("no"), "nb");
+        assert_eq!(normalize_language_code("nor"), "nb");
+        assert_eq!(normalize_language_code("yue"), "yue");
+        assert_eq!(normalize_language_code("yue-CN"), "yue-CN");
+        assert_eq!(normalize_language_code("zh-HK"), "zh-HK");
+        assert_eq!(normalize_language_code("zh-CN-liaoning"), "zh-CN-liaoning");
+        assert_eq!(normalize_language_code("Chinese (Hong Kong)"), "zh-HK");
         assert_eq!(normalize_language_code("AUTO"), "en-US");
         assert_eq!(normalize_language_code("  "), "en-US");
     }
