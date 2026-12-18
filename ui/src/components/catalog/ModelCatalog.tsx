@@ -529,12 +529,13 @@ export const ModelCatalog: React.FC = () => {
                         <span>IndicF5</span>
                       </button>
                     )}
-                    {!runtimes.python_packages.whisper && runtimes.python_available && (
+                    {(!runtimes.python_packages.whisper || !runtimes.python_packages.faster_whisper) && runtimes.python_available && (
                       <button
                         type="button"
                         disabled={runtimeBusy !== null}
                         onClick={() => handleInstallRuntime('whisper')}
                         className="vf-btn h-7 text-2xs"
+                        title="Install openai-whisper + faster-whisper for fast reference transcription"
                       >
                         {runtimeBusy === 'install-whisper' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
                         <span>Whisper</span>

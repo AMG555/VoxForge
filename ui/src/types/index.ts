@@ -383,6 +383,7 @@ export interface RuntimeEndpointStatus {
 export interface PythonPackagesStatus {
   torch: boolean;
   whisper: boolean;
+  faster_whisper?: boolean;
   omnivoice: boolean;
   kokoro: boolean;
   piper: boolean;
@@ -394,6 +395,13 @@ export interface PythonPackagesStatus {
   indicf5?: boolean;
   f5_tts?: boolean;
   demucs?: boolean;
+}
+
+export interface SynthesisMetadata {
+  backend?: string;
+  device?: string;
+  transcriptSource?: string;
+  warnings: string[];
 }
 
 export interface RuntimeStatusResponse {

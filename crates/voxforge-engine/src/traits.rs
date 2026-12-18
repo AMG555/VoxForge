@@ -76,6 +76,41 @@ impl Default for SynthesisRequest {
     }
 }
 
+/// Non-audio metadata returned alongside a cloned synthesis render.
+///
+/// Carries the neural sidecar backend/device, how the reference transcript was
+/// obtained (`provided`, `auto`, `none`), and any user-facing warning emitted
+/// by the sidecar (for example, a rejected auto-transcript or prompt-cache note).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ClonedSynthesisMeta {
+    #[serde(default)]
+    pub backend: Option<String>,
+    #[serde(default)]
+    pub device: Option<String>,
+    #[serde(default)]
+    pub transcript_source: Option<String>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+impl ClonedSynthesisMeta {
+    /// Join warnings into a single newline-free HTTP header value.
+    pub fn warnings_header_value(&self) -> Option<String> {
+        let joined = self
+            .warnings
+            .iter()
+            .map(|w| w.trim())
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" | ");
+        if joined.is_empty() {
+            None
+        } else {
+            Some(joined.replace(['\r', '\n'], " "))
+        }
+    }
+}
+
 #[async_trait]
 pub trait TtsEngine: Send + Sync {
     fn id(&self) -> &'static str;
@@ -120,6 +155,15 @@ pub trait TtsEngine: Send + Sync {
     ) -> Result<(AudioChunk, Option<Vec<f32>>)> {
         let chunk = self.synthesize_cloned(request).await?;
         Ok((chunk, None))
+    }
+
+    /// High-precision variant that also returns sidecar/runtime metadata and warnings.
+    async fn synthesize_cloned_hq_with_meta(
+        &self,
+        request: &ClonedSynthesisRequest,
+    ) -> Result<(AudioChunk, Option<Vec<f32>>, ClonedSynthesisMeta)> {
+        let (chunk, samples_f32) = self.synthesize_cloned_hq(request).await?;
+        Ok((chunk, samples_f32, ClonedSynthesisMeta::default()))
     }
 
     /// Refine an existing cloned voice profile by folding in a new reference audio sample.

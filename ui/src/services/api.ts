@@ -13,6 +13,7 @@ import {
   RefineVoicePayload,
   RuntimeEndpointStatus,
   RuntimeStatusResponse,
+  SynthesisMetadata,
   SystemUpdateApplyResult,
   SystemUpdateInfo,
   SystemUpdateProgress,
@@ -229,7 +230,7 @@ export const api = {
     return asArray<Voice>(data?.voices);
   },
 
-  async synthesizeDirect(options: {
+  async synthesizeDirectWithMeta(options: {
     input: string;
     voice: string;
     model?: string;
@@ -248,7 +249,7 @@ export const api = {
     mastering?: boolean;
     mastering_profile?: 'broadcast' | 'intimate' | string;
     signal?: AbortSignal;
-  }): Promise<Blob> {
+  }): Promise<{ blob: Blob; metadata: SynthesisMetadata }> {
     const res = await longRequest(`${BASE_URL}/v1/audio/speech`, {
       method: 'POST',
       signal: options.signal,
@@ -288,7 +289,41 @@ export const api = {
       throw new Error(await apiError(res, 'Synthesis failed'));
     }
 
-    return res.blob();
+    const rawWarnings = res.headers.get('X-VoxForge-Warnings') || '';
+    const metadata: SynthesisMetadata = {
+      backend: res.headers.get('X-VoxForge-Backend') || undefined,
+      device: res.headers.get('X-VoxForge-Device') || undefined,
+      transcriptSource: res.headers.get('X-VoxForge-Transcript-Source') || undefined,
+      warnings: rawWarnings
+        .split('|')
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0),
+    };
+    return { blob: await res.blob(), metadata };
+  },
+
+  async synthesizeDirect(options: {
+    input: string;
+    voice: string;
+    model?: string;
+    language?: string;
+    speed?: number;
+    pitch?: number;
+    instruct?: string;
+    crossfade_ms?: number;
+    num_step?: number;
+    precision?: number;
+    seed?: number;
+    preprocess_prompt?: boolean;
+    split_sentences?: boolean;
+    sentence_pause_ms?: number;
+    isolate_vocals?: boolean;
+    mastering?: boolean;
+    mastering_profile?: 'broadcast' | 'intimate' | string;
+    signal?: AbortSignal;
+  }): Promise<Blob> {
+    const { blob } = await api.synthesizeDirectWithMeta(options);
+    return blob;
   },
 
   async executePipeline(

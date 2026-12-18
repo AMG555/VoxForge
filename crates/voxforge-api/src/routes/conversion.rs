@@ -18,9 +18,10 @@ use voxforge_asr::TranscriptionOptions;
 use voxforge_audio::WavEncoder;
 use voxforge_core::error::ProblemDetails;
 use voxforge_core::models::{AudioContainerFormat, ClonedSynthesisRequest};
-use voxforge_engine::SynthesisRequest;
+use voxforge_engine::{ClonedSynthesisMeta, SynthesisRequest};
 
 use crate::routes::cloning::{decode_b64_bytes, decode_b64_to_pcm, looks_like_hex};
+use crate::routes::speech::apply_synthesis_meta_headers;
 use crate::state::AppState;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -322,6 +323,7 @@ pub async fn speech_to_speech(
     let prec = payload.precision.unwrap_or(16);
 
     // 3. Target cloned profile path OR standard registry voice
+    let mut synthesis_meta: Option<ClonedSynthesisMeta> = None;
     let (target_voice_id, wav_bytes) = if let Some(profile) =
         state.voice_profiles.find(&payload.target_voice).await
     {
@@ -366,16 +368,20 @@ pub async fn speech_to_speech(
                 mastering: payload.mastering,
                 mastering_profile: payload.mastering_profile.clone(),
             };
-            let (chunk, opt_f32) = eng.synthesize_cloned_hq(&cloned_req).await.map_err(|e| {
-                let err = ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
-                    title: "Voice Conversion Synthesis Failed".to_string(),
-                    status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
-                    detail: e.to_string(),
-                    instance: "/v1/audio/speech-to-speech".to_string(),
-                };
-                (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
-            })?;
+            let (chunk, opt_f32, chunk_meta) = eng
+                .synthesize_cloned_hq_with_meta(&cloned_req)
+                .await
+                .map_err(|e| {
+                    let err = ProblemDetails {
+                        problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
+                        title: "Voice Conversion Synthesis Failed".to_string(),
+                        status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+                        detail: e.to_string(),
+                        instance: "/v1/audio/speech-to-speech".to_string(),
+                    };
+                    (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
+                })?;
+            synthesis_meta = Some(chunk_meta);
             let bytes = if let (Some(f32_buf), true) = (opt_f32.as_ref(), prec > 16) {
                 WavEncoder::encode_f32_to_wav_with_precision(
                     f32_buf,
@@ -465,6 +471,10 @@ pub async fn speech_to_speech(
                 value,
             );
         }
+    }
+
+    if let Some(ref meta) = synthesis_meta {
+        apply_synthesis_meta_headers(&mut response, meta);
     }
 
     Ok(response)

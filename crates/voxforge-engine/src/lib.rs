@@ -35,7 +35,7 @@ pub use pronunciation::{PronunciationLexicon, PronunciationRule, SsmlLite, SsmlS
 pub use qwen3::Qwen3TtsEngine;
 pub use registry::EngineRegistry;
 pub use router::OpenAiRouterEngine;
-pub use traits::{EngineCapabilities, SynthesisRequest, TtsEngine};
+pub use traits::{ClonedSynthesisMeta, EngineCapabilities, SynthesisRequest, TtsEngine};
 pub use voice_design::{ArchetypeBank, VoiceDesignRequest};
 pub use vram_budget::{ModelMemoryFootprint, VramBudgetConfig, VramBudgetManager};
 

@@ -1294,6 +1294,8 @@ pub struct PythonPackagesStatus {
     pub piper: bool,
     pub edge_tts: bool,
     #[serde(default)]
+    pub faster_whisper: bool,
+    #[serde(default)]
     pub chatterbox: bool,
     #[serde(default)]
     pub kitten: bool,
@@ -1524,6 +1526,7 @@ pub(crate) async fn probe_python_packages(python_exe: Option<&str>) -> PythonPac
         kokoro: false,
         piper: false,
         edge_tts: false,
+        faster_whisper: false,
         chatterbox: false,
         kitten: false,
         canto: false,
@@ -1543,7 +1546,7 @@ pub(crate) async fn probe_python_packages(python_exe: Option<&str>) -> PythonPac
     let spec_snippet = concat!(
         "import importlib.util, json; ",
         "res = {p: importlib.util.find_spec(p) is not None for p in ",
-        "('torch','whisper','omnivoice','kokoro','piper','edge_tts',",
+        "('torch','whisper','faster_whisper','omnivoice','kokoro','piper','edge_tts',",
         "'chatterbox','kittenml','canto_tts','transformers','f5_tts','demucs')}; ",
         "print(json.dumps(res))"
     );
@@ -1554,6 +1557,7 @@ pub(crate) async fn probe_python_packages(python_exe: Option<&str>) -> PythonPac
     };
     status.torch = parsed["torch"].as_bool().unwrap_or(false);
     status.whisper = parsed["whisper"].as_bool().unwrap_or(false);
+    status.faster_whisper = parsed["faster_whisper"].as_bool().unwrap_or(false);
     status.omnivoice = parsed["omnivoice"].as_bool().unwrap_or(false);
     status.kokoro = parsed["kokoro"].as_bool().unwrap_or(false);
     status.piper = parsed["piper"].as_bool().unwrap_or(false);
@@ -1714,7 +1718,7 @@ pub fn resolve_runtime_install_packages(target: &str) -> Result<Vec<&'static str
     match target.trim().to_ascii_lowercase().as_str() {
         "kokoro" => Ok(vec!["kokoro>=0.9.4", "soundfile", "misaki[en]"]),
         "piper" => Ok(vec!["piper-tts", "pathvalidate"]),
-        "whisper" => Ok(vec!["openai-whisper"]),
+        "whisper" => Ok(vec!["openai-whisper", "faster-whisper"]),
         "chatterbox" => Ok(vec!["chatterbox-tts"]),
         "kitten" => Ok(vec!["kittenml"]),
         "canto" => Ok(vec!["canto-tts"]),
@@ -3413,6 +3417,10 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
         assert_eq!(
             resolve_runtime_install_packages("piper").unwrap(),
             vec!["piper-tts", "pathvalidate"]
+        );
+        assert_eq!(
+            resolve_runtime_install_packages("whisper").unwrap(),
+            vec!["openai-whisper", "faster-whisper"]
         );
         assert_eq!(
             resolve_runtime_install_packages("chatterbox").unwrap(),

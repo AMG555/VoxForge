@@ -634,6 +634,9 @@ def test_health_payload_reports_ready_cloning_capability_and_accurate_backends(m
     assert payload["available_backends"]["omnivoice"] is True
     # transformers alone does not provide the missing f5_tts dependency
     assert payload["available_backends"]["indicf5"] is False
+    assert payload["available_backends"]["faster_whisper"] is False
+    assert "malayalam_asr_ready" in payload
+    assert payload["malayalam_asr_downloading"] is False
     assert payload["num_step_default"] == 32
 
 
@@ -1474,3 +1477,152 @@ def test_transcribe_endpoint_forwards_timed_segments(monkeypatch):
         {"start": 0.0, "end": 1.5, "text": "First line."},
         {"start": 1.5, "end": 3.0, "text": "Second line."},
     ]
+
+
+def _write_tone_wav(path: Path, seconds: float = 2.0, sr: int = 16000) -> None:
+    path.write_bytes(
+        _wav_bytes_from_f32(_make_tone(220.0, seconds, sr, amp=0.3), sr=sr)
+    )
+
+
+def test_plan_asr_chunks_splits_on_pauses_and_caps_long_speech():
+    sr = 16000
+    silence = np.zeros(int(0.6 * sr), dtype=np.float32)
+
+    def voiced(seconds: float) -> np.ndarray:
+        return _make_tone(220.0, seconds, sr, amp=0.25)
+
+    paused = np.concatenate([voiced(6.0), silence, voiced(5.0), silence, voiced(2.0)])
+    chunks = sidecar._plan_asr_chunks(paused, sr)
+    assert len(chunks) == 3
+    assert chunks[0][0] < int(0.1 * sr)
+    assert chunks[0][1] < int(6.6 * sr)
+    assert chunks[1][0] > int(5.9 * sr)
+    assert chunks[1][1] < int(12.1 * sr)
+    assert chunks[2][0] > int(11.4 * sr)
+
+    # A long unbroken utterance is hard-split below the Whisper decode budget.
+    continuous = voiced(25.0)
+    hard_chunks = sidecar._plan_asr_chunks(continuous, sr)
+    assert len(hard_chunks) >= 3
+    for start, end in hard_chunks:
+        assert 0 <= start < end <= continuous.size
+        assert (end - start) / sr <= sidecar.ASR_CHUNK_MAX_SECONDS + 0.45
+
+
+def test_auto_detected_malayalam_routes_to_finetuned_chunked_model(
+    monkeypatch, tmp_path
+):
+    ref = tmp_path / "ml_ref.wav"
+    _write_tone_wav(ref)
+    calls = []
+
+    class GeneralModel:
+        def detect_language(self, *args, **kwargs):
+            return ("ml", 0.96, {"ml": 0.96})
+
+        def transcribe(self, *_args, **_kwargs):
+            raise AssertionError("general Whisper should not transcribe Malayalam")
+
+    class MalayalamModel:
+        def transcribe(self, chunk, **kwargs):
+            calls.append((len(chunk), dict(kwargs)))
+            return [type("Seg", (), {"text": " ഇന്ന് മഴ പെയ്യുന്നു. "})()], None
+
+    monkeypatch.setattr(
+        sidecar, "_load_whisper_asr", lambda *_a, **_k: ("faster_whisper", GeneralModel())
+    )
+    monkeypatch.setattr(
+        sidecar, "_load_malayalam_asr", lambda *_a, **_k: MalayalamModel()
+    )
+    monkeypatch.setattr(sidecar, "_release_implicit_asr", lambda: None)
+    monkeypatch.setattr(sidecar, "_asr_ml_model_spec", None)
+
+    text = sidecar.transcribe_reference_audio(str(ref), language=None, release_after=True)
+    assert text == "ഇന്ന് മഴ പെയ്യുന്നു."
+    assert sidecar._get_last_asr_detection() == ("ml", 0.96)
+    assert sidecar._get_last_asr_model() == sidecar._malayalam_asr_model_label()
+    assert len(calls) == 1
+    kwargs = calls[0][1]
+    assert kwargs["language"] == "ml"
+    assert kwargs["without_timestamps"] is True
+    assert kwargs["condition_on_previous_text"] is False
+    assert kwargs["temperature"] == 0.0
+
+
+def test_explicit_malayalam_hint_routes_to_finetuned_model(monkeypatch, tmp_path):
+    ref = tmp_path / "ml_ref.wav"
+    _write_tone_wav(ref)
+    calls = []
+
+    class GeneralModel:
+        def detect_language(self, *args, **kwargs):
+            calls.append("detect")
+            return ("ml", 0.99, {"ml": 0.99})
+
+        def transcribe(self, *_args, **_kwargs):
+            raise AssertionError("general Whisper should not transcribe Malayalam")
+
+    class MalayalamModel:
+        def transcribe(self, chunk, **kwargs):
+            calls.append("ml")
+            return [type("Seg", (), {"text": " നമസ്കാരം. "})()], None
+
+    monkeypatch.setattr(
+        sidecar,
+        "_load_whisper_asr",
+        lambda *_a, **_k: (_ for _ in ()).throw(
+            AssertionError("explicit Malayalam must not load general Whisper")
+        ),
+    )
+    monkeypatch.setattr(
+        sidecar, "_load_malayalam_asr", lambda *_a, **_k: MalayalamModel()
+    )
+    monkeypatch.setattr(sidecar, "_release_implicit_asr", lambda: None)
+
+    text = sidecar.transcribe_reference_audio(str(ref), language="ml-IN", release_after=True)
+    assert text == "നമസ്കാരം."
+    assert calls == ["ml"]
+
+
+def test_malayalam_model_unavailable_reports_clear_error(monkeypatch, tmp_path):
+    ref = tmp_path / "ml_ref.wav"
+    _write_tone_wav(ref)
+
+    class GeneralModel:
+        def detect_language(self, *args, **kwargs):
+            return ("ml", 0.96, {"ml": 0.96})
+
+        def transcribe(self, *_args, **_kwargs):
+            raise AssertionError("general Whisper should not transcribe Malayalam")
+
+    monkeypatch.setattr(
+        sidecar, "_load_whisper_asr", lambda *_a, **_k: ("faster_whisper", GeneralModel())
+    )
+    monkeypatch.setattr(sidecar, "_load_malayalam_asr", lambda *_a, **_k: None)
+    monkeypatch.setattr(sidecar, "_release_implicit_asr", lambda: None)
+    monkeypatch.setattr(sidecar, "_asr_ml_download_error", "network unreachable")
+
+    assert (
+        sidecar.transcribe_reference_audio(str(ref), language="ml-IN", release_after=True)
+        is None
+    )
+    error = sidecar._get_last_asr_error() or ""
+    assert "network unreachable" in error
+
+
+def test_ensure_whisper_tokenizer_files_copies_cached_tokenizer(monkeypatch, tmp_path):
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    (model_dir / "model.bin").write_bytes(b"stub")
+    cached_dir = tmp_path / "cached"
+    cached_dir.mkdir()
+    tokenizer = cached_dir / "tokenizer.json"
+    tokenizer.write_text("{\"version\":\"1.0\"}", encoding="utf-8")
+    (cached_dir / "preprocessor_config.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("VOXFORGE_WHISPER_TOKENIZER", str(tokenizer))
+    monkeypatch.setattr(sidecar, "_find_cached_whisper_tokenizer", lambda: tokenizer)
+
+    assert sidecar._ensure_whisper_tokenizer_files(model_dir, local_files_only=True) is True
+    assert (model_dir / "tokenizer.json").is_file()
+    assert (model_dir / "preprocessor_config.json").is_file()

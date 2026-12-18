@@ -22,7 +22,7 @@ use voxforge_audio::{
 };
 use voxforge_core::error::{ProblemDetails, Result as CoreResult};
 use voxforge_core::models::{AudioChunk, AudioContainerFormat, Voice};
-use voxforge_engine::{SynthesisRequest, TtsEngine};
+use voxforge_engine::{ClonedSynthesisMeta, SynthesisRequest, TtsEngine};
 use voxforge_router::SynthesisPolicy;
 
 use crate::state::AppState;
@@ -465,10 +465,60 @@ fn internal_error(
     )
 }
 
+pub(crate) fn merge_synthesis_meta(acc: &mut ClonedSynthesisMeta, next: &ClonedSynthesisMeta) {
+    if acc.backend.is_none() {
+        acc.backend = next.backend.clone();
+    }
+    if acc.device.is_none() {
+        acc.device = next.device.clone();
+    }
+    if acc.transcript_source.is_none() {
+        acc.transcript_source = next.transcript_source.clone();
+    }
+    for warning in &next.warnings {
+        if !warning.trim().is_empty() && !acc.warnings.iter().any(|w| w == warning) {
+            acc.warnings.push(warning.clone());
+        }
+    }
+}
+
+fn insert_header_string(response: &mut Response, name: &'static str, value: &str) {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    match HeaderValue::from_str(trimmed) {
+        Ok(parsed) => {
+            response
+                .headers_mut()
+                .insert(header::HeaderName::from_static(name), parsed);
+        }
+        Err(err) => {
+            warn!(header = name, error = %err, "Skipping non-ASCII sidecar metadata header");
+        }
+    }
+}
+
+pub(crate) fn apply_synthesis_meta_headers(response: &mut Response, meta: &ClonedSynthesisMeta) {
+    if let Some(ref backend) = meta.backend {
+        insert_header_string(response, "x-voxforge-backend", backend);
+    }
+    if let Some(ref device) = meta.device {
+        insert_header_string(response, "x-voxforge-device", device);
+    }
+    if let Some(ref source) = meta.transcript_source {
+        insert_header_string(response, "x-voxforge-transcript-source", source);
+    }
+    if let Some(warnings) = meta.warnings_header_value() {
+        insert_header_string(response, "x-voxforge-warnings", &warnings);
+    }
+}
+
 async fn encode_chunk_to_response(
     audio_chunk: voxforge_core::models::AudioChunk,
     format: AudioContainerFormat,
     precision: Option<u16>,
+    synthesis_meta: Option<&ClonedSynthesisMeta>,
 ) -> Result<Response, (StatusCode, Json<ProblemDetails>)> {
     // PCM/WAV encoding is CPU-bound; run it on the blocking pool so a long clip
     // cannot stall the async runtime's worker threads.
@@ -537,7 +587,7 @@ async fn encode_chunk_to_response(
         }
     };
 
-    Response::builder()
+    let mut response = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, HeaderValue::from_static(content_type))
         .header(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"))
@@ -548,7 +598,11 @@ async fn encode_chunk_to_response(
                 "Internal Error",
                 e.to_string(),
             )
-        })
+        })?;
+    if let Some(meta) = synthesis_meta {
+        apply_synthesis_meta_headers(&mut response, meta);
+    }
+    Ok(response)
 }
 
 pub async fn synthesize_speech(
@@ -676,6 +730,7 @@ pub async fn synthesize_speech(
                 let mut all_chunks_have_f32 = true;
                 let mut sample_rate = 24000;
                 let mut channels = 1;
+                let mut synthesis_meta = ClonedSynthesisMeta::default();
 
                 for chunk_text in chunks {
                     let norm_lang = effective_pronunciation_language(
@@ -704,22 +759,22 @@ pub async fn synthesize_speech(
                         mastering: payload.mastering,
                         mastering_profile: payload.mastering_profile.clone(),
                     };
-                    let (chunk, opt_f32) =
-                        engine
-                            .synthesize_cloned_hq(&cloned_req)
-                            .await
-                            .map_err(|e| {
-                                let err = ProblemDetails {
-                                    problem_type:
-                                        "https://voxforge.org/errors/cloned-synthesis-failure"
-                                            .to_string(),
-                                    title: "Cloned Synthesis Error".to_string(),
-                                    status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
-                                    detail: e.to_string(),
-                                    instance: "/v1/audio/speech".to_string(),
-                                };
-                                (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
-                            })?;
+                    let (chunk, opt_f32, chunk_meta) = engine
+                        .synthesize_cloned_hq_with_meta(&cloned_req)
+                        .await
+                        .map_err(|e| {
+                            let err = ProblemDetails {
+                                problem_type:
+                                    "https://voxforge.org/errors/cloned-synthesis-failure"
+                                        .to_string(),
+                                title: "Cloned Synthesis Error".to_string(),
+                                status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+                                detail: e.to_string(),
+                                instance: "/v1/audio/speech".to_string(),
+                            };
+                            (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
+                        })?;
+                    merge_synthesis_meta(&mut synthesis_meta, &chunk_meta);
                     sample_rate = chunk.sample_rate;
                     channels = chunk.channels;
                     pcm_chunks.push(chunk.pcm_data);
@@ -768,6 +823,7 @@ pub async fn synthesize_speech(
                     response
                         .headers_mut()
                         .insert(header::CONTENT_TYPE, HeaderValue::from_static("audio/wav"));
+                    apply_synthesis_meta_headers(&mut response, &synthesis_meta);
                     return Ok(response);
                 }
 
@@ -792,6 +848,7 @@ pub async fn synthesize_speech(
                     audio_chunk,
                     payload.response_format,
                     payload.precision,
+                    Some(&synthesis_meta),
                 )
                 .await;
             }
@@ -942,7 +999,13 @@ pub async fn synthesize_speech(
         channels,
         is_final: true,
     };
-    encode_chunk_to_response(audio_chunk, payload.response_format, payload.precision).await
+    encode_chunk_to_response(
+        audio_chunk,
+        payload.response_format,
+        payload.precision,
+        None,
+    )
+    .await
 }
 
 fn split_text_into_chunks(text: &str, max_chunk_chars: usize) -> Vec<String> {
@@ -1347,5 +1410,56 @@ mod tests {
             "mastering_profile": ""
         }));
         assert!(validate_speech_request(&empty).is_ok());
+    }
+
+    #[test]
+    fn test_merge_and_apply_synthesis_meta_headers() {
+        let mut acc = ClonedSynthesisMeta {
+            backend: Some("omnivoice".to_string()),
+            warnings: vec!["first warning".to_string()],
+            ..Default::default()
+        };
+        let next = ClonedSynthesisMeta {
+            backend: Some("ignored".to_string()),
+            device: Some("cpu".to_string()),
+            transcript_source: Some("auto".to_string()),
+            warnings: vec![
+                "first warning".to_string(),
+                "second warning".to_string(),
+                "  ".to_string(),
+            ],
+        };
+        merge_synthesis_meta(&mut acc, &next);
+        assert_eq!(acc.backend.as_deref(), Some("omnivoice"));
+        assert_eq!(acc.device.as_deref(), Some("cpu"));
+        assert_eq!(acc.transcript_source.as_deref(), Some("auto"));
+        assert_eq!(acc.warnings, vec!["first warning", "second warning"]);
+
+        let mut response = Response::builder()
+            .status(StatusCode::OK)
+            .body(Body::empty())
+            .expect("response should build");
+        apply_synthesis_meta_headers(&mut response, &acc);
+        assert_eq!(
+            response
+                .headers()
+                .get("x-voxforge-backend")
+                .and_then(|v| v.to_str().ok()),
+            Some("omnivoice")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get("x-voxforge-transcript-source")
+                .and_then(|v| v.to_str().ok()),
+            Some("auto")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get("x-voxforge-warnings")
+                .and_then(|v| v.to_str().ok()),
+            Some("first warning | second warning")
+        );
     }
 }

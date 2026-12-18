@@ -1455,7 +1455,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         targetVoiceObj?.engine_id ||
         (isCustomVoice(targetVoiceObj) ? 'qwen3-tts' : undefined);
 
-      blob = await api.synthesizeDirect({
+      const synthesisResult = await api.synthesizeDirectWithMeta({
         input: promptText,
         voice: voiceToSynthesize,
         model: targetModel,
@@ -1474,7 +1474,17 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         mastering_profile: masteringProfile,
         signal: controller.signal,
       });
+      blob = synthesisResult.blob;
       if (controller.signal.aborted) return;
+      const synthNotices = [...synthesisResult.metadata.warnings];
+      if (synthesisResult.metadata.backend === 'local-dsp') {
+        synthNotices.unshift(
+          'Neural sidecar not connected; rendered with local DSP voice fallback. Start the sidecar in Runtime Setup for neural cloning.'
+        );
+      }
+      if (synthNotices.length > 0) {
+        setSynthNotice(synthNotices.join(' '));
+      }
 
       // Apply Pro Studio Mastering DSP chain (Tube Warmth, 4-Band EQ, De-Esser, Reverb)
       if (studioMode && studioConfig.enabled) {

@@ -32,6 +32,8 @@ Environment variables:
   VOXFORGE_SIDECAR_DEVICE  Force device: cuda, mps, cpu (default: auto)
   VOXFORGE_CPU_THREADS     Explicit CPU intra-op thread cap for PyTorch/OMP
   VOXFORGE_WHISPER_MODEL   Whisper ASR model size override (tiny, base, small)
+  VOXFORGE_MALAYALAM_ASR_MODEL  Malayalam ASR model path/HF repo override
+  VOXFORGE_ASR_CACHE_DIR   Cache directory for downloaded ASR models
   OMNIVOICE_CHECKPOINT     HuggingFace ID or local path (default: k2-fsa/OmniVoice)
   INDICF5_MODEL            HuggingFace ID or local path (default: Aditya02/IndicF5)
   COSYVOICE_MODEL_DIR      Local CosyVoice 3 model dir
@@ -108,6 +110,22 @@ _LAST_SYNTH_META: Dict[str, Any] = {}
 _tts_model: Any = None
 _asr_model: Any = None
 _asr_model_size: Optional[str] = None
+_asr_ml_model: Any = None
+_asr_ml_model_spec: Optional[str] = None
+_asr_ml_download_lock = threading.Lock()
+_asr_ml_download_error: Optional[str] = None
+
+# Fine-tuned Malayalam Whisper (CTranslate2 int8, ~785 MB). The upstream repo
+# omits tokenizer.json, so the loader materializes one from the standard
+# multilingual Whisper tokenizer on first use. General Whisper is still used
+# for language detection and non-Malayalam transcription.
+DEFAULT_MALAYALAM_ASR_MODEL = "smcproject/vegam-whisper-medium-ml-int8"
+ASR_SAMPLE_RATE = 16000
+ASR_CHUNK_MIN_SECONDS = 4.5
+ASR_CHUNK_MAX_SECONDS = 9.5
+ASR_CHUNK_GAP_SECONDS = 0.30
+ASR_CHUNK_LEADING_TRIM_SECONDS = 0.08
+ASR_CHUNK_TRAILING_PAD_SECONDS = 0.20
 _lock = threading.Lock()
 # Whisper's lazy model cache and openai-whisper's per-model detect_language
 # hook are process-wide. Serialize ASR load/transcribe/release so concurrent
@@ -783,6 +801,20 @@ def _meta_warn(message: str) -> None:
     log.warning("%s", msg)
 
 
+def _malayalam_asr_health() -> Dict[str, Any]:
+    """Read-only status of the fine-tuned Malayalam ASR cache for /health."""
+    spec = _malayalam_asr_model_spec()
+    path = Path(spec).expanduser()
+    cache_dir = path if path.is_dir() else _asr_cache_root() / _safe_model_dir_name(spec)
+    ready = bool(cache_dir.is_dir() and _has_ct2_whisper_model(cache_dir))
+    return {
+        "malayalam_asr_model": _malayalam_asr_model_label(),
+        "malayalam_asr_ready": ready,
+        "malayalam_asr_downloading": _asr_ml_download_lock.locked(),
+        "malayalam_asr_error": _asr_ml_download_error,
+    }
+
+
 def _health_payload() -> Dict[str, Any]:
     device = _current_device()
     requested_device = detect_device()
@@ -832,6 +864,7 @@ def _health_payload() -> Dict[str, Any]:
         "vram_free_mb": vram_free_mb,
         "cpu_threads": _configure_runtime_resources(),
         "available_backends": _available_backends(),
+        **_malayalam_asr_health(),
         "languages_supported": (
             646
             if ACTIVE_BACKEND == "omnivoice"
@@ -930,14 +963,541 @@ def _load_whisper_asr(model_size: Optional[str] = None, local_files_only: bool =
     return None
 
 
+def _asr_cache_root() -> Path:
+    override = os.environ.get("VOXFORGE_ASR_CACHE_DIR", "").strip()
+    if override:
+        return Path(override)
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            return Path(appdata) / "VoxForge" / "cache" / "asr"
+    return Path.home() / ".cache" / "voxforge" / "asr"
+
+
+def _malayalam_asr_model_spec() -> str:
+    return (
+        os.environ.get("VOXFORGE_MALAYALAM_ASR_MODEL", "").strip()
+        or DEFAULT_MALAYALAM_ASR_MODEL
+    )
+
+
+def _safe_model_dir_name(spec: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", spec.strip())
+    return cleaned.strip("._") or "malayalam_asr"
+
+
+def _has_ct2_whisper_model(model_dir: Path) -> bool:
+    return (
+        model_dir.is_dir()
+        and (model_dir / "model.bin").is_file()
+        and (model_dir / "tokenizer.json").is_file()
+    )
+
+
+def _find_cached_whisper_tokenizer() -> Optional[Path]:
+    env_tok = os.environ.get("VOXFORGE_WHISPER_TOKENIZER", "").strip()
+    if env_tok:
+        candidate = Path(env_tok)
+        if candidate.is_file():
+            return candidate
+    hub = Path.home() / ".cache" / "huggingface" / "hub"
+    if hub.is_dir():
+        for repo in sorted(hub.glob("models--Systran--faster-whisper-*")):
+            snapshots = repo / "snapshots"
+            if not snapshots.is_dir():
+                continue
+            for snapshot in snapshots.iterdir():
+                candidate = snapshot / "tokenizer.json"
+                if candidate.is_file():
+                    return candidate
+    # Local development/model directories checked only when explicitly configured.
+    for raw in (
+        os.environ.get("VOXFORGE_WHISPER_BASE_DIR", "").strip(),
+        os.environ.get("VOXFORGE_WHISPER_MODEL_DIR", "").strip(),
+    ):
+        if raw:
+            candidate = Path(raw) / "tokenizer.json"
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def _ensure_whisper_tokenizer_files(model_dir: Path, local_files_only: bool) -> bool:
+    """Guarantee a CTranslate2 Whisper model dir has tokenizer.json.
+
+    Fine-tuned community repos (e.g. vegam-whisper-medium-ml-int8) ship only
+    config.json/model.bin/vocabulary.txt. faster-whisper needs tokenizer.json,
+    which is identical across multilingual Whisper checkpoints, so copy it from
+    any cached faster-whisper snapshot or fetch the tiny file as fallback.
+    """
+    tokenizer = model_dir / "tokenizer.json"
+    if tokenizer.is_file():
+        return True
+    try:
+        model_dir.mkdir(parents=True, exist_ok=True)
+        cached = _find_cached_whisper_tokenizer()
+        if cached is not None:
+            shutil.copyfile(cached, tokenizer)
+            pre_src = cached.parent / "preprocessor_config.json"
+            pre_dst = model_dir / "preprocessor_config.json"
+            if pre_src.is_file() and not pre_dst.exists():
+                shutil.copyfile(pre_src, pre_dst)
+            log.info("Materialized Whisper tokenizer for %s from %s", model_dir, cached)
+            return True
+        if local_files_only:
+            return False
+        try:
+            from huggingface_hub import hf_hub_download
+        except Exception as exc:
+            log.warning("Cannot fetch Whisper tokenizer fallback: %s", exc)
+            return False
+        downloaded = hf_hub_download("Systran/faster-whisper-base", "tokenizer.json")
+        shutil.copyfile(downloaded, tokenizer)
+        try:
+            pre = hf_hub_download("Systran/faster-whisper-base", "preprocessor_config.json")
+            shutil.copyfile(pre, model_dir / "preprocessor_config.json")
+        except Exception:
+            pass
+        log.info("Fetched Whisper tokenizer fallback into %s", model_dir)
+        return True
+    except Exception as exc:
+        log.warning("Could not materialize Whisper tokenizer in %s: %s", model_dir, exc)
+        return False
+
+
+def _materialize_malayalam_asr_dir(
+    spec: str, local_files_only: bool = False
+) -> Optional[Path]:
+    global _asr_ml_download_error
+    path = Path(spec).expanduser()
+    if path.is_dir():
+        if (path / "model.bin").is_file():
+            if _ensure_whisper_tokenizer_files(path, local_files_only):
+                return path
+        log.warning(
+            "Malayalam ASR model directory %s is missing model.bin/tokenizer.json",
+            path,
+        )
+        return None
+
+    cache_dir = _asr_cache_root() / _safe_model_dir_name(spec)
+    if _has_ct2_whisper_model(cache_dir):
+        return cache_dir
+    if (cache_dir / "model.bin").is_file() and _ensure_whisper_tokenizer_files(
+        cache_dir, local_files_only
+    ):
+        return cache_dir
+    if local_files_only:
+        return None
+    disable = os.environ.get("VOXFORGE_ASR_DISABLE_DOWNLOAD", "").strip().lower()
+    if disable in ("1", "true", "yes"):
+        log.warning("Malayalam ASR model download disabled via VOXFORGE_ASR_DISABLE_DOWNLOAD")
+        return None
+    try:
+        from huggingface_hub import snapshot_download
+    except Exception as exc:
+        log.warning("huggingface_hub unavailable; cannot download Malayalam ASR model: %s", exc)
+        _asr_ml_download_error = f"huggingface_hub unavailable: {exc}"
+        return None
+    # Non-blocking: never hold an HTTP request for a ~785 MB model download.
+    # A background prefetch (or a later request) completes the transfer; while
+    # it runs the caller falls back with an explicit "still downloading" reason.
+    if not _asr_ml_download_lock.acquire(blocking=False):
+        log.info(
+            "Malayalam ASR model %s is already downloading in the background; skipping wait",
+            spec,
+        )
+        return None
+    try:
+        if _has_ct2_whisper_model(cache_dir):
+            return cache_dir
+        if (cache_dir / "model.bin").is_file() and _ensure_whisper_tokenizer_files(
+            cache_dir, False
+        ):
+            return cache_dir
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        log.info(
+            "Downloading Malayalam ASR model %s into %s (one-time, ~785 MB)...",
+            spec,
+            cache_dir,
+        )
+        snapshot_download(
+            repo_id=spec,
+            local_dir=str(cache_dir),
+            local_files_only=False,
+            allow_patterns=["*.json", "*.txt", "*.bin", "*.model"],
+        )
+        if not (cache_dir / "model.bin").is_file():
+            _asr_ml_download_error = "downloaded model is missing model.bin"
+            log.warning("Downloaded Malayalam ASR model %s but model.bin is missing", spec)
+            return None
+        if not _ensure_whisper_tokenizer_files(cache_dir, False):
+            _asr_ml_download_error = "downloaded model has no usable tokenizer.json"
+            log.warning("Malayalam ASR model %s has no usable tokenizer.json", spec)
+            return None
+        _asr_ml_download_error = None
+        return cache_dir
+    except Exception as exc:
+        _asr_ml_download_error = str(exc)
+        log.warning("Failed to download Malayalam ASR model %s: %s", spec, exc)
+        return None
+    finally:
+        _asr_ml_download_lock.release()
+
+
+@_synchronized_asr
+def _load_malayalam_asr(local_files_only: bool = False):
+    """Lazy load the fine-tuned Malayalam Whisper CT2 model."""
+    global _asr_ml_model, _asr_ml_model_spec
+    spec = _malayalam_asr_model_spec()
+    if _asr_ml_model is not None and _asr_ml_model_spec == spec:
+        return _asr_ml_model
+    if _asr_ml_model is not None:
+        _asr_ml_model = None
+        _asr_ml_model_spec = None
+    try:
+        from faster_whisper import WhisperModel
+    except Exception as exc:
+        log.debug("faster-whisper unavailable for Malayalam ASR: %s", exc)
+        return None
+    model_dir = _materialize_malayalam_asr_dir(spec, local_files_only=local_files_only)
+    if model_dir is None:
+        return None
+    device = _current_device()
+    load_devices = [device] if device == "cpu" else [device, "cpu"]
+    compute_types = ("float16", "int8") if device == "cuda" else ("int8",)
+    for load_dev in load_devices:
+        for compute_type in compute_types:
+            try:
+                log.info(
+                    "Loading Malayalam ASR model (%s) on %s (%s)...",
+                    model_dir,
+                    load_dev,
+                    compute_type,
+                )
+                model = WhisperModel(
+                    str(model_dir),
+                    device=load_dev,
+                    compute_type=compute_type,
+                    local_files_only=True,
+                )
+                _asr_ml_model = model
+                _asr_ml_model_spec = spec
+                log.info("Malayalam ASR model loaded: %s", spec)
+                return model
+            except Exception as exc:
+                log.warning(
+                    "Malayalam ASR model failed to load on %s (%s): %s",
+                    load_dev,
+                    compute_type,
+                    exc,
+                )
+    return None
+
+
+def _malayalam_asr_model_label() -> str:
+    spec = _malayalam_asr_model_spec()
+    path = Path(spec)
+    return path.name if path.is_dir() else spec
+
+
+def _malayalam_asr_unavailable_reason() -> str:
+    if _asr_ml_download_lock.locked():
+        return (
+            "Malayalam ASR model is still downloading in the background "
+            f"({_malayalam_asr_model_label()}, one-time ~785 MB); retry after it completes"
+        )
+    if _asr_ml_download_error:
+        return f"Malayalam ASR model unavailable: {_asr_ml_download_error}"
+    return (
+        "Malayalam ASR model unavailable; set VOXFORGE_MALAYALAM_ASR_MODEL to a local "
+        "CTranslate2 model directory or allow the one-time download"
+    )
+
+
+def _prefetch_general_asr_async() -> None:
+    """Warm the general faster-whisper cache used for AUTO language detection."""
+    if os.environ.get("VOXFORGE_WHISPER_MODEL", "").strip():
+        return
+    if not _module_available("faster_whisper"):
+        return
+
+    def _worker() -> None:
+        try:
+            from huggingface_hub import snapshot_download
+
+            snapshot_download(
+                repo_id="Systran/faster-whisper-base",
+                local_files_only=False,
+                allow_patterns=["*.json", "*.txt", "*.bin"],
+            )
+            log.info("General faster-whisper base prefetch complete")
+        except Exception as exc:
+            log.warning("General faster-whisper base prefetch failed: %s", exc)
+
+    try:
+        threading.Thread(
+            target=_worker, name="voxforge-base-asr-prefetch", daemon=True
+        ).start()
+    except Exception as exc:
+        log.warning("Could not start general ASR prefetch thread: %s", exc)
+
+
+def _prefetch_malayalam_asr_async() -> None:
+    """Warm the Malayalam ASR cache in the background so first cloning is fast.
+
+    Opt out with VOXFORGE_ASR_DISABLE_DOWNLOAD=1 (or configure a local model
+    path via VOXFORGE_MALAYALAM_ASR_MODEL).
+    """
+    disable = os.environ.get("VOXFORGE_ASR_DISABLE_DOWNLOAD", "").strip().lower()
+    if disable in ("1", "true", "yes"):
+        return
+    if not _module_available("faster_whisper"):
+        return
+    spec = _malayalam_asr_model_spec()
+    local_spec_dir = Path(spec).expanduser().is_dir()
+    if not local_spec_dir:
+        _prefetch_general_asr_async()
+    if local_spec_dir:
+        return
+    cache_dir = _asr_cache_root() / _safe_model_dir_name(spec)
+    if _has_ct2_whisper_model(cache_dir):
+        return
+
+    def _worker() -> None:
+        try:
+            resolved = _materialize_malayalam_asr_dir(spec, local_files_only=False)
+            if resolved is not None:
+                log.info("Malayalam ASR model prefetch complete: %s", resolved)
+        except Exception as exc:
+            log.warning("Malayalam ASR background prefetch failed: %s", exc)
+
+    try:
+        threading.Thread(
+            target=_worker, name="voxforge-ml-asr-prefetch", daemon=True
+        ).start()
+    except Exception as exc:
+        log.warning("Could not start Malayalam ASR prefetch thread: %s", exc)
+
+
+def _resample_for_asr(samples: np.ndarray, sr: int, target_sr: int = ASR_SAMPLE_RATE) -> np.ndarray:
+    x = np.asarray(samples, dtype=np.float32)
+    if x.size == 0 or sr <= 0 or sr == target_sr:
+        return x
+    try:
+        from scipy.signal import resample_poly
+
+        divisor = math.gcd(int(target_sr), int(sr))
+        return resample_poly(x, target_sr // divisor, sr // divisor).astype(np.float32)
+    except Exception:
+        duration = x.size / float(sr)
+        n_out = max(1, int(round(duration * target_sr)))
+        if x.size == 1:
+            return np.full(n_out, x[0], dtype=np.float32)
+        x_old = np.linspace(0.0, duration, num=x.size, endpoint=False, dtype=np.float64)
+        x_new = np.linspace(0.0, duration, num=n_out, endpoint=False, dtype=np.float64)
+        return np.interp(x_new, x_old, x.astype(np.float64)).astype(np.float32)
+
+
+def _decode_wav_to_asr_audio(wav_path: str) -> Optional[np.ndarray]:
+    try:
+        raw = Path(wav_path).read_bytes()
+    except Exception:
+        return None
+    decoded = _decode_wav_bytes(raw)
+    if decoded is None:
+        return None
+    samples, sr = decoded
+    if samples.size == 0 or sr <= 0:
+        return None
+    return _resample_for_asr(samples, sr, ASR_SAMPLE_RATE)
+
+
+def _plan_asr_chunks(
+    x: np.ndarray,
+    sr: int = ASR_SAMPLE_RATE,
+) -> List[Tuple[int, int]]:
+    """Silence-aware reference chunking (20ms RMS islands, pause-boundary splits).
+
+    Whisper's 448-token decode budget truncates long multilingual clips. Splitting
+    on pauses yields complete sentences and avoids leading/trailing silence loops.
+    """
+    max_s = ASR_CHUNK_MAX_SECONDS
+    min_s = ASR_CHUNK_MIN_SECONDS
+    gap_s = ASR_CHUNK_GAP_SECONDS
+    frame_len = int(0.02 * sr)
+    n = len(x) // frame_len if frame_len > 0 else 0
+    if n <= 0:
+        return [(0, len(x))]
+    frames = np.sqrt(np.mean(x[: n * frame_len].reshape(n, frame_len) ** 2, axis=1))
+    floor = float(np.percentile(frames, 15))
+    peak = float(np.percentile(frames, 95))
+    # A clip with mostly continuous speech can have a "15th percentile" that
+    # is itself speech energy; cap the noise-floor term below half the speech
+    # peak so the threshold can never classify every frame as silence.
+    floor_term = min(floor * 3.0, max(peak * 0.5, 0.006))
+    thr = max(0.006, peak * 0.06, floor_term)
+    voiced = frames >= thr
+    islands: List[List[int]] = []
+    start: Optional[int] = None
+    for i, is_voiced in enumerate(voiced):
+        if is_voiced and start is None:
+            start = i
+        elif not is_voiced and start is not None:
+            islands.append([start, i])
+            start = None
+    if start is not None:
+        islands.append([start, n])
+    merged: List[List[int]] = []
+    for s, e in islands:
+        if merged and (s - merged[-1][1]) * 0.02 < 0.20:
+            merged[-1][1] = e
+        else:
+            merged.append([s, e])
+    if not merged:
+        return [(0, len(x))]
+    chunks: List[Tuple[int, int]] = []
+    cur_s, cur_e = merged[0]
+    for s, e in merged[1:]:
+        gap = (s - cur_e) * 0.02
+        span = (e - cur_s) * 0.02
+        if span <= max_s and not (gap >= gap_s and (cur_e - cur_s) * 0.02 >= min_s):
+            cur_e = e
+        else:
+            chunks.append((cur_s, cur_e))
+            cur_s, cur_e = s, e
+    chunks.append((cur_s, cur_e))
+
+    split_frames: List[Tuple[int, int]] = []
+    for s, e in chunks:
+        if (e - s) * 0.02 <= max_s:
+            split_frames.append((s, e))
+            continue
+        cs = s
+        while (e - cs) * 0.02 > max_s:
+            limit = cs + int(max_s / 0.02)
+            lo = cs + int(min_s / 0.02)
+            hi = min(e, limit)
+            if hi <= lo:
+                hi = limit
+            segment = frames[lo:hi]
+            k = lo + int(np.argmin(segment)) if segment.size else hi
+            split_frames.append((cs, k))
+            cs = k
+        split_frames.append((cs, e))
+
+    result: List[Tuple[int, int]] = []
+    for s, e in split_frames:
+        ss = max(
+            0,
+            int((s * 0.02 - ASR_CHUNK_LEADING_TRIM_SECONDS) * sr),
+        )
+        ee = min(
+            len(x),
+            int((e * 0.02 + ASR_CHUNK_TRAILING_PAD_SECONDS) * sr),
+        )
+        if ee > ss:
+            result.append((ss, ee))
+    return result or [(0, len(x))]
+
+
+def _call_faster_detect_language(model: Any, audio_16k: np.ndarray) -> Any:
+    detect = getattr(model, "detect_language", None)
+    if not callable(detect):
+        return None
+    try:
+        return detect(audio=audio_16k)
+    except TypeError:
+        return detect(audio_16k)
+
+
+def _parse_faster_detection_result(det: Any) -> Tuple[Optional[str], Optional[float]]:
+    if isinstance(det, str):
+        cleaned = det.strip().lower()
+        return (cleaned or None), None
+    if isinstance(det, (tuple, list)) and det:
+        raw_lang = det[0]
+        language = raw_lang.strip().lower() if isinstance(raw_lang, str) and raw_lang.strip() else None
+        probability: Optional[float] = None
+        if len(det) > 1 and det[1] is not None:
+            try:
+                parsed = float(det[1])
+                if math.isfinite(parsed):
+                    probability = max(0.0, min(1.0, parsed))
+            except (TypeError, ValueError):
+                probability = None
+        return language, probability
+    return None, None
+
+
+def _collect_segments(segments: Any, offset_s: float = 0.0) -> Tuple[str, List[Dict[str, Any]]]:
+    text_parts: List[str] = []
+    collected: List[Dict[str, Any]] = []
+    for seg in segments or []:
+        seg_text = str(getattr(seg, "text", "") or "").strip()
+        if not seg_text:
+            continue
+        text_parts.append(seg_text)
+        try:
+            start = float(getattr(seg, "start", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            start = 0.0
+        try:
+            end = float(getattr(seg, "end", start) if getattr(seg, "end", None) is not None else start)
+        except (TypeError, ValueError):
+            end = start
+        if not math.isfinite(start):
+            start = 0.0
+        if not math.isfinite(end):
+            end = start
+        start = max(0.0, start)
+        collected.append(
+            {
+                "start": round(offset_s + start, 3),
+                "end": round(offset_s + max(start, end), 3),
+                "text": seg_text,
+            }
+        )
+    return " ".join(text_parts).strip(), collected
+
+
+def _transcribe_malayalam_chunked(
+    model: Any,
+    audio_16k: np.ndarray,
+    sr: int = ASR_SAMPLE_RATE,
+) -> Tuple[str, List[Dict[str, Any]]]:
+    all_parts: List[str] = []
+    all_segments: List[Dict[str, Any]] = []
+    for chunk_start, chunk_end in _plan_asr_chunks(audio_16k, sr):
+        chunk = audio_16k[chunk_start:chunk_end]
+        if chunk.size < int(sr * 0.15):
+            continue
+        segments, _info = model.transcribe(
+            chunk,
+            language="ml",
+            beam_size=3,
+            without_timestamps=True,
+            condition_on_previous_text=False,
+            vad_filter=False,
+            temperature=0.0,
+        )
+        text, collected = _collect_segments(segments, offset_s=chunk_start / float(sr))
+        if text:
+            all_parts.append(text)
+        all_segments.extend(collected)
+    return " ".join(all_parts).strip(), all_segments
+
+
 @_synchronized_asr
 def _release_implicit_asr() -> None:
-    """Release lazily loaded ASR model to free GPU/CPU RAM before heavy TTS decoding."""
-    global _asr_model, _asr_model_size
-    if _asr_model is None:
+    """Release lazily loaded ASR models to free GPU/CPU RAM before heavy TTS decoding."""
+    global _asr_model, _asr_model_size, _asr_ml_model, _asr_ml_model_spec
+    if _asr_model is None and _asr_ml_model is None:
         return
     _asr_model = None
     _asr_model_size = None
+    _asr_ml_model = None
+    _asr_ml_model_spec = None
     gc.collect()
     _cleanup_vram_if_tight(force=True)
 
@@ -1033,6 +1593,38 @@ def transcribe_reference_audio(
     lang_hint = None
     if language and language.upper() != "AUTO":
         lang_hint = normalize_language_code(language).split("-")[0]
+
+    # Explicit Malayalam reference always uses the fine-tuned chunked model
+    # directly. Loading the general Whisper first would waste a model download
+    # and still produce Devanagari/Tamil gibberish for Malayalam audio.
+    if lang_hint == "ml":
+        ml_model = _load_malayalam_asr(local_files_only=True)
+        if ml_model is None:
+            ml_model = _load_malayalam_asr(local_files_only=False)
+        if ml_model is None:
+            reason = _malayalam_asr_unavailable_reason()
+            log.warning("Malayalam fine-tuned ASR unavailable: %s", reason)
+            _set_last_asr_error(reason)
+            return None
+        _set_last_asr_model(_malayalam_asr_model_label())
+        audio_16k = _decode_wav_to_asr_audio(wav_path)
+        try:
+            if audio_16k is None or audio_16k.size == 0:
+                _set_last_asr_error("reference audio could not be decoded for Malayalam ASR")
+                return None
+            text, collected = _transcribe_malayalam_chunked(
+                ml_model, audio_16k, ASR_SAMPLE_RATE
+            )
+            _set_last_asr_segments(collected)
+            return text or None
+        except Exception as exc:
+            log.warning("Malayalam reference transcription failed: %s", exc)
+            _set_last_asr_error(str(exc))
+            return None
+        finally:
+            if release_after:
+                _release_implicit_asr()
+
     asr = None
     override = os.environ.get("VOXFORGE_WHISPER_MODEL", "").strip()
     if override:
@@ -1049,31 +1641,68 @@ def transcribe_reference_audio(
     if kind == "faster_whisper":
         _set_last_asr_model(_asr_model_size)
         try:
+            detected_lang: Optional[str] = None
+            detected_prob: Optional[float] = None
+            effective_lang = lang_hint
+            needs_detection = lang_hint is None and callable(
+                getattr(model, "detect_language", None)
+            )
+            audio_16k: Optional[np.ndarray] = None
+            if lang_hint == "ml" or needs_detection:
+                audio_16k = _decode_wav_to_asr_audio(wav_path)
+            if needs_detection and audio_16k is not None and audio_16k.size > 0:
+                try:
+                    det = _call_faster_detect_language(model, audio_16k)
+                    detected_lang, detected_prob = _parse_faster_detection_result(det)
+                except Exception as exc:
+                    log.debug("faster-whisper language detection failed: %s", exc)
+                if detected_lang:
+                    _set_last_asr_detection(detected_lang, detected_prob)
+                    effective_lang = detected_lang
+
+            is_malayalam = detected_lang == "ml"
+            if is_malayalam:
+                ml_model = _load_malayalam_asr(local_files_only=True)
+                if ml_model is None:
+                    ml_model = _load_malayalam_asr(local_files_only=False)
+                if ml_model is not None:
+                    _set_last_asr_model(_malayalam_asr_model_label())
+                    if audio_16k is not None and audio_16k.size > 0:
+                        text, collected = _transcribe_malayalam_chunked(
+                            ml_model, audio_16k, ASR_SAMPLE_RATE
+                        )
+                        _set_last_asr_segments(collected)
+                        return text or None
+                    # WAV could not be decoded for chunking; still use ML model
+                    # directly on the path so real callers are never downgraded.
+                    segments, _info = ml_model.transcribe(
+                        wav_path,
+                        language="ml",
+                        beam_size=3,
+                        without_timestamps=True,
+                        condition_on_previous_text=False,
+                        vad_filter=False,
+                        temperature=0.0,
+                    )
+                    text, collected = _collect_segments(segments)
+                    _set_last_asr_segments(collected)
+                    return text or None
+                reason = _malayalam_asr_unavailable_reason()
+                log.warning("Malayalam fine-tuned ASR unavailable: %s", reason)
+                _set_last_asr_error(reason)
+                return None
+
             kw: Dict[str, Any] = {"beam_size": 3, "vad_filter": True}
-            if lang_hint:
-                kw["language"] = lang_hint
+            if effective_lang:
+                kw["language"] = effective_lang
             segments, info = model.transcribe(wav_path, **kw)
-            if not lang_hint and info is not None:
+            if not lang_hint and not detected_lang and info is not None:
                 _set_last_asr_detection(
                     getattr(info, "language", None),
                     getattr(info, "language_probability", None),
                 )
-            text_parts: List[str] = []
-            collected: List[Dict[str, Any]] = []
-            for seg in segments:
-                seg_text = str(getattr(seg, "text", "") or "").strip()
-                if not seg_text:
-                    continue
-                text_parts.append(seg_text)
-                collected.append(
-                    {
-                        "start": getattr(seg, "start", 0.0),
-                        "end": getattr(seg, "end", getattr(seg, "start", 0.0)),
-                        "text": seg_text,
-                    }
-                )
+            text, collected = _collect_segments(segments)
             _set_last_asr_segments(collected)
-            text = " ".join(text_parts).strip()
             return text or None
         except Exception as exc:
             log.warning("Reference transcription failed: %s", exc)
@@ -1084,19 +1713,25 @@ def transcribe_reference_audio(
                 _release_implicit_asr()
 
     _set_last_asr_model(_asr_model_size)
+
     detected_probability: Optional[float] = None
     original_detect_language = None
+    detected_language_from_probs: Optional[str] = None
     if not lang_hint:
         detect_language = getattr(model, "detect_language", None)
         if callable(detect_language):
             def _capture_detect_language(mel: Any) -> Any:
-                nonlocal detected_probability
+                nonlocal detected_probability, detected_language_from_probs
                 tokens, probs = detect_language(mel)
                 if isinstance(probs, dict) and probs:
                     try:
-                        detected_probability = max(
-                            float(v) for v in probs.values() if isinstance(v, (int, float))
+                        lang_name, best = max(
+                            probs.items(),
+                            key=lambda kv: float(kv[1]) if isinstance(kv[1], (int, float)) else -1.0,
                         )
+                        detected_probability = float(best)
+                        if isinstance(lang_name, str) and lang_name.strip():
+                            detected_language_from_probs = lang_name.strip().lower()
                     except (TypeError, ValueError):
                         detected_probability = None
                 return tokens, probs
@@ -1119,11 +1754,39 @@ def transcribe_reference_audio(
         if lang_hint:
             kw["language"] = lang_hint
         res = model.transcribe(wav_path, **kw)
-        if not lang_hint and isinstance(res, dict):
-            _set_last_asr_detection(res.get("language"), detected_probability)
+        res_language = res.get("language") if isinstance(res, dict) else None
+        if not lang_hint:
+            _set_last_asr_detection(
+                res_language or detected_language_from_probs,
+                detected_probability,
+            )
         if isinstance(res, dict):
             _set_last_asr_segments(res.get("segments"))
-        text = res.get("text", "").strip()
+        text = res.get("text", "").strip() if isinstance(res, dict) else ""
+        effective_detected = (
+            str(res_language).strip().lower()
+            if isinstance(res_language, str) and res_language.strip()
+            else detected_language_from_probs
+        )
+        # Auto-detected Malayalam on general Whisper is unreliable; rerun on the
+        # fine-tuned chunked Malayalam model instead of storing gibberish.
+        if not lang_hint and effective_detected and effective_detected.split("-")[0] == "ml":
+            ml_model = _load_malayalam_asr(local_files_only=True)
+            if ml_model is None:
+                ml_model = _load_malayalam_asr(local_files_only=False)
+            if ml_model is not None:
+                audio_16k = _decode_wav_to_asr_audio(wav_path)
+                if audio_16k is not None and audio_16k.size > 0:
+                    _set_last_asr_model(_malayalam_asr_model_label())
+                    ml_text, ml_segments = _transcribe_malayalam_chunked(
+                        ml_model, audio_16k, ASR_SAMPLE_RATE
+                    )
+                    _set_last_asr_segments(ml_segments)
+                    return ml_text or None
+            reason = _malayalam_asr_unavailable_reason()
+            log.warning("Auto-detected Malayalam but fine-tuned ASR unavailable: %s", reason)
+            _set_last_asr_error(reason)
+            return None
         return text or None
     except Exception as exc:
         log.warning("Reference transcription failed: %s", exc)
@@ -3430,6 +4093,8 @@ def main():
             _LOAD_ERROR or "unknown error",
             args.port,
         )
+    if loaded and ACTIVE_BACKEND in _CLONING_CAPABLE_BACKENDS:
+        _prefetch_malayalam_asr_async()
     server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), SidecarHandler)
     log.info(
         "VoxForge Neural Sidecar listening on http://127.0.0.1:%d (backend=%s, device=%s, ready=%s)",

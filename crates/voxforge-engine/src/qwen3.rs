@@ -10,7 +10,7 @@ use voxforge_core::models::{
     AudioChunk, CloneVoiceRequest, ClonedSynthesisRequest, Gender, Voice, VoiceProfile,
 };
 
-use crate::traits::{EngineCapabilities, SynthesisRequest, TtsEngine};
+use crate::traits::{ClonedSynthesisMeta, EngineCapabilities, SynthesisRequest, TtsEngine};
 
 fn encode_base64_bytes(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -34,6 +34,23 @@ fn encode_base64_bytes(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+fn sidecar_header_opt(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn parse_sidecar_warnings_header(raw: &str) -> Vec<String> {
+    raw.split(" | ")
+        .map(|part| part.trim())
+        .filter(|part| !part.is_empty())
+        .map(ToString::to_string)
+        .collect()
 }
 
 /// True when the bytes carry a compressed audio container/codec signature.
@@ -1452,11 +1469,19 @@ impl TtsEngine for Qwen3TtsEngine {
         &self,
         request: &ClonedSynthesisRequest,
     ) -> Result<(AudioChunk, Option<Vec<f32>>)> {
+        let (chunk, samples_f32, _meta) = self.synthesize_cloned_hq_inner(request).await?;
+        Ok((chunk, samples_f32))
+    }
+
+    async fn synthesize_cloned_hq_with_meta(
+        &self,
+        request: &ClonedSynthesisRequest,
+    ) -> Result<(AudioChunk, Option<Vec<f32>>, ClonedSynthesisMeta)> {
         self.synthesize_cloned_hq_inner(request).await
     }
 
     async fn synthesize_cloned(&self, request: &ClonedSynthesisRequest) -> Result<AudioChunk> {
-        let (chunk, _) = self.synthesize_cloned_hq_inner(request).await?;
+        let (chunk, _samples_f32, _meta) = self.synthesize_cloned_hq_inner(request).await?;
         Ok(chunk)
     }
 }
@@ -1465,7 +1490,7 @@ impl Qwen3TtsEngine {
     async fn synthesize_cloned_hq_inner(
         &self,
         request: &ClonedSynthesisRequest,
-    ) -> Result<(AudioChunk, Option<Vec<f32>>)> {
+    ) -> Result<(AudioChunk, Option<Vec<f32>>, ClonedSynthesisMeta)> {
         let target_lang = resolve_cloned_target_language(request);
 
         // 1. Dynamic sidecar resolution: check configured URL, env, or cached auto-detected ports
@@ -1544,6 +1569,12 @@ impl Qwen3TtsEngine {
                     let sidecar_device = header_str("x-voxforge-device");
                     let sidecar_warnings = header_str("x-voxforge-warnings");
                     let sidecar_transcript_source = header_str("x-voxforge-transcript-source");
+                    let sidecar_meta = ClonedSynthesisMeta {
+                        backend: sidecar_header_opt(&sidecar_backend),
+                        device: sidecar_header_opt(&sidecar_device),
+                        transcript_source: sidecar_header_opt(&sidecar_transcript_source),
+                        warnings: parse_sidecar_warnings_header(&sidecar_warnings),
+                    };
                     if status.is_success() {
                         tracing::info!(
                             url = %url,
@@ -1582,6 +1613,7 @@ impl Qwen3TtsEngine {
                                                 is_final: true,
                                             },
                                             Some(samples_f32),
+                                            sidecar_meta.clone(),
                                         ));
                                     }
                                     Ok(_) => {
@@ -1606,6 +1638,7 @@ impl Qwen3TtsEngine {
                                                     is_final: true,
                                                 },
                                                 None,
+                                                sidecar_meta.clone(),
                                             ));
                                         }
                                         return Err(voxforge_core::error::VoxForgeError::Engine(
@@ -1637,6 +1670,7 @@ impl Qwen3TtsEngine {
                                             is_final: true,
                                         },
                                         None,
+                                        sidecar_meta.clone(),
                                     ));
                                 }
                                 tracing::error!(
@@ -1688,7 +1722,14 @@ impl Qwen3TtsEngine {
                     }
                 }
                 Err(err) => {
-                    tracing::warn!(url = %url, error = %err, "Neural sidecar HTTP request failed; falling back to local DSP pipeline");
+                    tracing::error!(
+                        url = %url,
+                        error = %err,
+                        "Neural sidecar HTTP request failed"
+                    );
+                    return Err(voxforge_core::error::VoxForgeError::Engine(format!(
+                        "Neural sidecar unreachable at {url}: {err}. Restart the neural sidecar from Runtime Setup, or disable the sidecar to use the local DSP fallback."
+                    )));
                 }
             }
         }
@@ -2288,7 +2329,14 @@ impl Qwen3TtsEngine {
         // Final brickwall to guard against any LUFS gain boost causing clipping (look-ahead)
         voxforge_audio::BrickwallLimiter::process_sr(&mut chunk.pcm_data, -0.5, chunk.sample_rate);
 
-        Ok((chunk, None))
+        Ok((
+            chunk,
+            None,
+            ClonedSynthesisMeta {
+                backend: Some("local-dsp".to_string()),
+                ..Default::default()
+            },
+        ))
     }
 }
 
@@ -3660,6 +3708,17 @@ mod tests {
         assert_eq!(
             parse_sidecar_endpoint(" http://127.0.0.1:9000/ "),
             Some("http://127.0.0.1:9000".to_string())
+        );
+    }
+
+    #[test]
+    fn test_parse_sidecar_warnings_header_splits_and_trims() {
+        assert!(parse_sidecar_warnings_header("").is_empty());
+        assert_eq!(
+            parse_sidecar_warnings_header(
+                "auto transcript rejected: empty | reference cache miss | "
+            ),
+            vec!["auto transcript rejected: empty", "reference cache miss"]
         );
     }
 

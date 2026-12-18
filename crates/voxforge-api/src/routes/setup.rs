@@ -303,6 +303,7 @@ pub fn resolve_profile_packages(profile: &str) -> Result<Vec<&'static str>, Stri
             "piper-tts",
             "pathvalidate",
             "openai-whisper",
+            "faster-whisper",
         ]),
         "full_cloning" => Ok(vec![
             "torch",
@@ -315,6 +316,7 @@ pub fn resolve_profile_packages(profile: &str) -> Result<Vec<&'static str>, Stri
             "piper-tts",
             "pathvalidate",
             "openai-whisper",
+            "faster-whisper",
         ]),
         other => Err(format!(
             "Unknown runtime profile '{other}'. Allowed: rust_core, core_neural, full_cloning, remote."
@@ -1282,8 +1284,13 @@ async fn execute_install_pipeline(
         append_log("Verifying installed neural libraries...").await;
         let pkgs = probe_python_packages(Some(&py_str)).await;
         append_log(format!(
-            "Verification: kokoro={}, piper={}, whisper={}, omnivoice={}, torch={}",
-            pkgs.kokoro, pkgs.piper, pkgs.whisper, pkgs.omnivoice, pkgs.torch
+            "Verification: kokoro={}, piper={}, whisper={}, faster_whisper={}, omnivoice={}, torch={}",
+            pkgs.kokoro,
+            pkgs.piper,
+            pkgs.whisper,
+            pkgs.faster_whisper,
+            pkgs.omnivoice,
+            pkgs.torch
         ))
         .await;
 
@@ -1447,12 +1454,14 @@ mod tests {
         let core = resolve_profile_packages("core_neural").unwrap();
         assert!(core.contains(&"piper-tts"));
         assert!(core.contains(&"openai-whisper"));
+        assert!(core.contains(&"faster-whisper"));
         assert!(core.iter().any(|p| p.starts_with("kokoro")));
 
         let full = resolve_profile_packages("full_cloning").unwrap();
         assert!(full.contains(&"torch"));
         assert!(full.contains(&"omnivoice"));
         assert!(full.contains(&"demucs"));
+        assert!(full.contains(&"faster-whisper"));
         let (torch_pkgs, std_pkgs) = split_torch_and_standard_packages(&full);
         assert_eq!(torch_pkgs, vec!["torch", "torchaudio"]);
         assert!(std_pkgs.contains(&"omnivoice"));
