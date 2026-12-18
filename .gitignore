@@ -31,7 +31,9 @@ service-account.json
 Thumbs.db
 
 # Database / Storage
-data/
+/data/*
+!/data/lang_id_name_map.tsv
+crates/*/data/
 *.sqlite
 *.sqlite3
 *.db
