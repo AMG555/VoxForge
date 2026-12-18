@@ -494,6 +494,16 @@ export const api = {
     return parseJson(res);
   },
 
+  async deleteVoiceProfile(profileId: string): Promise<void> {
+    const res = await fetch(`${BASE_URL}/v1/voices/profiles/${encodeURIComponent(profileId)}`, {
+      method: 'DELETE',
+      headers: getHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(await apiError(res, 'Failed to delete voice profile'));
+    }
+  },
+
   async transcribeAudio(
     audioBase64: string,
     model = 'whisper-base',

@@ -27,7 +27,7 @@ export interface CustomVoicePreset {
 export const STARTER_PRESETS: CustomVoicePreset[] = [
   {
     id: 'preset-broadcast-master',
-    name: '🎙️ Studio Broadcaster Master',
+    name: 'Studio Broadcaster Master',
     description: 'Deep analog warmth with +3.5dB chest resonance and 3:1 broadcast limiter.',
     author: 'VoxForge Audio Lab',
     version: '1.0',
@@ -58,7 +58,7 @@ export const STARTER_PRESETS: CustomVoicePreset[] = [
   },
   {
     id: 'preset-crisp-narrator',
-    name: '✨ Crisp Audiobook Narrator',
+    name: 'Crisp Audiobook Narrator',
     description: 'High air sheen, 50% de-esser, and subtle vocal booth acoustic profile.',
     author: 'VoxForge Audio Lab',
     version: '1.0',
@@ -89,7 +89,7 @@ export const STARTER_PRESETS: CustomVoicePreset[] = [
   },
   {
     id: 'preset-tokyo-cyberpunk',
-    name: '⚡ Cyberpunk Radio Voice',
+    name: 'Cyberpunk Radio Voice',
     description: 'Punchy 1.2kHz vocal presence with tape drive and live broadcast room acoustic.',
     author: 'VoxForge Audio Lab',
     version: '1.0',
@@ -120,7 +120,7 @@ export const STARTER_PRESETS: CustomVoicePreset[] = [
   },
   {
     id: 'preset-malayalam-storyteller',
-    name: '🎙️ Kerala Malayalam Storyteller (മലയാളം)',
+    name: 'Kerala Malayalam Storyteller (മലയാളം)',
     description: 'Rich Malayalam neural delivery with warm chest resonance and smooth conversational cadence.',
     author: 'VoxForge Audio Lab',
     version: '1.0',

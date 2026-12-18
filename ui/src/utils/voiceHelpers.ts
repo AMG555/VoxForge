@@ -1,0 +1,104 @@
+import { Voice } from '../types';
+
+export function isCustomVoice(v: Voice): boolean {
+  return (
+    Boolean(v.tags?.some((t) => ['cloned', 'designed', 'blended', 'imported', 'custom'].includes(t))) ||
+    v.id.startsWith('cloned-') ||
+    v.id.startsWith('qwen3-cloned-') ||
+    v.id.startsWith('designed-') ||
+    v.id.startsWith('blended-') ||
+    v.id.startsWith('qwen3-blended-') ||
+    v.id.startsWith('persona-') ||
+    v.id.startsWith('custom-')
+  );
+}
+
+export function isServerBackedClone(v: Voice): boolean {
+  return (
+    v.tags?.includes('cloned') === true ||
+    v.id.startsWith('qwen3-cloned-') ||
+    v.id.startsWith('cloned-')
+  );
+}
+
+export function formatTimecode(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '00:00.00';
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  const cs = Math.floor((seconds - Math.floor(seconds)) * 100);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+}
+
+export function compactEngineCode(engineId?: string): string {
+  const id = (engineId || '').toLowerCase();
+  if (id.includes('qwen')) return 'QWEN3';
+  if (id.includes('edge')) return 'EDGE';
+  if (id.includes('piper')) return 'PIPER';
+  if (id.includes('kokoro')) return 'KOKORO';
+  if (id.includes('router') || id.includes('openai')) return 'ROUTER';
+  if (id.includes('omnivoice')) return 'OMNI';
+  return id ? id.toUpperCase().slice(0, 6) : 'LOCAL';
+}
+
+const peakEnvelopeCache = new Map<string, Float32Array>();
+let sharedDecodeCtx: AudioContext | null = null;
+
+function getSharedDecodeCtx(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtxClass = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtxClass) return null;
+  if (!sharedDecodeCtx || sharedDecodeCtx.state === 'closed') {
+    sharedDecodeCtx = new AudioCtxClass();
+  }
+  return sharedDecodeCtx;
+}
+
+export async function decodePeakEnvelope(src: string, buckets = 96): Promise<Float32Array | null> {
+  if (!src) return null;
+  const cacheKey = `${buckets}:${src}`;
+  const cached = peakEnvelopeCache.get(cacheKey);
+  if (cached) return cached;
+
+  const ctx = getSharedDecodeCtx();
+  if (!ctx) return null;
+
+  try {
+    const res = await fetch(src);
+    if (!res.ok) return null;
+    const buf = await res.arrayBuffer();
+    const decoded = await ctx.decodeAudioData(buf.slice(0));
+    const channel = decoded.getChannelData(0);
+    const peaks = new Float32Array(buckets);
+    const blockSize = Math.max(1, Math.floor(channel.length / buckets));
+    let maxPeak = 1e-4;
+    for (let b = 0; b < buckets; b++) {
+      const start = b * blockSize;
+      const end = Math.min(channel.length, start + blockSize);
+      let peak = 0;
+      for (let i = start; i < end; i++) {
+        const abs = Math.abs(channel[i]);
+        if (abs > peak) peak = abs;
+      }
+      peaks[b] = peak;
+      if (peak > maxPeak) maxPeak = peak;
+    }
+    for (let b = 0; b < buckets; b++) {
+      peaks[b] = peaks[b] / maxPeak;
+    }
+    if (peakEnvelopeCache.size > 64) {
+      const firstKey = peakEnvelopeCache.keys().next().value;
+      if (firstKey) peakEnvelopeCache.delete(firstKey);
+    }
+    peakEnvelopeCache.set(cacheKey, peaks);
+    return peaks;
+  } catch {
+    return null;
+  }
+}
+
+export function generateCryptoSafeId(prefix = 'id'): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}

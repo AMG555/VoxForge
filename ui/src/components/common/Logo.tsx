@@ -73,7 +73,7 @@ export const Logo: React.FC<LogoProps> = ({ size = 28, className = '', showText 
 
       {showText && (
         <div className="flex flex-col justify-center leading-none min-w-0">
-          <span className="font-semibold tracking-tight text-[15px] text-content truncate">
+          <span className="font-semibold tracking-tight text-base text-content truncate">
             VoxForge
           </span>
           <span className="text-2xs text-content-muted mt-1 truncate">Speech Studio</span>

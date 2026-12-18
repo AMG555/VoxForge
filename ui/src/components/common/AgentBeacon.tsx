@@ -142,10 +142,7 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
         }`}
         title="MCP agent bridge (19 tools)"
       >
-        <span className="relative flex h-2 w-2">
-          {isSpeaking && (
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand opacity-70" />
-          )}
+        <span className="relative flex h-2 w-2 shrink-0">
           <span
             className={`relative inline-flex rounded-full h-2 w-2 ${
               isSpeaking
@@ -159,16 +156,15 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
           />
         </span>
 
-          <Bot className={`w-4 h-4 ${isSpeaking ? 'text-brand' : 'text-content-muted'}`} strokeWidth={2} />
+        <Bot className={`w-4 h-4 ${isSpeaking ? 'text-brand' : 'text-content-muted'}`} strokeWidth={2} />
 
-          <span>
+        <span>
           {isSpeaking ? (
             <span className="flex items-center gap-1.5">
               <span>{activeClient}</span>
-                <span className="inline-flex gap-0.5 items-end h-2.5">
-                <span className="w-0.5 h-1.5 bg-brand animate-pulse" />
-                <span className="w-0.5 h-2.5 bg-brand animate-bounce" />
-                <span className="w-0.5 h-2 bg-brand animate-pulse" />
+              <span className="inline-flex gap-0.5 items-end h-2.5" aria-hidden>
+                <span className="w-0.5 h-2 rounded-sm bg-brand vf-eq-bar" />
+                <span className="w-0.5 h-2 rounded-sm bg-brand vf-eq-bar" style={{ animationDelay: '0.18s' }} />
               </span>
             </span>
           ) : (
@@ -181,14 +177,14 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
         <div
           role="dialog"
           aria-label="MCP agent bridge"
-          className="absolute right-0 mt-2 w-96 bg-surface border border-line-strong rounded-lg shadow-xl p-4 z-50 text-content"
+          className="absolute right-0 mt-2 w-[min(24rem,calc(100vw-1.5rem))] bg-surface border border-line-strong rounded-lg shadow-elev2 p-4 z-50 text-content"
         >
           <div className="flex items-center justify-between pb-3 border-b border-line">
             <div className="flex items-center space-x-2">
               <Radio className="w-4 h-4 text-content-muted" />
               <div>
-                <span className="text-xs font-bold tracking-wide block">MCP Agent Bridge</span>
-                  <span className="text-2xs font-mono text-content-muted">
+                <span className="text-xs font-semibold block">MCP Agent Bridge</span>
+                <span className="text-2xs font-mono text-content-muted">
                   19 Tools · 4 Resources · 2 Prompts
                 </span>
               </div>
@@ -197,24 +193,22 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
               type="button"
               onClick={() => setShowFlyout(false)}
               aria-label="Close MCP bridge panel"
-              className="text-content-secondary hover:text-content p-1 rounded hover:bg-elevated"
+              className="vf-icon-btn w-7 h-7"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
 
           <div className="mt-3 space-y-3 text-xs">
-            <div className="bg-app p-2.5 rounded-lg border border-line">
-              <div className="text-2xs text-content-secondary font-mono mb-1">Streamable HTTP / SSE Endpoint</div>
-                <div className="font-mono text-content text-2xs select-all flex items-center justify-between">
-                <span className="truncate mr-2">{`${origin}/mcp`}</span>
-                  <span className="text-2xs bg-elevated text-content-secondary px-1.5 py-0.5 rounded border border-line shrink-0">
-                  HTTP + SSE
-                </span>
+            <div className="bg-well p-2.5 rounded-md border border-line">
+              <div className="vf-label mb-1">Streamable HTTP / SSE Endpoint</div>
+              <div className="font-mono text-content text-2xs select-all flex items-center justify-between gap-2">
+                <span className="truncate">{`${origin}/mcp`}</span>
+                <span className="vf-chip shrink-0">HTTP + SSE</span>
               </div>
             </div>
 
-              <div className="bg-app p-2.5 rounded-lg border border-line space-y-2">
+            <div className="bg-well p-2.5 rounded-md border border-line space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-2xs text-content-secondary font-mono">One-Click Client Config</span>
                 <button

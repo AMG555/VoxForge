@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { KeyRound, X } from 'lucide-react';
 import { getServerToken, setServerToken } from '../../services/api';
+import { StudioSwitch } from './StudioControls';
 
 interface ServerAccessTokenProps {
   isOpen: boolean;
@@ -99,15 +100,13 @@ export const ServerAccessToken: React.FC<ServerAccessTokenProps> = ({ isOpen, on
             placeholder="Server access token"
             className="vf-input flex-1 min-w-0 h-8 px-2.5 text-xs font-mono"
           />
-          <label className="flex items-center gap-1.5 text-2xs text-content-secondary">
-            <input
-              type="checkbox"
-              checked={reveal}
-              onChange={(event) => setReveal(event.target.checked)}
-              className="accent-brand"
-            />
-            Show
-          </label>
+          <StudioSwitch
+            size="sm"
+            checked={reveal}
+            onChange={setReveal}
+            label="Show"
+            aria-label="Show token"
+          />
           <button type="submit" className="vf-btn vf-btn-primary h-8 text-2xs">
             Save and reload
           </button>
