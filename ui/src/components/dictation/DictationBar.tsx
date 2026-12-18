@@ -16,6 +16,7 @@ import {
 import { api, isAbortError } from '../../services/api';
 import { normalizeDetectedLanguageCode } from '../../services/languageDetector';
 import { AudioProcessor } from '../../services/audioProcessor';
+import { StudioSwitch, VuMeter } from '../common/StudioControls';
 
 interface DictationBarProps {
   isOpen: boolean;
@@ -478,16 +479,16 @@ export const DictationBar: React.FC<DictationBarProps> = ({
             </div>
             <div>
               <div className="flex items-center space-x-2">
-                <h3 className="text-xs font-bold tracking-wider text-content">
-                  VOXFORGE DICTATION & PUSH-TO-TALK
+                <h3 className="text-xs font-semibold text-content">
+                  Live dictation &amp; push-to-talk
                 </h3>
-                  <span className="px-1.5 py-0.5 rounded text-2xs font-mono bg-elevated text-content-secondary border border-line flex items-center space-x-1">
+                <span className="px-1.5 py-0.5 rounded text-2xs font-mono bg-elevated text-content-secondary border border-line flex items-center space-x-1">
                   <Keyboard className="w-2.5 h-2.5" />
                   <span>Ctrl+Shift+D</span>
                 </span>
               </div>
-                <p className="text-2xs text-content-secondary font-mono">
-                Speak into mic -&gt; clean verbal fillers -&gt; copy or send into Voice Lab
+              <p className="text-2xs text-content-secondary font-mono">
+                Record microphone -&gt; strip verbal fillers -&gt; copy or route to Voice Lab
               </p>
             </div>
           </div>
@@ -503,66 +504,51 @@ export const DictationBar: React.FC<DictationBarProps> = ({
         </div>
 
         {/* Live Audio Monitor & Controls */}
-        <div className="mt-4 flex items-center justify-between bg-well px-4 py-3 rounded-lg border border-line">
-          <div className="flex items-center space-x-4">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 bg-well px-3.5 py-3 rounded-md border border-line">
+          <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[200px]">
             <button
+              type="button"
               onClick={isRecording ? stopRecording : startRecording}
               disabled={isProcessing}
-              className={`vf-btn h-8 px-4 ${
-                isRecording
-                  ? 'vf-tint-danger text-danger'
-                  : 'vf-btn-primary'
+              className={`vf-btn h-8 px-3.5 shrink-0 ${
+                isRecording ? 'vf-tint-danger text-danger' : 'vf-btn-primary'
               }`}
             >
               {isRecording ? (
                 <>
-                  <Square className="w-4 h-4 fill-current" />
+                  <Square className="w-3.5 h-3.5 fill-current" />
                   <span>Stop Dictating</span>
                 </>
               ) : (
                 <>
-                  <Mic className="w-4 h-4" />
-                  <span>Start Push-to-Talk</span>
+                  <Mic className="w-3.5 h-3.5" />
+                  <span>Push-to-Talk</span>
                 </>
               )}
             </button>
 
-            {/* Live VU / RMS Meter */}
-            <div className="flex items-center space-x-2">
-              <span className="text-2xs font-mono text-content-secondary">
+            <div className="flex items-center gap-2 min-w-[140px] flex-1 max-w-[220px]">
+              <span className="text-2xs font-mono text-content-secondary vf-tnum shrink-0">
                 {recordingDurationSec.toFixed(1)}s
               </span>
-                <div className="w-32 h-2.5 bg-elevated rounded-full overflow-hidden flex items-center p-0.5">
-                <div
-                className="h-full rounded-full transition-all duration-75 bg-brand"
-                  style={{ width: `${rmsLevel}%` }}
-                />
-              </div>
+              <VuMeter level={rmsLevel / 100} segments={14} className="flex-1" />
             </div>
           </div>
 
           {/* Quick Refinement Toggles */}
-          <div className="flex items-center space-x-3 text-xs font-mono shrink-0">
-            <label className="flex items-center space-x-1.5 cursor-pointer text-content-secondary hover:text-content whitespace-nowrap">
-              <input
-                type="checkbox"
-                checked={removeFillers}
-                onChange={(e) => setRemoveFillers(e.target.checked)}
-                className="rounded border-line-strong bg-elevated accent-brand focus:ring-0"
-              />
-              <span>Strip Um/Uh</span>
-            </label>
-
-              <label className="flex items-center space-x-1.5 cursor-pointer text-content-secondary hover:text-content whitespace-nowrap">
-              <input
-                type="checkbox"
-                checked={fixRepetitions}
-                onChange={(e) => setFixRepetitions(e.target.checked)}
-                className="rounded border-line-strong bg-elevated accent-brand focus:ring-0"
-              />
-              <span>Anti-Loop</span>
-            </label>
-
+          <div className="flex flex-wrap items-center gap-2.5 text-xs font-mono shrink-0">
+            <StudioSwitch
+              size="sm"
+              checked={removeFillers}
+              onChange={setRemoveFillers}
+              label="Strip Um/Uh"
+            />
+            <StudioSwitch
+              size="sm"
+              checked={fixRepetitions}
+              onChange={setFixRepetitions}
+              label="Anti-Loop"
+            />
             <button
               type="button"
               onClick={() => setAecEnabled(!aecEnabled)}
@@ -624,8 +610,13 @@ export const DictationBar: React.FC<DictationBarProps> = ({
 
           <textarea
             rows={3}
+            aria-label="Dictation transcript draft"
             value={refinedTranscript || rawTranscript}
-            onChange={(e) => setRefinedTranscript(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              setRefinedTranscript(next);
+              setRawTranscript(next);
+            }}
             className="vf-input w-full p-3.5 text-sm text-content leading-relaxed font-sans resize-none h-auto"
             placeholder="Speak with Push-to-Talk above, or paste/type rough speech text here and click Clean Fillers..."
           />

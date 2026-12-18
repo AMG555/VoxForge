@@ -16,6 +16,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { extractApiError, setApiBaseUrl } from '../../services/api';
+import { StudioSwitch } from '../common/StudioControls';
 import {
   isTauriRuntime,
   pickPythonExecutableDialog,
@@ -346,7 +347,7 @@ export const FirstRunWizard: React.FC = () => {
 
   return (
     <div
-    className="fixed inset-0 z-50 bg-ink-1000 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-ink-1000/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="voxforge-setup-title"
@@ -426,8 +427,9 @@ export const FirstRunWizard: React.FC = () => {
                 </div>
               )}
 
-              {/* Standalone Zero-Python Piper Native Binary Banner */}
-              <div className="bg-well border border-line rounded-lg p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              {/* Standalone Zero-Python Piper Native Binary Banner (shown when native Piper is not installed yet) */}
+              {!status?.piper_native_installed && (
+              <div className="bg-well border border-line rounded-md p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-0.5">
                   <div className="text-xs font-semibold text-content flex items-center space-x-1.5">
                     <Zap className="w-3.5 h-3.5 text-content-muted" />
@@ -440,37 +442,31 @@ export const FirstRunWizard: React.FC = () => {
                     <p className="text-2xs font-mono text-content-secondary pt-1">{nativePiperMsg}</p>
                   )}
                 </div>
-                {status?.piper_native_installed ? (
-                  <div className="vf-status text-content-secondary shrink-0">
-                    <span className="vf-status-dot bg-success" />
-                    <span>Installed</span>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={isInstallingPiper}
-                    onClick={async () => {
-                      setNativePiperMsg(null);
-                      setInstallError(null);
-                      try {
-                        const res = await installNativePiper().unwrap();
-                        setNativePiperMsg(res.message);
-                        await refetchStatus();
-                      } catch (err: any) {
-                        setInstallError(extractApiError(err?.data, err?.message || 'Native Piper install failed'));
-                      }
-                    }}
-                    className="vf-btn vf-btn-primary h-8 px-3 text-xs shrink-0 disabled:opacity-50"
-                  >
-                    {isInstallingPiper && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>
-                      {isInstallingPiper
-                        ? 'Downloading Piper…'
-                        : 'Install Native Piper'}
-                    </span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={isInstallingPiper}
+                  onClick={async () => {
+                    setNativePiperMsg(null);
+                    setInstallError(null);
+                    try {
+                      const res = await installNativePiper().unwrap();
+                      setNativePiperMsg(res.message);
+                      await refetchStatus();
+                    } catch (err: any) {
+                      setInstallError(extractApiError(err?.data, err?.message || 'Native Piper install failed'));
+                    }
+                  }}
+                  className="vf-btn vf-btn-primary h-8 px-3 text-xs shrink-0 disabled:opacity-50"
+                >
+                  {isInstallingPiper && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>
+                    {isInstallingPiper
+                      ? 'Downloading Piper…'
+                      : 'Install Native Piper'}
+                  </span>
+                </button>
               </div>
+              )}
 
               {/* 3 Runtime Tier Choices */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -579,7 +575,7 @@ export const FirstRunWizard: React.FC = () => {
               </div>
 
               {/* Primary CTA + Options button row */}
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <button
                   type="button"
                   onClick={
@@ -606,7 +602,7 @@ export const FirstRunWizard: React.FC = () => {
                   </span>
                 </button>
 
-                <div className="flex items-center space-x-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {alreadyInstalled && selectedProfile !== 'rust_core' && (
                     <button
                       type="button"
@@ -709,15 +705,14 @@ export const FirstRunWizard: React.FC = () => {
                     </div>
                   )}
 
-                  <label className="flex items-center space-x-2 text-xs text-content-secondary pt-1 cursor-pointer">
-                    <input
-                      type="checkbox"
+                  <div className="pt-1">
+                    <StudioSwitch
+                      size="sm"
                       checked={telemetryOptIn}
-                      onChange={(e) => dispatch(setTelemetryOptIn(e.target.checked))}
-                      className="rounded border-line-strong bg-app"
+                      onChange={(checked) => dispatch(setTelemetryOptIn(checked))}
+                      label="Save local hardware & setup failure diagnostics for troubleshooting"
                     />
-                    <span>Save local hardware & setup failure diagnostics for troubleshooting</span>
-                  </label>
+                  </div>
                 </div>
               )}
 

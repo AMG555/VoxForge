@@ -130,6 +130,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
   onOpenRuntimeSetup,
 }) => {
   const [runtimes, setRuntimes] = useState<RuntimeStatusResponse | null>(null);
+  const [runtimesError, setRuntimesError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [expandedEngines, setExpandedEngines] = useState<Set<string>>(new Set());
   const [actionNotice, setActionNotice] = useState<{ text: string; isError?: boolean } | null>(null);
@@ -143,17 +144,20 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
     });
   };
 
-  const refreshRuntimes = async () => {
+  const refreshRuntimes = async (): Promise<RuntimeStatusResponse | null> => {
     try {
       const data = await api.getRuntimeStatus();
       setRuntimes(data);
-    } catch {
-      // Non-fatal in offline dev
+      setRuntimesError(null);
+      return data;
+    } catch (err: any) {
+      setRuntimesError(err?.message || 'Unable to reach VoxForge host runtime status.');
+      return null;
     }
   };
 
   useEffect(() => {
-    refreshRuntimes();
+    void refreshRuntimes();
   }, []);
 
   const handleStartSidecar = async (backend: 'auto' | 'omnivoice' | 'kokoro', port: number) => {
@@ -162,7 +166,15 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
     try {
       const res = await api.startSidecar(backend, port);
       setActionNotice({ text: res.message });
-      setTimeout(refreshRuntimes, 1200);
+      for (let i = 0; i < 8; i++) {
+        await new Promise((r) => setTimeout(r, 1000));
+        const rt = await refreshRuntimes();
+        const isLive = backend === 'kokoro' ? rt?.kokoro_sidecar.running : rt?.neural_sidecar.running;
+        if (isLive) {
+          setActionNotice({ text: `Sidecar (${backend}) active on :${port}.` });
+          break;
+        }
+      }
     } catch (err: any) {
       setActionNotice({ text: err?.message || 'Failed starting sidecar', isError: true });
     } finally {
@@ -208,6 +220,18 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
       />
 
       <div className="max-w-[1200px] mx-auto w-full px-4 sm:px-6 lg:px-8 py-5 pb-32 space-y-4">
+        {(!hardware || runtimesError) && (
+          <div role="status" className="px-3.5 py-2.5 rounded-md bg-elevated border border-line flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-content-secondary">
+              <AlertTriangle className="w-3.5 h-3.5 text-brand shrink-0" />
+              <span>{runtimesError || 'Backend host telemetry offline — start VoxForge server and retry.'}</span>
+            </div>
+            <button type="button" onClick={() => void refreshRuntimes()} className="vf-btn h-7 text-2xs">
+              Retry probe
+            </button>
+          </div>
+        )}
+
         {/* Host summary strip */}
         <section className="vf-panel overflow-hidden grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-line">
           <div className="p-3.5 min-w-0">
@@ -353,17 +377,14 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
                   <div className="px-4 py-3 hover:bg-elevated/40 transition-colors">
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
                       <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                        <span className={`w-1.5 h-1.5 rounded-full mt-1.5 shrink-0 ${isReady ? 'bg-success' : 'bg-caution'}`} />
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
                             <span className="text-xs font-medium text-content truncate">{ref?.name || baseDesc.name}</span>
                             {isPrimaryFlagship && (
-                              <span className="text-2xs font-mono text-content-secondary whitespace-nowrap shrink-0">
-                                Recommended
-                              </span>
+                              <span className="vf-chip vf-chip-amber shrink-0">Recommended</span>
                             )}
                             <span className="vf-status shrink-0">
-                              <span className={`vf-status-dot ${statusBadge.dot}`} />
+                              <span className={`vf-status-dot ${isReady ? 'bg-success' : statusBadge.dot}`} />
                               <span className="font-mono">{statusBadge.label}</span>
                             </span>
                           </div>

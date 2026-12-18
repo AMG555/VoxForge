@@ -1,7 +1,8 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 import { Award, Loader2, Scale, Eye, EyeOff, Star, ShieldCheck, Upload, FileAudio, Square, X } from 'lucide-react';
 import { AbTestComparison, Voice } from '../../types';
 import { ScreenHeader } from '../common/ScreenHeader';
+import { StudioAudioDeck, StudioFader, StudioSelect, StudioSelectOption } from '../common/StudioControls';
 import { api, isAbortError } from '../../services/api';
 
 interface AbTestLabProps {
@@ -32,6 +33,34 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
   const [blindSwap, setBlindSwap] = useState<boolean>(false);
   const [ratingAlpha, setRatingAlpha] = useState<number>(0);
   const [ratingBeta, setRatingBeta] = useState<number>(0);
+  const [syncVariant, setSyncVariant] = useState<'A' | 'B'>('A');
+  const syncAudioRef = useRef<HTMLAudioElement | null>(null);
+  const alphaAudioRef = useRef<HTMLAudioElement | null>(null);
+  const betaAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const usableVoices = useMemo(() => voices.filter((v) => v.engine_id !== 'mock-tts'), [voices]);
+  const voiceOptions = useMemo<StudioSelectOption<string>[]>(
+    () =>
+      (usableVoices.length > 0 ? usableVoices : voices).map((v) => ({
+        value: v.id,
+        label: v.name,
+        badge: v.language,
+        keywords: `${v.engine_id} ${v.language}`,
+      })),
+    [usableVoices, voices]
+  );
+
+  const switchSyncDeckVariant = (next: 'A' | 'B') => {
+    if (next === syncVariant) return;
+    const prevTime = syncAudioRef.current?.currentTime || 0;
+    const wasPlaying = syncAudioRef.current ? !syncAudioRef.current.paused : false;
+    setSyncVariant(next);
+    window.requestAnimationFrame(() => {
+      if (!syncAudioRef.current) return;
+      syncAudioRef.current.currentTime = prevTime;
+      if (wasPlaying) syncAudioRef.current.play().catch(console.error);
+    });
+  };
 
   // Audio Provenance & Watermark Verification State
   const [verifyingWatermark, setVerifyingWatermark] = useState<boolean>(false);
@@ -225,61 +254,42 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                 <label htmlFor="ab-voice-a" className="block text-2xs font-mono text-content-secondary mb-1">
                   Voice model
                 </label>
-                <select
+                <StudioSelect
                   id="ab-voice-a"
+                  aria-label="Variant A voice model"
+                  searchable
+                  searchPlaceholder="Filter voices…"
+                  size="sm"
                   value={voiceA}
-                  onChange={(e) => setVoiceA(e.target.value)}
-                  className="vf-input w-full h-8 px-3 text-xs font-mono"
-                >
-                  {voices.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name} ({v.language}) - {v.engine_id}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setVoiceA}
+                  options={voiceOptions}
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <div className="flex justify-between text-2xs font-mono mb-1 text-content-secondary">
-                    <span>Speed</span>
-                    <span className="text-content vf-tnum">{speedA.toFixed(2)}x</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0.5"
-                    max="2.0"
-                    step="0.05"
-                    aria-label="Variant A speaking rate"
-                    value={speedA}
-                    onChange={(e) => setSpeedA(parseFloat(e.target.value))}
-                    className="w-full accent-brand cursor-pointer"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-2xs font-mono mb-1 text-content-secondary">
-                    <span>Pitch</span>
-                    <span className="text-content vf-tnum">{pitchA > 0 ? `+${pitchA}` : pitchA}st</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="-12"
-                    max="12"
-                    step="0.5"
-                    aria-label="Variant A pitch shift"
-                    value={pitchA}
-                    onChange={(e) => setPitchA(parseFloat(e.target.value))}
-                    className="w-full accent-brand cursor-pointer"
-                  />
-                </div>
+                <StudioFader
+                  compact
+                  label="Speed"
+                  min={0.5}
+                  max={2.0}
+                  step={0.05}
+                  defaultValue={1.0}
+                  value={speedA}
+                  onChange={setSpeedA}
+                  valueDisplay={`${speedA.toFixed(2)}x`}
+                />
+                <StudioFader
+                  compact
+                  label="Pitch"
+                  min={-12}
+                  max={12}
+                  step={0.5}
+                  defaultValue={0}
+                  value={pitchA}
+                  onChange={setPitchA}
+                  valueDisplay={`${pitchA > 0 ? `+${pitchA}` : pitchA} st`}
+                />
               </div>
-
-              {!isBlindTest && audioUrlA && (
-                <div className="pt-1">
-                  <audio controls src={audioUrlA} className="h-8 w-full rounded bg-well" />
-                </div>
-              )}
             </div>
 
             {/* Variant B */}
@@ -295,63 +305,86 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                 <label htmlFor="ab-voice-b" className="block text-2xs font-mono text-content-secondary mb-1">
                   Voice model
                 </label>
-                <select
+                <StudioSelect
                   id="ab-voice-b"
+                  aria-label="Variant B voice model"
+                  searchable
+                  searchPlaceholder="Filter voices…"
+                  size="sm"
                   value={voiceB}
-                  onChange={(e) => setVoiceB(e.target.value)}
-                  className="vf-input w-full h-8 px-3 text-xs font-mono"
-                >
-                  {voices.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name} ({v.language}) - {v.engine_id}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setVoiceB}
+                  options={voiceOptions}
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <div className="flex justify-between text-2xs font-mono mb-1 text-content-secondary">
-                    <span>Speed</span>
-                    <span className="text-content vf-tnum">{speedB.toFixed(2)}x</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0.5"
-                    max="2.0"
-                    step="0.05"
-                    aria-label="Variant B speaking rate"
-                    value={speedB}
-                    onChange={(e) => setSpeedB(parseFloat(e.target.value))}
-                    className="w-full accent-brand cursor-pointer"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-2xs font-mono mb-1 text-content-secondary">
-                    <span>Pitch</span>
-                    <span className="text-content vf-tnum">{pitchB > 0 ? `+${pitchB}` : pitchB}st</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="-12"
-                    max="12"
-                    step="0.5"
-                    aria-label="Variant B pitch shift"
-                    value={pitchB}
-                    onChange={(e) => setPitchB(parseFloat(e.target.value))}
-                    className="w-full accent-brand cursor-pointer"
-                  />
-                </div>
+                <StudioFader
+                  compact
+                  label="Speed"
+                  min={0.5}
+                  max={2.0}
+                  step={0.05}
+                  defaultValue={1.0}
+                  value={speedB}
+                  onChange={setSpeedB}
+                  valueDisplay={`${speedB.toFixed(2)}x`}
+                />
+                <StudioFader
+                  compact
+                  label="Pitch"
+                  min={-12}
+                  max={12}
+                  step={0.5}
+                  defaultValue={0}
+                  value={pitchB}
+                  onChange={setPitchB}
+                  valueDisplay={`${pitchB > 0 ? `+${pitchB}` : pitchB} st`}
+                />
               </div>
-
-              {!isBlindTest && audioUrlB && (
-                <div className="pt-1">
-                  <audio controls src={audioUrlB} className="h-8 w-full rounded bg-well" />
-                </div>
-              )}
             </div>
           </div>
+
+          {/* Synchronized A/B Switcher Deck (Non-blind mode or post-reveal) */}
+          {(!isBlindTest || isUnblinded) && audioUrlA && audioUrlB && (
+            <div className="border-t border-line bg-well px-4 py-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="vf-label">Synchronized A / B Audition Deck</span>
+                <div className="vf-segment" role="tablist" aria-label="Active comparison track">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={syncVariant === 'A'}
+                    onClick={() => switchSyncDeckVariant('A')}
+                    className={`vf-segment-item h-7 font-mono ${syncVariant === 'A' ? 'is-active' : ''}`}
+                  >
+                    Listen A
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={syncVariant === 'B'}
+                    onClick={() => switchSyncDeckVariant('B')}
+                    className={`vf-segment-item h-7 font-mono ${syncVariant === 'B' ? 'is-active' : ''}`}
+                  >
+                    Listen B
+                  </button>
+                </div>
+              </div>
+              <audio
+                ref={syncAudioRef}
+                src={syncVariant === 'A' ? audioUrlA : audioUrlB}
+                className="hidden"
+                preload="metadata"
+              />
+              <StudioAudioDeck
+                audioElement={syncAudioRef.current}
+                src={syncVariant === 'A' ? audioUrlA : audioUrlB}
+                label={`Variant ${syncVariant}`}
+                meta={syncVariant === 'A' ? voiceA : voiceB}
+                compact
+              />
+            </div>
+          )}
         </section>
 
         {abError && (
@@ -403,7 +436,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
 
         {/* Double-Blind Audition Deck */}
         {isBlindTest && audioUrlA && audioUrlB && !isUnblinded && (
-          <section className="vf-panel overflow-hidden animate-in fade-in duration-200">
+          <section className="vf-panel overflow-hidden">
             <div className="vf-panel-header">
               <div className="flex items-center gap-2">
                 <EyeOff className="w-3.5 h-3.5 text-content-muted" />
@@ -412,22 +445,22 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
               <span className="vf-chip vf-chip-amber text-2xs font-mono">Double-blind active</span>
             </div>
 
-            <div className="p-4 space-y-5">
+            <div className="p-4 space-y-4">
               <p className="text-xs text-content-secondary leading-relaxed">
-                Listen to both anonymized samples below. Rate the perceived naturalness and clarity of each sample (MOS 1–5), then unblind to reveal models.
+                Listen to both anonymized samples below and score naturalness (MOS 1-5). Identities and telemetry remain hidden until revealed.
               </p>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Sample Alpha */}
-                <div className="p-4 rounded-lg bg-well border border-line space-y-3">
+                <div className="p-4 rounded-md bg-well border border-line space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-content font-mono">Sample Alpha</span>
                     <span className="text-2xs text-content-muted font-mono">Anonymized</span>
                   </div>
-                  <audio controls src={blindSwap ? audioUrlB : audioUrlA} className="w-full h-8 rounded bg-surface" />
+                  <audio ref={alphaAudioRef} src={blindSwap ? audioUrlB : audioUrlA} className="hidden" preload="metadata" />
+                  <StudioAudioDeck audioElement={alphaAudioRef.current} src={blindSwap ? audioUrlB : audioUrlA} compact />
                   <div>
                     <div className="text-2xs font-mono text-content-secondary mb-1">Perceived naturalness (MOS):</div>
-                    <div className="flex items-center space-x-1">
+                    <div className="flex items-center gap-1">
                       {[1, 2, 3, 4, 5].map((star) => (
                         <button
                           key={star}
@@ -447,16 +480,16 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                   </div>
                 </div>
 
-                {/* Sample Beta */}
-                <div className="p-4 rounded-lg bg-well border border-line space-y-3">
+                <div className="p-4 rounded-md bg-well border border-line space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-content font-mono">Sample Beta</span>
                     <span className="text-2xs text-content-muted font-mono">Anonymized</span>
                   </div>
-                  <audio controls src={blindSwap ? audioUrlA : audioUrlB} className="w-full h-8 rounded bg-surface" />
+                  <audio ref={betaAudioRef} src={blindSwap ? audioUrlA : audioUrlB} className="hidden" preload="metadata" />
+                  <StudioAudioDeck audioElement={betaAudioRef.current} src={blindSwap ? audioUrlA : audioUrlB} compact />
                   <div>
                     <div className="text-2xs font-mono text-content-secondary mb-1">Perceived naturalness (MOS):</div>
-                    <div className="flex items-center space-x-1">
+                    <div className="flex items-center gap-1">
                       {[1, 2, 3, 4, 5].map((star) => (
                         <button
                           key={star}
@@ -481,7 +514,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                 <button
                   type="button"
                   onClick={() => setIsUnblinded(true)}
-                  className="vf-btn h-8 px-4"
+                  className="vf-btn vf-btn-primary h-8 px-4"
                 >
                   <Eye className="w-3.5 h-3.5" />
                   <span>Reveal identities &amp; verdict</span>
@@ -491,18 +524,45 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
           </section>
         )}
 
-        {/* Results Scorecard */}
-        {comparison && (
+        {/* Results Scorecard (strictly gated in blind mode until Reveal) */}
+        {comparison && (!isBlindTest || isUnblinded) && (
           <section className="vf-panel overflow-hidden">
             <div className="vf-panel-header">
               <span className="vf-label">Comparison report</span>
               <span className="vf-status text-2xs">
-                <span className="vf-status-dot bg-success" />
-                <span className="font-mono">Automated QA passed</span>
+                <span className={`vf-status-dot ${
+                  comparison.variant_a.metrics.clipping_samples_count + comparison.variant_b.metrics.clipping_samples_count === 0
+                    ? 'bg-success'
+                    : 'bg-danger'
+                }`} />
+                <span className="font-mono">
+                  {comparison.variant_a.metrics.clipping_samples_count + comparison.variant_b.metrics.clipping_samples_count === 0
+                    ? 'QA signal clean'
+                    : 'Clipping detected'}
+                </span>
               </span>
             </div>
 
-            <div className="p-4 space-y-5">
+            <div className="p-4 space-y-4">
+              {isBlindTest && isUnblinded && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-md bg-elevated border border-line text-xs font-mono">
+                  <div>
+                    <span className="text-content-muted">Sample Alpha -&gt; </span>
+                    <strong className="text-content">
+                      Variant {blindSwap ? 'B' : 'A'} ({blindSwap ? comparison.variant_b.voice_id : comparison.variant_a.voice_id})
+                    </strong>
+                    <span className="text-brand ml-2">MOS {ratingAlpha > 0 ? `${ratingAlpha}.0` : '--'}</span>
+                  </div>
+                  <div>
+                    <span className="text-content-muted">Sample Beta -&gt; </span>
+                    <strong className="text-content">
+                      Variant {blindSwap ? 'A' : 'B'} ({blindSwap ? comparison.variant_a.voice_id : comparison.variant_b.voice_id})
+                    </strong>
+                    <span className="text-brand ml-2">MOS {ratingBeta > 0 ? `${ratingBeta}.0` : '--'}</span>
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-center justify-between p-3.5 rounded-md bg-well border border-line">
                 <div className="flex items-center space-x-3">
                   <Award className="w-5 h-5 text-success shrink-0" />
@@ -518,14 +578,14 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
               <div className="overflow-x-auto">
                 <table className="w-full text-xs font-mono">
                   <thead>
-                    <tr className="border-b border-line text-content-muted text-left uppercase tracking-wider text-2xs">
+                    <tr className="border-b border-line text-content-muted text-left text-2xs">
                       <th className="py-2 pr-3 font-medium">Metric</th>
                       <th className="py-2 pr-3 font-medium">Variant A ({comparison.variant_a.voice_id})</th>
                       <th className="py-2 pr-3 font-medium">Variant B ({comparison.variant_b.voice_id})</th>
-                      <th className="py-2 font-medium">Delta / Winner</th>
+                      <th className="py-2 font-medium">Delta / Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-line text-content">
+                  <tbody className="divide-y divide-line text-content vf-tnum">
                     <tr>
                       <td className="py-2.5 pr-3 text-content-secondary">Engine backend</td>
                       <td className="pr-3">{comparison.variant_a.engine_id}</td>
@@ -542,7 +602,9 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                       <td className="py-2.5 pr-3 text-content-secondary">Real-time factor (RTF)</td>
                       <td className="pr-3">{comparison.variant_a.realtime_factor.toFixed(4)}</td>
                       <td className="pr-3">{comparison.variant_b.realtime_factor.toFixed(4)}</td>
-                      <td className="text-success">Low latency</td>
+                      <td className={Math.max(comparison.variant_a.realtime_factor, comparison.variant_b.realtime_factor) < 0.8 ? 'text-success' : 'text-content-secondary'}>
+                        {Math.max(comparison.variant_a.realtime_factor, comparison.variant_b.realtime_factor) < 0.8 ? 'Faster than real-time' : 'Standard RTF'}
+                      </td>
                     </tr>
                     <tr>
                       <td className="py-2.5 pr-3 text-content-secondary">Peak amplitude</td>
@@ -560,7 +622,11 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                       <td className="py-2.5 pr-3 text-content-secondary">Clipping samples</td>
                       <td className="pr-3">{comparison.variant_a.metrics.clipping_samples_count}</td>
                       <td className="pr-3">{comparison.variant_b.metrics.clipping_samples_count}</td>
-                      <td className="text-success">Clean / no distortion</td>
+                      <td className={comparison.variant_a.metrics.clipping_samples_count + comparison.variant_b.metrics.clipping_samples_count === 0 ? 'text-success' : 'text-danger'}>
+                        {comparison.variant_a.metrics.clipping_samples_count + comparison.variant_b.metrics.clipping_samples_count === 0
+                          ? 'Clean / no distortion'
+                          : `${comparison.variant_a.metrics.clipping_samples_count + comparison.variant_b.metrics.clipping_samples_count} clipped samples`}
+                      </td>
                     </tr>
                   </tbody>
                 </table>

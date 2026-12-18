@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { CatalogItem, HardwareProfile, InstallProgress, RuntimeStatusResponse } from '../../types';
 import { ScreenHeader } from '../common/ScreenHeader';
+import { StudioSelect, StudioSwitch } from '../common/StudioControls';
 import { isTauriRuntime, openExternalUrl } from '../../services/desktopBridge';
 import { api } from '../../services/api';
 import { useAppDispatch } from '../../store';
@@ -354,7 +355,7 @@ export const ModelCatalog: React.FC = () => {
   const handleUninstall = async (id: string) => {
     if (confirmUninstallId !== id) {
       setConfirmUninstallId(id);
-      setMessage({ text: `Click uninstall again on '${id}' to confirm deleting local weights.`, type: 'success' });
+      setMessage({ text: `Click uninstall again on '${id}' to confirm removing local weights.`, type: 'info' });
       return;
     }
     setConfirmUninstallId(null);
@@ -398,7 +399,15 @@ export const ModelCatalog: React.FC = () => {
         title="Model catalog"
         description="Open-weights speech engines, host fit, and local weights."
         actions={
-          <button onClick={fetchModels} disabled={loading} className="vf-btn">
+          <button
+            type="button"
+            onClick={() => {
+              void fetchModels();
+              void fetchRuntimes();
+            }}
+            disabled={loading}
+            className="vf-btn"
+          >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
           </button>
@@ -640,41 +649,24 @@ export const ModelCatalog: React.FC = () => {
           );
         })()}
 
-        {/* Host hardware summary */}
+        {/* Compact Host Capability Strip */}
         {hostHardware && (
-          <section className="vf-panel overflow-hidden">
-            <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-line">
-              <div className="px-3.5 py-2.5 min-w-0">
-                <div className="vf-label">CPU</div>
-                <div className="text-xs text-content mt-0.5 truncate">{hostHardware.cpu_brand}</div>
-                <div className="text-2xs font-mono vf-tnum text-content-muted">{hostHardware.cpu_logical_threads} threads</div>
-              </div>
-              <div className="px-3.5 py-2.5 min-w-0">
-                <div className="vf-label">Memory</div>
-                <div className="text-xs font-mono vf-tnum text-content mt-0.5">{(hostHardware.total_memory_mb / 1024).toFixed(1)} GB</div>
-                <div className="text-2xs text-content-muted">System RAM</div>
-              </div>
-              <div className="px-3.5 py-2.5 min-w-0">
-                <div className="vf-label">GPU</div>
-                <div className="text-xs text-content mt-0.5 truncate">
-                  {hostHardware.gpus.length > 0 ? hostHardware.gpus[0].name : 'CPU-only host'}
-                </div>
-                <div className="text-2xs font-mono vf-tnum text-content-muted">
-                  {hostHardware.gpus.length > 0 ? `${(hostHardware.gpus[0].vram_mb / 1024).toFixed(1)} GB VRAM` : 'No accelerator'}
-                </div>
-              </div>
-              <div className="px-3.5 py-2.5 min-w-0">
-                <div className="vf-label">Assigned tier</div>
-                <div className="text-xs font-mono text-content mt-0.5 truncate">{hostHardware.assigned_tier.replace(/_/g, ' ')}</div>
-                <div className="text-2xs text-content-muted">Model fit target</div>
-              </div>
+          <section className="vf-panel px-3.5 py-2.5 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-2xs font-mono vf-tnum text-content-secondary">
+              <span className="text-content font-semibold truncate">{hostHardware.cpu_brand} ({hostHardware.cpu_logical_threads} threads)</span>
+              <span>{(hostHardware.total_memory_mb / 1024).toFixed(1)} GB RAM</span>
+              <span className="truncate">
+                {hostHardware.gpus.length > 0
+                  ? `${hostHardware.gpus[0].name} (${(hostHardware.gpus[0].vram_mb / 1024).toFixed(1)} GB VRAM)`
+                  : 'CPU-only'}
+              </span>
+              <span className="vf-chip ml-auto">{hostHardware.assigned_tier.replace(/_/g, ' ')}</span>
             </div>
-            <div className="px-3.5 py-2 border-t border-line text-2xs text-content-muted leading-relaxed">
-              <span className="text-content-secondary font-medium">Quality guidance — </span>
+            <p className="text-2xs text-content-muted leading-snug">
               {hostHardware.gpus.some((g) => g.has_cuda || g.has_mps)
-                ? 'Use OmniVoice 600+ (GPU FP16) for universal cloning, IndicF5 for Indian languages, and Kokoro-82M / Whisper Small for local studio output. Compact edge weights reduce realism.'
-                : 'CPU-only host: IndicF5 (11 Indic languages), Kokoro-82M (English/CJK), and Piper Medium deliver the highest fidelity without CUDA. Avoid X-low checkpoints for production narration.'}
-            </div>
+                ? 'GPU acceleration detected: OmniVoice 600+ (FP16), IndicF5, and Kokoro-82M deliver maximum cloning realism.'
+                : 'CPU host: IndicF5 (Indic), Kokoro-82M (EN/CJK), and Piper Medium provide highest natural clarity.'}
+            </p>
           </section>
         )}
 
@@ -709,64 +701,67 @@ export const ModelCatalog: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-line">
-            <select
+            <StudioSelect
               aria-label="Filter models by language"
+              size="sm"
+              searchable={false}
               value={filterLang}
-              onChange={(e) => setFilterLang(e.target.value)}
-              className="vf-input h-7 w-auto px-2 text-2xs text-content-secondary cursor-pointer"
-            >
-              <option value="all" className="bg-surface text-content">Language: All</option>
-              <option value="multilingual" className="bg-surface text-content">Multilingual (*)</option>
-              <option value="indic" className="bg-surface text-content">Indic (ml/hi/ta/te/kn)</option>
-              <option value="en" className="bg-surface text-content">English (en)</option>
-              <option value="zh" className="bg-surface text-content">Chinese / Cantonese</option>
-              <option value="european" className="bg-surface text-content">European (es/fr/de)</option>
-              <option value="ja" className="bg-surface text-content">Japanese (ja)</option>
-            </select>
+              onChange={setFilterLang}
+              className="w-40"
+              options={[
+                { value: 'all', label: 'Language: All' },
+                { value: 'multilingual', label: 'Multilingual (*)' },
+                { value: 'indic', label: 'Indic (ml/hi/ta/te/kn)' },
+                { value: 'en', label: 'English (en)' },
+                { value: 'zh', label: 'Chinese / Cantonese' },
+                { value: 'european', label: 'European (es/fr/de)' },
+                { value: 'ja', label: 'Japanese (ja)' },
+              ]}
+            />
 
-            <select
+            <StudioSelect
               aria-label="Filter models by quality tier"
+              size="sm"
+              searchable={false}
               value={filterQuality}
-              onChange={(e) => setFilterQuality(e.target.value as 'all' | 'studio' | 'compact')}
-              className="vf-input h-7 w-auto px-2 text-2xs text-content-secondary cursor-pointer"
-            >
-              <option value="all" className="bg-surface text-content">Quality: All</option>
-              <option value="studio" className="bg-surface text-content">Studio &amp; high quality</option>
-              <option value="compact" className="bg-surface text-content">Compact / edge</option>
-            </select>
+              onChange={(v) => setFilterQuality(v as 'all' | 'studio' | 'compact')}
+              className="w-40"
+              options={[
+                { value: 'all', label: 'Quality: All' },
+                { value: 'studio', label: 'Studio & high quality' },
+                { value: 'compact', label: 'Compact / edge' },
+              ]}
+            />
 
-            <select
+            <StudioSelect
               aria-label="Sort models"
+              size="sm"
+              searchable={false}
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as any)}
-              className="vf-input h-7 w-auto px-2 text-2xs text-content-secondary cursor-pointer"
-            >
-              <option value="max_quality" className="bg-surface text-content">Sort: Max quality + fit</option>
-              <option value="best_fit" className="bg-surface text-content">Sort: Hardware fit</option>
-              <option value="quality_rank" className="bg-surface text-content">Sort: Acoustic fidelity</option>
-              <option value="lightest" className="bg-surface text-content">Sort: Smallest footprint</option>
-              <option value="name_az" className="bg-surface text-content">Sort: Name (A–Z)</option>
-            </select>
+              onChange={(v) => setSortBy(v as any)}
+              className="w-44"
+              options={[
+                { value: 'max_quality', label: 'Sort: Max quality + fit' },
+                { value: 'best_fit', label: 'Sort: Hardware fit' },
+                { value: 'quality_rank', label: 'Sort: Acoustic fidelity' },
+                { value: 'lightest', label: 'Sort: Smallest footprint' },
+                { value: 'name_az', label: 'Sort: Name (A-Z)' },
+              ]}
+            />
 
-            <label className="inline-flex items-center gap-1.5 text-2xs text-content-secondary cursor-pointer select-none px-1">
-              <input
-                type="checkbox"
-                checked={bestFitOnly}
-                onChange={(e) => setBestFitOnly(e.target.checked)}
-                className="w-3.5 h-3.5 cursor-pointer"
-              />
-              <span>Hardware compatible</span>
-            </label>
+            <StudioSwitch
+              size="sm"
+              checked={bestFitOnly}
+              onChange={setBestFitOnly}
+              label="Hardware compatible"
+            />
 
-            <label className="inline-flex items-center gap-1.5 text-2xs text-content-secondary cursor-pointer select-none px-1">
-              <input
-                type="checkbox"
-                checked={installedOnly}
-                onChange={(e) => setInstalledOnly(e.target.checked)}
-                className="w-3.5 h-3.5 cursor-pointer"
-              />
-              <span>Installed only</span>
-            </label>
+            <StudioSwitch
+              size="sm"
+              checked={installedOnly}
+              onChange={setInstalledOnly}
+              label="Installed only"
+            />
 
             <div className="ml-auto flex items-center gap-2">
               {activeFilterCount > 0 && (
@@ -1001,16 +996,18 @@ export const ModelCatalog: React.FC = () => {
                               <span className="truncate">{model.local_path || 'Ready'}</span>
                             </span>
                             <button
+                              type="button"
                               onClick={() => handleUninstall(model.id)}
-                              className={`p-1 rounded transition-colors shrink-0 ${
+                              className={`px-2 py-1 rounded text-2xs font-mono transition-colors shrink-0 inline-flex items-center gap-1 ${
                                 confirmUninstallId === model.id
-                                  ? 'text-danger bg-danger/15'
+                                  ? 'vf-tint-danger font-semibold'
                                   : 'text-content-muted hover:text-danger hover:bg-elevated'
                               }`}
                               title={confirmUninstallId === model.id ? 'Click again to confirm uninstall' : 'Uninstall local weights'}
                               aria-label="Uninstall model"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
+                              {confirmUninstallId === model.id && <span>Confirm</span>}
                             </button>
                           </div>
                         ) : isWorking && progress ? (
