@@ -81,6 +81,9 @@ pub struct SimpleTranscriptionResponse {
     /// Confidence (0.0–1.0) of the audio language detector, when available.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language_probability: Option<f32>,
+    /// Why an automatic transcript was rejected or left empty, when applicable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 fn with_asr_source_header(mut res: Response, source: &str) -> Response {
@@ -242,6 +245,7 @@ fn serialize_transcription_result(result: TranscriptionResult, format_str: &str)
                     ))
                 },
                 language_probability: None,
+                warning: None,
             };
             Json(simple).into_response()
         }
@@ -281,47 +285,80 @@ pub async fn transcribe_audio(
     // model was requested (or none was specified).
     if sidecar_should_handle_model(payload.model.as_deref()) {
         if let Some(sidecar_audio) = sidecar_input_audio(&payload).await {
-            if let Some(neural) =
-                try_sidecar_transcribe_detailed(&sidecar_audio, payload.language.as_deref()).await
+            match voxforge_engine::qwen3::transcribe_via_sidecar_outcome(
+                &sidecar_audio,
+                payload.language.as_deref(),
+            )
+            .await
             {
-                let detected_language = neural
-                    .detected_language
-                    .as_deref()
-                    .map(voxforge_engine::qwen3::normalize_detected_language_code);
-                let valid_text = if neural.valid {
-                    neural.text.trim().to_string()
-                } else {
-                    String::new()
-                };
-                if format_str == "text" {
-                    let mut res = Response::new(Body::from(valid_text));
-                    res.headers_mut().insert(
-                        header::CONTENT_TYPE,
-                        HeaderValue::from_static("text/plain; charset=utf-8"),
-                    );
-                    return Ok(with_asr_source_header(res, "neural-sidecar"));
+                voxforge_engine::qwen3::SidecarTranscriptionOutcome::Success(neural) => {
+                    let detected_language = neural
+                        .detected_language
+                        .as_deref()
+                        .map(voxforge_engine::qwen3::normalize_detected_language_code);
+                    let valid_text = if neural.valid {
+                        neural.text.trim().to_string()
+                    } else {
+                        String::new()
+                    };
+                    if format_str == "text" {
+                        let mut res = Response::new(Body::from(valid_text));
+                        res.headers_mut().insert(
+                            header::CONTENT_TYPE,
+                            HeaderValue::from_static("text/plain; charset=utf-8"),
+                        );
+                        return Ok(with_asr_source_header(res, "neural-sidecar"));
+                    }
+                    if matches!(format_str.as_str(), "srt" | "vtt" | "verbose_json") {
+                        let result = transcription_result_from_sidecar(
+                            &neural,
+                            payload.language.as_deref(),
+                            valid_text,
+                        );
+                        let response = serialize_transcription_result(result, &format_str);
+                        return Ok(with_asr_source_header(response, "neural-sidecar"));
+                    }
+                    // Return Whisper's audio language detection even when transcript
+                    // validation rejected the text: language identification is still
+                    // valid evidence for cloning and UI display.
+                    let simple = SimpleTranscriptionResponse {
+                        text: valid_text,
+                        language: detected_language,
+                        language_probability: neural.language_probability,
+                        warning: neural.warning.clone(),
+                    };
+                    return Ok(with_asr_source_header(
+                        Json(simple).into_response(),
+                        "neural-sidecar",
+                    ));
                 }
-                if matches!(format_str.as_str(), "srt" | "vtt" | "verbose_json") {
-                    let result = transcription_result_from_sidecar(
-                        &neural,
-                        payload.language.as_deref(),
-                        valid_text,
-                    );
-                    let response = serialize_transcription_result(result, &format_str);
-                    return Ok(with_asr_source_header(response, "neural-sidecar"));
+                voxforge_engine::qwen3::SidecarTranscriptionOutcome::Offline => {}
+                voxforge_engine::qwen3::SidecarTranscriptionOutcome::Failed(failure) => {
+                    let status = if failure.timed_out {
+                        StatusCode::GATEWAY_TIMEOUT
+                    } else {
+                        StatusCode::BAD_GATEWAY
+                    };
+                    let hint = if failure.timed_out {
+                        "Type the reference transcript manually or retry once the sidecar is idle."
+                    } else {
+                        "Check the neural sidecar log or type the reference transcript manually."
+                    };
+                    return Err((
+                        status,
+                        Json(ProblemDetails {
+                            problem_type: "https://voxforge.org/errors/neural-transcription-failed"
+                                .to_string(),
+                            title: "Neural Transcription Failed".to_string(),
+                            status: status.as_u16(),
+                            detail: format!(
+                                "{} while transcribing the reference clip. {hint}",
+                                failure.message
+                            ),
+                            instance: "/v1/audio/transcriptions".to_string(),
+                        }),
+                    ));
                 }
-                // Return Whisper's audio language detection even when transcript
-                // validation rejected the text: language identification is still
-                // valid evidence for cloning and UI display.
-                let simple = SimpleTranscriptionResponse {
-                    text: valid_text,
-                    language: detected_language,
-                    language_probability: neural.language_probability,
-                };
-                return Ok(with_asr_source_header(
-                    Json(simple).into_response(),
-                    "neural-sidecar",
-                ));
             }
         }
     }
@@ -663,6 +700,7 @@ mod tests {
             text: "നമസ്കാരം".to_string(),
             language: Some("ml-IN".to_string()),
             language_probability: Some(0.91),
+            warning: None,
         };
         let json = serde_json::to_value(&with_language).expect("serializes");
         assert_eq!(json["text"], "നമസ്കാരം");
@@ -673,6 +711,7 @@ mod tests {
             text: "hello".to_string(),
             language: None,
             language_probability: None,
+            warning: None,
         };
         let json = serde_json::to_value(&without_language).expect("serializes");
         assert!(json.get("language").is_none());
@@ -794,6 +833,7 @@ mod tests {
         let valid = voxforge_engine::qwen3::SidecarTranscription {
             text: "നമസ്കാരം".to_string(),
             valid: true,
+            warning: None,
             detected_language: Some("ml".to_string()),
             language_probability: Some(0.9),
             duration_seconds: Some(2.0),
@@ -813,6 +853,7 @@ mod tests {
         let invalid = voxforge_engine::qwen3::SidecarTranscription {
             text: String::new(),
             valid: false,
+            warning: Some("transcript too short".to_string()),
             detected_language: Some("en".to_string()),
             language_probability: Some(0.3),
             duration_seconds: Some(1.0),
@@ -833,6 +874,7 @@ mod tests {
         let valid = voxforge_engine::qwen3::SidecarTranscription {
             text: "hello".to_string(),
             valid: true,
+            warning: None,
             detected_language: None,
             language_probability: None,
             duration_seconds: Some(1.2),

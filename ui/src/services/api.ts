@@ -470,6 +470,7 @@ export const api = {
     source?: string;
     language?: string;
     language_probability?: number;
+    warning?: string;
   }> {
     const res = await longRequest(`${BASE_URL}/v1/audio/transcriptions`, {
       method: 'POST',
@@ -491,6 +492,7 @@ export const api = {
       duration_seconds?: number;
       language?: string;
       language_probability?: number;
+      warning?: string;
     }>(res);
     return { ...data, source };
   },

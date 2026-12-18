@@ -1360,6 +1360,12 @@ fn materialize_embedded_sidecar_to(data_dir: &Path) -> std::io::Result<PathBuf> 
 }
 
 fn find_sidecar_script() -> Option<PathBuf> {
+    // Always materialize the sidecar script embedded in this binary first so a
+    // stale copy under cwd/exe ancestors or an older AppData runtime never wins
+    // over the version that shipped with the running build.
+    if let Ok(path) = materialize_embedded_sidecar_to(&crate::routes::setup::active_data_dir()) {
+        return Some(path);
+    }
     let mut roots: Vec<PathBuf> = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
         roots.push(cwd);
@@ -1383,7 +1389,7 @@ fn find_sidecar_script() -> Option<PathBuf> {
             return Some(sibling);
         }
     }
-    materialize_embedded_sidecar_to(&crate::routes::setup::active_data_dir()).ok()
+    None
 }
 
 pub(crate) fn suppress_console_window(cmd: &mut tokio::process::Command) {

@@ -1049,6 +1049,78 @@ def test_auto_transcribe_reference_detailed_reports_language_from_fallback_detec
     assert calls == [("ml-IN", False), (None, True)]
 
 
+def test_openai_whisper_uses_fast_deterministic_decode_options(monkeypatch):
+    captured = {}
+
+    class FakeWhisperModel:
+        device = "cpu"
+
+        def transcribe(self, _path, **kwargs):
+            captured.update(kwargs)
+            return {
+                "text": "Hello, this is a clean English studio reference.",
+                "language": "en",
+                "segments": [],
+            }
+
+    monkeypatch.setattr(
+        sidecar, "_load_whisper_asr", lambda *_a, **_k: ("whisper", FakeWhisperModel())
+    )
+    monkeypatch.setattr(sidecar, "_asr_model_size", "small")
+    monkeypatch.setattr(sidecar, "_release_implicit_asr", lambda: None)
+    text = sidecar.transcribe_reference_audio("ref.wav", language="en-US", release_after=True)
+    assert text and "studio reference" in text
+    assert captured["temperature"] == 0.0
+    assert captured["condition_on_previous_text"] is False
+    assert captured["fp16"] is False
+    assert captured["language"] == "en"
+    assert sidecar._get_last_asr_model() == "small"
+
+
+def test_auto_transcribe_reference_detailed_validates_auto_with_detected_language(monkeypatch):
+    def fake_transcribe(_path, language=None, release_after=False):
+        sidecar._set_last_asr_detection("ml", 0.96)
+        return "Hello, this is a clean English studio reference."
+
+    monkeypatch.setattr(sidecar, "transcribe_reference_audio", fake_transcribe)
+    text, reason, language, probability = sidecar.auto_transcribe_reference_detailed(
+        "ref.wav", None, 4.0
+    )
+    assert text is None
+    assert "script mismatch" in (reason or "")
+    assert language == "ml"
+    assert probability == 0.96
+
+
+def test_transcribe_endpoint_reports_asr_model_after_release(monkeypatch):
+    payload = json.dumps({"audio_base64": "ZHVtbXk=", "language": None}).encode("utf-8")
+    fake_wav = sidecar.Path(r"C:\nonexistent-voxforge-test.wav")
+    monkeypatch.setattr(
+        sidecar,
+        "decode_ref_audio",
+        lambda _raw: (sidecar.np.zeros(48000, dtype=sidecar.np.float32), 24000, str(fake_wav)),
+    )
+
+    def fake_detailed(_path, _lang, _dur):
+        sidecar._set_last_asr_model("small")
+        return (None, "transcript was overly repetitive", "ml", 0.95)
+
+    monkeypatch.setattr(sidecar, "auto_transcribe_reference_detailed", fake_detailed)
+    monkeypatch.setattr(sidecar.os.path, "exists", lambda _p: False)
+
+    handler = _fake_post_handler(
+        {"Content-Length": str(len(payload))},
+        io.BytesIO(payload),
+    )
+    handler.path = "/transcribe"
+    handler.do_POST()
+    code, body = handler.recorded
+    assert code == 200
+    assert body["valid"] is False
+    assert body["model"] == "small"
+    assert body["warning"] == "transcript was overly repetitive"
+
+
 def test_synthesize_rejects_bad_auto_transcript_and_forwards_preprocess_prompt(monkeypatch):
     captured = {}
 
@@ -1077,11 +1149,31 @@ def test_synthesize_rejects_bad_auto_transcript_and_forwards_preprocess_prompt(m
         }
     )
     assert sr == 24000 and wav_bytes[:4] == b"RIFF"
-    assert "ref_text" not in captured["prompt_kw"]
+    # Empty string (not a missing key / None): OmniVoice treats ref_text=None as
+    # "auto-transcribe with bundled whisper-large-v3-turbo", which downloads a
+    # multi-GB model and stalls CPU inference after a rejected auto transcript.
+    assert captured["prompt_kw"]["ref_text"] == ""
     assert captured["prompt_kw"]["preprocess_prompt"] is False
     meta = sidecar._get_last_meta()
     assert meta["reference_transcript_source"] == "none"
     assert any("rejected" in w for w in meta["warnings"])
+    assert any("audio-only voice prompt" in w for w in meta["warnings"])
+
+    class DirectModel:
+        def generate(self, **kwargs):
+            captured["gen_kw"] = kwargs
+            return _make_tone(320.0, 0.4, 24000, amp=0.35)
+
+    monkeypatch.setattr(sidecar, "_tts_model", DirectModel())
+    monkeypatch.setattr(sidecar, "_PROMPT_CACHE", sidecar.VoiceClonePromptCache(max_entries=2))
+    sidecar.synthesize(
+        {
+            "text": "നമസ്കാരം",
+            "language": "ml-IN",
+            "reference_audio": base64.b64encode(ref_wav).decode("ascii"),
+        }
+    )
+    assert captured["gen_kw"]["ref_text"] == ""
 
 
 def test_asr_roundtrip_token_scorer():

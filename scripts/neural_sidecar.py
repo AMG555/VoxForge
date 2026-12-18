@@ -589,9 +589,19 @@ def auto_transcribe_reference_detailed(
             last_probability = detected_probability
         candidate = strip_script_markup(raw)
         if not candidate:
-            last_reason = "transcript was empty"
+            error = _get_last_asr_error()
+            last_reason = (
+                f"transcription failed: {error}"
+                if error
+                else "transcript was empty"
+            )
             continue
-        validated, reason = validate_auto_transcript(candidate, hint, audio_duration_s)
+        # When no language hint was supplied (AUTO), validate against the
+        # language Whisper detected from the audio itself so wrong-script
+        # hallucinations are rejected instead of stored as reference text.
+        validated, reason = validate_auto_transcript(
+            candidate, hint or detected_language, audio_duration_s
+        )
         if validated:
             if idx < len(hints) - 1:
                 # transcribe_reference_audio only auto-releases on the final
@@ -941,6 +951,24 @@ _ASR_DETECTION_TLS = threading.local()
 def _clear_last_asr_detection() -> None:
     _ASR_DETECTION_TLS.detection = (None, None)
     _ASR_DETECTION_TLS.segments = []
+    _ASR_DETECTION_TLS.model = None
+    _ASR_DETECTION_TLS.error = None
+
+
+def _set_last_asr_model(model_size: Optional[str]) -> None:
+    _ASR_DETECTION_TLS.model = model_size
+
+
+def _get_last_asr_model() -> Optional[str]:
+    return getattr(_ASR_DETECTION_TLS, "model", None)
+
+
+def _set_last_asr_error(error: Optional[str]) -> None:
+    _ASR_DETECTION_TLS.error = error
+
+
+def _get_last_asr_error() -> Optional[str]:
+    return getattr(_ASR_DETECTION_TLS, "error", None)
 
 
 def _set_last_asr_segments(segments: Any) -> None:
@@ -1019,6 +1047,7 @@ def transcribe_reference_audio(
         return None
     kind, model = asr
     if kind == "faster_whisper":
+        _set_last_asr_model(_asr_model_size)
         try:
             kw: Dict[str, Any] = {"beam_size": 3, "vad_filter": True}
             if lang_hint:
@@ -1048,11 +1077,13 @@ def transcribe_reference_audio(
             return text or None
         except Exception as exc:
             log.warning("Reference transcription failed: %s", exc)
+            _set_last_asr_error(str(exc))
             return None
         finally:
             if release_after:
                 _release_implicit_asr()
 
+    _set_last_asr_model(_asr_model_size)
     detected_probability: Optional[float] = None
     original_detect_language = None
     if not lang_hint:
@@ -1077,7 +1108,14 @@ def transcribe_reference_audio(
                 original_detect_language = None
 
     try:
-        kw = {}
+        # Deterministic, CTranslate2-style decoding: temperature 0 with no
+        # previous-text conditioning prevents the repetition loops that made
+        # openai-whisper take ~5x longer and emit gibberish on long clips.
+        kw: Dict[str, Any] = {
+            "temperature": 0.0,
+            "condition_on_previous_text": False,
+            "fp16": "cuda" in str(getattr(model, "device", "cpu")).lower(),
+        }
         if lang_hint:
             kw["language"] = lang_hint
         res = model.transcribe(wav_path, **kw)
@@ -1089,6 +1127,7 @@ def transcribe_reference_audio(
         return text or None
     except Exception as exc:
         log.warning("Reference transcription failed: %s", exc)
+        _set_last_asr_error(str(exc))
         return None
     finally:
         if original_detect_language is not None:
@@ -2989,7 +3028,8 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                     else:
                         _meta_warn(
                             f"Auto-transcribed reference transcript rejected ({reason}); "
-                            "continuing without it. Supply reference_transcript for best fidelity."
+                            "continuing with an audio-only voice prompt (voice similarity may be reduced). "
+                            "Supply reference_transcript for best fidelity."
                         )
         else:
             cleaned_wav_bytes = b""
@@ -3031,6 +3071,12 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                         }
                         if cleaned_transcript is not None:
                             prompt_kw["ref_text"] = cleaned_transcript
+                        else:
+                            # Never pass ref_text=None here: OmniVoice would
+                            # download and run its own whisper-large-v3-turbo on
+                            # the fly, which is multi-GB and minutes on CPU.
+                            # An empty transcript keeps the audio-token prompt.
+                            prompt_kw["ref_text"] = ""
                         cached_prompt = _tts_model.create_voice_clone_prompt(**prompt_kw)
                         _PROMPT_CACHE.put(prompt_key, cached_prompt)
                         if raw_prompt_key is not None:
@@ -3044,8 +3090,9 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                     base_kw["voice_clone_prompt"] = cached_prompt
                 elif tmp_path:
                     base_kw["ref_audio"] = tmp_path
-                    if cleaned_transcript is not None:
-                        base_kw["ref_text"] = cleaned_transcript
+                    # Same guard as create_voice_clone_prompt above: empty string
+                    # skips OmniVoice's bundled ASR download; None would trigger it.
+                    base_kw["ref_text"] = cleaned_transcript if cleaned_transcript is not None else ""
 
                 sr_out = int(getattr(_tts_model, "sampling_rate", 24000))
                 text_chunks = split_text_for_inference(
@@ -3306,7 +3353,7 @@ class SidecarHandler(BaseHTTPRequestHandler):
                         "text": validated or "",
                         "valid": bool(validated),
                         "warning": reason,
-                        "model": _asr_model_size,
+                        "model": _get_last_asr_model(),
                         "duration_seconds": round(duration_s, 3),
                         "language": detected_language,
                         "language_probability": language_probability,

@@ -117,6 +117,23 @@ export const FirstRunWizard: React.FC = () => {
     setProgressDismissed(false);
   }, [isWizardOpen]);
 
+  // Pre-select the runtime profile that is actually configured (and, when
+  // already installed, let the wizard show "Finish setup" for it) instead of
+  // falling back to rust_core on every reopen.
+  const profileSyncedRef = useRef(false);
+  useEffect(() => {
+    if (!isWizardOpen) {
+      profileSyncedRef.current = false;
+      return;
+    }
+    if (profileSyncedRef.current || !status) return;
+    profileSyncedRef.current = true;
+    const configured = status.config.runtime_profile;
+    if (configured === 'core_neural' || configured === 'full_cloning') {
+      dispatch(setSelectedProfile(configured));
+    }
+  }, [isWizardOpen, status, dispatch]);
+
   // Dismissal is persisted, so this must run before the early return below.
   useEffect(() => {
     if (!isWizardOpen) return;
@@ -384,7 +401,13 @@ export const FirstRunWizard: React.FC = () => {
                   <div className="space-y-0.5 min-w-0">
                     <div className="text-xs font-semibold text-content flex items-center space-x-1.5">
                       <CheckCircle2 className="w-3.5 h-3.5 text-success" />
-                      <span>Runtime already installed</span>
+                      <span>
+                        {status?.managed_venv_ready
+                          ? 'Python AI sidecar already installed'
+                          : status?.piper_native_installed
+                            ? 'Native Piper already installed'
+                            : 'Model weights already installed'}
+                      </span>
                     </div>
                     <p className="text-2xs text-content-secondary break-all">
                       {status?.managed_venv_python || status?.config.runtime_dir}
@@ -417,23 +440,36 @@ export const FirstRunWizard: React.FC = () => {
                     <p className="text-2xs font-mono text-content-secondary pt-1">{nativePiperMsg}</p>
                   )}
                 </div>
-                <button
-                  type="button"
-                  disabled={isInstallingPiper}
-                  onClick={async () => {
-                    setNativePiperMsg(null);
-                    setInstallError(null);
-                    try {
-                      const res = await installNativePiper().unwrap();
-                      setNativePiperMsg(res.message);
-                    } catch (err: any) {
-                      setInstallError(extractApiError(err?.data, err?.message || 'Native Piper install failed'));
-                    }
-                  }}
-                  className="vf-btn vf-btn-primary h-8 px-3 text-xs shrink-0 disabled:opacity-50"
-                >
-                  {isInstallingPiper ? 'Downloading Piper...' : 'Install Native Piper'}
-                </button>
+                {status?.piper_native_installed ? (
+                  <div className="vf-status text-content-secondary shrink-0">
+                    <span className="vf-status-dot bg-success" />
+                    <span>Installed</span>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isInstallingPiper}
+                    onClick={async () => {
+                      setNativePiperMsg(null);
+                      setInstallError(null);
+                      try {
+                        const res = await installNativePiper().unwrap();
+                        setNativePiperMsg(res.message);
+                        await refetchStatus();
+                      } catch (err: any) {
+                        setInstallError(extractApiError(err?.data, err?.message || 'Native Piper install failed'));
+                      }
+                    }}
+                    className="vf-btn vf-btn-primary h-8 px-3 text-xs shrink-0 disabled:opacity-50"
+                  >
+                    {isInstallingPiper && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>
+                      {isInstallingPiper
+                        ? 'Downloading Piper…'
+                        : 'Install Native Piper'}
+                    </span>
+                  </button>
+                )}
               </div>
 
               {/* 3 Runtime Tier Choices */}
@@ -546,7 +582,13 @@ export const FirstRunWizard: React.FC = () => {
               <div className="flex items-center justify-between gap-3">
                 <button
                   type="button"
-                  onClick={handleStartInstall}
+                  onClick={
+                    alreadyInstalled &&
+                    selectedProfile !== 'rust_core' &&
+                    selectedProfile === status?.config.runtime_profile
+                      ? () => void handleFinishInstalled()
+                      : handleStartInstall
+                  }
                   disabled={isSavingConfig || isStartingInstall}
                   className="vf-btn vf-btn-primary h-9 px-4 text-xs disabled:opacity-50"
                 >
@@ -556,13 +598,25 @@ export const FirstRunWizard: React.FC = () => {
                   <span>
                     {selectedProfile === 'rust_core'
                       ? 'Continue with Native Rust Core'
-                      : alreadyInstalled
-                        ? 'Reinstall Python sidecar'
-                        : 'Install Optional Python Sidecar'}
+                      : alreadyInstalled && selectedProfile === status?.config.runtime_profile
+                        ? 'Finish setup'
+                        : alreadyInstalled
+                          ? `Install ${selectedProfile === 'full_cloning' ? 'PyTorch' : 'Python'} profile`
+                          : 'Install Optional Python Sidecar'}
                   </span>
                 </button>
 
                 <div className="flex items-center space-x-2">
+                  {alreadyInstalled && selectedProfile !== 'rust_core' && (
+                    <button
+                      type="button"
+                      onClick={handleStartInstall}
+                      disabled={isSavingConfig || isStartingInstall}
+                      className="vf-btn h-9 px-3 text-xs disabled:opacity-50"
+                    >
+                      Reinstall sidecar
+                    </button>
+                  )}
                   {selectedProfile !== 'rust_core' && (
                     <button
                       type="button"

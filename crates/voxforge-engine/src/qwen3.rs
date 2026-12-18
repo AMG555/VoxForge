@@ -3144,10 +3144,39 @@ pub struct SidecarSegment {
 pub struct SidecarTranscription {
     pub text: String,
     pub valid: bool,
+    pub warning: Option<String>,
     pub detected_language: Option<String>,
     pub language_probability: Option<f32>,
     pub duration_seconds: Option<f32>,
     pub segments: Vec<SidecarSegment>,
+}
+
+/// Why a sidecar `/transcribe` call did not produce a structured response.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SidecarTranscriptionFailure {
+    pub message: String,
+    pub timed_out: bool,
+    pub status: Option<u16>,
+}
+
+/// Outcome of calling the local sidecar `/transcribe` endpoint.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SidecarTranscriptionOutcome {
+    /// Sidecar produced a structured (valid or rejected) transcription.
+    Success(SidecarTranscription),
+    /// No sidecar is configured or discovered; callers may use local engines.
+    Offline,
+    /// A sidecar was discovered/configured but the request failed.
+    Failed(SidecarTranscriptionFailure),
+}
+
+fn sidecar_transcribe_timeout() -> std::time::Duration {
+    std::env::var("VOXFORGE_SIDECAR_TRANSCRIBE_TIMEOUT_SECS")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|secs| *secs > 0)
+        .map(std::time::Duration::from_secs)
+        .unwrap_or_else(|| std::time::Duration::from_secs(300))
 }
 
 /// Parse and validate a sidecar `/transcribe` JSON payload.
@@ -3173,6 +3202,12 @@ pub fn parse_sidecar_transcription_payload(
         .to_string();
     let explicit_valid = json.get("valid").and_then(|v| v.as_bool());
     let valid = explicit_valid.unwrap_or(false) && !text.is_empty();
+    let warning = json
+        .get("warning")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
     let detected_language = json
         .get("language")
         .and_then(|v| v.as_str())
@@ -3228,6 +3263,7 @@ pub fn parse_sidecar_transcription_payload(
     Some(SidecarTranscription {
         text,
         valid,
+        warning,
         detected_language,
         language_probability,
         duration_seconds,
@@ -3235,17 +3271,22 @@ pub fn parse_sidecar_transcription_payload(
     })
 }
 
-/// Probe and invoke the local neural Whisper sidecar `/transcribe` endpoint if live.
-/// Returns `None` without fabricated placeholder text when offline or unavailable.
-pub async fn transcribe_via_sidecar_detailed(
+/// Probe and invoke the local neural Whisper sidecar `/transcribe` endpoint.
+///
+/// Calls are structured so HTTP endpoints can tell "sidecar offline" apart from
+/// "sidecar live but transcription failed/timed out" and never collapse the
+/// latter into a misleading local-engine failure.
+pub async fn transcribe_via_sidecar_outcome(
     audio_base64: &str,
     language: Option<&str>,
-) -> Option<SidecarTranscription> {
+) -> SidecarTranscriptionOutcome {
     if audio_base64.trim().is_empty() {
-        return None;
+        return SidecarTranscriptionOutcome::Offline;
     }
 
-    let base_url = transcription_sidecar_base_url()?;
+    let Some(base_url) = transcription_sidecar_base_url() else {
+        return SidecarTranscriptionOutcome::Offline;
+    };
 
     let endpoint = if base_url.ends_with("/synthesize") {
         format!("{}/transcribe", base_url.trim_end_matches("/synthesize"))
@@ -3253,10 +3294,17 @@ pub async fn transcribe_via_sidecar_detailed(
         format!("{base_url}/transcribe")
     };
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(45))
-        .build()
-        .ok()?;
+    let timeout = sidecar_transcribe_timeout();
+    let client = match reqwest::Client::builder().timeout(timeout).build() {
+        Ok(client) => client,
+        Err(err) => {
+            return SidecarTranscriptionOutcome::Failed(SidecarTranscriptionFailure {
+                message: format!("could not initialize HTTP client: {err}"),
+                timed_out: false,
+                status: None,
+            })
+        }
+    };
 
     let payload = serde_json::json!({
         "audio_base64": audio_base64,
@@ -3265,29 +3313,87 @@ pub async fn transcribe_via_sidecar_detailed(
 
     match client.post(&endpoint).json(&payload).send().await {
         Ok(resp) if resp.status().is_success() => {
-            let json = resp.json::<serde_json::Value>().await.ok()?;
-            let parsed = parse_sidecar_transcription_payload(&json);
-            if parsed.is_none() {
+            let status = resp.status();
+            let json = match resp.json::<serde_json::Value>().await {
+                Ok(json) => json,
+                Err(err) => {
+                    tracing::warn!(endpoint = %endpoint, error = %err, "Sidecar /transcribe returned an unreadable payload");
+                    return SidecarTranscriptionOutcome::Failed(SidecarTranscriptionFailure {
+                        message: format!("sidecar returned unreadable JSON: {err}"),
+                        timed_out: false,
+                        status: Some(status.as_u16()),
+                    });
+                }
+            };
+            let Some(parsed) = parse_sidecar_transcription_payload(&json) else {
                 tracing::warn!(endpoint = %endpoint, "Sidecar /transcribe returned a malformed payload");
-                return None;
-            }
-            let parsed = parsed?;
+                return SidecarTranscriptionOutcome::Failed(SidecarTranscriptionFailure {
+                    message: "sidecar returned a malformed transcription payload".to_string(),
+                    timed_out: false,
+                    status: Some(status.as_u16()),
+                });
+            };
             if !parsed.valid {
                 tracing::warn!(
                     endpoint = %endpoint,
-                    warning = ?json.get("warning").and_then(|w| w.as_str()),
-                    text = ?json.get("text").and_then(|t| t.as_str()),
+                    warning = ?parsed.warning,
                     "Sidecar transcription rejected by validation; not storing as reference transcript"
                 );
             }
-            Some(parsed)
+            SidecarTranscriptionOutcome::Success(parsed)
         }
         Ok(resp) => {
-            tracing::debug!(status = %resp.status(), endpoint = %endpoint, "Sidecar /transcribe non-success status");
-            None
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            let detail = body.trim();
+            let message = if detail.is_empty() {
+                format!("sidecar returned HTTP {}", status.as_u16())
+            } else {
+                format!("sidecar returned HTTP {}: {}", status.as_u16(), detail)
+            };
+            tracing::warn!(status = %status, endpoint = %endpoint, "Sidecar /transcribe non-success status");
+            SidecarTranscriptionOutcome::Failed(SidecarTranscriptionFailure {
+                message,
+                timed_out: false,
+                status: Some(status.as_u16()),
+            })
         }
         Err(err) => {
-            tracing::debug!(error = %err, endpoint = %endpoint, "Sidecar /transcribe request failed");
+            let timed_out = err.is_timeout();
+            tracing::warn!(
+                error = %err,
+                timeout_secs = timeout.as_secs(),
+                endpoint = %endpoint,
+                "Sidecar /transcribe request failed"
+            );
+            let message = if timed_out {
+                format!(
+                    "neural sidecar transcription timed out after {}s",
+                    timeout.as_secs()
+                )
+            } else {
+                format!("neural sidecar request failed: {err}")
+            };
+            SidecarTranscriptionOutcome::Failed(SidecarTranscriptionFailure {
+                message,
+                timed_out,
+                status: None,
+            })
+        }
+    }
+}
+
+/// Probe and invoke the local neural Whisper sidecar `/transcribe` endpoint if live.
+/// Returns `None` without fabricated placeholder text when offline or unavailable.
+pub async fn transcribe_via_sidecar_detailed(
+    audio_base64: &str,
+    language: Option<&str>,
+) -> Option<SidecarTranscription> {
+    match transcribe_via_sidecar_outcome(audio_base64, language).await {
+        SidecarTranscriptionOutcome::Success(parsed) => Some(parsed),
+        SidecarTranscriptionOutcome::Offline => None,
+        SidecarTranscriptionOutcome::Failed(failure) => {
+            tracing::warn!(error = %failure.message, "Sidecar /transcribe failed");
             None
         }
     }

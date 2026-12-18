@@ -897,6 +897,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [isDetectingCloneLanguage, setIsDetectingCloneLanguage] = useState<boolean>(false);
   const [detectedCloneLanguage, setDetectedCloneLanguage] = useState<{ code: string; probability?: number } | null>(null);
   const [cloneDetectNotice, setCloneDetectNotice] = useState<string | null>(null);
+  const [cloneOpElapsedSecs, setCloneOpElapsedSecs] = useState<number>(0);
   const cloneModalRef = useRef<HTMLDivElement | null>(null);
   const [audioQuality, setAudioQuality] = useState<AudioQualityAssessment | null>(null);
   const [isAutoTranscribing, setIsAutoTranscribing] = useState<boolean>(false);
@@ -911,8 +912,20 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const autoDetectedLanguageRef = useRef<string | null>(null);
   const autoDetectionAttemptRef = useRef<string | null>(null);
   const cloneDetectionSeqRef = useRef<number>(0);
+  const cloneOpActive = isCloning || isServerTranscribing || isDetectingCloneLanguage;
+  useEffect(() => {
+    if (!cloneOpActive) {
+      setCloneOpElapsedSecs(0);
+      return;
+    }
+    setCloneOpElapsedSecs(0);
+    const id = window.setInterval(() => {
+      setCloneOpElapsedSecs((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [cloneOpActive]);
   // Studio parameters: Refinement Steps (Sampling Steps) and Export Precision
-  const [refinementSteps, setRefinementSteps] = useState<number>(32); // 8–64 steps; 32 matches OmniVoice upstream default
+  const [refinementSteps, setRefinementSteps] = useState<number>(24); // 8–64 steps; 24 = balanced CPU-friendly default (matches pre-v0.11 UI)
   const [audioPrecision, setAudioPrecision] = useState<16 | 24 | 32>(16); // 16-bit, 24-bit, 32-bit float
   // Neural sidecar synthesis options (forwarded to /v1/audio/speech -> sidecar)
   const [preprocessPrompt, setPreprocessPrompt] = useState<boolean>(true);
@@ -1099,10 +1112,26 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         }
       } else if (!auto && detectedCode) {
         setCloneError(
-          'Language detected from the clip, but no reference transcript could be validated. Type the transcript manually.'
+          `Language detected from the clip, but no reference transcript could be validated${
+            res?.warning ? ` (${res.warning})` : ''
+          }. Type the transcript manually.`
         );
       } else if (!auto) {
-        setCloneError('No speech detected in the uploaded reference clip.');
+        setCloneError(
+          res?.warning
+            ? `No speech transcript detected (${res.warning}). Type the transcript manually.`
+            : 'No speech detected in the uploaded reference clip.'
+        );
+      }
+      if (!nextText) {
+        const rejectDetail = res?.warning ? ` (${res.warning})` : '';
+        if (auto) {
+          setCloneDetectNotice(
+            detectedCode && detectedCode !== 'AUTO'
+              ? `Language detected as ${detectedCode}, but the automatic transcript was rejected${rejectDetail}. Type the reference transcript manually or retry.`
+              : `No valid reference transcript was produced${rejectDetail}. Choose the language manually and type the reference transcript.`
+          );
+        }
       }
     } catch (err: any) {
       if (isAbortError(err) || controller.signal.aborted || cloneDetectionSeqRef.current !== seq) return;
@@ -5623,7 +5652,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     </div>
                   )}
 
-                  {cloneDetectNotice && !isDetectingCloneLanguage && !detectedCloneLanguage && (
+                  {cloneDetectNotice && !isDetectingCloneLanguage && (
                     <div className="flex items-start gap-1.5 text-2xs font-mono text-content-secondary" role="status">
                       <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5 text-content" />
                       <span>{cloneDetectNotice}</span>
@@ -6463,6 +6492,21 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
               {/* Sticky Modal Footer */}
               <div className="p-4 border-t border-line bg-ink-900 shrink-0">
+                {cloneOpActive && (
+                  <div
+                    role="status"
+                    className="mb-2.5 px-3 py-2 rounded-lg bg-surface border border-line text-content-secondary text-xs flex items-center gap-2 font-mono"
+                  >
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0 text-content" />
+                    <span className="vf-tnum">
+                      {isCloning
+                        ? `Extracting voice profile… ${cloneOpElapsedSecs}s`
+                        : isDetectingCloneLanguage
+                        ? `Detecting reference language with Whisper… ${cloneOpElapsedSecs}s`
+                        : `Transcribing reference clip with Whisper… ${cloneOpElapsedSecs}s`}
+                    </span>
+                  </div>
+                )}
                 {cloneError && (
                   <div
                     role="alert"

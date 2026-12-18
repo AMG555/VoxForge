@@ -1403,6 +1403,7 @@ mod tests {
         let invalid = voxforge_engine::qwen3::SidecarTranscription {
             text: "bogus".to_string(),
             valid: false,
+            warning: Some("transcript was empty".to_string()),
             detected_language: Some("en".to_string()),
             language_probability: Some(0.2),
             duration_seconds: Some(1.0),
@@ -1417,6 +1418,7 @@ mod tests {
         let valid = voxforge_engine::qwen3::SidecarTranscription {
             text: "  നമസ്കാരം ".to_string(),
             valid: true,
+            warning: None,
             detected_language: Some("ml".to_string()),
             language_probability: Some(0.9),
             duration_seconds: Some(2.0),

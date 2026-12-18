@@ -1197,6 +1197,7 @@ mod tests {
         let neural = voxforge_engine::qwen3::SidecarTranscription {
             text: "  നമസ്കാരം  ".to_string(),
             valid: true,
+            warning: None,
             detected_language: Some("ml".to_string()),
             language_probability: Some(0.93),
             duration_seconds: Some(2.5),
@@ -1220,6 +1221,7 @@ mod tests {
         let neural = voxforge_engine::qwen3::SidecarTranscription {
             text: "bogus loop".to_string(),
             valid: false,
+            warning: Some("transcript was overly repetitive".to_string()),
             detected_language: Some("en".to_string()),
             language_probability: Some(0.4),
             duration_seconds: None,
@@ -1241,6 +1243,7 @@ mod tests {
         let neural = voxforge_engine::qwen3::SidecarTranscription {
             text: "hello".to_string(),
             valid: true,
+            warning: None,
             detected_language: None,
             language_probability: None,
             duration_seconds: Some(1.0),
