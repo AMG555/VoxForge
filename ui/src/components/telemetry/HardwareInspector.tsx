@@ -196,7 +196,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
   return (
     <div className="flex-1 flex flex-col h-full bg-app overflow-y-auto vf-scroll">
       <ScreenHeader
-        title="Hardware & engines"
+        title="Hardware capability profile"
         description="Host capabilities, accelerators, and registered speech engines."
         actions={
           onOpenRuntimeSetup ? (
