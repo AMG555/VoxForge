@@ -3292,9 +3292,22 @@ def _decode_compressed_with_ffmpeg(raw: bytes) -> Optional[Tuple[np.ndarray, int
                     pass
 
 
+# Legacy profiles store raw 16-bit signed LE PCM at 24 kHz without a RIFF
+# header. Accept only payloads long enough to be plausible audio (>= 0.1 s =
+# 4800 bytes at 24 kHz mono); otherwise arbitrary short uploads (e.g. a 38-byte
+# corrupt text file) were misinterpreted as a tiny PCM clip instead of being
+# rejected as undecodable audio.
+_LEGACY_RAW_PCM16_MIN_BYTES = 4800
+# Per-thread flag used by `/transcribe` so reference-audio uploads must be real
+# audio containers (WAV/MP3/OGG/FLAC/M4A/AAC), never headerless raw PCM guesses.
+_DECODE_TLS = threading.local()
+
+
 def decode_ref_audio(b64_or_path: str, strict: bool = False) -> Tuple[np.ndarray, int, Optional[str]]:
     """Decode reference audio base64/hex/path into clean mono float32 samples + temp WAV path."""
     global _LAST_DECODE_ERROR
+    container_only = bool(getattr(_DECODE_TLS, "container_only", False))
+    strict = strict or container_only
     _LAST_DECODE_ERROR = None
     if not b64_or_path or not isinstance(b64_or_path, str):
         _LAST_DECODE_ERROR = "missing or invalid reference audio payload"
@@ -3348,7 +3361,13 @@ def decode_ref_audio(b64_or_path: str, strict: bool = False) -> Tuple[np.ndarray
 
             if samples is None or samples.size == 0:
                 is_known_compressed = _looks_like_compressed_audio(raw)
-                if not is_known_compressed and not raw.startswith((b"RIFF", b"RIFX", b"RF64")) and len(raw) >= 32 and len(raw) % 2 == 0:
+                if (
+                    not container_only
+                    and not is_known_compressed
+                    and not raw.startswith((b"RIFF", b"RIFX", b"RF64"))
+                    and len(raw) >= _LEGACY_RAW_PCM16_MIN_BYTES
+                    and len(raw) % 2 == 0
+                ):
                     # Legacy profiles store raw 16-bit signed LE PCM at 24 kHz without RIFF header
                     samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
                     sr = 24000
@@ -4090,7 +4109,22 @@ class SidecarHandler(BaseHTTPRequestHandler):
             if not audio_raw:
                 self._send_json(400, {"error": "Missing 'audio_base64' field"})
                 return
-            samples, sample_rate, tmp_path = decode_ref_audio(audio_raw)
+            _DECODE_TLS.container_only = True
+            try:
+                samples, sample_rate, tmp_path = decode_ref_audio(audio_raw)
+            except ValueError:
+                self._send_json(
+                    400,
+                    {
+                        "error": (
+                            "Failed to decode reference audio payload "
+                            "(unsupported, corrupt, or empty audio)"
+                        )
+                    },
+                )
+                return
+            finally:
+                _DECODE_TLS.container_only = False
             try:
                 if not tmp_path or samples.size == 0:
                     self._send_json(

@@ -64,6 +64,53 @@ impl EdgeTtsEngine {
             quick_xml_escape(&request.text)
         )
     }
+
+    /// Synthesize one script run, falling back to verified multilingual voices
+    /// when the primary voice fails or returns silence for a supported script.
+    async fn synthesize_segment_with_fallback(
+        request: &SynthesisRequest,
+        voice: &str,
+        text: &str,
+    ) -> Result<AudioChunk> {
+        let candidates = edge_voice_fallback_candidates(voice, text);
+        let mut last_err: Option<String> = None;
+        for candidate in &candidates {
+            let mut seg_req = request.clone();
+            seg_req.voice_id = candidate.clone();
+            seg_req.text = text.to_string();
+            let ssml = Self::build_ssml(&seg_req);
+            match EdgeTtsClient::synthesize(&seg_req, &ssml).await {
+                Ok(chunk) if !pcm_is_effectively_silent(&chunk.pcm_data) => return Ok(chunk),
+                Ok(_) => {
+                    let message = format!("voice '{candidate}' returned silent audio");
+                    warn!(
+                        voice = %candidate,
+                        script = %crate::qwen3::detect_script_lang(text),
+                        "Edge-TTS synthesis produced silence; trying next voice"
+                    );
+                    last_err = Some(message);
+                }
+                Err(err) => {
+                    warn!(
+                        voice = %candidate,
+                        error = %err,
+                        "Edge-TTS synthesis failed; trying next voice"
+                    );
+                    last_err = Some(err.to_string());
+                }
+            }
+        }
+        let script = crate::qwen3::detect_script_lang(text);
+        let detail = last_err.unwrap_or_else(|| "no voice candidates available".to_string());
+        if edge_script_needs_sidecar(script) {
+            return Err(VoxForgeError::Engine(format!(
+                "Edge-TTS has no working voice for script '{script}'. Use the qwen3-tts engine with the neural sidecar (OmniVoice) installed, or choose a supported language. Last Edge error: {detail}"
+            )));
+        }
+        Err(VoxForgeError::Engine(format!(
+            "Edge-TTS neural synthesis failed: {detail}"
+        )))
+    }
 }
 
 /// Map retired or renamed Microsoft Edge-TTS voice identifiers to verified live equivalents.
@@ -118,6 +165,62 @@ pub fn normalize_edge_voice_id(voice_id: &str) -> String {
 enum ScriptRunKind {
     Malayalam,
     Latin,
+}
+
+/// Verified multilingual Edge-TTS voices that can pronounce scripts whose
+/// locale-specific neural voice rejects the input (Russian/Greek/Thai/Armenian).
+const EDGE_FEMALE_MULTILINGUAL_FALLBACKS: &[&str] = &[
+    "en-US-EmmaMultilingualNeural",
+    "en-US-AvaMultilingualNeural",
+];
+const EDGE_MALE_MULTILINGUAL_FALLBACKS: &[&str] = &[
+    "en-US-BrianMultilingualNeural",
+    "en-US-AndrewMultilingualNeural",
+    "en-AU-WilliamMultilingualNeural",
+];
+
+/// Scripts that have no working Microsoft Edge voice at all. Punjabi (Gurmukhi)
+/// and Odia must be synthesized by the local neural sidecar (OmniVoice).
+pub fn edge_script_needs_sidecar(script: &str) -> bool {
+    matches!(script, "pa" | "or")
+}
+
+fn edge_script_has_multilingual_fallback(script: &str) -> bool {
+    matches!(script, "ru" | "el" | "th" | "hy")
+}
+
+/// Ordered candidate voices for one script run: the resolved primary voice
+/// first, followed by verified same-gender multilingual voices when the primary
+/// locale is known to reject that script. Odia/Punjabi have no working Edge
+/// fallback and are handled by the neural sidecar in `Qwen3TtsEngine`.
+pub fn edge_voice_fallback_candidates(primary_voice: &str, text: &str) -> Vec<String> {
+    let primary = normalize_edge_voice_id(primary_voice);
+    let mut out = vec![primary.clone()];
+    let script = crate::qwen3::detect_script_lang(text);
+    if !edge_script_has_multilingual_fallback(script) {
+        return out;
+    }
+    let fallbacks = match infer_edge_voice_gender(&primary) {
+        Gender::Male => EDGE_MALE_MULTILINGUAL_FALLBACKS,
+        _ => EDGE_FEMALE_MULTILINGUAL_FALLBACKS,
+    };
+    for &voice in fallbacks {
+        if !out.iter().any(|v| v.eq_ignore_ascii_case(voice)) {
+            out.push(voice.to_string());
+        }
+    }
+    out
+}
+
+/// Edge-TTS responds with a short silent MP3 (~0.26 s) instead of an error for
+/// some unsupported script/voice pairs (e.g. Gurmukhi on a multilingual voice).
+/// Treat near-silent decoded PCM as failure so fallback voices are attempted.
+fn pcm_is_effectively_silent(pcm: &[i16]) -> bool {
+    if pcm.is_empty() {
+        return true;
+    }
+    let peak = pcm.iter().map(|&s| (s as i32).abs()).max().unwrap_or(0);
+    peak < 64
 }
 
 fn is_malayalam_char(c: char) -> bool {
@@ -217,6 +320,10 @@ fn infer_edge_voice_gender(norm_voice: &str) -> Gender {
         "antonio",
         "hamed",
         "wanlung",
+        "giorgi",
+        "dmitry",
+        "nestoras",
+        "niwat",
     ]
     .iter()
     .any(|tok| lower.contains(tok))
@@ -797,15 +904,7 @@ impl TtsEngine for EdgeTtsEngine {
                     request.text.clone(),
                 )
             });
-            let mut seg_req = request.clone();
-            seg_req.voice_id = seg_voice;
-            seg_req.text = seg_text;
-            let ssml = Self::build_ssml(&seg_req);
-            return EdgeTtsClient::synthesize(&seg_req, &ssml)
-                .await
-                .map_err(|e| {
-                    VoxForgeError::Engine(format!("Edge-TTS neural synthesis failed: {}", e))
-                });
+            return Self::synthesize_segment_with_fallback(request, &seg_voice, &seg_text).await;
         }
 
         let mut segments: Vec<Vec<i16>> = Vec::with_capacity(runs.len());
@@ -813,15 +912,8 @@ impl TtsEngine for EdgeTtsEngine {
         let mut channels = 1u16;
         let mut first_segment = true;
         for (seg_voice, seg_text) in runs {
-            let mut seg_req = request.clone();
-            seg_req.voice_id = seg_voice;
-            seg_req.text = seg_text;
-            let ssml = Self::build_ssml(&seg_req);
-            let chunk = EdgeTtsClient::synthesize(&seg_req, &ssml)
-                .await
-                .map_err(|e| {
-                    VoxForgeError::Engine(format!("Edge-TTS neural synthesis failed: {}", e))
-                })?;
+            let chunk =
+                Self::synthesize_segment_with_fallback(request, &seg_voice, &seg_text).await?;
             // Take the rate/channels from the first segment and keep them: adopting
             // the last segment's rate silently mis-timed every earlier segment when
             // they differed. Mismatched channels cannot be joined at all.
@@ -986,6 +1078,38 @@ mod tests {
                 ("ml-IN-MidhunNeural".to_string(), "ആണ്".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn test_edge_voice_fallback_candidates_cover_failing_scripts() {
+        // Russian female primary must include the verified multilingual voice.
+        let ru = edge_voice_fallback_candidates("ru-RU-SvetlanaNeural", "Здравствуйте");
+        assert_eq!(ru[0], "ru-RU-SvetlanaNeural");
+        assert!(ru.contains(&"en-US-EmmaMultilingualNeural".to_string()));
+
+        // Armenian falls back to same-gender multilingual voices.
+        let hy_male = edge_voice_fallback_candidates("ka-GE-GiorgiNeural", "Բարև");
+        assert_eq!(hy_male[0], "ka-GE-GiorgiNeural");
+        assert!(hy_male.contains(&"en-US-BrianMultilingualNeural".to_string()));
+
+        // Greek/Thai/Russian/Armenian are the only scripts with Edge fallbacks.
+        let hi = edge_voice_fallback_candidates("hi-IN-SwaraNeural", "नमस्ते");
+        assert_eq!(hi, vec!["hi-IN-SwaraNeural".to_string()]);
+
+        // Punjabi and Odia have no working Edge voice; Qwen3 routes them to the
+        // sidecar instead of appending unusable multilingual candidates.
+        assert!(edge_script_needs_sidecar("pa"));
+        assert!(edge_script_needs_sidecar("or"));
+        assert!(!edge_script_needs_sidecar("ru"));
+        let pa = edge_voice_fallback_candidates("hi-IN-SwaraNeural", "ਸਤ ਸ੍ਰੀ ਅਕਾਲ");
+        assert_eq!(pa, vec!["hi-IN-SwaraNeural".to_string()]);
+    }
+
+    #[test]
+    fn test_pcm_is_effectively_silent_detects_silent_edge_output() {
+        assert!(pcm_is_effectively_silent(&[]));
+        assert!(pcm_is_effectively_silent(&[0, 1, -1, 5]));
+        assert!(!pcm_is_effectively_silent(&[0, 1200, -1800]));
     }
 
     #[test]

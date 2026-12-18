@@ -391,6 +391,55 @@ def test_pre_decode_prompt_cache_skips_wav_decode_and_splits_long_text(monkeypat
     assert all(len(t) <= 260 for t in generate_texts)
 
 
+def test_decode_ref_audio_rejects_short_non_riff_corrupt_payload():
+    # A short corrupt upload is too small to be legacy raw PCM16 and is not
+    # a container, so strict decode and /transcribe must reject it.
+    corrupt = base64.b64encode(b"this is not audio data, just corrupt text!").decode("ascii")
+    with pytest.raises(ValueError):
+        sidecar.decode_ref_audio(corrupt, strict=True)
+    samples, sr, tmp_path = sidecar.decode_ref_audio(corrupt)
+    assert samples.size == 0
+    assert tmp_path is None
+
+
+def test_transcribe_endpoint_rejects_corrupt_audio_payload():
+    corrupt = base64.b64encode(b"this is not audio data, just corrupt text!").decode("ascii")
+    payload = json.dumps({"audio_base64": corrupt, "language": None}).encode("utf-8")
+    handler = _fake_post_handler(
+        {"Content-Length": str(len(payload))},
+        io.BytesIO(payload),
+    )
+    handler.path = "/transcribe"
+    handler.do_POST()
+    code, body = handler.recorded
+    assert code == 400
+    assert "corrupt" in body["error"].lower() or "decode" in body["error"].lower()
+
+
+def test_transcribe_endpoint_rejects_large_non_container_payload(monkeypatch):
+    # Larger than the legacy raw-PCM threshold so only the container-only
+    # /transcribe rule can reject it; previously this was interpreted as a
+    # short 24 kHz raw PCM clip and transcribed as empty audio.
+    corrupt = base64.b64encode(b"not audio container " * 300).decode("ascii")
+    payload = json.dumps({"audio_base64": corrupt, "language": None}).encode("utf-8")
+    calls = []
+    monkeypatch.setattr(
+        sidecar,
+        "auto_transcribe_reference_detailed",
+        lambda *_args: calls.append(_args) or (None, "unexpected", "en", 0.5),
+    )
+    handler = _fake_post_handler(
+        {"Content-Length": str(len(payload))},
+        io.BytesIO(payload),
+    )
+    handler.path = "/transcribe"
+    handler.do_POST()
+    code, body = handler.recorded
+    assert code == 400
+    assert "decode reference audio payload" in body["error"].lower()
+    assert calls == []
+
+
 def test_decode_ref_audio_accepts_raw_pcm16_without_riff_header():
     tone = _make_tone(260.0, 0.4, 24000, amp=0.3)
     pcm16_bytes = (np.clip(tone, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()

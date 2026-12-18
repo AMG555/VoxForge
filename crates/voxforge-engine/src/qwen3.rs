@@ -389,6 +389,104 @@ impl Qwen3TtsEngine {
         detected
     }
 
+    /// Synthesize base (non-cloned) text for scripts with no working Edge voice
+    /// (Punjabi Gurmukhi, Odia) through the local OmniVoice sidecar.
+    async fn synthesize_base_via_sidecar(
+        &self,
+        request: &SynthesisRequest,
+        script: &str,
+    ) -> Result<AudioChunk> {
+        let language = match script {
+            "pa" => "pa-IN",
+            "or" => "or-IN",
+            other => {
+                return Err(VoxForgeError::Engine(format!(
+                    "Unsupported sidecar fallback script '{other}'"
+                )))
+            }
+        };
+        let Some(base_url) = self.resolve_sidecar_url() else {
+            return Err(VoxForgeError::Engine(format!(
+                "Edge-TTS has no working voice for script '{script}' and no neural sidecar is configured. Install and start the neural sidecar (Full PyTorch Sidecar) to synthesize Punjabi (Gurmukhi) or Odia."
+            )));
+        };
+        let trimmed = base_url.trim_end_matches('/');
+        let endpoint = if trimmed.ends_with("/synthesize") {
+            trimmed.to_string()
+        } else {
+            format!("{trimmed}/synthesize")
+        };
+        let payload = serde_json::json!({
+            "text": request.text,
+            "language": language,
+            "speed": request.speed,
+            "pitch": request.pitch,
+            "mastering": true,
+        });
+        let resp = self
+            .client
+            .post(&endpoint)
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|err| {
+                VoxForgeError::Engine(format!(
+                    "Neural sidecar request failed at {endpoint} while synthesizing script '{script}': {err}. Start the neural sidecar from Runtime Setup, or choose a language supported by Edge-TTS."
+                ))
+            })?;
+        let status = resp.status();
+        if !status.is_success() {
+            let detail = resp.text().await.unwrap_or_default();
+            let detail = detail.trim();
+            let detail = if detail.is_empty() {
+                "no detail returned".to_string()
+            } else {
+                detail.to_string()
+            };
+            return Err(VoxForgeError::Engine(format!(
+                "Neural sidecar rejected {language} synthesis (HTTP {}): {detail}",
+                status.as_u16()
+            )));
+        }
+        let bytes = resp.bytes().await.map_err(|err| {
+            VoxForgeError::Engine(format!(
+                "Failed to read neural sidecar WAV response for {language}: {err}"
+            ))
+        })?;
+        if !bytes.starts_with(b"RIFF") {
+            return Err(VoxForgeError::Engine(format!(
+                "Neural sidecar returned a non-WAV response for {language}"
+            )));
+        }
+        let (samples_f32, sr) = voxforge_audio::WavEncoder::decode_wav_to_mono_f32(&bytes)
+            .map_err(|err| {
+                VoxForgeError::Engine(format!(
+                    "Neural sidecar returned an undecodable WAV for {language}: {err}"
+                ))
+            })?;
+        if samples_f32.is_empty() {
+            return Err(VoxForgeError::Engine(format!(
+                "Neural sidecar returned empty audio for {language}"
+            )));
+        }
+        let pcm: Vec<i16> = samples_f32
+            .iter()
+            .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16)
+            .collect();
+        let peak = pcm.iter().map(|&s| (s as i32).abs()).max().unwrap_or(0);
+        if peak < 64 {
+            return Err(VoxForgeError::Engine(format!(
+                "Neural sidecar returned silent audio for {language}"
+            )));
+        }
+        Ok(AudioChunk {
+            sample_rate: sr,
+            channels: 1,
+            pcm_data: pcm,
+            is_final: true,
+        })
+    }
+
     /// Extract a 512-dimensional speaker embedding vector from reference audio samples.
     /// Applies acoustic pre-conditioning: silence trimming, 70Hz high-pass filter
     /// (cuts mic thumps and room rumble), target RMS normalization, multi-scale acoustic analysis
@@ -851,6 +949,17 @@ impl TtsEngine for Qwen3TtsEngine {
                 mastering_profile: None,
             };
             return self.synthesize_cloned(&cloned_req).await;
+        }
+
+        // Punjabi (Gurmukhi) and Odia have no working Microsoft Edge voice at
+        // all (Edge returns empty/silent audio for every locale and multilingual
+        // voice). Route those scripts directly to the local OmniVoice sidecar
+        // instead of burning retries against Edge.
+        let request_script = detect_script_lang(&request.text);
+        if crate::edge_tts::edge_script_needs_sidecar(request_script) {
+            return self
+                .synthesize_base_via_sidecar(request, request_script)
+                .await;
         }
 
         let fallback_gender = if request.voice_id.contains("female") {
@@ -2585,12 +2694,57 @@ pub(crate) static EDGE_TTS_LANG_TABLE: &[(&str, &str, &str)] = &[
     ("el-GR", "el-GR-NestorasNeural", "el-GR-AthinaNeural"),
 ];
 
+const LANGUAGE_CATALOG_TSV: &str = include_str!("../../../data/lang_id_name_map.tsv");
+
+/// Primary language subtags supported by the bundled 646-language catalog,
+/// the Edge-TTS locale table, and the lenient alias normalizer. Rejecting
+/// unknown primary subtags (e.g. `zz`, `xx`) catches bogus codes such as
+/// `zz_INVALID` that are syntactically BCP-47 shaped but not real languages.
+fn known_language_bases() -> &'static std::collections::HashSet<&'static str> {
+    static BASES: OnceLock<std::collections::HashSet<&'static str>> = OnceLock::new();
+    BASES.get_or_init(|| {
+        let mut bases = std::collections::HashSet::new();
+        for line in LANGUAGE_CATALOG_TSV.lines().skip(1) {
+            let mut cols = line.split('\t');
+            if let Some(id) = cols.next() {
+                let id = id.trim();
+                if !id.is_empty() {
+                    bases.insert(id);
+                }
+            }
+            let _name = cols.next();
+            if let Some(iso) = cols.next() {
+                let iso = iso.trim();
+                if !iso.is_empty() {
+                    bases.insert(iso);
+                }
+            }
+        }
+        for &(locale, _, _) in EDGE_TTS_LANG_TABLE {
+            if let Some(base) = locale.split('-').next() {
+                bases.insert(base);
+            }
+        }
+        for alias in [
+            "acm", "aeb", "ajp", "apd", "apc", "arb", "ary", "arz", "arm", "bur", "ces", "cmn",
+            "cze", "dut", "ell", "fas", "fre", "geo", "ger", "gre", "hye", "jav", "jw", "kat",
+            "msa", "mya", "nep", "nno", "nob", "nor", "npi", "pan", "per", "rum", "sun", "tgl",
+            "tl", "wuu", "zho", "zsm",
+        ] {
+            bases.insert(alias);
+        }
+        bases
+    })
+}
+
 /// Return `true` when `lang` is empty, `AUTO`, a known display name, or a
-/// BCP-47-shaped language tag (`en`, `en-US`, `ml-IN`, `zh-CN-liaoning`, `arb`).
+/// supported BCP-47-shaped language tag (`en`, `en-US`, `ml-IN`,
+/// `zh-CN-liaoning`, `arb`).
 ///
 /// `normalize_language_code` is deliberately lenient because profile data may
 /// contain legacy values, but request validation must not silently turn
-/// garbage such as `"not-a-lang"` into a fake profile language.
+/// garbage such as `"not-a-lang"` or an unknown primary subtag such as
+/// `"zz_INVALID"` into a fake profile language.
 pub fn is_valid_language_code(lang: &str) -> bool {
     let trimmed = lang.trim();
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("AUTO") {
@@ -2615,6 +2769,10 @@ pub fn is_valid_language_code(lang: &str) -> bool {
         return false;
     };
     if !(2..=8).contains(&primary.len()) || !primary.chars().all(|c| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    let primary_lower = primary.to_ascii_lowercase();
+    if !known_language_bases().contains(primary_lower.as_str()) {
         return false;
     }
     parts.all(|part| {
@@ -3697,6 +3855,38 @@ mod tests {
         assert!((nominal_base_voice_f0("ar-SA-HamedNeural") - 120.0).abs() < 1.0);
         assert!((nominal_base_voice_f0("ru-RU-DmitryNeural") - 120.0).abs() < 1.0);
         assert!((nominal_base_voice_f0("el-GR-NestorasNeural") - 120.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn test_is_valid_language_code_rejects_unknown_primary_subtags() {
+        // Syntactically BCP-47 shaped but not a real supported language.
+        assert!(!is_valid_language_code("zz_INVALID"));
+        assert!(!is_valid_language_code("xx-XX"));
+        // Supported catalog/Edge/alias codes still validate.
+        for code in [
+            "en",
+            "en-US",
+            "ml-IN",
+            "or-IN",
+            "ory",
+            "pa-IN",
+            "ru-RU",
+            "el-GR",
+            "th-TH",
+            "hy-AM",
+            "zh-CN-liaoning",
+            "arb",
+            "fil",
+            "yue",
+        ] {
+            assert!(is_valid_language_code(code), "{code}");
+        }
+        for line in LANGUAGE_CATALOG_TSV.lines().skip(1) {
+            if let Some(id) = line.split('\t').next() {
+                let id = id.trim();
+                assert!(is_valid_language_code(id), "catalog id {id}");
+            }
+        }
     }
 
     #[test]
