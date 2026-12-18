@@ -6,6 +6,27 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.13.0] — 2026-12-19
+
+### Added
+- **Graphite Studio console UI overhaul**: added hardware-style `StudioControls` primitives (switch, fader, select, VU meter, audio deck), upgraded visualizers, and rebuilt Voice Lab with voice roster, mastering rack, voice design, and voice blend flows. Catalog, Hardware, QA Lab (double-blind metrics gated until reveal), Timeline (stereo panning + unified scroll), Pipeline Canvas (shoulder ports + docked execution drawer), and Workflows (inline JSON validation + Comms workflows) were refreshed in the same pass.
+- **Fine-tuned Malayalam ASR routing**: faster-whisper now routes Malayalam to the fine-tuned CT2 model with tokenizer fallback, silence-aware chunking, model prefetch, and health reporting. Sidecar warnings, backend, device, and transcript-source metadata propagate through the engine, REST headers, and UI notices, and runtime installs include both `openai-whisper` and `faster-whisper`.
+- **All-language parity**: alias and `zh` variant handling is aligned across Rust, the sidecar, and the UI; script detection is expanded; Whisper hints and OmniVoice fallbacks cover all 151 Edge locales and all 646 catalog language IDs; dead Edge locales map to live voices; language codes are validated against the bundled catalog.
+- **Cross-script TTS fallbacks**: Edge synthesis falls back to verified same-gender multilingual voices when a locale voice fails or returns silence (`ru`, `el`, `th`, `hy`), and `Qwen3TtsEngine` routes scripts with no working Edge voice (`pa` Gurmukhi, `or` Odia) to the local OmniVoice sidecar with explicit errors when the sidecar is missing or returns invalid/silent audio.
+
+### Fixed
+- **`faster-whisper` non-Malayalam decode failure**: WAV input is decoded once to a 16 kHz float32 array before `model.transcribe`, avoiding the PyAV 19 `metadata_errors` `TypeError` triggered by passing a file path; the path fallback remains only if decode fails.
+- **Corrupt reference uploads accepted as raw PCM**: sidecar `/transcribe` now runs in container-only mode and the legacy headerless raw-PCM heuristic requires at least 4,800 bytes. Corrupt uploads return sidecar 400 → API 502 quickly while valid WAV/MP3/OGG/FLAC/M4A/AAC uploads still transcribe normally.
+- **Bad auto-transcripts and silent sidecar failures**: invalid auto-transcripts are rejected with a UI notice instead of creating profiles; configured sidecar transport errors fail loudly, and local-DSP fallback is reported.
+- **Voice Lab 1280×800 crash guard**: null-safe custom-voice handling and guarded generation prevent the narrow-viewport crash; cloned-HQ chunk errors propagate instead of being dropped.
+- **Edge locale table cleanup**: duplicate `az-AZ` removed, `as-IN` region mapping corrected, and dead locales mapped to live voices while preserving all selectable catalog codes.
+- **Installed runtime setup**: setup reuses the installed managed runtime without slow re-probing.
+
+### Changed
+- Embedded Studio UI rebuilt to ship `0.13.0` version labels and the audited UX fixes.
+
+---
+
 ## [0.12.0] — 2026-12-18
 
 ### Added
