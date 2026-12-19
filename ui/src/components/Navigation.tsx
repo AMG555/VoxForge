@@ -167,17 +167,23 @@ export const Navigation: React.FC<NavigationProps> = ({
         aria-label="Primary studio navigation"
         className={`${widthClass} h-full bg-surface border-r border-line flex flex-col justify-between select-none transition-[width] duration-150 shrink-0`}
       >
-        {/* Top brand + collapse */}
+        {/* Top brand (hidden on desktop rail because TitleBar owns it) + collapse */}
         <div className="flex flex-col min-h-0 flex-1">
           <div
-            className={`min-h-[52px] px-3 py-2 border-b border-line flex items-center shrink-0 ${
+            className={`${
+              isDesktop && !isDrawer ? 'min-h-[40px]' : 'min-h-[52px]'
+            } px-3 py-2 border-b border-line flex items-center shrink-0 ${
               collapsed && !isDrawer ? 'justify-center' : 'justify-between gap-2'
             }`}
           >
             {(!collapsed || isDrawer) && (
-              <div className="min-w-0">
-                <Logo size={22} />
-              </div>
+              isDesktop && !isDrawer ? (
+                <span className="vf-label hidden lg:inline truncate">Workspace</span>
+              ) : (
+                <div className="min-w-0">
+                  <Logo size={22} />
+                </div>
+              )
             )}
             {!isDrawer && (
               <button

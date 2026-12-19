@@ -263,10 +263,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
                 className="group p-3.5 text-left hover:bg-elevated/50 transition-colors flex flex-col gap-2 min-w-0"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-2xs font-mono text-content-muted vf-tnum">{tmpl.index}</span>
-                    <h3 className="text-xs font-semibold text-content truncate">{tmpl.title}</h3>
-                  </div>
+                  <h3 className="text-xs font-semibold text-content truncate">{tmpl.title}</h3>
                   <span className="text-2xs font-mono vf-tnum text-content-muted shrink-0">
                     {tmpl.nodeCount}n
                   </span>
@@ -325,11 +322,11 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
 
           <div className="vf-panel-flat overflow-hidden">
             <div className="grid grid-cols-12 gap-3 px-4 h-9 items-center border-b border-line bg-ink-900 vf-label">
-              <div className="col-span-7 sm:col-span-5">Workflow</div>
+              <div className="col-span-7 sm:col-span-5 lg:col-span-4">Workflow</div>
               <div className="col-span-3 sm:col-span-2 hidden sm:block">Category</div>
               <div className="hidden sm:block sm:col-span-2">Structure</div>
-              <div className="col-span-1 hidden lg:block">Updated</div>
-              <div className="col-span-5 sm:col-span-2 text-right">Actions</div>
+              <div className="hidden lg:block lg:col-span-2">Updated</div>
+              <div className="col-span-5 sm:col-span-3 lg:col-span-2 text-right">Actions</div>
             </div>
 
             <div className="divide-y divide-line">
@@ -344,7 +341,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
                     className="group grid grid-cols-12 gap-3 px-4 py-2.5 items-center hover:bg-elevated/50 transition-colors"
                   >
                     {/* Name & description */}
-                    <div className="col-span-7 sm:col-span-5 flex items-center gap-2.5 min-w-0">
+                    <div className="col-span-7 sm:col-span-5 lg:col-span-4 flex items-center gap-2.5 min-w-0">
                       <FolderOpen className="w-4 h-4 text-content-muted group-hover:text-content transition-colors shrink-0" strokeWidth={1.75} />
 
                       <div className="min-w-0 flex-1">
@@ -414,13 +411,19 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
                     </div>
 
                     {/* Last updated */}
-                    <div className="col-span-1 hidden lg:flex items-center gap-1.5 text-2xs font-mono text-content-muted vf-tnum">
+                    <div className="hidden lg:flex lg:col-span-2 items-center gap-1.5 text-2xs font-mono text-content-muted vf-tnum whitespace-nowrap">
                       <Clock className="w-3 h-3 shrink-0" />
-                      <span className="truncate">{new Date(w.updated_at || w.created_at).toLocaleDateString()}</span>
+                      <span>
+                        {new Date(w.updated_at || w.created_at).toLocaleDateString(undefined, {
+                          month: 'short',
+                          day: 'numeric',
+                          year: 'numeric',
+                        })}
+                      </span>
                     </div>
 
                     {/* Actions */}
-                    <div className="col-span-5 sm:col-span-2 flex items-center justify-end gap-0.5">
+                    <div className="col-span-5 sm:col-span-3 lg:col-span-2 flex items-center justify-end gap-0.5">
                       <button
                         type="button"
                         onClick={() => onOpenWorkflow(w.id)}

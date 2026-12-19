@@ -38,19 +38,24 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
 }) => {
   const [isExpanded, setIsExpanded] = useState(true);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [audioEl, setAudioEl] = useState<HTMLAudioElement | null>(null);
+  const attachAudio = (el: HTMLAudioElement | null) => {
+    (audioRef as React.MutableRefObject<HTMLAudioElement | null>).current = el;
+    setAudioEl(el);
+  };
 
   if (!isOpen && !audioUrl && !isRunning) return null;
 
   return (
     <div
-      className={`shrink-0 bg-surface border-t border-line font-mono text-xs select-none transition-all duration-200 ${
-        isExpanded ? 'h-56' : 'h-10'
+      className={`shrink-0 bg-surface border-t border-line text-xs select-none transition-all duration-200 ${
+        isExpanded ? 'h-48' : 'h-9'
       }`}
     >
       {/* Header bar */}
       <div
         onClick={() => setIsExpanded((prev) => !prev)}
-        className="h-10 px-4 border-b border-line flex items-center justify-between cursor-pointer hover:bg-elevated transition-colors"
+        className="h-9 px-4 border-b border-line bg-ink-900 flex items-center justify-between cursor-pointer hover:bg-elevated/70 transition-colors"
       >
         <div className="flex items-center space-x-3 min-w-0">
           <div className="flex items-center space-x-1.5 text-content font-semibold text-xs">
@@ -105,10 +110,10 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
 
       {/* Expanded body */}
       {isExpanded && (
-        <div className="p-3 sm:p-4 h-[calc(100%-2.5rem)] flex flex-col md:flex-row items-stretch gap-4 overflow-hidden">
+        <div className="px-4 py-2.5 h-[calc(100%-2.25rem)] flex flex-col md:flex-row items-stretch gap-4 overflow-hidden">
           {/* Left: Step-by-step Gantt Timeline */}
-          <div className="flex-1 overflow-y-auto space-y-1.5 pr-1 vf-scroll min-w-0">
-            <div className="vf-label mb-1">Stage progression &amp; latencies</div>
+          <div className="flex-1 overflow-y-auto divide-y divide-line/50 pr-1 vf-scroll min-w-0">
+            <div className="vf-label pb-1.5">Stage progression &amp; latencies</div>
 
             {stages.map((stage, idx) => {
               const status = stage.state?.status || 'idle';
@@ -119,19 +124,19 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
               return (
                 <div
                   key={stage.id}
-                  className="flex items-center space-x-3 text-xs p-1.5 rounded-lg bg-app border border-line"
+                  className="flex items-center gap-3 text-xs py-1.5 px-1 hover:bg-elevated/35 transition-colors"
                 >
-                <span className="w-5 text-2xs text-content-muted font-mono">#{idx + 1}</span>
+                  <span className="w-5 text-2xs text-content-muted font-mono vf-tnum">{idx + 1}</span>
 
-                  <div className="w-44 truncate">
+                  <div className="w-40 truncate">
                     <span className="text-content font-medium">{stage.name}</span>
-                      <span className="text-2xs text-content-muted block truncate">
-                      {stage.nodeType.replace('_', ' ')}
+                    <span className="text-2xs text-content-muted block truncate">
+                      {stage.nodeType.replace(/_/g, ' ')}
                     </span>
                   </div>
 
                   {/* Latency Progress Bar */}
-                  <div className="flex-1 bg-elevated h-3.5 rounded-full overflow-hidden relative">
+                  <div className="flex-1 bg-elevated h-2 rounded-full overflow-hidden relative">
                     <div
                       className={`h-full rounded-full transition-all duration-300 ${
                         status === 'running'
@@ -148,22 +153,22 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
                     />
                   </div>
 
-                  {/* Status pill */}
-                  <div className="w-20 text-right">
+                  {/* Status readout */}
+                  <div className="w-16 text-right font-mono vf-tnum">
                     {status === 'running' && (
-                      <span className="text-brand text-2xs">Running...</span>
+                      <span className="text-brand text-2xs">Running…</span>
                     )}
                     {status === 'success' && (
-                      <span className="text-success font-bold">{latency}ms</span>
+                      <span className="text-success text-2xs font-medium">{latency}ms</span>
                     )}
                     {status === 'error' && (
-                      <span className="text-danger font-bold">Failed</span>
+                      <span className="text-danger text-2xs font-medium">Failed</span>
                     )}
                     {status === 'bypassed' && (
-                      <span className="text-content-secondary text-2xs font-semibold">Bypassed</span>
+                      <span className="text-content-muted text-2xs">Bypassed</span>
                     )}
                     {status === 'idle' && (
-                      <span className="text-content-muted text-2xs">Waiting</span>
+                      <span className="text-content-muted text-2xs">Idle</span>
                     )}
                   </div>
                 </div>
@@ -183,7 +188,7 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
               </div>
 
               <audio
-                ref={audioRef as any}
+                ref={attachAudio}
                 src={audioUrl}
                 onPlay={() => setIsPlaying(true)}
                 onPause={() => setIsPlaying(false)}
@@ -192,7 +197,7 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
               />
 
               <StudioAudioDeck
-                audioElement={audioRef.current}
+                audioElement={audioEl}
                 src={audioUrl}
                 isPlaying={isPlaying}
                 downloadName="voxforge-master-output.wav"
@@ -200,7 +205,7 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
               />
 
               <div className="flex-1 min-h-0">
-                <AudioVisualizer audioElement={audioRef.current} isPlaying={isPlaying} />
+                <AudioVisualizer audioElement={audioEl} isPlaying={isPlaying} />
               </div>
             </div>
           )}

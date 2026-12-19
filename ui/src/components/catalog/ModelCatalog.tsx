@@ -660,7 +660,7 @@ export const ModelCatalog: React.FC = () => {
                   ? `${hostHardware.gpus[0].name} (${(hostHardware.gpus[0].vram_mb / 1024).toFixed(1)} GB VRAM)`
                   : 'CPU-only'}
               </span>
-              <span className="vf-chip ml-auto">{hostHardware.assigned_tier.replace(/_/g, ' ')}</span>
+              <span className="vf-chip ml-auto">{hostHardware.assigned_tier.replace(/_/g, ' ').replace(/TIER(\d)/i, 'TIER $1')}</span>
             </div>
             <p className="text-2xs text-content-muted leading-snug">
               {hostHardware.gpus.some((g) => g.has_cuda || g.has_mps)
@@ -725,10 +725,10 @@ export const ModelCatalog: React.FC = () => {
               searchable={false}
               value={filterQuality}
               onChange={(v) => setFilterQuality(v as 'all' | 'studio' | 'compact')}
-              className="w-40"
+              className="w-44"
               options={[
                 { value: 'all', label: 'Quality: All' },
-                { value: 'studio', label: 'Studio & high quality' },
+                { value: 'studio', label: 'Studio & high' },
                 { value: 'compact', label: 'Compact / edge' },
               ]}
             />
@@ -739,7 +739,7 @@ export const ModelCatalog: React.FC = () => {
               searchable={false}
               value={sortBy}
               onChange={(v) => setSortBy(v as any)}
-              className="w-44"
+              className="w-48"
               options={[
                 { value: 'max_quality', label: 'Sort: Max quality + fit' },
                 { value: 'best_fit', label: 'Sort: Hardware fit' },

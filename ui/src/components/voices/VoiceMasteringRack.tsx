@@ -197,11 +197,11 @@ export const VoiceMasteringRack: React.FC<VoiceMasteringRackProps> = ({
       </div>
 
       {activeTab === 'mastering' && (
-        <div className={`p-4 space-y-4 ${studioConfig.enabled ? '' : 'opacity-60'}`}>
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-surface px-3 py-2 rounded-md border border-line">
-            <span className="text-2xs font-medium text-content-secondary flex items-center gap-1.5">
+        <div className={`divide-y divide-line ${studioConfig.enabled ? '' : 'opacity-60'}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-ink-900/60 px-4 py-2.5">
+            <span className="text-xs font-medium text-content-secondary flex items-center gap-1.5">
               <Sliders className="w-3.5 h-3.5 text-content-muted" />
-              <span>Master Presets</span>
+              <span>Master presets</span>
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
               <button
@@ -230,8 +230,8 @@ export const VoiceMasteringRack: React.FC<VoiceMasteringRackProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-4 gap-3">
-            <div className="bg-surface p-3 rounded-md border border-line space-y-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line bg-surface">
+            <div className="p-3.5 space-y-1.5">
               <StudioFader
                 label="Tube Warmth"
                 min={0}
@@ -243,11 +243,11 @@ export const VoiceMasteringRack: React.FC<VoiceMasteringRackProps> = ({
                 onChange={(val) => onConfigChange((p) => ({ ...p, tubeDrive: val }))}
               />
               <p className="text-2xs text-content-muted leading-tight">
-                2nd/3rd harmonics &amp; tape drive saturation
+                2nd/3rd harmonics &amp; tape drive
               </p>
             </div>
 
-            <div className="bg-surface p-3 rounded-md border border-line space-y-2">
+            <div className="p-3.5 space-y-1.5">
               <StudioFader
                 label="De-Esser (6.5kHz)"
                 min={0}
@@ -259,13 +259,13 @@ export const VoiceMasteringRack: React.FC<VoiceMasteringRackProps> = ({
                 onChange={(val) => onConfigChange((p) => ({ ...p, deEsserStrength: val }))}
               />
               <p className="text-2xs text-content-muted leading-tight">
-                Tames sibilance &amp; sharp fricatives
+                Tames sibilance &amp; fricatives
               </p>
             </div>
 
-            <div className="bg-surface p-3 rounded-md border border-line space-y-2">
+            <div className="p-3.5 space-y-1.5 sm:border-t sm:border-line 2xl:border-t-0">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-content-secondary">Acoustic Room</span>
+                <span className="font-medium text-content-secondary">Acoustic room</span>
                 <span className="text-2xs font-mono text-brand vf-tnum">{studioConfig.reverbMix}%</span>
               </div>
               <StudioSelect
@@ -288,9 +288,9 @@ export const VoiceMasteringRack: React.FC<VoiceMasteringRackProps> = ({
               />
             </div>
 
-            <div className="bg-surface p-3 rounded-md border border-line space-y-2">
+            <div className="p-3.5 space-y-2 sm:border-t sm:border-line 2xl:border-t-0">
               <StudioFader
-                label="Limiter Ratio"
+                label="Limiter ratio"
                 min={1}
                 max={8}
                 step={0.5}
@@ -300,7 +300,7 @@ export const VoiceMasteringRack: React.FC<VoiceMasteringRackProps> = ({
                 onChange={(val) => onConfigChange((p) => ({ ...p, compressorRatio: val }))}
               />
               <StudioFader
-                label="Makeup Gain"
+                label="Makeup gain"
                 min={-3}
                 max={9}
                 step={0.5}
@@ -313,22 +313,22 @@ export const VoiceMasteringRack: React.FC<VoiceMasteringRackProps> = ({
             </div>
           </div>
 
-          <div className="bg-surface p-3.5 rounded-md border border-line space-y-3">
+          <div className="p-4 bg-surface space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-content flex items-center gap-1.5">
                 <Activity className="w-3.5 h-3.5 text-brand" />
-                <span>4-Band Parametric Mastering Equalizer</span>
+                <span>4-band parametric equalizer</span>
               </span>
               <StudioSwitch
                 size="sm"
                 checked={studioConfig.highPassRumbleCut}
                 onChange={(val) => onConfigChange((p) => ({ ...p, highPassRumbleCut: val }))}
-                label="80Hz High-Pass Cut"
+                label="80 Hz high-pass"
               />
             </div>
 
             {/* Live Frequency Response Curve */}
-            <div className="bg-well border border-line rounded p-2">
+            <div className="bg-well rounded p-2">
               <svg
                 viewBox="0 0 360 56"
                 preserveAspectRatio="none"
@@ -357,7 +357,7 @@ export const VoiceMasteringRack: React.FC<VoiceMasteringRackProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <StudioFader
-                label="Low Warmth (120Hz)"
+                label="Low 120 Hz"
                 min={-6}
                 max={10}
                 step={0.5}
@@ -367,7 +367,7 @@ export const VoiceMasteringRack: React.FC<VoiceMasteringRackProps> = ({
                 onChange={(val) => onConfigChange((p) => ({ ...p, lowWarmthGainDb: val }))}
               />
               <StudioFader
-                label="Mid Presence (1.2kHz)"
+                label="Mid 1.2 kHz"
                 min={-6}
                 max={10}
                 step={0.5}
@@ -377,7 +377,7 @@ export const VoiceMasteringRack: React.FC<VoiceMasteringRackProps> = ({
                 onChange={(val) => onConfigChange((p) => ({ ...p, midPresenceGainDb: val }))}
               />
               <StudioFader
-                label="High Air (10kHz)"
+                label="Air 10 kHz"
                 min={-6}
                 max={10}
                 step={0.5}

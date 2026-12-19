@@ -221,7 +221,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     if (!blob) return;
     const url = URL.createObjectURL(blob);
     try {
-      const peaks = await decodePeakEnvelope(url, 32);
+      const peaks = await decodePeakEnvelope(url, 84);
       if (peaks) {
         setClipWaveforms((prev) => ({ ...prev, [clipId]: Array.from(peaks) }));
       }
@@ -234,6 +234,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
 
   const playheadIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const masterAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [masterAudioEl, setMasterAudioEl] = useState<HTMLAudioElement | null>(null);
+  const attachMasterAudio = useCallback((el: HTMLAudioElement | null) => {
+    masterAudioRef.current = el;
+    setMasterAudioEl(el);
+  }, []);
   const clipAudioRef = useRef<HTMLAudioElement | null>(null);
   // Object URL backing the currently auditioned clip, so it can be revoked when the
   // clip is interrupted, replaced, or the component unmounts (not only on `ended`).
@@ -375,17 +380,6 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     const url = await handleRenderMaster();
     if (url) {
       startMasterPlaybackFrom(url, currentTimeSec);
-    }
-  };
-
-  const toggleAuditionMaster = () => {
-    if (!masterAudioUrl) return;
-    if (isAuditioningMaster && masterAudioRef.current) {
-      masterAudioRef.current.pause();
-      setIsAuditioningMaster(false);
-      setIsPlaying(false);
-    } else {
-      startMasterPlaybackFrom(masterAudioUrl, 0);
     }
   };
 
@@ -659,7 +653,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       const url = URL.createObjectURL(wavBlob);
       setMasterAudioUrl(url);
       setIsMasterDirty(false);
-      setTimelineStatus({ text: `Master mix rendered (${actualEndTime.toFixed(1)}s)` });
+      setTimelineStatus({ text: 'Master mix ready' });
       return url;
     } catch (err: any) {
       if (isAbortError(err)) {
@@ -783,7 +777,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
             type="button"
             onClick={() => void handleRenderMaster()}
             disabled={isRenderingMaster}
-            className="vf-btn vf-btn-primary h-8 whitespace-nowrap"
+            className="vf-btn h-8 whitespace-nowrap text-content font-medium"
           >
             <Download className="w-3.5 h-3.5" />
             <span>{isRenderingMaster ? 'Bouncing master…' : 'Export master WAV'}</span>
@@ -1108,6 +1102,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                           style={{
                             left: `${clipLeft}px`,
                             width: `${clipWidth}px`,
+                            borderLeftWidth: '3px',
+                            borderLeftColor: track.color || 'var(--vf-amber)',
                           }}
                         >
                           <div className="flex items-center justify-between gap-1 text-2xs font-mono">
@@ -1171,15 +1167,37 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                           </div>
 
                           {peaks ? (
-                            <div className="flex items-end gap-[2px] h-5 my-0.5 px-0.5" aria-hidden="true">
-                              {peaks.map((pk, idx) => (
-                                <span
-                                  key={idx}
-                                  className="flex-1 bg-brand/70 rounded-[1px]"
-                                  style={{ height: `${Math.max(15, Math.round(pk * 100))}%` }}
-                                />
-                              ))}
-                            </div>
+                            <svg
+                              viewBox={`0 0 ${peaks.length * 2} 28`}
+                              preserveAspectRatio="none"
+                              className="w-full h-7 my-0.5 block"
+                              aria-hidden="true"
+                            >
+                              <line
+                                x1="0"
+                                y1="14"
+                                x2={peaks.length * 2}
+                                y2="14"
+                                stroke="var(--vf-line)"
+                                strokeWidth="0.6"
+                              />
+                              {peaks.map((pk, idx) => {
+                                const h = Math.max(1.5, pk * 12.5);
+                                return (
+                                  <line
+                                    key={idx}
+                                    x1={idx * 2 + 1}
+                                    y1={14 - h}
+                                    x2={idx * 2 + 1}
+                                    y2={14 + h}
+                                    stroke={track.color || 'var(--vf-amber)'}
+                                    strokeOpacity="0.82"
+                                    strokeWidth="1.2"
+                                    strokeLinecap="round"
+                                  />
+                                );
+                              })}
+                            </svg>
                           ) : (
                             <p className="text-2xs text-content-secondary line-clamp-2 leading-tight">
                               {clip.text}
@@ -1206,24 +1224,23 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       {/* Master Mix Deck Bar */}
       {masterAudioUrl && (
         <div className="shrink-0 border-t border-line bg-surface px-3 sm:px-4 py-2">
-          <audio ref={masterAudioRef} src={masterAudioUrl} className="hidden" preload="metadata" />
+          <audio
+            ref={attachMasterAudio}
+            src={masterAudioUrl}
+            onPlay={() => setIsAuditioningMaster(true)}
+            onPause={() => setIsAuditioningMaster(false)}
+            onEnded={() => setIsAuditioningMaster(false)}
+            className="hidden"
+            preload="metadata"
+          />
           <StudioAudioDeck
-            audioElement={masterAudioRef.current}
+            audioElement={masterAudioEl}
             src={masterAudioUrl}
             isPlaying={isAuditioningMaster}
             label="Master Mix"
             meta={isMasterDirty ? 'Changes pending re-bounce' : 'Rendered 24kHz Stereo WAV'}
             downloadName="voxforge_stories_master_mix.wav"
             compact
-            actions={
-              <button
-                type="button"
-                onClick={toggleAuditionMaster}
-                className="vf-btn h-7 px-2.5 text-2xs font-mono"
-              >
-                {isAuditioningMaster ? 'Pause mix' : 'Audition mix'}
-              </button>
-            }
           />
         </div>
       )}

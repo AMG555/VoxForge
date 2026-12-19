@@ -1051,13 +1051,13 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
       </div>
 
       {/* Node Actions Bottom Bar */}
-      <div className="p-3 border-t border-line bg-well flex items-center justify-between text-xs font-mono">
-        <div className="flex items-center space-x-2">
+      <div className="px-3 py-2.5 border-t border-line bg-ink-900 flex items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-1.5 min-w-0">
           {onDuplicateNode && (
             <button
               type="button"
               onClick={() => onDuplicateNode(node.id)}
-              className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded bg-elevated hover:bg-line text-content-secondary hover:text-content transition-colors"
+              className="vf-btn h-7 px-2.5 whitespace-nowrap shrink-0"
               title="Duplicate node (Ctrl+D)"
             >
               <Copy className="w-3.5 h-3.5" />
@@ -1068,7 +1068,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             <button
               type="button"
               onClick={() => onCopyNodeJson(node)}
-              className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded bg-elevated hover:bg-line text-content-secondary hover:text-content transition-colors"
+              className="vf-btn h-7 px-2.5 whitespace-nowrap shrink-0"
               title="Copy JSON to clipboard"
             >
               <Clipboard className="w-3.5 h-3.5" />
@@ -1080,7 +1080,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           <button
             type="button"
             onClick={() => onDeleteNode(node.id)}
-            className="vf-btn vf-tint-danger h-7 px-2.5"
+            className="vf-btn vf-tint-danger h-7 px-2.5 whitespace-nowrap shrink-0"
             title="Delete node (Del)"
           >
             <Trash2 className="w-3.5 h-3.5" />

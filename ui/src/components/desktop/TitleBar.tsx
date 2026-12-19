@@ -5,6 +5,7 @@ import {
   minimizeDesktopWindow,
   toggleMaximizeDesktopWindow,
 } from '../../services/desktopBridge';
+import { Logo } from '../common/Logo';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { useGetSetupStatusQuery } from '../../store/setupApi';
 import { setWizardOpen } from '../../store/setupSlice';
@@ -34,9 +35,7 @@ export const TitleBar: React.FC = () => {
       className="h-9 bg-ink-1000 border-b border-line flex items-center justify-between pl-3 pr-0 select-none shrink-0 z-50"
     >
       <div data-tauri-drag-region className="flex items-center gap-2 min-w-0">
-        <span className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-brand text-ink-1000 font-bold text-2xs tracking-tight">
-          VF
-        </span>
+        <Logo size={18} showText={false} className="shrink-0" />
         <span data-tauri-drag-region className="text-xs font-semibold text-content tracking-tight">
           VoxForge
         </span>

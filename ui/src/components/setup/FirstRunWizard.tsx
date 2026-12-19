@@ -420,7 +420,7 @@ export const FirstRunWizard: React.FC = () => {
                     type="button"
                     onClick={() => void handleFinishInstalled()}
                     disabled={isSavingConfig}
-                    className="vf-btn vf-btn-primary h-8 px-3 text-xs shrink-0 disabled:opacity-50"
+                    className="vf-btn h-8 px-3 text-xs shrink-0 disabled:opacity-50"
                   >
                     Finish setup
                   </button>
@@ -456,7 +456,7 @@ export const FirstRunWizard: React.FC = () => {
                       setInstallError(extractApiError(err?.data, err?.message || 'Native Piper install failed'));
                     }
                   }}
-                  className="vf-btn vf-btn-primary h-8 px-3 text-xs shrink-0 disabled:opacity-50"
+                  className="vf-btn h-8 px-3 text-xs shrink-0 disabled:opacity-50"
                 >
                   {isInstallingPiper && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   <span>
@@ -505,14 +505,14 @@ export const FirstRunWizard: React.FC = () => {
                       onClick={() => dispatch(setSelectedProfile(opt.id))}
                       className={`text-left p-3.5 rounded-lg border transition-all flex flex-col justify-between space-y-2 ${
                         active
-                          ? 'bg-elevated border-line-strong ring-1 ring-brand/40'
-                          : 'bg-elevated border-line hover:border-line-strong'
+                          ? 'bg-elevated border-brand/70'
+                          : 'bg-well border-line hover:border-line-strong'
                       }`}
                     >
                       <div className="space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <Icon className={`w-4 h-4 ${opt.accent}`} />
-                          <span className="text-2xs font-mono px-1.5 py-0.5 rounded bg-app text-content-secondary border border-line">
+                        <div className="flex items-center justify-between gap-2">
+                          <Icon className={`w-4 h-4 ${active ? 'text-brand' : opt.accent}`} />
+                          <span className="text-2xs font-mono text-content-muted">
                             {opt.badge}
                           </span>
                         </div>
@@ -543,7 +543,10 @@ export const FirstRunWizard: React.FC = () => {
                         className="vf-input w-full h-8 px-2.5 text-xs font-mono"
                       />
                     ) : (
-                      <div className="text-xs font-mono text-content-secondary break-all">
+                      <div
+                        className="text-xs font-mono text-content-secondary truncate"
+                        title={runtimeDirDraft || status?.default_runtime_dir || undefined}
+                      >
                         {runtimeDirDraft || status?.default_runtime_dir || 'Detecting...'}
                       </div>
                     )}

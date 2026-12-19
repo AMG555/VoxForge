@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   Search,
@@ -39,11 +39,20 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
   const [modalNotice, setModalNotice] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const workflows = WorkflowStorage.getWorkflows();
 
-  const categories = ['All', 'Dialogue', 'Podcast', 'Radio', 'Video Dubbing', 'General'];
+  const categories = ['All', 'Dialogue', 'Podcast', 'Comms', 'Video Dubbing', 'General'];
 
   const filteredWorkflows = workflows.filter((w) => {
     const matchesSearch =
@@ -168,26 +177,29 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Workflow manager"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="bg-surface border border-line-strong rounded-lg shadow-xl w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div className="bg-surface border border-line-strong rounded-lg shadow-elev2 w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden vf-modal-enter">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-line bg-app flex items-center justify-between shrink-0">
-          <div className="flex items-center space-x-3">
-            <div className="p-2 rounded-md bg-elevated border border-line text-content-secondary">
-              <FolderOpen className="w-5 h-5" />
+        <div className="px-5 py-3.5 border-b border-line bg-ink-900 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="p-1.5 rounded-md bg-elevated border border-line text-content-secondary">
+              <FolderOpen className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-content tracking-wide">
-                Workflow Project Studio
+              <h2 className="text-sm font-semibold text-content">
+                Workflow projects
               </h2>
-                <p className="text-xs font-mono text-content-secondary mt-0.5">
-                Organize, switch, and manage separate production DAG projects
+              <p className="text-xs text-content-muted mt-0.5">
+                Organize, switch, and manage separate production pipelines
               </p>
             </div>
           </div>
 
-          <div className="flex items-center space-x-2">
-            <label className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-elevated hover:bg-line text-content-secondary hover:text-content text-xs font-mono border border-line cursor-pointer transition-colors">
+          <div className="flex items-center gap-2">
+            <label className="vf-btn h-8 text-xs cursor-pointer">
               <Upload className="w-3.5 h-3.5" />
               <span>Import JSON</span>
               <input

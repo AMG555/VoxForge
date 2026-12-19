@@ -38,8 +38,8 @@ export const CanvasMiniMap: React.FC<CanvasMiniMapProps> = ({
   }
 
   // Calculate bounding box of all nodes
-  const mapW = 180;
-  const mapH = 110;
+  const mapW = 148;
+  const mapH = 88;
   const padding = 200;
 
   let minX = 0;
@@ -94,16 +94,18 @@ export const CanvasMiniMap: React.FC<CanvasMiniMapProps> = ({
   };
 
   return (
-    <div className="bg-surface border border-line rounded-lg shadow-lg p-2 select-none text-xs font-mono">
-      <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-line text-2xs text-content-muted">
-        <div className="flex items-center space-x-1.5 text-content-secondary font-semibold">
+    <div className="bg-surface/95 backdrop-blur-sm border border-line rounded-md shadow-elev2 p-1.5 select-none text-xs font-mono">
+      <div className="flex items-center justify-between pb-1 mb-1 border-b border-line text-2xs text-content-muted">
+        <div className="flex items-center gap-1 text-content-secondary font-medium">
           <MapPin className="w-3 h-3" />
-          <span>Mini-Map</span>
+          <span>Map</span>
         </div>
         <button
+          type="button"
           onClick={onToggleOpen}
           className="text-content-muted hover:text-content p-0.5"
           title="Hide Mini-map"
+          aria-label="Hide Mini-map"
         >
           <Minus className="w-3 h-3" />
         </button>

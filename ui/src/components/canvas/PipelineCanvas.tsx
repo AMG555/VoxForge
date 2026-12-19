@@ -320,7 +320,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [nodeSearchQuery, setNodeSearchQuery] = useState('');
   const [showMoreMenu, setShowMoreMenu] = useState(false);
-  const [showMiniMap, setShowMiniMap] = useState<boolean>(true);
+  const [showMiniMap, setShowMiniMap] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<{ text: string; type?: 'info' | 'error' } | null>(null);
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameInput, setNameInput] = useState('');
@@ -1757,7 +1757,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
               type="button"
               onClick={handleSaveWorkflow}
               className={`vf-btn h-7 px-2.5 text-2xs font-mono ${
-                isDirty ? 'vf-btn-primary' : ''
+                isDirty ? 'vf-tint-brand' : ''
               }`}
               title="Save workflow (Ctrl+S)"
             >
@@ -1768,16 +1768,16 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         </div>
 
         {/* Studio Primary Toolbar */}
-        <div className="min-h-[44px] py-1.5 border-b border-line bg-surface px-3 sm:px-4 flex flex-wrap items-center justify-between gap-2 z-20">
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0">
+        <div className="min-h-[42px] py-1.5 border-b border-line bg-surface px-3 sm:px-4 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 z-20">
+          <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 min-w-0">
             {onBackToWorkflows && (
               <button
                 onClick={onBackToWorkflows}
-                className="flex items-center space-x-1.5 px-2.5 py-1 rounded bg-elevated hover:bg-line text-content-secondary hover:text-content text-xs font-mono border border-line transition-colors group"
+                className="flex items-center gap-1.5 px-2 py-1 rounded bg-elevated hover:bg-line text-content-secondary hover:text-content text-xs font-mono border border-line transition-colors group shrink-0 whitespace-nowrap"
                 title="Back to Workflows Dashboard"
               >
-                <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
-                <span>Workflows</span>
+                <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform shrink-0" />
+                <span className="hidden 2xl:inline">Workflows</span>
               </button>
             )}
 
@@ -1820,18 +1820,18 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                   setNameInput(pipeline.name);
                   setIsEditingName(true);
                 }}
-                className="flex items-center space-x-1.5 cursor-pointer group hover:bg-elevated px-2 py-1 rounded transition-colors"
+                className="flex items-center gap-1.5 cursor-pointer group hover:bg-elevated px-2 py-1 rounded transition-colors min-w-0"
                 title="Click to rename workflow"
               >
-                <span className="text-xs font-mono font-semibold text-content group-hover:text-content">
+                <span className="text-xs font-mono font-semibold text-content truncate max-w-[160px] whitespace-nowrap">
                   {pipeline.name}
                 </span>
-                  <Edit2 className="w-3 h-3 text-content-muted opacity-0 group-hover:opacity-100 transition-opacity" />
+                <Edit2 className="w-3 h-3 text-content-muted opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
               </div>
             )}
 
-            <span className="text-2xs font-mono text-content-muted bg-app px-2 py-0.5 rounded border border-line">
-              {pipeline.nodes.length} nodes
+            <span className="text-2xs font-mono text-content-muted bg-app px-2 py-0.5 rounded border border-line whitespace-nowrap shrink-0 vf-tnum">
+              {pipeline.nodes.length}n
             </span>
 
             {/* Undo / Redo */}
@@ -1854,11 +1854,11 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
             {/* Selection badge */}
             {selectedNodeIds.size > 0 && (
-              <div className="flex items-center space-x-1.5 bg-elevated px-2.5 py-0.5 rounded border border-line text-2xs font-mono">
+              <div className="flex items-center gap-1 bg-elevated px-2 py-0.5 rounded border border-line text-2xs font-mono whitespace-nowrap shrink-0 vf-tnum">
                 <span className="text-content font-semibold">
                   {selectedNodeIds.size === pipeline.nodes.length
-                    ? `All ${pipeline.nodes.length} selected`
-                    : `${selectedNodeIds.size} selected`}
+                    ? `All ${pipeline.nodes.length}`
+                    : `${selectedNodeIds.size} sel`}
                 </span>
                 <button
                   onClick={handleDeleteSelected}
@@ -1878,7 +1878,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-2 min-w-0 max-w-full">
+          <div className="flex flex-wrap lg:flex-nowrap items-center justify-end gap-1.5 min-w-0 shrink-0">
             {/* Add Node Dropdown */}
             <div className="relative">
               <button
@@ -2306,98 +2306,111 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             </div>
           )}
 
-          {/* Floating Canvas HUD Controls (User Request: Zoom Out only on Button) */}
-          <div className="absolute bottom-5 right-5 z-30 flex items-center space-x-2 select-none">
-            {/* Mini-map */}
-            <CanvasMiniMap
-              nodes={pipeline.nodes}
-              pan={pan}
-              zoom={zoom}
-              containerWidth={canvasContainerRef.current?.clientWidth || 1000}
-              containerHeight={canvasContainerRef.current?.clientHeight || 700}
-              onNavigate={setPan}
-              isOpen={showMiniMap}
-              onToggleOpen={() => setShowMiniMap((m) => !m)}
-            />
-
-            {/* Zoom Controls HUD */}
-            <div className="flex items-center bg-surface border border-line rounded-md shadow-elev2 p-1 gap-1">
-              <button
-                type="button"
-                onClick={handleZoomIn}
-                className="p-1.5 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
-                title="Zoom In"
-                aria-label="Zoom In"
-              >
-                <ZoomIn className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={handleZoomOut}
-                className="p-1.5 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
-                title="Zoom Out"
-                aria-label="Zoom Out"
-              >
-                <ZoomOut className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={handleResetZoom}
-                className="px-2 py-1 rounded hover:bg-elevated text-2xs font-mono vf-tnum text-content-secondary hover:text-content transition-colors"
-                title="Reset to 100%"
-              >
-                {Math.round(zoom * 100)}%
-              </button>
-              <div className="w-px h-4 bg-line" />
-              <button
-                type="button"
-                onClick={handleFitToView}
-                className="p-1.5 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
-                title="Fit to Screen"
-                aria-label="Fit workflow to screen"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={handleResetZoom}
-                className="p-1.5 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
-                title="Center Origin"
-                aria-label="Center origin"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-              <div className="w-px h-4 bg-line" />
-              <button
-                type="button"
-                onClick={handleAutoLayout}
-                className="p-1.5 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
-                title="Auto-Layout DAG (Shift+Alt+L)"
-                aria-label="Auto-layout DAG"
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowShortcutsModal(true)}
-                className="p-1.5 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
-                title="Keyboard Shortcuts Guide (?)"
-                aria-label="Keyboard shortcuts"
-              >
-                <HelpCircle className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          {/* Bottom Hint Banner */}
-          {selectedNodeIds.size <= 1 && (
-            <div className="absolute bottom-5 left-5 z-10 hidden xl:flex items-center space-x-2 px-3 py-1.5 bg-surface border border-line rounded-full text-2xs font-mono text-content-muted pointer-events-none">
-              <Move className="w-3 h-3 text-content-muted" />
-              <span>
-                Drag select · Pan · Dbl-click zoom
-              </span>
+          {/* Optional Mini-Map tucked cleanly in top-right corner */}
+          {showMiniMap && (
+            <div className="absolute top-3 right-3 z-30 select-none">
+              <CanvasMiniMap
+                nodes={pipeline.nodes}
+                pan={pan}
+                zoom={zoom}
+                containerWidth={canvasContainerRef.current?.clientWidth || 1000}
+                containerHeight={canvasContainerRef.current?.clientHeight || 700}
+                onNavigate={setPan}
+                isOpen={showMiniMap}
+                onToggleOpen={() => setShowMiniMap(false)}
+              />
             </div>
           )}
+        </div>
+
+        {/* Docked Canvas Status & Viewport Controls Bar (never covers nodes) */}
+        <div className="h-8 shrink-0 border-t border-line bg-ink-900 px-3 flex items-center justify-between gap-2 select-none z-20">
+          <div className="flex items-center gap-2 text-2xs font-mono text-content-muted min-w-0">
+            <Move className="w-3 h-3 shrink-0" />
+            <span className="truncate hidden sm:inline">
+              Drag select · Pan · Dbl-click zoom
+            </span>
+          </div>
+
+          <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleZoomOut}
+              className="p-1 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
+              title="Zoom Out"
+              aria-label="Zoom Out"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleResetZoom}
+              className="px-1.5 py-0.5 rounded hover:bg-elevated text-2xs font-mono vf-tnum text-content-secondary hover:text-content transition-colors"
+              title="Reset to 100%"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={handleZoomIn}
+              className="p-1 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
+              title="Zoom In"
+              aria-label="Zoom In"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <div className="w-px h-3.5 bg-line mx-1" />
+            <button
+              type="button"
+              onClick={handleFitToView}
+              className="p-1 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
+              title="Fit to Screen"
+              aria-label="Fit workflow to screen"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleResetZoom}
+              className="p-1 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
+              title="Center Origin"
+              aria-label="Center origin"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleAutoLayout}
+              className="p-1 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
+              title="Auto-Layout DAG (Shift+Alt+L)"
+              aria-label="Auto-layout DAG"
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+            </button>
+            <div className="w-px h-3.5 bg-line mx-1" />
+            <button
+              type="button"
+              onClick={() => setShowMiniMap((m) => !m)}
+              className={`px-1.5 py-0.5 rounded text-2xs font-mono transition-colors ${
+                showMiniMap
+                  ? 'bg-elevated text-content'
+                  : 'text-content-muted hover:text-content hover:bg-elevated'
+              }`}
+              title={showMiniMap ? 'Hide Mini-map' : 'Show Mini-map'}
+              aria-pressed={showMiniMap}
+            >
+              Map
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowShortcutsModal(true)}
+              className="p-1 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
+              title="Keyboard Shortcuts Guide (?)"
+              aria-label="Keyboard shortcuts"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
         {/* Execution Timeline & Master Audio Drawer (Sliding bottom dock) */}

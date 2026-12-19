@@ -97,6 +97,16 @@ export async function decodePeakEnvelope(src: string, buckets = 96): Promise<Flo
   }
 }
 
+export function formatDeviceLabel(raw?: string | null): string {
+  if (!raw) return 'CPU';
+  const trimmed = raw.trim();
+  if (!trimmed) return 'CPU';
+  if (/^(AMD64|Intel64|x86_64|ARMv8|GenuineIntel|AuthenticAMD)\b/i.test(trimmed) || /Family \d+ Model \d+/i.test(trimmed)) {
+    return 'CPU';
+  }
+  return trimmed;
+}
+
 export function generateCryptoSafeId(prefix = 'id'): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `${prefix}-${crypto.randomUUID()}`;

@@ -34,9 +34,14 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
   const [ratingAlpha, setRatingAlpha] = useState<number>(0);
   const [ratingBeta, setRatingBeta] = useState<number>(0);
   const [syncVariant, setSyncVariant] = useState<'A' | 'B'>('A');
+  const [syncAudioEl, setSyncAudioEl] = useState<HTMLAudioElement | null>(null);
+  const [alphaAudioEl, setAlphaAudioEl] = useState<HTMLAudioElement | null>(null);
+  const [betaAudioEl, setBetaAudioEl] = useState<HTMLAudioElement | null>(null);
   const syncAudioRef = useRef<HTMLAudioElement | null>(null);
-  const alphaAudioRef = useRef<HTMLAudioElement | null>(null);
-  const betaAudioRef = useRef<HTMLAudioElement | null>(null);
+  const attachSyncAudio = (el: HTMLAudioElement | null) => {
+    syncAudioRef.current = el;
+    setSyncAudioEl(el);
+  };
 
   const usableVoices = useMemo(() => voices.filter((v) => v.engine_id !== 'mock-tts'), [voices]);
   const voiceOptions = useMemo<StudioSelectOption<string>[]>(
@@ -371,13 +376,13 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                 </div>
               </div>
               <audio
-                ref={syncAudioRef}
+                ref={attachSyncAudio}
                 src={syncVariant === 'A' ? audioUrlA : audioUrlB}
                 className="hidden"
                 preload="metadata"
               />
               <StudioAudioDeck
-                audioElement={syncAudioRef.current}
+                audioElement={syncAudioEl}
                 src={syncVariant === 'A' ? audioUrlA : audioUrlB}
                 label={`Variant ${syncVariant}`}
                 meta={syncVariant === 'A' ? voiceA : voiceB}
@@ -456,8 +461,8 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                     <span className="text-xs font-semibold text-content font-mono">Sample Alpha</span>
                     <span className="text-2xs text-content-muted font-mono">Anonymized</span>
                   </div>
-                  <audio ref={alphaAudioRef} src={blindSwap ? audioUrlB : audioUrlA} className="hidden" preload="metadata" />
-                  <StudioAudioDeck audioElement={alphaAudioRef.current} src={blindSwap ? audioUrlB : audioUrlA} compact />
+                  <audio ref={setAlphaAudioEl} src={blindSwap ? audioUrlB : audioUrlA} className="hidden" preload="metadata" />
+                  <StudioAudioDeck audioElement={alphaAudioEl} src={blindSwap ? audioUrlB : audioUrlA} compact />
                   <div>
                     <div className="text-2xs font-mono text-content-secondary mb-1">Perceived naturalness (MOS):</div>
                     <div className="flex items-center gap-1">
@@ -485,8 +490,8 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                     <span className="text-xs font-semibold text-content font-mono">Sample Beta</span>
                     <span className="text-2xs text-content-muted font-mono">Anonymized</span>
                   </div>
-                  <audio ref={betaAudioRef} src={blindSwap ? audioUrlA : audioUrlB} className="hidden" preload="metadata" />
-                  <StudioAudioDeck audioElement={betaAudioRef.current} src={blindSwap ? audioUrlA : audioUrlB} compact />
+                  <audio ref={setBetaAudioEl} src={blindSwap ? audioUrlA : audioUrlB} className="hidden" preload="metadata" />
+                  <StudioAudioDeck audioElement={betaAudioEl} src={blindSwap ? audioUrlA : audioUrlB} compact />
                   <div>
                     <div className="text-2xs font-mono text-content-secondary mb-1">Perceived naturalness (MOS):</div>
                     <div className="flex items-center gap-1">

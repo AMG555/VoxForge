@@ -90,7 +90,7 @@ import {
 import {
   transliterateToNativeScript,
 } from '../../services/transliterateService';
-import { generateCryptoSafeId, isCustomVoice } from '../../utils/voiceHelpers';
+import { formatDeviceLabel, generateCryptoSafeId, isCustomVoice } from '../../utils/voiceHelpers';
 
 export interface VoiceTake {
   id: string;
@@ -2543,7 +2543,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 <h1 className="text-base font-semibold text-content tracking-tight truncate">
                   {selectedVoice?.name || 'Selected Voice'}
                 </h1>
-                {selectedVoice && getEngineBadge(selectedVoice.engine_id)}
+                {selectedVoice && selectedVoice.engine_id !== 'edge-tts' && getEngineBadge(selectedVoice.engine_id)}
               </div>
               <div className="flex items-center gap-2 text-2xs text-content-muted font-mono vf-tnum mt-0.5">
                 <span>{languageLabel(selectedVoice?.language)} · {selectedVoice?.sample_rate_hz} Hz</span>
@@ -3468,7 +3468,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 const canStartIndic = Boolean(isIndicPrompt && runtimeStatus?.python_packages?.indicf5);
                 const canStartOmni = Boolean(runtimeStatus?.python_packages?.omnivoice);
                 const backendLabel = neuralBackendLabel || neuralSidecar?.backend || '';
-                const deviceName = neuralSidecar?.device_name ? ` (${neuralSidecar.device_name})` : '';
+                const deviceName = neuralSidecar?.device_name ? ` (${formatDeviceLabel(neuralSidecar.device_name)})` : '';
                 if (neuralStarting) {
                   return (
                     <div className="px-3.5 py-2.5 rounded-lg bg-elevated border border-line text-xs flex flex-wrap items-center justify-between gap-2">
@@ -3959,12 +3959,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               )}
 
               {signalReport && activeSignalTakeId === (activeTakeId || 'active') && (
-                <div className="p-3.5 rounded-lg bg-well border border-line space-y-2.5 animate-in fade-in duration-150">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center space-x-2">
+                <div className="rounded-lg bg-well border border-line divide-y divide-line vf-enter">
+                  <div className="flex items-center justify-between px-3.5 py-2.5">
+                    <div className="flex items-center gap-2">
                       <ShieldCheck className={`w-4 h-4 ${signalReport.is_clean ? 'text-success' : 'text-content'}`} />
-                      <span className="text-xs font-bold text-content font-mono tracking-wider">
-                        Signal Health Diagnostic Report
+                      <span className="text-xs font-semibold text-content">
+                        Signal health diagnostic report
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -3988,27 +3988,27 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     </div>
                   </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-2xs font-mono">
-                      <div className="bg-surface p-2 rounded border border-elevated">
-                        <span className="text-content-muted block">Peak Level</span>
-                      <span className="text-content font-bold">{signalReport.metrics.peak_dbfs.toFixed(1)} dBFS</span>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line text-2xs font-mono vf-tnum bg-surface/60">
+                    <div className="px-3.5 py-2">
+                      <span className="text-content-muted font-sans block">Peak level</span>
+                      <span className="text-content font-semibold">{signalReport.metrics.peak_dbfs.toFixed(1)} dBFS</span>
                     </div>
-                      <div className="bg-surface p-2 rounded border border-elevated">
-                        <span className="text-content-muted block">RMS Energy</span>
-                      <span className="text-content font-bold">{signalReport.metrics.rms_dbfs.toFixed(1)} dBFS</span>
+                    <div className="px-3.5 py-2">
+                      <span className="text-content-muted font-sans block">RMS energy</span>
+                      <span className="text-content font-semibold">{signalReport.metrics.rms_dbfs.toFixed(1)} dBFS</span>
                     </div>
-                      <div className="bg-surface p-2 rounded border border-elevated">
-                        <span className="text-content-muted block">Est. SNR</span>
-                      <span className="text-content font-bold">{signalReport.metrics.snr_estimate_db.toFixed(1)} dB</span>
+                    <div className="px-3.5 py-2">
+                      <span className="text-content-muted font-sans block">Est. SNR</span>
+                      <span className="text-content font-semibold">{signalReport.metrics.snr_estimate_db.toFixed(1)} dB</span>
                     </div>
-                      <div className="bg-surface p-2 rounded border border-elevated">
-                        <span className="text-content-muted block">Duration / Rate</span>
-                      <span className="text-content font-bold">{signalReport.metrics.duration_seconds.toFixed(2)}s @ {signalReport.metrics.sample_rate / 1000}kHz</span>
+                    <div className="px-3.5 py-2">
+                      <span className="text-content-muted font-sans block">Duration / rate</span>
+                      <span className="text-content font-semibold">{signalReport.metrics.duration_seconds.toFixed(2)}s @ {signalReport.metrics.sample_rate / 1000} kHz</span>
                     </div>
                   </div>
 
                   {signalReport.anomalies.length > 0 ? (
-                    <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                    <div className="p-2.5 space-y-1.5 max-h-36 overflow-y-auto">
                       {signalReport.anomalies.map((anomaly: any, idx: number) => (
                         <div
                           key={idx}
@@ -4040,7 +4040,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       ))}
                     </div>
                   ) : (
-                    <p className="text-2xs text-content-secondary font-mono">
+                    <p className="px-3.5 py-2 text-2xs text-content-secondary font-mono">
                       No clipping runs, prolonged silence holes, or sudden level jumps detected.
                     </p>
                   )}
@@ -4687,7 +4687,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               {selectedVoice?.name} · {selectedVoice?.sample_rate_hz || 24000} Hz · {audioPrecision}-bit
               {selectedVoice?.engine_id === 'qwen3-tts'
                 ? neuralRunning && neuralReady
-                  ? ` · ${neuralBackendLabel || 'Neural'} Sidecar${neuralSidecar?.device_name ? ` (${neuralSidecar.device_name})` : ''}`
+                  ? ` · ${neuralBackendLabel || 'Neural'} Sidecar${neuralSidecar?.device_name ? ` (${formatDeviceLabel(neuralSidecar.device_name)})` : ''}`
                   : neuralStarting
                   ? ' · Sidecar loading…'
                   : ' · Native Rust fallback'
@@ -4874,14 +4874,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
                     <div className="sm:col-span-4">
                       <label htmlFor="vox-clone-lang-select" className="block text-2xs font-semibold text-content-secondary mb-1">
-                        Language ({ALL_646_LANGUAGES.length})
+                        Language
                       </label>
                       <StudioSelect
                         id="vox-clone-lang-select"
                         aria-label="Reference language"
                         value={cloneLanguage}
                         searchable
-                        searchPlaceholder="Filter 646 languages…"
+                        searchPlaceholder={`Filter ${ALL_646_LANGUAGES.length} languages…`}
                         onChange={(nextLanguage) => {
                           cloneDetectionAbortRef.current?.abort();
                           cloneDetectionAbortRef.current = null;
@@ -4967,7 +4967,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   {neuralRunning && neuralReady && (
                     <div className="pt-1.5 border-t border-line/60 text-2xs font-mono text-content-secondary">
                       Neural sidecar ready: {neuralBackendLabel || neuralSidecar?.backend}
-                      {neuralSidecar?.device_name ? ` (${neuralSidecar.device_name})` : ''} · {neuralSidecar?.cloning_capable ? 'zero-shot cloning active' : 'cloning unsupported by current backend'}
+                      {neuralSidecar?.device_name ? ` · ${formatDeviceLabel(neuralSidecar.device_name)}` : ''} · {neuralSidecar?.cloning_capable ? 'zero-shot cloning active' : 'cloning unsupported by current backend'}
                     </div>
                   )}
                   {neuralRunning && !neuralReady && neuralSidecar?.error && (
@@ -5219,10 +5219,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                           <button
                             type="button"
                             onClick={startRecording}
-                            className="vf-btn vf-btn-primary h-8 px-4 text-xs shrink-0"
+                            className="vf-btn vf-tint-danger h-8 px-4 text-xs shrink-0 font-medium"
                           >
-                            <Mic className="w-4 h-4" />
-                            <span>Start Recording</span>
+                            <span className="w-2 h-2 rounded-full bg-danger shrink-0" aria-hidden />
+                            <span>Start recording</span>
                           </button>
                         </div>
                       ) : (

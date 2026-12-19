@@ -63,7 +63,7 @@ export const ENGINE_REFERENCE_MAP: Record<string, EngineReferenceInfo> = {
     ],
     cons: [
       'Single-speaker preset per weight file (no zero-shot voice cloning)',
-      'Requires downloading at least one `.onnx` voice weight from Model Catalog',
+      'Requires downloading at least one .onnx voice weight from Model Catalog',
     ],
     bestFor: [
       'Air-gapped offline narration & local CPU voice agents',
@@ -126,7 +126,7 @@ export const ENGINE_REFERENCE_MAP: Record<string, EngineReferenceInfo> = {
     name: 'OpenAI & OpenRouter Cloud Gateway',
     category: 'BYO-Key Cloud Speech Router',
     description:
-      'Direct API router dispatching `/v1/audio/speech` requests to OpenAI TTS (`tts-1`, `tts-1-hd`, `gpt-4o-mini-tts`) or compatible OpenRouter endpoints using your own API key.',
+      'Direct API router dispatching /v1/audio/speech requests to OpenAI TTS (tts-1, tts-1-hd, gpt-4o-mini-tts) or compatible OpenRouter endpoints using your own API key.',
     docsUrl: 'https://platform.openai.com/docs/guides/text-to-speech',
     docsLabel: 'OpenAI TTS Docs',
     license: 'Pay-per-use API Key',
@@ -138,7 +138,7 @@ export const ENGINE_REFERENCE_MAP: Record<string, EngineReferenceInfo> = {
       'Drop-in compatibility for OpenAI commercial voices',
     ],
     cons: [
-      'Requires paid API key (`OPENAI_API_KEY`) and sends text externally',
+      'Requires paid API key (OPENAI_API_KEY) and sends text externally',
       'No local zero-shot cloning',
     ],
     bestFor: [

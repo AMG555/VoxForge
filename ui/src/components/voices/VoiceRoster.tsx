@@ -77,10 +77,10 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
         <button
           type="button"
           onClick={onOpenClone}
-          className="vf-btn vf-btn-primary w-full justify-center h-8 text-xs"
+          className="vf-btn w-full justify-center h-8 text-xs font-medium text-content"
           title="Clone a new voice from microphone, file, or URL"
         >
-          <Plus className="w-3.5 h-3.5" />
+          <Plus className="w-3.5 h-3.5 text-brand" />
           <span>Clone voice</span>
         </button>
 
@@ -207,7 +207,7 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
                   selected ? 'bg-elevated border-brand' : 'border-transparent hover:bg-elevated/45'
                 }`}
               >
-                <div className="flex items-center gap-1 px-2.5 py-2">
+                <div className="flex items-center gap-1 px-2.5 py-1.5">
                   <button
                     type="button"
                     role="option"
@@ -235,8 +235,8 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
                           : voice.language}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between gap-1.5 mt-0.5 text-2xs text-content-muted">
-                      <span className="font-mono">{engineTag}</span>
+                    <div className="flex items-center justify-between gap-1.5 text-2xs text-content-muted leading-tight">
+                      <span className="font-mono opacity-80">{engineTag}</span>
                       <span className="flex items-center gap-1.5 shrink-0">
                         {isLow && <span className="text-content-muted">compact</span>}
                         {custom && voice.similarity_score !== undefined && (

@@ -412,8 +412,7 @@
     font-size: 11px;
     font-weight: 600;
     line-height: 16px;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
+    letter-spacing: 0.015em;
     color: var(--vf-text-muted);
   }
   .vf-chip {

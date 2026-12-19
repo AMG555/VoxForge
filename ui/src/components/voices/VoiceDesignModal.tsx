@@ -182,13 +182,13 @@ export const VoiceDesignModal: React.FC<VoiceDesignModalProps> = ({
             </div>
           </div>
 
-          <div className="p-3.5 bg-well rounded-md border border-line space-y-3">
-            <div className="flex items-center justify-between border-b border-line pb-2">
-              <span className="vf-label flex items-center gap-1.5">
-                <Sliders className="w-3.5 h-3.5 text-brand" />
-                <span>5-Axis Latent Director</span>
+          <div className="pt-3 border-t border-line space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-content flex items-center gap-1.5">
+                <Sliders className="w-3.5 h-3.5 text-content-muted" />
+                <span>Tone &amp; delivery controls</span>
               </span>
-              <span className="text-2xs font-mono text-content-muted">Dbl-click resets axis</span>
+              <span className="text-2xs text-content-muted">Double-click resets</span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3">
@@ -269,12 +269,12 @@ export const VoiceDesignModal: React.FC<VoiceDesignModalProps> = ({
             {isDesigning ? (
               <>
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Synthesizing…</span>
+                <span>Creating profile…</span>
               </>
             ) : (
               <>
                 <Sliders className="w-3.5 h-3.5" />
-                <span>Synthesize Voice</span>
+                <span>Create voice profile</span>
               </>
             )}
           </button>
