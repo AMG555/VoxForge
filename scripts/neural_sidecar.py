@@ -95,7 +95,7 @@ MAX_PROMPT_CACHE_ENTRIES = 8
 # base64, so payloads can be sizeable, but the server must never trust the client's
 # `Content-Length` and read an unbounded amount into memory.
 MAX_REQUEST_BYTES = 64 * 1024 * 1024
-PROMPT_CACHE_SCHEMA = "v3"
+PROMPT_CACHE_SCHEMA = "v4"
 DEFAULT_OMNIVOICE_STEPS = 32
 MAX_PITCH_SEMITONES = 24.0
 MIN_REFERENCE_SECONDS = 0.25
@@ -280,6 +280,100 @@ class VoiceClonePromptCache:
 _PROMPT_CACHE = VoiceClonePromptCache(
     max_entries=MAX_PROMPT_CACHE_ENTRIES,
     cache_dir=_default_prompt_cache_dir(),
+)
+
+
+class VoiceCloneTranscriptCache:
+    """Bounded cache of validated auto-transcripts keyed by cleaned reference audio.
+
+    Prompt creation is fast once the reference transcript is known, but running
+    Malayalam ASR on every request is expensive. Caching the validated transcript
+    separately lets repeat requests with no supplied transcript skip ASR while
+    keeping the prompt cache keyed honestly by (audio, transcript).
+    """
+
+    def __init__(
+        self,
+        max_entries: int = MAX_PROMPT_CACHE_ENTRIES,
+        cache_dir: Optional[Path] = None,
+    ):
+        self.max_entries = max(1, int(max_entries))
+        self.cache_dir = cache_dir
+        self._entries: "OrderedDict[str, str]" = OrderedDict()
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def compute_key(
+        audio_bytes: bytes,
+        language: Optional[str],
+        asr_tag: str = "",
+    ) -> str:
+        hasher = hashlib.sha256()
+        hasher.update(b"transcript:")
+        hasher.update(audio_bytes)
+        hasher.update(b":")
+        hasher.update((language or "").encode("utf-8"))
+        hasher.update(b":")
+        hasher.update(asr_tag.encode("utf-8"))
+        return hasher.hexdigest()
+
+    def get(self, key: str) -> Optional[str]:
+        with self._lock:
+            if key in self._entries:
+                self._entries.move_to_end(key)
+                return self._entries[key]
+        if self.cache_dir is not None:
+            disk_path = self.cache_dir / f"{key}.json"
+            if disk_path.is_file():
+                try:
+                    data = json.loads(disk_path.read_text(encoding="utf-8"))
+                    text = str(data.get("text") or "").strip()
+                    if text:
+                        self.put(key, text, persist=False)
+                        return text
+                except Exception as exc:
+                    log.debug("Ignoring unreadable transcript cache %s: %s", disk_path, exc)
+        return None
+
+    def put(self, key: str, text: str, persist: bool = True) -> None:
+        cleaned = str(text or "").strip()
+        if not cleaned:
+            return
+        with self._lock:
+            if key in self._entries:
+                self._entries.move_to_end(key)
+            self._entries[key] = cleaned
+            while len(self._entries) > self.max_entries:
+                self._entries.popitem(last=False)
+        if persist and self.cache_dir is not None:
+            try:
+                self.cache_dir.mkdir(parents=True, exist_ok=True)
+                disk_path = self.cache_dir / f"{key}.json"
+                tmp_path = self.cache_dir / f"{key}.tmp.json"
+                tmp_path.write_text(
+                    json.dumps({"text": cleaned}, ensure_ascii=False),
+                    encoding="utf-8",
+                )
+                os.replace(tmp_path, disk_path)
+                cap = max(self.max_entries * 4, 32)
+                cached_files = sorted(
+                    self.cache_dir.glob("*.json"),
+                    key=lambda p: p.stat().st_mtime,
+                    reverse=True,
+                )
+                for stale in cached_files[cap:]:
+                    stale.unlink(missing_ok=True)
+            except Exception as exc:
+                log.debug("Failed persisting transcript %s: %s", key, exc)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+
+
+_TRANSCRIPT_CACHE = VoiceCloneTranscriptCache(
+    max_entries=MAX_PROMPT_CACHE_ENTRIES,
+    cache_dir=_default_prompt_cache_dir() / "transcripts",
 )
 
 _MACROLANGUAGE_MAP: Dict[str, str] = {
@@ -876,10 +970,13 @@ def _malayalam_asr_health() -> Dict[str, Any]:
     spec = _malayalam_asr_model_spec()
     path = Path(spec).expanduser()
     cache_dir = path if path.is_dir() else _asr_cache_root() / _safe_model_dir_name(spec)
-    ready = bool(cache_dir.is_dir() and _has_ct2_whisper_model(cache_dir))
+    model_cached = bool(cache_dir.is_dir() and _has_ct2_whisper_model(cache_dir))
+    package_available = _module_available("faster_whisper")
     return {
         "malayalam_asr_model": _malayalam_asr_model_label(),
-        "malayalam_asr_ready": ready,
+        "malayalam_asr_ready": bool(model_cached and package_available),
+        "malayalam_asr_model_cached": model_cached,
+        "faster_whisper_available": package_available,
         "malayalam_asr_downloading": _asr_ml_download_lock.locked(),
         "malayalam_asr_error": _asr_ml_download_error,
     }
@@ -1279,10 +1376,27 @@ def _malayalam_asr_unavailable_reason() -> str:
         )
     if _asr_ml_download_error:
         return f"Malayalam ASR model unavailable: {_asr_ml_download_error}"
+    if not _module_available("faster_whisper"):
+        return (
+            "faster-whisper package is not installed in the neural sidecar runtime; "
+            "install it from Runtime Setup (or `pip install faster-whisper`) to enable "
+            "Malayalam auto-transcription"
+        )
     return (
         "Malayalam ASR model unavailable; set VOXFORGE_MALAYALAM_ASR_MODEL to a local "
-        "CTranslate2 model directory or allow the one-time download"
+        "CTranslate2 directory or allow the one-time download"
     )
+
+
+def _transcript_cache_asr_tag(language: Optional[str]) -> str:
+    """Identify which ASR backend produced a cached auto-transcript."""
+    base = ""
+    if language and str(language).strip().upper() != "AUTO":
+        base = normalize_language_code(language).split("-")[0].lower()
+    if base == "ml":
+        return f"ml:{_malayalam_asr_model_label()}"
+    override = os.environ.get("VOXFORGE_WHISPER_MODEL", "").strip()
+    return f"general:{override or 'small-unless-cached'}"
 
 
 def _prefetch_general_asr_async() -> None:
@@ -3643,6 +3757,30 @@ def _stitch_audio_chunks(
     return np.concatenate(out)
 
 
+def _estimate_omnivoice_fallback_duration(
+    text: str, language: str, speed: float = 1.0
+) -> float:
+    """Rough spoken duration for audio-only OmniVoice prompts.
+
+    OmniVoice's own duration estimator substitutes ``"Nice to meet you."`` /
+    25 reference tokens when the reference transcript is missing, which makes
+    cloned output collapse to a second or two of gibberish. Passing an explicit
+    duration keeps the target length tied to the requested text instead.
+    """
+    raw = " ".join(str(text or "").split())
+    alpha_digits = sum(1 for ch in raw if ch.isalnum())
+    if not raw or alpha_digits == 0:
+        return 1.5
+    char_based = _count_script_chars(raw, _CHAR_BASED_SCRIPTS)
+    if char_based > 0 and char_based >= alpha_digits * 0.5:
+        seconds = 0.2 + alpha_digits / 5.5
+    else:
+        seconds = 0.25 + alpha_digits / 13.5
+    safe_speed = max(0.25, min(4.0, float(speed or 1.0)))
+    seconds = seconds / safe_speed
+    return max(1.2, min(120.0, round(seconds, 2)))
+
+
 def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
     global _LAST_SYNTH_META
     _LAST_SYNTH_META = {
@@ -3732,11 +3870,20 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
     _LAST_SYNTH_META["num_step"] = refinement_steps
     _LAST_SYNTH_META["preprocess_prompt"] = preprocess_prompt
 
-    # Fast pre-decode cache probe: on repeat OmniVoice synthesis, bypass base64 decode,
-    # 80Hz highpass, temp WAV disk I/O, and speaker encoder completely.
+    # Fast pre-decode cache probe: on repeat OmniVoice synthesis with a supplied
+    # transcript, bypass base64 decode, 80Hz highpass, temp WAV disk I/O, and
+    # speaker encoder completely. Never probe or alias the raw key when the
+    # transcript is missing: that key would be indistinguishable from a
+    # previously cached audio-only/degraded prompt and would poison later
+    # auto-transcription attempts.
     raw_prompt_key: Optional[str] = None
     cached_prompt: Any = None
-    if ref_audio_raw and ACTIVE_BACKEND == "omnivoice" and not isolate_vocals:
+    if (
+        ref_audio_raw
+        and ACTIVE_BACKEND == "omnivoice"
+        and not isolate_vocals
+        and initial_transcript
+    ):
         raw_prompt_key = _compute_raw_prompt_key(
             "omnivoice",
             ref_audio_raw,
@@ -3765,6 +3912,7 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
     else:
         ref_samples, ref_sr, tmp_path = (np.zeros(0, dtype=np.float32), 24000, None)
 
+    window_transcript_dropped = False
     try:
         if tmp_path and ref_samples.size > 0:
             if isolate_vocals:
@@ -3773,7 +3921,9 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
             win_samples, adjusted_transcript = prepare_reference_window(
                 ref_samples, ref_sr, cleaned_transcript
             )
-            if had_transcript and adjusted_transcript is None:
+            window_transcript_dropped = had_transcript and adjusted_transcript is None
+            if window_transcript_dropped:
+                _LAST_SYNTH_META["reference_transcript_source"] = "none"
                 _meta_warn(
                     "Reference audio exceeded 20s; selected the cleanest ~15s passage and "
                     "dropped the full-length transcript."
@@ -3797,15 +3947,32 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                         "transcription. Supply reference_transcript for best fidelity."
                     )
                 else:
-                    validated, reason = auto_transcribe_reference(
-                        tmp_path, reference_language, reference_duration_s
+                    transcript_cache_key = VoiceCloneTranscriptCache.compute_key(
+                        cleaned_wav_bytes,
+                        reference_language,
+                        _transcript_cache_asr_tag(reference_language),
                     )
+                    cached_auto = _TRANSCRIPT_CACHE.get(transcript_cache_key)
+                    validated: Optional[str] = None
+                    reason: Optional[str] = None
+                    if cached_auto:
+                        validated, reason = validate_auto_transcript(
+                            cached_auto, reference_language, reference_duration_s
+                        )
+                    cache_hit = bool(validated)
+                    if not validated:
+                        validated, reason = auto_transcribe_reference(
+                            tmp_path, reference_language, reference_duration_s
+                        )
+                        if validated:
+                            _TRANSCRIPT_CACHE.put(transcript_cache_key, validated)
                     if validated:
                         cleaned_transcript = validated
                         _LAST_SYNTH_META["reference_transcript_source"] = "auto"
                         _meta_warn(
-                            "Reference transcript was auto-transcribed; verify its accuracy "
-                            "or supply a transcript for best cloning fidelity."
+                            "Reference transcript was auto-transcribed"
+                            + (" (cached)" if cache_hit else "")
+                            + "; verify its accuracy or supply a transcript for best cloning fidelity."
                         )
                     else:
                         _meta_warn(
@@ -3861,7 +4028,16 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                             prompt_kw["ref_text"] = ""
                         cached_prompt = _tts_model.create_voice_clone_prompt(**prompt_kw)
                         _PROMPT_CACHE.put(prompt_key, cached_prompt)
-                        if raw_prompt_key is not None:
+                        # Only alias the pre-decode raw key when the prompt was
+                        # built from the full reference with the supplied
+                        # transcript. Auto-transcribed or window-dropped
+                        # transcripts must not be stored under the raw key.
+                        if (
+                            raw_prompt_key is not None
+                            and initial_transcript is not None
+                            and cleaned_transcript == initial_transcript
+                            and not window_transcript_dropped
+                        ):
                             _PROMPT_CACHE.put(raw_prompt_key, cached_prompt)
                 elif cached_prompt is not None and raw_prompt_key is not None:
                     # Keep RAM cache hot on hits loaded from disk
@@ -3880,12 +4056,25 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                 text_chunks = split_text_for_inference(
                     text, max_chars=240, per_sentence=split_sentences, min_chars=12
                 )
+                # Audio-only clones have no aligned reference transcript, so
+                # OmniVoice's dummy duration heuristic collapses target audio to
+                # ~1s. Supply a text-derived duration per chunk instead.
+                audio_only_fallback = bool(tmp_path) and cleaned_transcript is None
+
+                def _generate_chunk(chunk_txt: str) -> Any:
+                    gen_kw = dict(base_kw)
+                    if audio_only_fallback:
+                        gen_kw["duration"] = _estimate_omnivoice_fallback_duration(
+                            chunk_txt, language, speed
+                        )
+                    return _tts_model.generate(text=chunk_txt, **gen_kw)
+
                 if len(text_chunks) <= 1:
-                    res = _tts_model.generate(text=text_chunks[0] if text_chunks else text, **base_kw)
+                    res = _generate_chunk(text_chunks[0] if text_chunks else text)
                     audio_f32 = _extract_audio_array(res)
                 else:
                     chunk_waves = [
-                        _extract_audio_array(_tts_model.generate(text=chunk_txt, **base_kw))
+                        _extract_audio_array(_generate_chunk(chunk_txt))
                         for chunk_txt in text_chunks
                     ]
                     audio_f32 = _stitch_audio_chunks(

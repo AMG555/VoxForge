@@ -257,7 +257,10 @@ def test_synthesize_preserves_auto_reference_language_for_auto_transcription(mon
     monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
     monkeypatch.setattr(sidecar, "_tts_model", DummyModel())
     monkeypatch.setattr(sidecar, "auto_transcribe_reference", fake_auto_transcribe)
-    sidecar._PROMPT_CACHE.clear()
+    monkeypatch.setattr(sidecar, "_PROMPT_CACHE", sidecar.VoiceClonePromptCache(max_entries=4))
+    monkeypatch.setattr(
+        sidecar, "_TRANSCRIPT_CACHE", sidecar.VoiceCloneTranscriptCache(max_entries=4)
+    )
 
     ref_wav = _wav_bytes_from_f32(_make_tone(220.0, 2.0, 24000, amp=0.15), sr=24000)
     sidecar.synthesize(
@@ -583,6 +586,197 @@ def test_prompt_cache_key_separates_model_and_reference_language():
         "omnivoice", b"audio", "hello", preprocess_tag="v3", context="omnivoice:ckptA:cpu:ml-IN"
     )
     assert len({base, other_model, other_language}) == 3
+
+
+def test_malayalam_asr_health_requires_faster_whisper_package(monkeypatch, tmp_path):
+    model_dir = tmp_path / "ml-model"
+    model_dir.mkdir()
+    (model_dir / "model.bin").write_bytes(b"stub")
+    (model_dir / "tokenizer.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("VOXFORGE_MALAYALAM_ASR_MODEL", str(model_dir))
+    monkeypatch.setattr(sidecar, "_asr_ml_download_error", None)
+    monkeypatch.setattr(
+        sidecar, "_module_available", lambda name: name != "faster_whisper"
+    )
+    health = sidecar._malayalam_asr_health()
+    assert health["malayalam_asr_model_cached"] is True
+    assert health["faster_whisper_available"] is False
+    assert health["malayalam_asr_ready"] is False
+    assert "faster-whisper" in sidecar._malayalam_asr_unavailable_reason()
+
+    monkeypatch.setattr(sidecar, "_module_available", lambda name: True)
+    health = sidecar._malayalam_asr_health()
+    assert health["faster_whisper_available"] is True
+    assert health["malayalam_asr_ready"] is True
+
+
+def test_audio_only_prompt_cache_not_reused_after_asr_becomes_available(monkeypatch):
+    created = []
+    generated = []
+
+    class DummyModel:
+        def create_voice_clone_prompt(self, **kwargs):
+            created.append(dict(kwargs))
+            return {"ref": kwargs.get("ref_text")}
+
+        def generate(self, **kwargs):
+            generated.append(dict(kwargs))
+            return _make_tone(320.0, 0.4, 24000, amp=0.35)
+
+    asr_results = [
+        (None, "transcription unavailable"),
+        ("നമസ്കാരം സുഹൃത്തേ, ഇത് ഒരു പരീക്ഷണമാണ്.", None),
+    ]
+    asr_calls = []
+
+    def fake_auto_transcribe(_wav_path, language, duration_s):
+        asr_calls.append((language, duration_s))
+        return asr_results[len(asr_calls) - 1]
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
+    monkeypatch.setattr(sidecar, "_tts_model", DummyModel())
+    monkeypatch.setattr(sidecar, "auto_transcribe_reference", fake_auto_transcribe)
+    monkeypatch.setattr(sidecar, "_PROMPT_CACHE", sidecar.VoiceClonePromptCache(max_entries=4))
+    monkeypatch.setattr(
+        sidecar, "_TRANSCRIPT_CACHE", sidecar.VoiceCloneTranscriptCache(max_entries=4)
+    )
+
+    ref_wav = _wav_bytes_from_f32(_make_tone(240.0, 2.0, 24000, amp=0.2), sr=24000)
+    req = {
+        "text": "ഇന്ന് രാവിലെ മഴ പെയ്യുന്നുണ്ട്.",
+        "language": "ml-IN",
+        "reference_audio": base64.b64encode(ref_wav).decode("ascii"),
+        "reference_language": "ml-IN",
+    }
+    sidecar.synthesize(dict(req))
+    assert created[0]["ref_text"] == ""
+    assert sidecar._get_last_meta()["reference_transcript_source"] == "none"
+    assert generated[-1]["duration"] >= 1.2
+    assert any("audio-only voice prompt" in w for w in sidecar._get_last_meta()["warnings"])
+
+    # ASR becomes available: same audio must not reuse the cached audio-only prompt.
+    sidecar.synthesize(dict(req))
+    assert len(asr_calls) == 2
+    assert len(created) == 2
+    assert created[1]["ref_text"] == asr_results[1][0]
+    assert sidecar._get_last_meta()["reference_transcript_source"] == "auto"
+    assert "duration" not in generated[-1]
+    assert generated[-1]["voice_clone_prompt"] == {"ref": asr_results[1][0]}
+
+    # Third call reuses both the validated transcript and the aligned prompt.
+    sidecar.synthesize(dict(req))
+    assert len(asr_calls) == 2
+    assert len(created) == 2
+    assert sidecar._get_last_meta()["reference_transcript_source"] == "auto"
+    assert sidecar._get_last_meta()["prompt_cache_hit"] is True
+
+
+def test_long_reference_dropped_transcript_never_aliases_raw_prompt_cache(monkeypatch):
+    decode_calls = []
+    real_decode = sidecar.decode_ref_audio
+
+    def counted_decode(raw):
+        decode_calls.append(1)
+        return real_decode(raw)
+
+    created = []
+
+    class DummyModel:
+        def create_voice_clone_prompt(self, **kwargs):
+            created.append(dict(kwargs))
+            return {"ref": kwargs.get("ref_text")}
+
+        def generate(self, **_kwargs):
+            return _make_tone(320.0, 0.4, 24000, amp=0.35)
+
+    asr_calls = []
+
+    def fake_auto_transcribe(_wav_path, _language, _duration_s):
+        asr_calls.append(1)
+        return ("നമസ്കാരം സുഹൃത്തേ, ഇത് ഒരു പരീക്ഷണമാണ്.", None)
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
+    monkeypatch.setattr(sidecar, "_tts_model", DummyModel())
+    monkeypatch.setattr(sidecar, "decode_ref_audio", counted_decode)
+    monkeypatch.setattr(sidecar, "auto_transcribe_reference", fake_auto_transcribe)
+    monkeypatch.setattr(
+        sidecar,
+        "prepare_reference_window",
+        lambda samples, sr, _text: (samples[: int(sr * 2)], None),
+    )
+    monkeypatch.setattr(sidecar, "_PROMPT_CACHE", sidecar.VoiceClonePromptCache(max_entries=4))
+    monkeypatch.setattr(
+        sidecar, "_TRANSCRIPT_CACHE", sidecar.VoiceCloneTranscriptCache(max_entries=4)
+    )
+
+    ref_wav = _wav_bytes_from_f32(_make_tone(240.0, 3.0, 24000, amp=0.2), sr=24000)
+    req = {
+        "text": "ഇന്ന് രാവിലെ മഴ പെയ്യുന്നുണ്ട്.",
+        "language": "ml-IN",
+        "reference_audio": base64.b64encode(ref_wav).decode("ascii"),
+        "reference_language": "ml-IN",
+        "reference_transcript": "A full-length transcript that no longer matches the sliced window.",
+    }
+    sidecar.synthesize(dict(req))
+    assert len(decode_calls) == 1
+    assert len(asr_calls) == 1
+    assert created[0]["ref_text"] == "നമസ്കാരം സുഹൃത്തേ, ഇത് ഒരു പരീക്ഷണമാണ്."
+    assert sidecar._get_last_meta()["reference_transcript_source"] == "auto"
+    assert any("dropped the full-length transcript" in w for w in sidecar._get_last_meta()["warnings"])
+
+    # Second call must decode again (no raw cache alias), reuse the cached window
+    # transcript, hit the clean prompt cache, and keep source metadata accurate.
+    sidecar.synthesize(dict(req))
+    assert len(decode_calls) == 2
+    assert len(asr_calls) == 1
+    assert len(created) == 1
+    assert sidecar._get_last_meta()["reference_transcript_source"] == "auto"
+    assert sidecar._get_last_meta()["prompt_cache_hit"] is True
+
+
+def test_provided_transcript_raw_cache_hit_reports_provided_source(monkeypatch):
+    decode_calls = []
+    real_decode = sidecar.decode_ref_audio
+    created = []
+
+    def counted_decode(raw):
+        decode_calls.append(1)
+        return real_decode(raw)
+
+    class DummyModel:
+        def create_voice_clone_prompt(self, **kwargs):
+            created.append(dict(kwargs))
+            return {"ref": kwargs.get("ref_text")}
+
+        def generate(self, **_kwargs):
+            return _make_tone(300.0, 0.3, 24000, amp=0.3)
+
+    def fail_auto_transcribe(*_args, **_kwargs):
+        raise AssertionError("auto-transcription must not run when transcript is supplied")
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
+    monkeypatch.setattr(sidecar, "_tts_model", DummyModel())
+    monkeypatch.setattr(sidecar, "decode_ref_audio", counted_decode)
+    monkeypatch.setattr(sidecar, "auto_transcribe_reference", fail_auto_transcribe)
+    monkeypatch.setattr(sidecar, "_PROMPT_CACHE", sidecar.VoiceClonePromptCache(max_entries=4))
+    monkeypatch.setattr(
+        sidecar, "_TRANSCRIPT_CACHE", sidecar.VoiceCloneTranscriptCache(max_entries=4)
+    )
+
+    ref_wav = _wav_bytes_from_f32(_make_tone(240.0, 2.0, 24000, amp=0.2), sr=24000)
+    req = {
+        "text": "ഇന്ന് രാവിലെ മഴ പെയ്യുന്നുണ്ട്.",
+        "language": "ml-IN",
+        "reference_audio": base64.b64encode(ref_wav).decode("ascii"),
+        "reference_language": "ml-IN",
+        "reference_transcript": "ഇത് ഒരു പരീക്ഷണ വാചകമാണ്.",
+    }
+    sidecar.synthesize(dict(req))
+    sidecar.synthesize(dict(req))
+    assert len(decode_calls) == 1
+    assert len(created) == 1
+    assert sidecar._get_last_meta()["reference_transcript_source"] == "provided"
+    assert sidecar._get_last_meta()["prompt_cache_hit"] is True
 
 
 def test_decode_compressed_with_ffmpeg_parses_wav_output(monkeypatch):
