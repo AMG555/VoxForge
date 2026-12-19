@@ -501,7 +501,7 @@ fn build_base_response(check_status: &str, error: Option<String>) -> UpdateCheck
 
     let update_hint = match install_mode {
         "cargo_dev" => {
-            "Running from Cargo build directory. Run `git pull && npm run ui:build && cargo build --release --bin voxforge` or install a release binary.".to_string()
+            "Running from a local Cargo build. Rebuild with npm run ui:build and cargo build --release --bin voxforge, or install a release binary.".to_string()
         }
         mode if writable => format!("In-place SHA-256 verified update supported ({mode})."),
         _ => "Install directory requires elevated permissions; update using the installer package.".to_string(),
