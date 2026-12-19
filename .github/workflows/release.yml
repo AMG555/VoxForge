@@ -240,6 +240,11 @@ jobs:
             exit 0
           fi
           cd packages/voxforge
+          VERSION=$(node -p "require('./package.json').version")
+          if npm view "voxforge@${VERSION}" version >/dev/null 2>&1; then
+            echo "::notice::voxforge@${VERSION} is already published; skipping npm publish."
+            exit 0
+          fi
           npm publish --access public --provenance
 
   publish-checksums:
