@@ -6,6 +6,20 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.13.1] — 2026-12-19
+
+### Fixed
+- **Malayalam cloned-voice stale/poisoned transcript cache**: prompt cache schema is now `v4`; raw transcript cache aliases are stored or probed only when a supplied transcript remains aligned with the clip, never for auto-transcribed or window-dropped references.
+- **Repeat Malayalam auto-transcription latency**: validated auto-transcripts persist in a separate transcript cache keyed by cleaned reference WAV, language, and ASR tag, so repeat requests skip expensive Malayalam ASR while still warning that the transcript was auto-generated.
+- **Malayalam ASR readiness reporting**: health now requires both the fine-tuned model and the `faster-whisper` package, with an explicit unavailable reason when either is missing.
+- **OmniVoice audio-only fallback collapse**: fallback synthesis now derives an explicit duration from the target text instead of relying on a dummy duration that produced ~1s output.
+
+### Changed
+- Embedded Studio UI rebuilt for `0.13.1` version labels.
+- Release workflow npm publishing is idempotent: an already-published version is skipped with a notice instead of failing.
+
+---
+
 ## [0.13.0] — 2026-12-19
 
 ### Added
