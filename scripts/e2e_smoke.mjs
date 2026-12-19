@@ -55,7 +55,7 @@ async function main() {
 
     // Navigate through core views
     await page.getByRole('button', { name: 'Voice Lab' }).click();
-    await page.getByRole('button', { name: /Clone New Voice/i }).waitFor({ timeout: 10000 });
+    await page.getByRole('button', { name: /Clone voice/i }).waitFor({ timeout: 10000 });
     await page.getByRole('button', { name: /Generate Audio/i }).waitFor({ timeout: 10000 });
 
     await page.getByRole('button', { name: 'Catalog' }).click();
