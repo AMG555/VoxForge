@@ -563,6 +563,16 @@ def test_validate_auto_transcript_rejects_hallucinations_and_wrong_script():
     )
     assert bad is None and reason
 
+    # Glued syllable loops (no spaces between repeats) must also be rejected.
+    bad, reason = sidecar.validate_auto_transcript(
+        "வணக்கம் " + "விட்டு" * 12, "ta-IN", 2.1
+    )
+    assert bad is None and reason and "repeated" in reason
+    assert sidecar.contains_degenerate_repetition("வணக்கம் " + "விட்டு" * 12)
+    assert not sidecar.contains_degenerate_repetition(
+        "வணக்கம். இது ஒரு மொழி சோதனை."
+    )
+
 
 def test_prompt_cache_schema_purges_stale_disk_entries(tmp_path):
     stale = tmp_path / "old-key.pt"
@@ -669,6 +679,86 @@ def test_audio_only_prompt_cache_not_reused_after_asr_becomes_available(monkeypa
     assert len(created) == 2
     assert sidecar._get_last_meta()["reference_transcript_source"] == "auto"
     assert sidecar._get_last_meta()["prompt_cache_hit"] is True
+
+
+def test_audio_only_prompt_cache_hit_still_supplies_duration(monkeypatch):
+    created = []
+    generated = []
+
+    class DummyModel:
+        def create_voice_clone_prompt(self, **kwargs):
+            created.append(dict(kwargs))
+            return {"ref": kwargs.get("ref_text")}
+
+        def generate(self, **kwargs):
+            generated.append(dict(kwargs))
+            return _make_tone(320.0, 0.4, 24000, amp=0.35)
+
+    def unavailable_auto_transcribe(_wav_path, _language, _duration_s):
+        return (None, "transcription unavailable")
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
+    monkeypatch.setattr(sidecar, "_tts_model", DummyModel())
+    monkeypatch.setattr(sidecar, "auto_transcribe_reference", unavailable_auto_transcribe)
+    monkeypatch.setattr(sidecar, "_PROMPT_CACHE", sidecar.VoiceClonePromptCache(max_entries=4))
+    monkeypatch.setattr(
+        sidecar, "_TRANSCRIPT_CACHE", sidecar.VoiceCloneTranscriptCache(max_entries=4)
+    )
+
+    ref_wav = _wav_bytes_from_f32(_make_tone(240.0, 2.0, 24000, amp=0.2), sr=24000)
+    req = {
+        "text": "നമസ്കാരം സുഹൃത്തേ, ഇത് ഒരു പരീക്ഷണമാണ്.",
+        "language": "ml-IN",
+        "reference_audio": base64.b64encode(ref_wav).decode("ascii"),
+        "reference_language": "ml-IN",
+        "split_sentences": False,
+    }
+    wav_bytes, sr = sidecar.synthesize(dict(req))
+    assert sr == 24000 and wav_bytes[:4] == b"RIFF"
+    assert len(created) == 1
+    assert generated[-1]["duration"] >= 1.2
+
+    # Repeat while ASR stays unavailable: prompt comes from cache (no temp WAV),
+    # but the audio-only duration override must still be passed to OmniVoice.
+    wav_bytes, sr = sidecar.synthesize(dict(req))
+    assert sr == 24000 and wav_bytes[:4] == b"RIFF"
+    assert len(created) == 1
+    assert sidecar._get_last_meta()["prompt_cache_hit"] is True
+    assert sidecar._get_last_meta()["reference_transcript_source"] == "none"
+    assert generated[-1]["duration"] >= 1.2
+
+
+def test_omnivoice_empty_or_silent_audio_raises_instead_of_encoding_wav(monkeypatch):
+    import pytest
+
+    class EmptyModel:
+        def __init__(self, audio):
+            self.audio = audio
+
+        def generate(self, **kwargs):
+            return self.audio
+
+    ref_wav = _wav_bytes_from_f32(_make_tone(240.0, 2.0, 24000, amp=0.2), sr=24000)
+    req = {
+        "text": "നമസ്കാരം",
+        "language": "ml-IN",
+        "reference_audio": base64.b64encode(ref_wav).decode("ascii"),
+        "reference_language": "ml-IN",
+    }
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
+    monkeypatch.setattr(sidecar, "auto_transcribe_reference", lambda *_a: (None, "unavailable"))
+
+    for audio, expected in (
+        (sidecar.np.zeros(0, dtype=sidecar.np.float32), "produced no audio"),
+        (sidecar.np.zeros(2400, dtype=sidecar.np.float32), "produced silent audio"),
+    ):
+        monkeypatch.setattr(sidecar, "_tts_model", EmptyModel(audio))
+        monkeypatch.setattr(sidecar, "_PROMPT_CACHE", sidecar.VoiceClonePromptCache(max_entries=4))
+        monkeypatch.setattr(
+            sidecar, "_TRANSCRIPT_CACHE", sidecar.VoiceCloneTranscriptCache(max_entries=4)
+        )
+        with pytest.raises(RuntimeError, match=expected):
+            sidecar.synthesize(dict(req))
 
 
 def test_long_reference_dropped_transcript_never_aliases_raw_prompt_cache(monkeypatch):
@@ -1317,10 +1407,143 @@ def test_openai_whisper_uses_fast_deterministic_decode_options(monkeypatch):
     text = sidecar.transcribe_reference_audio("ref.wav", language="en-US", release_after=True)
     assert text and "studio reference" in text
     assert captured["temperature"] == 0.0
+    assert captured["beam_size"] == 5
     assert captured["condition_on_previous_text"] is False
     assert captured["fp16"] is False
     assert captured["language"] == "en"
     assert sidecar._get_last_asr_model() == "small"
+
+
+def test_transcribe_reference_audio_retries_whisper_repetition_loop(monkeypatch):
+    calls = []
+
+    class FakeWhisperModel:
+        device = "cpu"
+
+        def transcribe(self, _path, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                return {
+                    "text": "வணக்கம் " + "விட்டு" * 12,
+                    "language": "ta",
+                    "segments": [],
+                }
+            return {
+                "text": "வணக்கம். இது ஒரு மொழி சோதனை.",
+                "language": "ta",
+                "segments": [],
+            }
+
+    monkeypatch.setattr(
+        sidecar, "_load_whisper_asr", lambda *_a, **_k: ("whisper", FakeWhisperModel())
+    )
+    monkeypatch.setattr(sidecar, "_asr_model_size", "small")
+    monkeypatch.setattr(sidecar, "_release_implicit_asr", lambda: None)
+    text = sidecar.transcribe_reference_audio(
+        "ref.wav", language="ta-IN", release_after=True
+    )
+    assert text == "வணக்கம். இது ஒரு மொழி சோதனை."
+    assert calls[0]["temperature"] == 0.0
+    assert calls[0]["beam_size"] == 5
+    assert calls[1]["temperature"] == 0.2
+    assert calls[1]["beam_size"] is None
+
+
+def test_transcribe_reference_audio_retries_truncated_small_model_output(monkeypatch):
+    calls = []
+
+    class FakeWhisperModel:
+        device = "cpu"
+
+        def transcribe(self, _path, **kwargs):
+            calls.append(kwargs)
+            texts = ["مرحبا", "محبا", "مرحبا هذا اختبار لغوي"]
+            return {
+                "text": texts[min(len(calls) - 1, len(texts) - 1)],
+                "language": "ar",
+                "segments": [],
+            }
+
+    monkeypatch.setattr(
+        sidecar, "_load_whisper_asr", lambda *_a, **_k: ("whisper", FakeWhisperModel())
+    )
+    monkeypatch.setattr(sidecar, "_asr_model_size", "small")
+    monkeypatch.setattr(sidecar, "_release_implicit_asr", lambda: None)
+    # 2.2s of mono 16 kHz audio: "مرحبا" alone is below the 2-unit floor.
+    monkeypatch.setattr(
+        sidecar,
+        "_decode_wav_to_asr_audio",
+        lambda _path: sidecar.np.zeros(int(16000 * 2.2), dtype=sidecar.np.float32),
+    )
+    text = sidecar.transcribe_reference_audio(
+        "ref.wav", language="ar-SA", release_after=True
+    )
+    assert text == "مرحبا هذا اختبار لغوي"
+    assert [c["temperature"] for c in calls] == [0.0, 0.2, 0.3]
+    assert calls[1]["beam_size"] is None
+
+
+def test_synthesize_defaults_omnivoice_seed_and_honors_explicit_seed(monkeypatch):
+    seeds = []
+
+    class DummyModel:
+        def generate(self, **_kwargs):
+            return _make_tone(320.0, 0.4, 24000, amp=0.35)
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
+    monkeypatch.setattr(sidecar, "_tts_model", DummyModel())
+    monkeypatch.setattr(sidecar, "_PROMPT_CACHE", sidecar.VoiceClonePromptCache(max_entries=2))
+    monkeypatch.setattr(
+        sidecar, "_set_deterministic_seed", lambda seed: seeds.append(seed)
+    )
+
+    sidecar.synthesize({"text": "Good morning.", "language": "en-US"})
+    sidecar.synthesize({"text": "Good morning.", "language": "en-US", "seed": 424242})
+    assert seeds == [sidecar.DEFAULT_OMNIVOICE_SEED, 424242]
+
+
+def test_synthesize_retries_omnivoice_default_seed_on_empty_audio(monkeypatch):
+    seeds = []
+    calls = []
+
+    class DummyModel:
+        def generate(self, **_kwargs):
+            calls.append(1)
+            if len(calls) == 1:
+                return sidecar.np.zeros(0, dtype=sidecar.np.float32)
+            return _make_tone(320.0, 0.4, 24000, amp=0.35)
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
+    monkeypatch.setattr(sidecar, "_tts_model", DummyModel())
+    monkeypatch.setattr(sidecar, "_PROMPT_CACHE", sidecar.VoiceClonePromptCache(max_entries=2))
+    monkeypatch.setattr(sidecar, "_set_deterministic_seed", lambda seed: seeds.append(seed))
+
+    wav_bytes, sr = sidecar.synthesize({"text": "ሰላም።", "language": "am-ET"})
+    assert sr == 24000
+    assert wav_bytes[:4] == b"RIFF"
+    assert seeds == [sidecar.DEFAULT_OMNIVOICE_SEED, sidecar.OMNIVOICE_FALLBACK_SEEDS[0]]
+    assert any("seed 1" in w for w in sidecar._LAST_SYNTH_META.get("warnings", []))
+
+
+def test_synthesize_does_not_retry_explicit_seed_on_empty_audio(monkeypatch):
+    seeds = []
+
+    class DummyModel:
+        def generate(self, **_kwargs):
+            return sidecar.np.zeros(0, dtype=sidecar.np.float32)
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
+    monkeypatch.setattr(sidecar, "_tts_model", DummyModel())
+    monkeypatch.setattr(sidecar, "_PROMPT_CACHE", sidecar.VoiceClonePromptCache(max_entries=2))
+    monkeypatch.setattr(sidecar, "_set_deterministic_seed", lambda seed: seeds.append(seed))
+
+    try:
+        sidecar.synthesize({"text": "ሰላም።", "language": "am-ET", "seed": 999})
+    except RuntimeError as exc:
+        assert "produced no audio" in str(exc)
+    else:
+        raise AssertionError("expected RuntimeError for empty explicit-seed output")
+    assert seeds == [999]
 
 
 def test_auto_transcribe_reference_detailed_validates_auto_with_detected_language(monkeypatch):
@@ -1347,7 +1570,7 @@ def test_transcribe_endpoint_reports_asr_model_after_release(monkeypatch):
         lambda _raw: (sidecar.np.zeros(48000, dtype=sidecar.np.float32), 24000, str(fake_wav)),
     )
 
-    def fake_detailed(_path, _lang, _dur):
+    def fake_detailed(_path, _lang, _dur, **_kwargs):
         sidecar._set_last_asr_model("small")
         return (None, "transcript was overly repetitive", "ml", 0.95)
 
@@ -1608,6 +1831,47 @@ def test_validate_auto_transcript_skips_script_check_when_language_auto():
     assert ok is None and "script mismatch" in (reason or "")
 
 
+def test_brahmic_transliteration_repairs_whisper_script_collapse():
+    devanagari_telugu = "नमस्कारम इदिए उक भाशा परेख्षा"
+    converted = sidecar.transliterate_brahmic_script(
+        devanagari_telugu, "telugu"
+    )
+    assert converted
+    assert all(not ("\u0900" <= ch <= "\u097f") for ch in converted)
+    assert any("\u0c00" <= ch <= "\u0c7f" for ch in converted)
+    ok, reason = sidecar.validate_auto_transcript(converted, "te-IN", 3.0)
+    assert ok == converted and reason is None
+
+    devanagari_bengali = "नमूसकर ये ती बाशपोरिखा"
+    bengali = sidecar.transliterate_brahmic_script(
+        devanagari_bengali, "bengali"
+    )
+    assert bengali and any("\u0980" <= ch <= "\u09ff" for ch in bengali)
+    assert sidecar.transliterate_brahmic_script("hello world", "telugu") is None
+    # Devanagari aspirates cannot be represented in Tamil's Unicode block.
+    assert sidecar.transliterate_brahmic_script("खगघ", "tamil") is None
+
+
+def test_auto_transcribe_repairs_script_collapse_before_auto_fallback(monkeypatch):
+    calls = []
+
+    def fake_transcribe(_path, language=None, release_after=False):
+        calls.append((language, release_after))
+        if language is not None:
+            return "नमस्कारम इदिए उक भाशा परेख्षा"
+        raise AssertionError("auto fallback should not run after script repair")
+
+    monkeypatch.setattr(sidecar, "transcribe_reference_audio", fake_transcribe)
+    monkeypatch.setattr(sidecar, "_release_implicit_asr", lambda: None)
+    text, reason, language, probability = sidecar.auto_transcribe_reference_detailed(
+        "ref.wav", "te-IN", 3.0
+    )
+    assert reason is None
+    assert text and any("\u0c00" <= ch <= "\u0c7f" for ch in text)
+    assert language is None and probability is None
+    assert calls == [("te-IN", False)]
+
+
 def test_faster_whisper_releases_adapter_when_requested(monkeypatch):
     released = []
 
@@ -1633,7 +1897,7 @@ def test_transcribe_endpoint_propagates_audio_language_without_transcript(monkey
     monkeypatch.setattr(
         sidecar,
         "auto_transcribe_reference_detailed",
-        lambda _path, _lang, _dur: (None, "transcript too short", "ml", 0.91),
+        lambda _path, _lang, _dur, **_kwargs: (None, "transcript too short", "ml", 0.91),
     )
     monkeypatch.setattr(sidecar.os.path, "exists", lambda _p: False)
 
@@ -1662,7 +1926,7 @@ def test_transcribe_endpoint_returns_text_and_confidence(monkeypatch):
     monkeypatch.setattr(
         sidecar,
         "auto_transcribe_reference_detailed",
-        lambda _path, _lang, _dur: (
+        lambda _path, _lang, _dur, **_kwargs: (
             "Hello, this is a clean studio reference.",
             None,
             "en",
@@ -1686,6 +1950,86 @@ def test_transcribe_endpoint_returns_text_and_confidence(monkeypatch):
     assert body["segments"] == []
 
 
+def test_transcribe_endpoint_keeps_explicit_language_strict_by_default(monkeypatch):
+    payload = json.dumps({"audio_base64": "ZHVtbXk=", "language": "te-IN"}).encode("utf-8")
+    fake_wav = sidecar.Path(r"C:\nonexistent-voxforge-test.wav")
+    monkeypatch.setattr(
+        sidecar,
+        "decode_ref_audio",
+        lambda _raw: (sidecar.np.zeros(24000, dtype=sidecar.np.float32), 24000, str(fake_wav)),
+    )
+    calls = []
+
+    def fake_detailed(_path, lang, _dur, *, allow_language_fallback=True):
+        calls.append((lang, allow_language_fallback))
+        return (None, "script mismatch for language 'te'", None, None)
+
+    monkeypatch.setattr(sidecar, "auto_transcribe_reference_detailed", fake_detailed)
+    monkeypatch.setattr(sidecar.os.path, "exists", lambda _p: False)
+
+    handler = _fake_post_handler(
+        {"Content-Length": str(len(payload))},
+        io.BytesIO(payload),
+    )
+    handler.path = "/transcribe"
+    handler.do_POST()
+    code, body = handler.recorded
+    assert code == 200
+    assert body["valid"] is False
+    assert body["text"] == ""
+    assert "script mismatch" in (body["warning"] or "")
+    assert calls == [("te-IN", False)]
+
+
+def test_transcribe_endpoint_can_opt_into_reference_language_fallback(monkeypatch):
+    payload = json.dumps(
+        {"audio_base64": "ZHVtbXk=", "language": "te-IN", "allow_language_fallback": True}
+    ).encode("utf-8")
+    fake_wav = sidecar.Path(r"C:\nonexistent-voxforge-test.wav")
+    monkeypatch.setattr(
+        sidecar,
+        "decode_ref_audio",
+        lambda _raw: (sidecar.np.zeros(24000, dtype=sidecar.np.float32), 24000, str(fake_wav)),
+    )
+    calls = []
+
+    def fake_detailed(_path, lang, _dur, *, allow_language_fallback=True):
+        calls.append((lang, allow_language_fallback))
+        return ("Hello, this is a clean studio reference.", None, "en", 0.98)
+
+    monkeypatch.setattr(sidecar, "auto_transcribe_reference_detailed", fake_detailed)
+    monkeypatch.setattr(sidecar.os.path, "exists", lambda _p: False)
+
+    handler = _fake_post_handler(
+        {"Content-Length": str(len(payload))},
+        io.BytesIO(payload),
+    )
+    handler.path = "/transcribe"
+    handler.do_POST()
+    code, body = handler.recorded
+    assert code == 200
+    assert body["valid"] is True
+    assert calls == [("te-IN", True)]
+
+
+def test_auto_transcribe_reference_detailed_strict_hint_skips_auto_fallback(monkeypatch):
+    calls = []
+
+    def fake_transcribe(_path, language=None, release_after=False):
+        calls.append((language, release_after))
+        return "UHRI"
+
+    monkeypatch.setattr(sidecar, "transcribe_reference_audio", fake_transcribe)
+    monkeypatch.setattr(sidecar, "_release_implicit_asr", lambda: None)
+    text, reason, language, probability = sidecar.auto_transcribe_reference_detailed(
+        "ref.wav", "te-IN", 4.0, allow_language_fallback=False
+    )
+    assert text is None
+    assert reason and "too short" in reason
+    assert language is None and probability is None
+    assert calls == [("te-IN", True)]
+
+
 def test_transcribe_endpoint_forwards_timed_segments(monkeypatch):
     payload = json.dumps({"audio_base64": "ZHVtbXk=", "language": None}).encode("utf-8")
     fake_wav = sidecar.Path(r"C:\nonexistent-voxforge-test.wav")
@@ -1695,7 +2039,7 @@ def test_transcribe_endpoint_forwards_timed_segments(monkeypatch):
         lambda _raw: (sidecar.np.zeros(24000, dtype=sidecar.np.float32), 24000, str(fake_wav)),
     )
 
-    def fake_detailed(_path, _lang, _dur):
+    def fake_detailed(_path, _lang, _dur, **_kwargs):
         sidecar._set_last_asr_segments(
             [
                 {"start": 0.0, "end": 1.5, "text": "First line."},
@@ -1751,6 +2095,104 @@ def test_plan_asr_chunks_splits_on_pauses_and_caps_long_speech():
     for start, end in hard_chunks:
         assert 0 <= start < end <= continuous.size
         assert (end - start) / sr <= sidecar.ASR_CHUNK_MAX_SECONDS + 0.45
+
+
+def test_plan_asr_chunks_splits_two_refined_reference_utterances():
+    sr = 16000
+    silence = np.zeros(int(0.5 * sr), dtype=np.float32)
+    voiced_a = _make_tone(220.0, 3.4, sr, amp=0.25)
+    voiced_b = _make_tone(260.0, 3.4, sr, amp=0.25)
+    merged = np.concatenate([voiced_a, silence, voiced_b])
+    chunks = sidecar._plan_asr_chunks(merged, sr)
+    assert len(chunks) == 2
+    assert chunks[0][0] < int(0.1 * sr)
+    assert chunks[0][1] < int(3.9 * sr)
+    assert chunks[1][0] > int(3.4 * sr)
+    assert chunks[1][1] > int(6.8 * sr)
+
+
+def _write_two_island_wav(path: Path, sr: int = 16000) -> None:
+    silence = np.zeros(int(0.5 * sr), dtype=np.float32)
+    merged = np.concatenate(
+        [
+            _make_tone(220.0, 3.4, sr, amp=0.25),
+            silence,
+            _make_tone(260.0, 3.4, sr, amp=0.25),
+        ]
+    )
+    path.write_bytes(_wav_bytes_from_f32(merged, sr=sr))
+
+
+def test_faster_whisper_chunks_merged_reference_and_joins_sentences(
+    monkeypatch, tmp_path
+):
+    ref = tmp_path / "merged_ref.wav"
+    _write_two_island_wav(ref)
+    calls = []
+
+    class ChunkModel:
+        def transcribe(self, audio, **kwargs):
+            calls.append((audio, dict(kwargs)))
+            text = (
+                " The quick brown fox jumps over the lazy dog."
+                if len(calls) == 1
+                else " A second distinct studio sentence."
+            )
+            return [type("Seg", (), {"text": text})()], None
+
+    monkeypatch.setattr(
+        sidecar, "_load_whisper_asr", lambda *_a, **_k: ("faster_whisper", ChunkModel())
+    )
+    monkeypatch.setattr(sidecar, "_release_implicit_asr", lambda: None)
+    text = sidecar.transcribe_reference_audio(
+        str(ref), language="en-US", release_after=True
+    )
+    assert text == (
+        "The quick brown fox jumps over the lazy dog. "
+        "A second distinct studio sentence."
+    )
+    assert len(calls) == 2
+    assert all(isinstance(audio, np.ndarray) and audio.size > 0 for audio, _ in calls)
+    assert all(len(audio) < int(4.2 * 16000) for audio, _ in calls)
+
+
+def test_openai_whisper_chunks_merged_reference_and_joins_sentences(
+    monkeypatch, tmp_path
+):
+    ref = tmp_path / "merged_ref.wav"
+    _write_two_island_wav(ref)
+    calls = []
+
+    class ChunkModel:
+        device = "cpu"
+
+        def transcribe(self, audio, **kwargs):
+            calls.append(len(audio))
+            sentence = (
+                "The quick brown fox jumps over the lazy dog."
+                if len(calls) == 1
+                else "A second distinct studio sentence."
+            )
+            return {
+                "text": sentence,
+                "language": "en",
+                "segments": [{"start": 0.0, "end": 1.0, "text": sentence}],
+            }
+
+    monkeypatch.setattr(
+        sidecar, "_load_whisper_asr", lambda *_a, **_k: ("whisper", ChunkModel())
+    )
+    monkeypatch.setattr(sidecar, "_asr_model_size", "small")
+    monkeypatch.setattr(sidecar, "_release_implicit_asr", lambda: None)
+    text = sidecar.transcribe_reference_audio(
+        str(ref), language="en-US", release_after=True
+    )
+    assert text == (
+        "The quick brown fox jumps over the lazy dog. "
+        "A second distinct studio sentence."
+    )
+    assert len(calls) == 2
+    assert all(0 < size < int(4.2 * 16000) for size in calls)
 
 
 def test_auto_detected_malayalam_routes_to_finetuned_chunked_model(
@@ -2175,4 +2617,100 @@ def test_faster_whisper_transcribes_decoded_array_instead_of_path(monkeypatch):
     )
     assert text == "Hello world"
     assert isinstance(captured.get("audio"), sidecar.np.ndarray)
+
+
+def test_kokoro_lang_code_resolves_voice_prefix_and_language():
+    assert sidecar.resolve_kokoro_lang_code("af_heart") == "a"
+    assert sidecar.resolve_kokoro_lang_code("bf_emma") == "b"
+    assert sidecar.resolve_kokoro_lang_code("af_heart", "en-GB") == "a"
+    assert sidecar.resolve_kokoro_lang_code("", "en-GB") == "b"
+    assert sidecar.resolve_kokoro_lang_code("emma", "fr-FR") == "f"
+    assert sidecar.resolve_kokoro_lang_code("", "zh-CN") == "z"
+    assert sidecar.resolve_kokoro_lang_code("", "ja-JP") == "j"
+    assert sidecar.resolve_kokoro_lang_code("", "unknown") == "a"
+
+
+class _SynthPostHandler(sidecar.SidecarHandler):
+    def __init__(self, path, payload):
+        self.path = path
+        raw = json.dumps(payload).encode("utf-8")
+        self.headers = {"Content-Length": str(len(raw))}
+        self.rfile = io.BytesIO(raw)
+        self.recorded = None
+
+    def _send_json(self, code, data):
+        self.recorded = ("json", code, data)
+
+    def _send_wav(self, wav_bytes, meta=None):
+        self.recorded = ("wav", 200, wav_bytes)
+
+
+def test_kokoro_openai_audio_speech_maps_input_voice_and_language(monkeypatch):
+    calls = []
+
+    class FakeKokoro:
+        def __call__(self, text, voice=None, speed=1.0, language=None):
+            calls.append(
+                {"text": text, "voice": voice, "speed": speed, "language": language}
+            )
+            tone = _make_tone(220.0, 0.25, 24000, amp=0.3)
+            yield "g", "p", tone
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "kokoro")
+    monkeypatch.setattr(sidecar, "_tts_model", FakeKokoro())
+    handler = _SynthPostHandler(
+        "/v1/audio/speech",
+        {
+            "model": "kokoro",
+            "input": "Hello from OpenAI compatibility.",
+            "voice": "bf_emma",
+            "language": "en-GB",
+            "response_format": "wav",
+            "speed": 1.25,
+            "mastering": False,
+        },
+    )
+    handler.do_POST()
+    kind, code, payload = handler.recorded
+    assert kind == "wav" and code == 200
+    assert payload[:4] == b"RIFF" and len(payload) > 44
+    assert calls and calls[0]["text"] == "Hello from OpenAI compatibility."
+    assert calls[0]["voice"] == "bf_emma"
+    assert calls[0]["speed"] == pytest.approx(1.25)
+    assert calls[0]["language"] == "en-GB"
+
+
+def test_kokoro_missing_language_dependency_returns_clear_error(monkeypatch):
+    class MissingDependencyKokoro:
+        def __call__(self, text, voice=None, speed=1.0, language=None):
+            raise ModuleNotFoundError("No module named 'pyopenjtalk'")
+            yield  # pragma: no cover
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "kokoro")
+    monkeypatch.setattr(sidecar, "_tts_model", MissingDependencyKokoro())
+    handler = _SynthPostHandler(
+        "/",
+        {"text": "こんにちは", "voice": "jf_alpha", "language": "ja-JP"},
+    )
+    handler.do_POST()
+    kind, code, payload = handler.recorded
+    assert kind == "json"
+    assert code == 400
+    assert "not available" in payload["error"].lower()
+    assert "pyopenjtalk" in payload["error"]
+
+
+def test_kokoro_empty_audio_returns_error_instead_of_silent_tone(monkeypatch):
+    class EmptyKokoro:
+        def __call__(self, text, voice=None, speed=1.0, language=None):
+            return iter(())
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "kokoro")
+    monkeypatch.setattr(sidecar, "_tts_model", EmptyKokoro())
+    handler = _SynthPostHandler("/v1/audio/speech", {"input": "Hello", "voice": "af_heart"})
+    handler.do_POST()
+    kind, code, payload = handler.recorded
+    assert kind == "json"
+    assert code == 500
+    assert "produced no audio" in payload["error"].lower()
 

@@ -37,9 +37,7 @@ impl PiperTtsEngine {
             }
         });
 
-        let sidecar_url = std::env::var("VOXFORGE_PIPER_URL")
-            .ok()
-            .or_else(|| std::env::var("VOXFORGE_KOKORO_URL").ok());
+        let sidecar_url = std::env::var("VOXFORGE_PIPER_URL").ok();
 
         let models_dir = std::env::var("VOXFORGE_MODELS_DIR")
             .map(PathBuf::from)
@@ -79,6 +77,32 @@ impl PiperTtsEngine {
         } else {
             voice_id
         }
+    }
+
+    /// Piper voices ship a companion `<model>.onnx.json` with the real output
+    /// sample rate. Native Piper versions vary (16 kHz / 22.05 kHz), so reading
+    /// the config avoids mislabeling audio and corrupting downstream mixing.
+    fn resolve_model_sample_rate(model_path: &Path, default: u32) -> u32 {
+        let mut config_os = model_path.as_os_str().to_os_string();
+        config_os.push(".json");
+        let config_path = PathBuf::from(config_os);
+        std::fs::read_to_string(&config_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .and_then(|json| {
+                json.get("audio")
+                    .and_then(|audio| audio.get("sample_rate"))
+                    .and_then(|rate| rate.as_u64())
+            })
+            .filter(|rate| (8_000..=192_000).contains(rate))
+            .map(|rate| rate as u32)
+            .unwrap_or(default)
+    }
+
+    fn sample_rate_for_voice(&self, voice_id: &str) -> u32 {
+        self.resolve_model_path(voice_id)
+            .map(|path| Self::resolve_model_sample_rate(&path, self.sample_rate))
+            .unwrap_or(self.sample_rate)
     }
 
     /// Resolve onnx model path for the given voice_id (strictly per-voice so German/French voices never silently speak English Lessac).
@@ -161,6 +185,7 @@ impl PiperTtsEngine {
         model_path: &Path,
         text: &str,
         sample_rate: u32,
+        speed: f32,
     ) -> Result<AudioChunk> {
         info!(binary = %binary, model = %model_path.display(), "Executing local Piper subprocess");
 
@@ -177,10 +202,14 @@ impl PiperTtsEngine {
             Command::new(binary)
         };
 
-        let mut child = cmd
-            .arg("--model")
-            .arg(model_path)
-            .arg("--output-raw")
+        let mut command = cmd.arg("--model").arg(model_path).arg("--output-raw");
+        if (speed - 1.0).abs() > 1e-3 {
+            let length_scale = 1.0 / speed.clamp(0.25, 4.0);
+            command = command
+                .arg("--length_scale")
+                .arg(format!("{length_scale:.3}"));
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -347,6 +376,13 @@ pub fn resolve_runtime_piper_binary() -> Option<String> {
     }
 }
 
+/// Detect the legacy native Piper binary's error for newer voice configs whose
+/// `phoneme_id_map` contains multi-codepoint entries (e.g. diphthongs like
+/// `aɪ`). Legacy Piper cannot map those tokens to a single character.
+fn piper_cli_error_is_legacy_phoneme_format(message: &str) -> bool {
+    message.contains("is not a single codepoint")
+}
+
 #[async_trait]
 impl TtsEngine for PiperTtsEngine {
     fn id(&self) -> &'static str {
@@ -387,7 +423,7 @@ impl TtsEngine for PiperTtsEngine {
                 engine_id: self.id().to_string(),
                 language: "en-US".to_string(),
                 gender: Gender::Female,
-                sample_rate_hz: self.sample_rate,
+                sample_rate_hz: self.sample_rate_for_voice("en_US-lessac-medium"),
                 tags: vec![
                     "neural".to_string(),
                     "onnx".to_string(),
@@ -404,7 +440,7 @@ impl TtsEngine for PiperTtsEngine {
                 engine_id: self.id().to_string(),
                 language: "en-US".to_string(),
                 gender: Gender::Female,
-                sample_rate_hz: self.sample_rate,
+                sample_rate_hz: self.sample_rate_for_voice("en_US-amy-medium"),
                 tags: vec![
                     "neural".to_string(),
                     "onnx".to_string(),
@@ -418,7 +454,7 @@ impl TtsEngine for PiperTtsEngine {
                 engine_id: self.id().to_string(),
                 language: "en-US".to_string(),
                 gender: Gender::Male,
-                sample_rate_hz: self.sample_rate,
+                sample_rate_hz: self.sample_rate_for_voice("en_US-danny-low"),
                 tags: vec![
                     "neural".to_string(),
                     "onnx".to_string(),
@@ -435,7 +471,7 @@ impl TtsEngine for PiperTtsEngine {
                 engine_id: self.id().to_string(),
                 language: "en-GB".to_string(),
                 gender: Gender::Male,
-                sample_rate_hz: self.sample_rate,
+                sample_rate_hz: self.sample_rate_for_voice("en_GB-alan-medium"),
                 tags: vec![
                     "neural".to_string(),
                     "onnx".to_string(),
@@ -449,7 +485,7 @@ impl TtsEngine for PiperTtsEngine {
                 engine_id: self.id().to_string(),
                 language: "es-ES".to_string(),
                 gender: Gender::Male,
-                sample_rate_hz: self.sample_rate,
+                sample_rate_hz: self.sample_rate_for_voice("es_ES-carlfm-x_low"),
                 tags: vec![
                     "neural".to_string(),
                     "onnx".to_string(),
@@ -463,7 +499,7 @@ impl TtsEngine for PiperTtsEngine {
                 engine_id: self.id().to_string(),
                 language: "fr-FR".to_string(),
                 gender: Gender::Female,
-                sample_rate_hz: self.sample_rate,
+                sample_rate_hz: self.sample_rate_for_voice("fr_FR-siwis-medium"),
                 tags: vec![
                     "neural".to_string(),
                     "onnx".to_string(),
@@ -477,7 +513,7 @@ impl TtsEngine for PiperTtsEngine {
                 engine_id: self.id().to_string(),
                 language: "de-DE".to_string(),
                 gender: Gender::Male,
-                sample_rate_hz: self.sample_rate,
+                sample_rate_hz: self.sample_rate_for_voice("de_DE-thorsten-medium"),
                 tags: vec![
                     "neural".to_string(),
                     "onnx".to_string(),
@@ -489,11 +525,13 @@ impl TtsEngine for PiperTtsEngine {
     }
 
     async fn synthesize(&self, req: &SynthesisRequest) -> Result<AudioChunk> {
+        let mut sidecar_error: Option<VoxForgeError> = None;
         if let Some(ref url) = self.sidecar_url {
             match self.synthesize_via_http(url, req).await {
                 Ok(chunk) => return Ok(chunk),
                 Err(e) => {
                     warn!(error = %e, "Piper HTTP sidecar failed, trying local CLI or fallback");
+                    sidecar_error = Some(e);
                 }
             }
         }
@@ -504,19 +542,74 @@ impl TtsEngine for PiperTtsEngine {
             .or_else(resolve_runtime_piper_binary);
         if let Some(ref bin) = resolved_bin {
             if let Some(model_path) = self.resolve_model_path(&req.voice_id) {
+                let sample_rate = Self::resolve_model_sample_rate(&model_path, self.sample_rate);
                 // The Piper CLI is a blocking subprocess; run it off the runtime.
-                let bin = bin.clone();
-                let text = req.text.clone();
-                let sample_rate = self.sample_rate;
-                match tokio::task::spawn_blocking(move || {
-                    Self::synthesize_via_cli(&bin, &model_path, &text, sample_rate)
-                })
-                .await
-                {
+                let run_cli = |bin: String, model_path: PathBuf| {
+                    let text = req.text.clone();
+                    let speed = req.speed;
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            Self::synthesize_via_cli(&bin, &model_path, &text, sample_rate, speed)
+                        })
+                        .await
+                    }
+                };
+                match run_cli(bin.clone(), model_path.clone()).await {
                     Ok(Ok(chunk)) => return Ok(chunk),
-                    Ok(Err(e)) => {
-                        warn!(error = %e, "Piper CLI invocation failed");
-                        return Err(e);
+                    Ok(Err(native_err)) => {
+                        // The pinned zero-Python native Piper binary (2023.11.14)
+                        // cannot load voice configs generated by piper-tts >= 1.3
+                        // (they use multi-codepoint phonemes like "aɪ"). When a
+                        // Python piper-tts module is available in the managed
+                        // runtime, retry with it instead of failing the request.
+                        let python_bin = if bin.starts_with("python-module:") {
+                            None
+                        } else {
+                            // Probing `python -m piper --help` spawns a process;
+                            // keep it off the async runtime worker.
+                            match tokio::task::spawn_blocking(which_python_piper).await {
+                                Ok(Some(py)) => Some(format!("python-module:{py}")),
+                                Ok(None) => None,
+                                Err(join_err) => {
+                                    warn!(
+                                        error = %join_err,
+                                        "Piper Python runtime probe task failed"
+                                    );
+                                    None
+                                }
+                            }
+                        };
+                        if let Some(python_bin) = python_bin {
+                            warn!(
+                                native_error = %native_err,
+                                python_bin = %python_bin,
+                                voice = %req.voice_id,
+                                "Native Piper CLI failed; retrying with managed Python piper-tts"
+                            );
+                            match run_cli(python_bin, model_path).await {
+                                Ok(Ok(chunk)) => return Ok(chunk),
+                                Ok(Err(python_err)) => {
+                                    warn!(error = %python_err, "Piper Python module invocation failed");
+                                    return Err(VoxForgeError::Engine(format!(
+                                        "Piper synthesis failed with both native CLI ({native_err}) and Python piper-tts ({python_err})"
+                                    )));
+                                }
+                                Err(join_err) => {
+                                    warn!(error = %join_err, "Piper Python synthesis task failed to complete");
+                                    return Err(VoxForgeError::Engine(format!(
+                                        "Piper Python synthesis task failed: {join_err}"
+                                    )));
+                                }
+                            }
+                        }
+                        if piper_cli_error_is_legacy_phoneme_format(&native_err.to_string()) {
+                            return Err(VoxForgeError::Engine(format!(
+                                "Piper native runtime is too old for voice '{}' (its config uses multi-codepoint phonemes). Install the Piper Python runtime (piper-tts >= 1.3) via Runtime Setup, or pick a legacy voice. Native error: {native_err}",
+                                req.voice_id
+                            )));
+                        }
+                        warn!(error = %native_err, "Piper CLI invocation failed");
+                        return Err(native_err);
                     }
                     Err(join_err) => {
                         warn!(error = %join_err, "Piper CLI task failed to complete");
@@ -527,12 +620,18 @@ impl TtsEngine for PiperTtsEngine {
                 }
             }
             let catalog_id = Self::catalog_id_for_voice(&req.voice_id);
+            if let Some(err) = sidecar_error {
+                return Err(err);
+            }
             return Err(VoxForgeError::Engine(format!(
                 "Piper model weights for '{}' are not installed locally. Download '{}' in Model Catalog.",
                 req.voice_id, catalog_id
             )));
         }
 
+        if let Some(err) = sidecar_error {
+            return Err(err);
+        }
         let has_model = self.resolve_model_path(&req.voice_id).is_some();
         let catalog_id = Self::catalog_id_for_voice(&req.voice_id);
         if has_model {
@@ -556,7 +655,8 @@ impl TtsEngine for PiperTtsEngine {
         let full_chunk = self.synthesize(request).await?;
 
         tokio::spawn(async move {
-            let chunk_size = 2205; // 100ms chunks at 22.05kHz
+            // 100 ms chunks scaled to the voice's real output sample rate.
+            let chunk_size = ((full_chunk.sample_rate as usize) / 10).max(1);
             let mut offset = 0;
             let total = full_chunk.pcm_data.len();
 
@@ -680,6 +780,16 @@ mod tests {
     }
 
     #[test]
+    fn test_piper_legacy_phoneme_error_detection() {
+        assert!(piper_cli_error_is_legacy_phoneme_format(
+            "Engine error: Piper execution failed: [error] \"aɪ\" is not a single codepoint (ids=161,)"
+        ));
+        assert!(!piper_cli_error_is_legacy_phoneme_format(
+            "Piper process failed: No such file"
+        ));
+    }
+
+    #[test]
     fn test_piper_builder_methods() {
         let engine = PiperTtsEngine::new()
             .with_sidecar_url("http://127.0.0.1:8888")
@@ -689,5 +799,199 @@ mod tests {
         assert_eq!(engine.sidecar_url.as_deref(), Some("http://127.0.0.1:8888"));
         assert_eq!(engine.piper_path.as_deref(), Some("/usr/local/bin/piper"));
         assert_eq!(engine.models_dir, PathBuf::from("/opt/piper/models"));
+    }
+
+    #[test]
+    fn test_piper_resolves_sample_rate_from_onnx_json() {
+        let dir = scratch_dir("samplerate");
+        let model = dir.join("voice.onnx");
+        std::fs::write(&model, b"stub").unwrap();
+        assert_eq!(
+            PiperTtsEngine::resolve_model_sample_rate(&model, 22050),
+            22050
+        );
+        std::fs::write(
+            dir.join("voice.onnx.json"),
+            br#"{"audio":{"sample_rate":16000}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            PiperTtsEngine::resolve_model_sample_rate(&model, 22050),
+            16000
+        );
+        std::fs::write(
+            dir.join("voice.onnx.json"),
+            br#"{"audio":{"sample_rate":0}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            PiperTtsEngine::resolve_model_sample_rate(&model, 22050),
+            22050
+        );
+        std::fs::write(dir.join("voice.onnx.json"), b"not json").unwrap();
+        assert_eq!(
+            PiperTtsEngine::resolve_model_sample_rate(&model, 22050),
+            22050
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_piper_voices_report_installed_model_sample_rate() {
+        let dir = scratch_dir("voice-rate");
+        std::fs::write(dir.join("en_US-amy-medium.onnx"), b"stub").unwrap();
+        std::fs::write(
+            dir.join("en_US-amy-medium.onnx.json"),
+            br#"{"audio":{"sample_rate":16000}}"#,
+        )
+        .unwrap();
+        let engine = PiperTtsEngine::new().with_models_dir(dir.clone());
+        let voices = engine.voices().await.unwrap();
+        let amy = voices
+            .iter()
+            .find(|v| v.id == "en_US-amy-medium")
+            .expect("amy voice present");
+        assert_eq!(amy.sample_rate_hz, 16000);
+        let danny = voices
+            .iter()
+            .find(|v| v.id == "en_US-danny-low")
+            .expect("danny voice present");
+        assert_eq!(danny.sample_rate_hz, 22050);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn mock_wav(sample_rate: u32, samples: &[i16]) -> Vec<u8> {
+        let data_len = (samples.len() * 2) as u32;
+        let mut wav = Vec::with_capacity(44 + data_len as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+        wav.extend_from_slice(b"WAVE");
+        wav.extend_from_slice(b"fmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&sample_rate.to_le_bytes());
+        wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_len.to_le_bytes());
+        for s in samples {
+            wav.extend_from_slice(&s.to_le_bytes());
+        }
+        wav
+    }
+
+    async fn spawn_mock_http(
+        status_line: &'static str,
+        content_type: &'static str,
+        body: Vec<u8>,
+    ) -> (String, tokio::sync::oneshot::Receiver<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let mut captured = String::new();
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 16 * 1024];
+                let mut req = Vec::new();
+                loop {
+                    let n = match socket.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => n,
+                    };
+                    req.extend_from_slice(&buf[..n]);
+                    if let Some(pos) = req.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let headers_end = pos + 4;
+                        let headers = String::from_utf8_lossy(&req[..headers_end]);
+                        let content_len = headers
+                            .lines()
+                            .find_map(|line| {
+                                let lower = line.to_ascii_lowercase();
+                                lower
+                                    .strip_prefix("content-length:")
+                                    .and_then(|v| v.trim().parse::<usize>().ok())
+                            })
+                            .unwrap_or(0);
+                        if req.len() >= headers_end + content_len {
+                            captured = String::from_utf8_lossy(
+                                &req[headers_end..headers_end + content_len],
+                            )
+                            .to_string();
+                            break;
+                        }
+                    }
+                }
+                let header = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(header.as_bytes()).await;
+                let _ = socket.write_all(&body).await;
+                let _ = socket.shutdown().await;
+            }
+            let _ = tx.send(captured);
+        });
+        (format!("http://{addr}"), rx)
+    }
+
+    fn http_request(text: &str, voice_id: &str) -> SynthesisRequest {
+        SynthesisRequest {
+            text: text.to_string(),
+            voice_id: voice_id.to_string(),
+            speed: 1.0,
+            pitch: 0.0,
+            format: voxforge_core::models::AudioContainerFormat::Wav,
+        }
+    }
+
+    #[tokio::test]
+    async fn test_piper_http_sidecar_contract_and_wav_decoding() {
+        let wav = mock_wav(16_000, &[120, -340, 560]);
+        let (url, body_rx) = spawn_mock_http("200 OK", "audio/wav", wav).await;
+        let dir = scratch_dir("http-empty");
+        let engine = PiperTtsEngine::new()
+            .with_sidecar_url(url)
+            .with_models_dir(dir.clone());
+        let chunk = engine
+            .synthesize(&http_request("Sidecar check.", "en_US-amy-medium"))
+            .await
+            .expect("HTTP sidecar WAV must decode");
+        assert_eq!(chunk.sample_rate, 16_000);
+        assert_eq!(chunk.channels, 1);
+        assert_eq!(chunk.pcm_data, vec![120, -340, 560]);
+        let captured = body_rx.await.unwrap();
+        assert!(captured.contains("\"model\":\"piper\""));
+        assert!(captured.contains("\"input\":\"Sidecar check.\""));
+        assert!(captured.contains("\"voice\":\"en_US-amy-medium\""));
+        assert!(captured.contains("\"response_format\":\"wav\""));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_piper_http_sidecar_error_is_not_masked_when_no_local_fallback() {
+        let (url, _body_rx) = spawn_mock_http(
+            "503 Service Unavailable",
+            "application/json",
+            br#"{"error":"sidecar warming up"}"#.to_vec(),
+        )
+        .await;
+        let dir = scratch_dir("http-error");
+        let engine = PiperTtsEngine::new()
+            .with_sidecar_url(url)
+            .with_piper_path("/nonexistent/piper")
+            .with_models_dir(dir.clone());
+        let err = engine
+            .synthesize(&http_request("Hello", "en_US-lessac-medium"))
+            .await
+            .expect_err("sidecar error must surface when no local fallback exists")
+            .to_string();
+        assert!(
+            err.contains("Piper HTTP sidecar returned status 503"),
+            "unexpected error: {err}"
+        );
+        assert!(err.contains("sidecar warming up"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

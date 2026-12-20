@@ -191,6 +191,7 @@ impl TtsEngine for MockTtsEngine {
         &self,
         profile: &voxforge_core::models::VoiceProfile,
         _new_reference_audio_base64: &str,
+        _new_reference_transcript: Option<&str>,
     ) -> Result<voxforge_core::models::VoiceProfile> {
         let mut updated = profile.clone();
         updated.version = profile.version.saturating_add(1);

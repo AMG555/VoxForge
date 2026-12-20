@@ -62,6 +62,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import wave
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler
@@ -97,6 +98,15 @@ MAX_PROMPT_CACHE_ENTRIES = 8
 MAX_REQUEST_BYTES = 64 * 1024 * 1024
 PROMPT_CACHE_SCHEMA = "v4"
 DEFAULT_OMNIVOICE_STEPS = 32
+# Deterministic default for OmniVoice diffusion sampling. Without a seed the
+# gumbel position sampling can occasionally pick a degenerate trajectory that
+# sounds garbled even for simple sentences. Callers can still pass an explicit
+# seed to vary takes.
+DEFAULT_OMNIVOICE_SEED = 0
+# If the deterministic default seed yields an empty/silent waveform (observed
+# with some language/text combinations), retry a short deterministic list before
+# failing so default-seed requests stay reproducible yet don't 500.
+OMNIVOICE_FALLBACK_SEEDS = (1, 42)
 MAX_PITCH_SEMITONES = 24.0
 MIN_REFERENCE_SECONDS = 0.25
 
@@ -121,11 +131,15 @@ _asr_ml_download_error: Optional[str] = None
 # for language detection and non-Malayalam transcription.
 DEFAULT_MALAYALAM_ASR_MODEL = "smcproject/vegam-whisper-medium-ml-int8"
 ASR_SAMPLE_RATE = 16000
-ASR_CHUNK_MIN_SECONDS = 4.5
+ASR_CHUNK_MIN_SECONDS = 3.0
 ASR_CHUNK_MAX_SECONDS = 9.5
 ASR_CHUNK_GAP_SECONDS = 0.30
 ASR_CHUNK_LEADING_TRIM_SECONDS = 0.08
 ASR_CHUNK_TRAILING_PAD_SECONDS = 0.20
+# Bump whenever the chunking/decoding strategy changes, so transcripts cached
+# by an older ASR pipeline (e.g. one that dropped later merged sentences) are
+# not reused.
+ASR_TRANSCRIPT_CACHE_SCHEMA = "v2-chunked"
 _lock = threading.Lock()
 # Whisper's lazy model cache and openai-whisper's per-model detect_language
 # hook are process-wide. Serialize ASR load/transcribe/release so concurrent
@@ -649,6 +663,41 @@ def _map_whisper_language_code(language: Optional[str]) -> Optional[str]:
     mapped = _WHISPER_ALIASES.get(base, base)
     return mapped if mapped in _WHISPER_SUPPORTED_BASES else None
 
+_GLUED_LOOP_RE = re.compile(r"(\S{2,40}?)\1{3,}", re.UNICODE)
+_SINGLE_CHAR_LOOP_RE = re.compile(r"([^\W\d_])\1{5,}", re.UNICODE)
+
+
+def contains_degenerate_repetition(text: Optional[str]) -> bool:
+    """Detect Whisper repetition loops, including glued loops inside one token.
+
+    Token-level checks miss outputs where a smaller model repeats a syllable or
+    phrase without spaces (e.g. ``விட்டுவிட்டுவிட்டு…``). Treat that as a failed
+    decode so callers can retry instead of storing or returning garbage.
+    """
+    cleaned = strip_script_markup(text)
+    if not cleaned:
+        return False
+    low = cleaned.lower()
+    if _GLUED_LOOP_RE.search(low) or _SINGLE_CHAR_LOOP_RE.search(cleaned):
+        return True
+    tokens = [t.strip(".,!?;:\"'()[]{}") for t in cleaned.split()]
+    tokens = [t for t in tokens if t]
+    if len(tokens) >= 6:
+        if len({t.lower() for t in tokens}) / float(len(tokens)) < 0.35:
+            return True
+        max_run = 1
+        run = 1
+        for prev_tok, cur_tok in zip(tokens, tokens[1:]):
+            if cur_tok.lower() == prev_tok.lower():
+                run += 1
+                max_run = max(max_run, run)
+            else:
+                run = 1
+        if max_run >= 4:
+            return True
+    return False
+
+
 _HALLUCINATION_PREFIX_RE = re.compile(
     r"^(?:"
     r"thank(?:s| you) for watching|"
@@ -668,6 +717,112 @@ _HALLUCINATION_PREFIX_RE = re.compile(
 
 def _count_script_chars(text: str, scripts: Tuple[str, ...]) -> int:
     return sum(len(_SCRIPT_PATTERNS[s].findall(text)) for s in scripts if s in _SCRIPT_PATTERNS)
+
+
+# Unicode blocks for the Brahmic scripts share a common ISCII-derived layout:
+# consonants, vowel signs, and virama sit at identical offsets inside each
+# 128-codepoint block. Whisper's smaller models are known to collapse Indic
+# audio into the wrong script (e.g. Devanagari for Telugu/Bengali or Tamil for
+# Telugu). When the caller supplied an explicit language hint, remap the
+# recognized phonemes into the requested script before rejecting the result.
+_BRAHMIC_SCRIPT_BASES: Dict[str, int] = {
+    "devanagari": 0x0900,
+    "bengali": 0x0980,
+    "gurmukhi": 0x0A00,
+    "gujarati": 0x0A80,
+    "odia": 0x0B00,
+    "tamil": 0x0B80,
+    "telugu": 0x0C00,
+    "kannada": 0x0C80,
+    "malayalam": 0x0D00,
+}
+
+
+def brahmic_script_counts(text: str) -> Dict[str, int]:
+    return {
+        script: _count_script_chars(text, (script,))
+        for script in _BRAHMIC_SCRIPT_BASES
+    }
+
+
+def transliterate_brahmic_script(text: str, target_script: str) -> Optional[str]:
+    """Remap Brahmic text from its dominant source script into ``target_script``.
+
+    Returns ``None`` unless the input is predominantly another Brahmic script
+    and every remapped codepoint exists in the target block. This keeps the
+    repair conservative: Latin/unknown text or scripts with incompatible
+    inventories (e.g. Devanagari aspirates into Tamil) are left untouched so
+    the caller falls back to normal validation/detection.
+    """
+    src_base = _BRAHMIC_SCRIPT_BASES.get(target_script)
+    if src_base is None or not text:
+        return None
+    counts = brahmic_script_counts(text)
+    source_script = max(counts, key=counts.get)
+    if counts[source_script] == 0 or source_script == target_script:
+        return None
+    source_base = _BRAHMIC_SCRIPT_BASES[source_script]
+    delta = src_base - source_base
+    remapped: List[str] = []
+    changed = 0
+    for ch in text:
+        cp = ord(ch)
+        if source_base <= cp <= source_base + 0x7F:
+            mapped_cp = cp + delta
+            if mapped_cp > src_base + 0x7F:
+                return None
+            mapped = chr(mapped_cp)
+            if unicodedata.category(mapped) in ("Cn", "Co", "Cs"):
+                return None
+            remapped.append(mapped)
+            changed += 1
+        else:
+            remapped.append(ch)
+    if changed == 0:
+        return None
+    return "".join(remapped)
+
+
+def _repair_indic_script_collapse(
+    candidate: str, language: Optional[str], audio_duration_s: Optional[float]
+) -> Optional[str]:
+    """Transliterate a wrong-script Indic transcript into the hinted script."""
+    if not language or str(language).strip().upper() == "AUTO":
+        return None
+    base = normalize_language_code(language).split("-")[0].lower()
+    target_scripts = [
+        script
+        for script in _LANG_SCRIPT.get(base, ())
+        if script in _BRAHMIC_SCRIPT_BASES
+    ]
+    for target_script in target_scripts:
+        converted = transliterate_brahmic_script(candidate, target_script)
+        if not converted:
+            continue
+        validated, _reason = validate_auto_transcript(
+            converted, language, audio_duration_s
+        )
+        if validated:
+            return validated
+    return None
+
+
+def _transcript_unit_count(cleaned: str) -> Tuple[int, bool]:
+    """Return (unit_count, is_char_based) using the same metric as validation."""
+    char_based_units = _count_script_chars(cleaned, _CHAR_BASED_SCRIPTS)
+    if char_based_units > 0 and " " not in cleaned:
+        return char_based_units, True
+    tokens = [t.strip(".,!?;:\"'()[]{}") for t in cleaned.split()]
+    tokens = [t for t in tokens if t]
+    return len(tokens), False
+
+
+def _min_transcript_units(audio_duration_s: float, char_based: bool) -> int:
+    # Character-based scripts (CJK/Thai) have no word spaces; everything else
+    # is word-based. Require plausible pacing for both so a 1-word hallucination
+    # on a multi-second clip is always rejected.
+    rate = 1.5 if char_based else 0.7
+    return max(2, int(audio_duration_s * rate))
 
 
 def validate_auto_transcript(
@@ -697,6 +852,9 @@ def validate_auto_transcript(
     if not tokens and _count_script_chars(cleaned, _CHAR_BASED_SCRIPTS) == 0:
         return None, "transcript contained no words"
 
+    if _GLUED_LOOP_RE.search(low) or _SINGLE_CHAR_LOOP_RE.search(cleaned):
+        return None, "transcript contained a repeated-substring loop"
+
     if len(tokens) >= 6:
         unique_ratio = len({t.lower() for t in tokens}) / float(len(tokens))
         if unique_ratio < 0.35:
@@ -713,16 +871,8 @@ def validate_auto_transcript(
             return None, "transcript contained a repeated-token loop"
 
     if audio_duration_s and audio_duration_s >= 1.5:
-        # Character-based scripts (CJK/Thai) have no word spaces; everything
-        # else is word-based. Require plausible pacing for both so a 1-word
-        # Whisper hallucination on a multi-second clip is always rejected.
-        char_based_units = _count_script_chars(cleaned, _CHAR_BASED_SCRIPTS)
-        if char_based_units > 0 and " " not in cleaned:
-            unit_count = char_based_units
-            min_units = max(2, int(audio_duration_s * 1.5))
-        else:
-            unit_count = len(tokens)
-            min_units = max(2, int(audio_duration_s * 0.7))
+        unit_count, char_based = _transcript_unit_count(cleaned)
+        min_units = _min_transcript_units(audio_duration_s, char_based)
         if unit_count < min_units:
             return (
                 None,
@@ -750,12 +900,19 @@ def auto_transcribe_reference_detailed(
     wav_path: str,
     language: Optional[str],
     audio_duration_s: Optional[float],
+    *,
+    allow_language_fallback: bool = True,
 ) -> Tuple[Optional[str], Optional[str], Optional[str], Optional[float]]:
     """Transcribe + validate a reference clip and return the language observed
-    by Whisper on the audio, when detection ran (no language hint)."""
+    by Whisper on the audio, when detection ran (no language hint).
+
+    ``allow_language_fallback`` retries with auto-detected language when an
+    explicit hint is rejected. Reference-audio prep keeps that recovery path,
+    while the public ``/transcribe`` endpoint disables it by default so an
+    explicit language request is never silently relabelled."""
     has_hint = bool(language and str(language).strip().upper() != "AUTO")
     hints: List[Optional[str]] = [language if has_hint else None]
-    if has_hint:
+    if has_hint and allow_language_fallback:
         hints.append(None)
     last_reason: Optional[str] = "transcription unavailable"
     last_language: Optional[str] = None
@@ -784,6 +941,17 @@ def auto_transcribe_reference_detailed(
         validated, reason = validate_auto_transcript(
             candidate, hint or detected_language, audio_duration_s
         )
+        if not validated and hint and reason and "script" in reason:
+            repaired = _repair_indic_script_collapse(
+                candidate, hint, audio_duration_s
+            )
+            if repaired:
+                validated = repaired
+                reason = None
+                candidate = repaired
+                log.info(
+                    "Repaired Whisper Indic script collapse for %s", hint
+                )
         if validated:
             if idx < len(hints) - 1:
                 # transcribe_reference_audio only auto-releases on the final
@@ -1394,9 +1562,9 @@ def _transcript_cache_asr_tag(language: Optional[str]) -> str:
     if language and str(language).strip().upper() != "AUTO":
         base = normalize_language_code(language).split("-")[0].lower()
     if base == "ml":
-        return f"ml:{_malayalam_asr_model_label()}"
+        return f"ml:{_malayalam_asr_model_label()}:{ASR_TRANSCRIPT_CACHE_SCHEMA}"
     override = os.environ.get("VOXFORGE_WHISPER_MODEL", "").strip()
-    return f"general:{override or 'small-unless-cached'}"
+    return f"general:{override or 'small-unless-cached'}:{ASR_TRANSCRIPT_CACHE_SCHEMA}"
 
 
 def _prefetch_general_asr_async() -> None:
@@ -1766,6 +1934,69 @@ def _get_last_asr_detection() -> Tuple[Optional[str], Optional[float]]:
     return getattr(_ASR_DETECTION_TLS, "detection", (None, None))
 
 
+def _openai_transcript_needs_retry(
+    text: Optional[str], audio_duration_s: Optional[float]
+) -> bool:
+    """Flag decodes worth retrying with temperature fallback.
+
+    Covers hard repetition loops as well as outputs that are empty or
+    implausibly short for the audio length (a small Whisper model can lock onto
+    only the first word at temperature 0, e.g. Arabic clips).
+    """
+    cleaned = strip_script_markup(text)
+    if not cleaned:
+        return bool(audio_duration_s and audio_duration_s >= 1.5)
+    if contains_degenerate_repetition(cleaned):
+        return True
+    if audio_duration_s and audio_duration_s >= 1.5:
+        units, char_based = _transcript_unit_count(cleaned)
+        if units < _min_transcript_units(audio_duration_s, char_based):
+            return True
+    return False
+
+
+def _retry_openai_transcript_without_loop(
+    model: Any,
+    wav_path: str,
+    kw: Dict[str, Any],
+    original_text: str,
+    audio_duration_s: Optional[float] = None,
+) -> Tuple[str, Optional[Dict[str, Any]]]:
+    """Retry a degenerate or truncated openai-whisper decode with sampling.
+
+    The primary decode stays deterministic (temperature 0 + beam search), but a
+    small model can still collapse into a repetition loop or stop after the
+    first word on some clips. Sampling at a low fallback temperature usually
+    recovers the utterance; if every retry is still bad, return the original
+    text so validation rejects it.
+    """
+    for temperature in (0.2, 0.3, 0.4, 0.5, 0.6):
+        retry_kw = dict(kw)
+        retry_kw["temperature"] = temperature
+        retry_kw["beam_size"] = None
+        try:
+            res = model.transcribe(wav_path, **retry_kw)
+        except Exception as exc:
+            log.warning(
+                "Whisper fallback retry failed at temperature %.1f: %s",
+                temperature,
+                exc,
+            )
+            continue
+        if not isinstance(res, dict):
+            continue
+        text = str(res.get("text", "")).strip()
+        if text and not _openai_transcript_needs_retry(text, audio_duration_s):
+            log.info(
+                "Repaired Whisper decode at temperature %.1f (%s -> %s)",
+                temperature,
+                original_text[:80],
+                text[:120],
+            )
+            return text, res
+    return original_text, None
+
+
 @_synchronized_asr
 def transcribe_reference_audio(
     wav_path: str,
@@ -1886,6 +2117,39 @@ def transcribe_reference_audio(
                 if audio_16k is not None and audio_16k.size > 0
                 else wav_path
             )
+            # Split long multi-sentence references (e.g. a refined profile whose
+            # merged reference contains two separate utterances) on long pauses.
+            # Without this, Whisper conditions on the first sentence and drops
+            # later ones, which then mis-aligns the OmniVoice clone prompt.
+            plan: List[Tuple[int, int]] = []
+            if audio_16k is not None and audio_16k.size > 0:
+                plan = _plan_asr_chunks(audio_16k, ASR_SAMPLE_RATE)
+            if len(plan) > 1:
+                parts: List[str] = []
+                all_segments: List[Dict[str, Any]] = []
+                chunk_info_lang: Optional[str] = None
+                chunk_info_prob: Optional[float] = None
+                for cs, ce in plan:
+                    chunk = audio_16k[cs:ce]
+                    if chunk.size < int(ASR_SAMPLE_RATE * 0.15):
+                        continue
+                    segs, info = model.transcribe(chunk, **kw)
+                    if info is not None:
+                        if chunk_info_lang is None and getattr(info, "language", None):
+                            chunk_info_lang = getattr(info, "language", None)
+                            chunk_info_prob = getattr(
+                                info, "language_probability", None
+                            )
+                    text_part, collected = _collect_segments(
+                        segs, offset_s=cs / float(ASR_SAMPLE_RATE)
+                    )
+                    if text_part:
+                        parts.append(text_part)
+                    all_segments.extend(collected)
+                if not lang_hint and not detected_lang and chunk_info_lang:
+                    _set_last_asr_detection(chunk_info_lang, chunk_info_prob)
+                _set_last_asr_segments(all_segments)
+                return " ".join(parts).strip() or None
             segments, info = model.transcribe(transcribe_input, **kw)
             if not lang_hint and not detected_lang and info is not None:
                 _set_last_asr_detection(
@@ -1934,17 +2198,78 @@ def transcribe_reference_audio(
                 original_detect_language = None
 
     try:
-        # Deterministic, CTranslate2-style decoding: temperature 0 with no
-        # previous-text conditioning prevents the repetition loops that made
-        # openai-whisper take ~5x longer and emit gibberish on long clips.
+        # Deterministic decoding: temperature 0 with no previous-text
+        # conditioning prevents repetition loops, and beam search avoids the
+        # greedy degenerate output that openai-whisper produces for some
+        # Indic scripts (seen as repeated Telugu/Tamil syllables).
         kw: Dict[str, Any] = {
             "temperature": 0.0,
+            "beam_size": 5,
             "condition_on_previous_text": False,
             "fp16": "cuda" in str(getattr(model, "device", "cpu")).lower(),
         }
         if lang_hint:
             kw["language"] = lang_hint
-        res = model.transcribe(wav_path, **kw)
+        openai_audio = _decode_wav_to_asr_audio(wav_path)
+        openai_duration_s = (
+            float(openai_audio.size) / float(ASR_SAMPLE_RATE)
+            if openai_audio is not None and openai_audio.size > 0
+            else None
+        )
+        openai_plan: List[Tuple[int, int]] = []
+        if openai_audio is not None and openai_audio.size > 0:
+            openai_plan = _plan_asr_chunks(openai_audio, ASR_SAMPLE_RATE)
+        if len(openai_plan) > 1:
+            parts: List[str] = []
+            chunk_segments: List[Dict[str, Any]] = []
+            first_lang: Optional[str] = None
+            for cs, ce in openai_plan:
+                chunk = openai_audio[cs:ce]
+                if chunk.size < int(ASR_SAMPLE_RATE * 0.15):
+                    continue
+                chunk_res = model.transcribe(chunk, **kw)
+                if not isinstance(chunk_res, dict):
+                    continue
+                if first_lang is None and isinstance(chunk_res.get("language"), str):
+                    first_lang = chunk_res["language"]
+                part = str(chunk_res.get("text", "")).strip()
+                if part:
+                    parts.append(part)
+                for seg in chunk_res.get("segments") or []:
+                    if isinstance(seg, dict):
+                        copied = dict(seg)
+                        try:
+                            start = float(copied.get("start", 0.0))
+                            end = float(copied.get("end", start))
+                        except (TypeError, ValueError):
+                            start = end = 0.0
+                        offset_s = cs / float(ASR_SAMPLE_RATE)
+                        copied["start"] = start + offset_s
+                        copied["end"] = end + offset_s
+                        chunk_segments.append(copied)
+            res = {
+                "text": " ".join(parts).strip(),
+                "language": first_lang,
+                "segments": chunk_segments,
+            }
+        else:
+            res = model.transcribe(wav_path, **kw)
+        if isinstance(res, dict) and _openai_transcript_needs_retry(
+            str(res.get("text", "")), openai_duration_s
+        ):
+            retry_text, retry_res = _retry_openai_transcript_without_loop(
+                model,
+                wav_path,
+                kw,
+                str(res.get("text", "")),
+                audio_duration_s=openai_duration_s,
+            )
+            if retry_res is not None:
+                retry_res = dict(retry_res)
+                if not retry_res.get("language") and res.get("language"):
+                    retry_res["language"] = res.get("language")
+                retry_res["text"] = retry_text
+                res = retry_res
         res_language = res.get("language") if isinstance(res, dict) else None
         if not lang_hint:
             _set_last_asr_detection(
@@ -2274,16 +2599,108 @@ def _load_f5tts(device: str) -> bool:
         return False
 
 
+_KOKORO_LANG_ALIASES = {
+    "a": "a",
+    "b": "b",
+    "e": "e",
+    "f": "f",
+    "h": "h",
+    "i": "i",
+    "p": "p",
+    "j": "j",
+    "z": "z",
+    "en-us": "a",
+    "en": "a",
+    "en-gb": "b",
+    "es": "e",
+    "es-es": "e",
+    "fr": "f",
+    "fr-fr": "f",
+    "hi": "h",
+    "hi-in": "h",
+    "it": "i",
+    "it-it": "i",
+    "pt": "p",
+    "pt-br": "p",
+    "ja": "j",
+    "ja-jp": "j",
+    "zh": "z",
+    "zh-cn": "z",
+    "cmn": "z",
+}
+_KOKORO_VALID_VOICE_PREFIXES = {"a", "b", "e", "f", "h", "i", "p", "j", "z"}
+
+
+def resolve_kokoro_lang_code(voice: Optional[str], language: Optional[str] = None) -> str:
+    """Map a Kokoro voice prefix (e.g. ``bf_emma``) or BCP-47 language to a KPipeline lang_code."""
+    v = str(voice or "").strip().lower()
+    if (
+        len(v) >= 3
+        and v[0] in _KOKORO_VALID_VOICE_PREFIXES
+        and v[1] in ("f", "m")
+        and v[2] == "_"
+    ):
+        return v[0]
+    lang = normalize_language_code(language).lower().replace("_", "-")
+    if lang in _KOKORO_LANG_ALIASES:
+        return _KOKORO_LANG_ALIASES[lang]
+    base = lang.split("-")[0]
+    return _KOKORO_LANG_ALIASES.get(base, "a")
+
+
+class _KokoroEngine:
+    """Lazy multi-language Kokoro wrapper sharing one KModel across KPipelines."""
+
+    def __init__(self, device: str):
+        self.device = device
+        self._model: Any = None
+        self._pipelines: Dict[str, Any] = {}
+
+    def _ensure_model(self) -> Any:
+        if self._model is None:
+            from kokoro import KModel
+
+            self._model = KModel(repo_id="hexgrad/Kokoro-82M").to(self.device).eval()
+        return self._model
+
+    def pipeline_for(self, lang_code: str) -> Any:
+        code = _KOKORO_LANG_ALIASES.get(str(lang_code or "a").lower(), "a")
+        if code not in self._pipelines:
+            from kokoro import KPipeline
+
+            self._pipelines[code] = KPipeline(
+                lang_code=code,
+                repo_id="hexgrad/Kokoro-82M",
+                model=self._ensure_model(),
+            )
+        return self._pipelines[code]
+
+    def __call__(
+        self,
+        text: str,
+        voice: Optional[str] = None,
+        speed: float = 1.0,
+        language: Optional[str] = None,
+    ) -> Any:
+        chosen_voice = str(voice or "af_heart").strip() or "af_heart"
+        lang_code = resolve_kokoro_lang_code(chosen_voice, language)
+        pipeline = self.pipeline_for(lang_code)
+        return pipeline(text, voice=chosen_voice, speed=speed)
+
+
 def _load_kokoro(device: str) -> bool:
     """Load Kokoro-82M lightweight neural model."""
-    global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE
+    global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE, _ACTIVE_MODEL_TAG
     try:
-        from kokoro import KPipeline
-
         log.info("Loading Kokoro-82M on %s...", device)
-        _tts_model = KPipeline(lang_code="a", device=device)
+        engine = _KokoroEngine(device)
+        # Eagerly prepare the default English pipeline so startup fails loudly
+        # if weights or misaki[en] are missing instead of serving a broken /health.
+        engine.pipeline_for("a")
+        _tts_model = engine
         ACTIVE_BACKEND = "kokoro"
         ACTIVE_DEVICE = device
+        _ACTIVE_MODEL_TAG = "kokoro:hexgrad/Kokoro-82M"
         log.info("Kokoro-82M loaded (%s)", device)
         return True
     except Exception as exc:
@@ -3855,7 +4272,11 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
             round(float(raw_pause_sec) * 1000.0) if raw_pause_sec is not None else 180
         )
     sentence_pause_ms = max(0, min(5000, int(raw_pause_ms)))
-    seed = body.get("seed")
+    raw_seed = body.get("seed")
+    seed_was_explicit = raw_seed is not None
+    seed = raw_seed
+    if seed is None and ACTIVE_BACKEND == "omnivoice":
+        seed = DEFAULT_OMNIVOICE_SEED
     instruct = body.get("instruct")
     if not mastering_profile and instruct:
         ins_low = str(instruct).lower()
@@ -4058,24 +4479,55 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                 )
                 # Audio-only clones have no aligned reference transcript, so
                 # OmniVoice's dummy duration heuristic collapses target audio to
-                # ~1s. Supply a text-derived duration per chunk instead.
-                audio_only_fallback = bool(tmp_path) and cleaned_transcript is None
+                # ~1s. Supply a text-derived duration per chunk instead. This
+                # also applies when the audio-only prompt is served from cache:
+                # on a cache hit `tmp_path` is None, but OmniVoice still needs
+                # the explicit duration or it derives target tokens from the
+                # empty reference transcript heuristic (near-zero for many
+                # non-Latin scripts, which produced empty WAV payloads).
+                has_reference_prompt = cached_prompt is not None or bool(tmp_path)
+                audio_only_fallback = has_reference_prompt and cleaned_transcript is None
 
-                def _generate_chunk(chunk_txt: str) -> Any:
+                def _generate_chunk(chunk_txt: str) -> np.ndarray:
                     gen_kw = dict(base_kw)
                     if audio_only_fallback:
                         gen_kw["duration"] = _estimate_omnivoice_fallback_duration(
                             chunk_txt, language, speed
                         )
-                    return _tts_model.generate(text=chunk_txt, **gen_kw)
+                    res = _tts_model.generate(text=chunk_txt, **gen_kw)
+                    arr = _extract_audio_array(res)
+                    if seed_was_explicit or (
+                        arr.size > 0 and float(np.max(np.abs(arr))) > 1e-7
+                    ):
+                        return arr
+                    # The deterministic default seed occasionally produces an
+                    # empty/silent waveform for specific language+text pairs
+                    # (e.g. Amharic). Retry a small deterministic fallback list
+                    # only when the caller did not choose a seed.
+                    for fallback_seed in OMNIVOICE_FALLBACK_SEEDS:
+                        log.warning(
+                            "OmniVoice produced no usable audio with default seed "
+                            "%s for language=%s; retrying with seed=%s",
+                            DEFAULT_OMNIVOICE_SEED,
+                            language,
+                            fallback_seed,
+                        )
+                        _set_deterministic_seed(fallback_seed)
+                        res = _tts_model.generate(text=chunk_txt, **gen_kw)
+                        arr = _extract_audio_array(res)
+                        if arr.size > 0 and float(np.max(np.abs(arr))) > 1e-7:
+                            _meta_warn(
+                                "OmniVoice default seed produced no usable audio; "
+                                f"retried with seed {fallback_seed}."
+                            )
+                            return arr
+                    return arr
 
                 if len(text_chunks) <= 1:
-                    res = _generate_chunk(text_chunks[0] if text_chunks else text)
-                    audio_f32 = _extract_audio_array(res)
+                    audio_f32 = _generate_chunk(text_chunks[0] if text_chunks else text)
                 else:
                     chunk_waves = [
-                        _extract_audio_array(_generate_chunk(chunk_txt))
-                        for chunk_txt in text_chunks
+                        _generate_chunk(chunk_txt) for chunk_txt in text_chunks
                     ]
                     audio_f32 = _stitch_audio_chunks(
                         chunk_waves, sample_rate=sr_out, pause_ms=sentence_pause_ms
@@ -4137,12 +4589,28 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
             sr_out = int(sr)
 
         elif ACTIVE_BACKEND == "kokoro":
+            kokoro_voice = str(body.get("voice") or "").strip() or "af_heart"
             parts = []
-            for _, _, audio in _tts_model(text, speed=speed):
-                arr = _extract_audio_array(audio)
-                if arr.size > 0:
-                    parts.append(arr)
-            audio_f32 = np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
+            try:
+                results = _tts_model(
+                    text, voice=kokoro_voice, speed=speed, language=language
+                )
+                for _, _, audio in results:
+                    if audio is None:
+                        continue
+                    arr = _extract_audio_array(audio)
+                    if arr.size > 0:
+                        parts.append(arr)
+            except (ImportError, ModuleNotFoundError) as exc:
+                raise ValueError(
+                    f"Kokoro voice '{kokoro_voice}' / language '{language}' is not "
+                    f"available in this runtime: {exc}"
+                ) from exc
+            if not parts:
+                raise RuntimeError(
+                    f"Kokoro produced no audio for voice '{kokoro_voice}'"
+                )
+            audio_f32 = np.concatenate(parts)
             sr_out = 24000
 
         elif ACTIVE_BACKEND == "chatterbox":
@@ -4189,7 +4657,23 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
             except OSError:
                 pass
 
+    transcript_hint = ""
+    if ref_audio_raw and cleaned_transcript is None:
+        transcript_hint = (
+            " (reference audio has no usable transcript; auto-transcription failed "
+            "or was rejected, so supply reference_transcript for this reference clip)"
+        )
     audio_f32 = sanitize_audio(audio_f32)
+    if audio_f32.size == 0:
+        raise RuntimeError(
+            f"Neural backend '{ACTIVE_BACKEND or 'unknown'}' produced no audio "
+            f"for the requested text (language={language}){transcript_hint}"
+        )
+    if float(np.max(np.abs(audio_f32))) <= 1e-7:
+        raise RuntimeError(
+            f"Neural backend '{ACTIVE_BACKEND or 'unknown'}' produced silent audio "
+            f"for the requested text (language={language}){transcript_hint}"
+        )
     if abs(pitch_semitones) >= 1e-3:
         audio_f32 = apply_pitch_shift(audio_f32, sr_out, pitch_semitones)
     if apply_mastering:
@@ -4293,6 +4777,12 @@ class SidecarHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": f"Invalid JSON: {exc}"})
             return
 
+        # Accept OpenAI-compatible /v1/audio/speech payloads (`input`, `voice`)
+        # as well as the native VoxForge payload (`text`).
+        if "text" not in body or not str(body.get("text", "")).strip():
+            if isinstance(body.get("input"), str):
+                body["text"] = body["input"]
+
         if path == "/transcribe":
             audio_raw = body.get("audio_base64") or body.get("reference_audio") or body.get("audio")
             if not audio_raw:
@@ -4330,7 +4820,12 @@ class SidecarHandler(BaseHTTPRequestHandler):
                 _clear_last_asr_detection()
                 validated, reason, detected_language, language_probability = (
                     auto_transcribe_reference_detailed(
-                        tmp_path, body.get("language"), duration_s
+                        tmp_path,
+                        body.get("language"),
+                        duration_s,
+                        allow_language_fallback=bool(
+                            body.get("allow_language_fallback", False)
+                        ),
                     )
                 )
                 self._send_json(

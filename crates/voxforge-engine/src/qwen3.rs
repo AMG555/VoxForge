@@ -1437,6 +1437,7 @@ impl TtsEngine for Qwen3TtsEngine {
         &self,
         profile: &VoiceProfile,
         new_reference_audio_base64: &str,
+        new_reference_transcript: Option<&str>,
     ) -> Result<VoiceProfile> {
         if new_reference_audio_base64.is_empty() {
             return Err(VoxForgeError::Config(
@@ -1466,9 +1467,20 @@ impl TtsEngine for Qwen3TtsEngine {
 
         // Neural cloning conditions on the stored reference clip, not the Rust
         // embedding. Fold the new sample into the stored reference audio so
-        // refinement genuinely changes future neural synthesis takes. The old
-        // transcript only describes the old clip, so clear it and let the
-        // sidecar auto-transcribe the merged reference.
+        // refinement genuinely changes future neural synthesis takes. The
+        // merged reference needs a transcript that describes ALL merged audio:
+        // combine the old and new transcripts when both are known and neither
+        // side was trimmed; otherwise clear it and let the sidecar
+        // auto-transcribe the merged reference (which splits long pauses).
+        let old_transcript_clean = profile
+            .reference_transcript
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty());
+        let new_transcript_clean = new_reference_transcript
+            .map(str::trim)
+            .filter(|t| !t.is_empty());
+        let mut merged_transcript: Option<String> = None;
         let merged_reference_wav = (|| -> Option<Vec<u8>> {
             let existing_bytes = if let Some(ref b64) = profile.reference_audio_base64 {
                 decode_audio_payload(b64)
@@ -1478,14 +1490,27 @@ impl TtsEngine for Qwen3TtsEngine {
             };
             let (old_pcm16, old_sr) = decode_reference_audio_bytes(&existing_bytes).ok()?;
             let mut merged = resample_to_24k(&old_pcm16, old_sr);
+            let old_len = merged.len();
             // 250 ms natural gap between the previous reference and the new sample.
             merged.extend(std::iter::repeat_n(0i16, 6_000));
             merged.extend_from_slice(&new_samples);
             // Keep the payload bounded (~20s); retain the newest material when trimming.
             let max_len = 24_000 * 20;
+            let mut dropped = 0usize;
             if merged.len() > max_len {
-                merged.drain(0..merged.len() - max_len);
+                dropped = merged.len() - max_len;
+                merged.drain(0..dropped);
             }
+            let old_fully_removed = old_len > 0 && dropped >= old_len;
+            let old_partially_trimmed = dropped > 0 && !old_fully_removed;
+            merged_transcript = match (old_transcript_clean, new_transcript_clean) {
+                (Some(_), Some(new)) if old_fully_removed => Some(new.to_string()),
+                (Some(old), Some(new)) if !old_partially_trimmed => {
+                    Some(format!("{} {}", old, new))
+                }
+                (None, Some(new)) if old_len == 0 || old_fully_removed => Some(new.to_string()),
+                _ => None,
+            };
             voxforge_audio::WavEncoder::encode_pcm16_to_wav(&merged, 24_000, 1).ok()
         })();
 
@@ -1537,7 +1562,7 @@ impl TtsEngine for Qwen3TtsEngine {
         if let Some(ref wav) = merged_reference_wav {
             updated.reference_audio_base64 = Some(encode_base64_bytes(wav));
             updated.reference_audio_path = None;
-            updated.reference_transcript = None;
+            updated.reference_transcript = merged_transcript;
             updated
                 .metadata
                 .insert("reference_refined".to_string(), "true".to_string());
@@ -1714,6 +1739,27 @@ impl Qwen3TtsEngine {
                                             .iter()
                                             .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16)
                                             .collect();
+                                        let peak = pcm
+                                            .iter()
+                                            .map(|&s| (s as i32).abs())
+                                            .max()
+                                            .unwrap_or(0);
+                                        if peak < 8 {
+                                            tracing::error!(
+                                                url = %url,
+                                                backend = %sidecar_backend,
+                                                transcript_source = %sidecar_transcript_source,
+                                                warnings = %sidecar_warnings,
+                                                "Neural sidecar returned a silent RIFF WAV payload"
+                                            );
+                                            return Err(voxforge_core::error::VoxForgeError::Engine(
+                                                format!(
+                                                    "Neural sidecar returned a silent WAV payload (backend='{}', transcript source='{}')",
+                                                    sidecar_backend.trim(),
+                                                    sidecar_transcript_source.trim()
+                                                ),
+                                            ));
+                                        }
                                         return Ok((
                                             AudioChunk {
                                                 sample_rate: sr,
@@ -1726,10 +1772,19 @@ impl Qwen3TtsEngine {
                                         ));
                                     }
                                     Ok(_) => {
-                                        tracing::error!(url = %url, "Neural sidecar returned an empty RIFF WAV payload");
+                                        tracing::error!(
+                                            url = %url,
+                                            backend = %sidecar_backend,
+                                            transcript_source = %sidecar_transcript_source,
+                                            warnings = %sidecar_warnings,
+                                            "Neural sidecar returned an empty RIFF WAV payload"
+                                        );
                                         return Err(voxforge_core::error::VoxForgeError::Engine(
-                                            "Neural sidecar returned an empty WAV payload"
-                                                .to_string(),
+                                            format!(
+                                                "Neural sidecar returned an empty WAV payload (backend='{}', transcript source='{}')",
+                                                sidecar_backend.trim(),
+                                                sidecar_transcript_source.trim()
+                                            ),
                                         ));
                                     }
                                     Err(err) => {
@@ -1739,6 +1794,29 @@ impl Qwen3TtsEngine {
                                                 &bytes,
                                             )
                                         {
+                                            if pcm.is_empty() {
+                                                return Err(voxforge_core::error::VoxForgeError::Engine(
+                                                    format!(
+                                                        "Neural sidecar returned an empty WAV payload (backend='{}', transcript source='{}')",
+                                                        sidecar_backend.trim(),
+                                                        sidecar_transcript_source.trim()
+                                                    ),
+                                                ));
+                                            }
+                                            let peak = pcm
+                                                .iter()
+                                                .map(|&s| (s as i32).abs())
+                                                .max()
+                                                .unwrap_or(0);
+                                            if peak < 8 {
+                                                return Err(voxforge_core::error::VoxForgeError::Engine(
+                                                    format!(
+                                                        "Neural sidecar returned a silent WAV payload (backend='{}', transcript source='{}')",
+                                                        sidecar_backend.trim(),
+                                                        sidecar_transcript_source.trim()
+                                                    ),
+                                                ));
+                                            }
                                             return Ok((
                                                 AudioChunk {
                                                     sample_rate: sr,
@@ -3091,7 +3169,11 @@ pub async fn prepare_clone_reference(
     if let Some(audio) = audio_base64.map(str::trim).filter(|s| !s.is_empty()) {
         if transcript.is_none() || auto_language {
             let hint = if auto_language { None } else { Some(requested) };
-            if let Some(result) = transcribe_via_sidecar_detailed(audio, hint).await {
+            let allow_language_fallback = !auto_language;
+            if let Some(result) =
+                transcribe_via_sidecar_detailed_with_options(audio, hint, allow_language_fallback)
+                    .await
+            {
                 if auto_language {
                     if let Some(lang) = result
                         .detected_language
@@ -3136,22 +3218,31 @@ pub async fn prepare_clone_reference(
 
 /// Resolve the target synthesis language for a cloned-voice request.
 ///
-/// Explicit request language wins, then a resolved profile language. When both
-/// are unset/AUTO, infer from the text script/language instead of forcing en-US.
+/// Explicit request language wins, then the profile language. A profile
+/// language must not override an unmistakable non-Latin script in the text:
+/// cloning an English voice and asking it to speak Malayalam/Japanese/Arabic
+/// without an explicit `language` must target that script's language, not
+/// force English-accented decoding. When both are unset/AUTO (or the text is
+/// Latin/unknown), infer from the text script/language instead of forcing en-US.
 fn resolve_cloned_target_language(request: &ClonedSynthesisRequest) -> String {
     let explicit_language = request
         .language
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("AUTO"));
-    let profile_language = request.profile.language.trim();
     if let Some(lang) = explicit_language {
         return normalize_language_code(lang);
     }
-    if !profile_language.is_empty() && !profile_language.eq_ignore_ascii_case("AUTO") {
-        return normalize_language_code(profile_language);
-    }
     let script = detect_script_lang(&request.text);
+    let profile_language = request.profile.language.trim();
+    if !profile_language.is_empty() && !profile_language.eq_ignore_ascii_case("AUTO") {
+        let normalized_profile = normalize_language_code(profile_language);
+        let profile_base = normalized_profile.split('-').next().unwrap_or("");
+        if script.is_empty() || language_matches_script(profile_base, script) {
+            return normalized_profile;
+        }
+        return normalize_detected_language_code(script);
+    }
     if !script.is_empty() {
         return normalize_detected_language_code(script);
     }
@@ -3159,6 +3250,46 @@ fn resolve_cloned_target_language(request: &ClonedSynthesisRequest) -> String {
         return normalize_detected_language_code(detected.code);
     }
     "en-US".to_string()
+}
+
+/// Whether a language's primary code is normally written in `script`
+/// (as returned by [`detect_script_lang`]). Used to decide if a stored voice
+/// profile language actually suits the requested text.
+fn language_matches_script(language_base: &str, script: &str) -> bool {
+    match script {
+        "ml" => matches!(language_base, "ml"),
+        // Devanagari is shared by Hindi, Marathi, Nepali, Sanskrit, etc.
+        "hi" => matches!(language_base, "hi" | "mr" | "ne" | "sa"),
+        "ta" => matches!(language_base, "ta"),
+        "te" => matches!(language_base, "te"),
+        "kn" => matches!(language_base, "kn"),
+        // Assamese uses the Bengali script.
+        "bn" => matches!(language_base, "bn" | "as"),
+        "gu" => matches!(language_base, "gu"),
+        "pa" => matches!(language_base, "pa"),
+        "or" => matches!(language_base, "or"),
+        // Arabic script is shared by Arabic, Persian, Urdu, Pashto, Sindhi, Kurdish.
+        "ar" => matches!(language_base, "ar" | "fa" | "ur" | "ps" | "sd" | "ku"),
+        "ja" => matches!(language_base, "ja"),
+        "zh" => matches!(language_base, "zh"),
+        "ko" => matches!(language_base, "ko"),
+        "si" => matches!(language_base, "si"),
+        "km" => matches!(language_base, "km"),
+        "lo" => matches!(language_base, "lo"),
+        "my" => matches!(language_base, "my"),
+        // Cyrillic script is shared across Slavic and Turkic languages.
+        "ru" => matches!(
+            language_base,
+            "ru" | "uk" | "be" | "bg" | "sr" | "mk" | "kk" | "ky" | "tg" | "mn" | "ba" | "tt"
+        ),
+        "el" => matches!(language_base, "el"),
+        "he" => matches!(language_base, "he" | "yi"),
+        "th" => matches!(language_base, "th"),
+        "ka" => matches!(language_base, "ka"),
+        "hy" => matches!(language_base, "hy"),
+        "am" => matches!(language_base, "am" | "ti"),
+        _ => true,
+    }
 }
 
 /// Detect which Unicode script block dominates the text.
@@ -3528,6 +3659,18 @@ pub fn parse_sidecar_transcription_payload(
     })
 }
 
+fn sidecar_transcribe_payload(
+    audio_base64: &str,
+    language: Option<&str>,
+    allow_language_fallback: bool,
+) -> serde_json::Value {
+    serde_json::json!({
+        "audio_base64": audio_base64,
+        "language": language,
+        "allow_language_fallback": allow_language_fallback,
+    })
+}
+
 /// Probe and invoke the local neural Whisper sidecar `/transcribe` endpoint.
 ///
 /// Calls are structured so HTTP endpoints can tell "sidecar offline" apart from
@@ -3536,6 +3679,19 @@ pub fn parse_sidecar_transcription_payload(
 pub async fn transcribe_via_sidecar_outcome(
     audio_base64: &str,
     language: Option<&str>,
+) -> SidecarTranscriptionOutcome {
+    transcribe_via_sidecar_outcome_with_options(audio_base64, language, false).await
+}
+
+/// Variant of [`transcribe_via_sidecar_outcome`] that controls whether the
+/// sidecar may retry with auto-detected language when an explicit hint yields
+/// a rejected transcript. Public ASR endpoints keep this `false` so callers
+/// never receive a relabelled language; reference-audio prep may enable it to
+/// recover transcripts for clips whose spoken language differs from the hint.
+pub async fn transcribe_via_sidecar_outcome_with_options(
+    audio_base64: &str,
+    language: Option<&str>,
+    allow_language_fallback: bool,
 ) -> SidecarTranscriptionOutcome {
     if audio_base64.trim().is_empty() {
         return SidecarTranscriptionOutcome::Offline;
@@ -3563,10 +3719,7 @@ pub async fn transcribe_via_sidecar_outcome(
         }
     };
 
-    let payload = serde_json::json!({
-        "audio_base64": audio_base64,
-        "language": language,
-    });
+    let payload = sidecar_transcribe_payload(audio_base64, language, allow_language_fallback);
 
     match client.post(&endpoint).json(&payload).send().await {
         Ok(resp) if resp.status().is_success() => {
@@ -3646,7 +3799,23 @@ pub async fn transcribe_via_sidecar_detailed(
     audio_base64: &str,
     language: Option<&str>,
 ) -> Option<SidecarTranscription> {
-    match transcribe_via_sidecar_outcome(audio_base64, language).await {
+    transcribe_via_sidecar_detailed_with_options(audio_base64, language, false).await
+}
+
+/// Variant of [`transcribe_via_sidecar_detailed`] that controls sidecar
+/// language fallback. See [`transcribe_via_sidecar_outcome_with_options`].
+pub async fn transcribe_via_sidecar_detailed_with_options(
+    audio_base64: &str,
+    language: Option<&str>,
+    allow_language_fallback: bool,
+) -> Option<SidecarTranscription> {
+    match transcribe_via_sidecar_outcome_with_options(
+        audio_base64,
+        language,
+        allow_language_fallback,
+    )
+    .await
+    {
         SidecarTranscriptionOutcome::Success(parsed) => Some(parsed),
         SidecarTranscriptionOutcome::Offline => None,
         SidecarTranscriptionOutcome::Failed(failure) => {
@@ -4022,6 +4191,17 @@ mod tests {
     }
 
     #[test]
+    fn test_sidecar_transcribe_payload_defaults_strict_and_forwards_opt_in() {
+        let strict = sidecar_transcribe_payload("ZHVtbXk=", Some("te-IN"), false);
+        assert_eq!(strict["language"], "te-IN");
+        assert_eq!(strict["allow_language_fallback"], false);
+        let fallback = sidecar_transcribe_payload("ZHVtbXk=", Some("te-IN"), true);
+        assert_eq!(fallback["allow_language_fallback"], true);
+        let auto = sidecar_transcribe_payload("ZHVtbXk=", None, false);
+        assert!(auto["language"].is_null());
+    }
+
+    #[test]
     fn test_parse_sidecar_endpoint_handles_sentinels_and_trailing_slashes() {
         for sentinel in ["off", " OFF ", "none", "disabled", "  "] {
             assert_eq!(parse_sidecar_endpoint(sentinel), None, "{sentinel}");
@@ -4252,6 +4432,38 @@ mod tests {
         assert_eq!(
             resolve_cloned_target_language(&make_req("ml-IN", None, "Hello there")),
             "ml-IN"
+        );
+        // A non-Latin text script overrides a mismatched profile language
+        // (e.g. English-cloned voice speaking Malayalam without `language`).
+        assert_eq!(
+            resolve_cloned_target_language(&make_req("en-US", None, "നമസ്കാരം, സുഖമാണോ?")),
+            "ml-IN"
+        );
+        assert_eq!(
+            resolve_cloned_target_language(&make_req("en-US", None, "مرحبا. هذا اختبار.")),
+            "ar-SA"
+        );
+        assert_eq!(
+            resolve_cloned_target_language(&make_req("en-US", None, "こんにちは。")),
+            "ja-JP"
+        );
+        // Profiles already written in that script keep their regional variant.
+        assert_eq!(
+            resolve_cloned_target_language(&make_req("mr-IN", None, "नमस्कार. ही एक चाचणी आहे.")),
+            "mr-IN"
+        );
+        assert_eq!(
+            resolve_cloned_target_language(&make_req("fa-IR", None, "سلام. این یک آزمون است.")),
+            "fa-IR"
+        );
+        assert_eq!(
+            resolve_cloned_target_language(&make_req("uk-UA", None, "Вітаю. Це мовний тест.")),
+            "uk-UA"
+        );
+        // An explicit request language still wins over script detection.
+        assert_eq!(
+            resolve_cloned_target_language(&make_req("en-US", Some("hi-IN"), "こんにちは。")),
+            "hi-IN"
         );
         // Latin text under AUTO resolves via language detection or en-US fallback.
         assert_eq!(
@@ -4558,6 +4770,7 @@ mod tests {
                     ..profile_v1.clone()
                 },
                 &make_pcm_b64(75),
+                None,
             )
             .await
             .expect("Refinement must succeed");
@@ -4602,8 +4815,31 @@ mod tests {
             "Refined embedding must be unit-normalized"
         );
 
+        // When both the old and new transcripts are known, refinement keeps
+        // the merged reference aligned by concatenating them.
+        let profile_v3 = engine
+            .refine_voice_embedding(
+                &voxforge_core::models::VoiceProfile {
+                    reference_transcript: Some(
+                        " The quick brown fox jumps over the lazy dog. ".to_string(),
+                    ),
+                    ..profile_v2.clone()
+                },
+                &make_pcm_b64(75),
+                Some(" A second distinct studio sentence. "),
+            )
+            .await
+            .expect("Refinement with transcripts must succeed");
+        assert_eq!(
+            profile_v3.reference_transcript.as_deref(),
+            Some("The quick brown fox jumps over the lazy dog. A second distinct studio sentence.")
+        );
+        // Old transcript without a new transcript cannot describe the merged
+        // clip, so it must be cleared rather than left stale.
+        assert!(profile_v2.reference_transcript.is_none());
+
         // Verify refinement rejects empty audio
-        let err = engine.refine_voice_embedding(&profile_v2, "").await;
+        let err = engine.refine_voice_embedding(&profile_v3, "", None).await;
         assert!(err.is_err());
     }
 }

@@ -957,7 +957,16 @@ impl McpServer {
                     Err(e) => return ToolCallResult::error(e),
                 };
 
-                match engine.refine_voice_embedding(&profile, &decoded_hex).await {
+                let transcript = args
+                    .get("transcript")
+                    .and_then(|t| t.as_str())
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty());
+
+                match engine
+                    .refine_voice_embedding(&profile, &decoded_hex, transcript)
+                    .await
+                {
                     Ok(refined) => {
                         self.voice_profiles.insert(refined.clone()).await;
                         self.engine_registry.cache().clear().await;

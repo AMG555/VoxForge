@@ -134,12 +134,14 @@ async fn sidecar_input_audio(payload: &TranscriptionRequestPayload) -> Option<St
     Some(crate::routes::cloning::base64_encode(&bytes))
 }
 
-fn transcription_result_from_sidecar(
+/// Resolve the language reported by the simple JSON transcription response:
+/// prefer the sidecar's detected audio language, then fall back to the explicit
+/// requested language (normalized to BCP-47) when hint mode skipped detection.
+fn simple_response_language(
     neural: &voxforge_engine::qwen3::SidecarTranscription,
     requested_language: Option<&str>,
-    text: String,
-) -> TranscriptionResult {
-    let language = neural
+) -> Option<String> {
+    neural
         .detected_language
         .as_deref()
         .map(voxforge_engine::qwen3::normalize_detected_language_code)
@@ -147,9 +149,21 @@ fn transcription_result_from_sidecar(
             requested_language
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("AUTO"))
-                .map(voxforge_engine::qwen3::normalize_language_code)
+                .map(|s| {
+                    voxforge_engine::qwen3::normalize_detected_language_code(
+                        &voxforge_engine::qwen3::normalize_language_code(s),
+                    )
+                })
         })
-        .unwrap_or_else(|| "und".to_string());
+}
+
+fn transcription_result_from_sidecar(
+    neural: &voxforge_engine::qwen3::SidecarTranscription,
+    requested_language: Option<&str>,
+    text: String,
+) -> TranscriptionResult {
+    let language =
+        simple_response_language(neural, requested_language).unwrap_or_else(|| "und".to_string());
     let duration_seconds = neural.duration_seconds.unwrap_or(0.0);
     let source_segments = if neural.valid && !text.is_empty() {
         neural.segments.as_slice()
@@ -292,10 +306,6 @@ pub async fn transcribe_audio(
             .await
             {
                 voxforge_engine::qwen3::SidecarTranscriptionOutcome::Success(neural) => {
-                    let detected_language = neural
-                        .detected_language
-                        .as_deref()
-                        .map(voxforge_engine::qwen3::normalize_detected_language_code);
                     let valid_text = if neural.valid {
                         neural.text.trim().to_string()
                     } else {
@@ -320,10 +330,12 @@ pub async fn transcribe_audio(
                     }
                     // Return Whisper's audio language detection even when transcript
                     // validation rejected the text: language identification is still
-                    // valid evidence for cloning and UI display.
+                    // valid evidence for cloning and UI display. When the caller
+                    // supplied an explicit language and the hint path did not run
+                    // detection, report the requested language instead of null.
                     let simple = SimpleTranscriptionResponse {
                         text: valid_text,
-                        language: detected_language,
+                        language: simple_response_language(&neural, payload.language.as_deref()),
                         language_probability: neural.language_probability,
                         warning: neural.warning.clone(),
                     };
@@ -716,6 +728,30 @@ mod tests {
         let json = serde_json::to_value(&without_language).expect("serializes");
         assert!(json.get("language").is_none());
         assert!(json.get("language_probability").is_none());
+    }
+
+    #[test]
+    fn test_simple_response_language_falls_back_to_explicit_request() {
+        let base = voxforge_engine::qwen3::SidecarTranscription {
+            text: "నమస్కారం".to_string(),
+            valid: true,
+            warning: None,
+            detected_language: None,
+            language_probability: None,
+            duration_seconds: Some(1.5),
+            segments: Vec::new(),
+        };
+        assert_eq!(
+            simple_response_language(&base, Some("te")).as_deref(),
+            Some("te-IN")
+        );
+        assert_eq!(simple_response_language(&base, Some("AUTO")), None);
+        let mut detected = base;
+        detected.detected_language = Some("ml".to_string());
+        assert_eq!(
+            simple_response_language(&detected, Some("te")).as_deref(),
+            Some("ml-IN")
+        );
     }
 
     #[test]

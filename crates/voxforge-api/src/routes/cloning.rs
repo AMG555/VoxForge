@@ -505,7 +505,7 @@ pub async fn refine_voice_profile(
         })?;
 
     let mut refined = engine
-        .refine_voice_embedding(&profile, &body.audio_base64)
+        .refine_voice_embedding(&profile, &body.audio_base64, body.transcript.as_deref())
         .await
         .map_err(|e| {
             // A too-short or undecodable sample (engine `Config` error) is

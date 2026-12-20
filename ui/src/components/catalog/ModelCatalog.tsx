@@ -439,8 +439,18 @@ export const ModelCatalog: React.FC = () => {
         {/* Local runtimes */}
         {runtimes && (() => {
           const cudaGpu = hostHardware?.gpus?.find((g) => g.has_cuda);
+          const sidecar = runtimes.neural_sidecar;
+          const sidecarOnGpu = Boolean(
+            sidecar.running &&
+              sidecar.ready &&
+              sidecar.device &&
+              !['cpu', 'unknown'].includes(String(sidecar.device).toLowerCase())
+          );
           const cpuOnlyTorch = Boolean(
-            cudaGpu && runtimes.python_packages.torch && !runtimes.python_packages.cuda_torch
+            cudaGpu &&
+              runtimes.python_packages.torch &&
+              !runtimes.python_packages.cuda_torch &&
+              !sidecarOnGpu
           );
           return (
             <section className="vf-panel overflow-hidden text-xs">

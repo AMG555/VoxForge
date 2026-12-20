@@ -1191,8 +1191,8 @@ impl ModelCatalogStore {
                 })?;
 
             while let Some(chunk) = res.chunk().await.map_err(|e| {
-                // Best-effort cleanup of the partial file; the error is what matters.
-                let _ = std::fs::remove_file(&part_path);
+                // Keep the partial file: the next install attempt resumes from
+                // the bytes already written instead of restarting from zero.
                 VoxForgeError::Engine(format!("Error streaming model weights: {e}"))
             })? {
                 if let Some(id) = progress_id {
@@ -1377,57 +1377,121 @@ impl ModelCatalogStore {
             let url = url.to_string();
             let chunk_path_for_task = chunk_path.clone();
             let progress_id = progress_id.map(|id| id.to_string());
-            let from = start + have;
             handles.push((
                 index,
                 chunk_path,
                 tokio::spawn(async move {
-                    let requested = format!("bytes={from}-{end}");
-                    let res = client
-                        .get(&url)
-                        .header(reqwest::header::RANGE, requested.clone())
-                        .send()
-                        .await
-                        .map_err(|e| {
-                            VoxForgeError::Engine(format!(
-                                "Failed to open ranged download {requested}: {e}"
+                    const MAX_ATTEMPTS: u32 = 6;
+                    let expected = end - start + 1;
+                    let mut last_error: Option<VoxForgeError> = None;
+                    let mut attempt = 0u32;
+                    while attempt < MAX_ATTEMPTS {
+                        attempt += 1;
+                        let have = tokio::fs::metadata(&chunk_path_for_task)
+                            .await
+                            .map(|meta| meta.len())
+                            .unwrap_or(0)
+                            .min(expected);
+                        if have >= expected {
+                            return Ok::<(), VoxForgeError>(());
+                        }
+                        let from = start + have;
+                        let requested = format!("bytes={from}-{end}");
+                        let res = match client
+                            .get(&url)
+                            .header(reqwest::header::RANGE, requested.clone())
+                            .send()
+                            .await
+                        {
+                            Ok(res) => res,
+                            Err(e) => {
+                                last_error = Some(VoxForgeError::Engine(format!(
+                                    "Failed to open ranged download {requested}: {e}"
+                                )));
+                                if attempt < MAX_ATTEMPTS {
+                                    tokio::time::sleep(std::time::Duration::from_secs(
+                                        1u64 << attempt.min(3),
+                                    ))
+                                    .await;
+                                }
+                                continue;
+                            }
+                        };
+                        if res.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+                            return Err(VoxForgeError::Engine(format!(
+                                "Model host ignored the byte range {requested} (status {})",
+                                res.status()
+                            )));
+                        }
+                        let mut file = tokio::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(&chunk_path_for_task)
+                            .await
+                            .map_err(|e| {
+                                VoxForgeError::AudioProcessing(format!(
+                                    "Failed to open download chunk: {e}"
+                                ))
+                            })?;
+                        let mut res = res;
+                        let mut stream_error: Option<String> = None;
+                        loop {
+                            match res.chunk().await {
+                                Ok(Some(bytes)) => {
+                                    file.write_all(&bytes).await.map_err(|e| {
+                                        VoxForgeError::AudioProcessing(format!(
+                                            "Failed writing download chunk: {e}"
+                                        ))
+                                    })?;
+                                    if let Some(id) = progress_id.as_deref() {
+                                        progress::add_bytes(id, bytes.len() as u64);
+                                    }
+                                }
+                                Ok(None) => break,
+                                Err(e) => {
+                                    // A long ranged transfer can be reset by the
+                                    // CDN mid-stream. Keep the bytes already on
+                                    // disk and resume this range on the next try.
+                                    stream_error = Some(e.to_string());
+                                    break;
+                                }
+                            }
+                        }
+                        file.flush().await.map_err(|e| {
+                            VoxForgeError::AudioProcessing(format!(
+                                "Failed to flush download chunk: {e}"
                             ))
                         })?;
-                    if res.status() != reqwest::StatusCode::PARTIAL_CONTENT {
-                        return Err(VoxForgeError::Engine(format!(
-                            "Model host ignored the byte range {requested} (status {})",
-                            res.status()
+                        drop(file);
+
+                        let now = tokio::fs::metadata(&chunk_path_for_task)
+                            .await
+                            .map(|meta| meta.len())
+                            .unwrap_or(0);
+                        if now >= expected {
+                            return Ok(());
+                        }
+                        let detail = stream_error.unwrap_or_else(|| {
+                            format!(
+                                "range {start}-{end} ended early at {} of {expected} bytes",
+                                now.saturating_sub(start)
+                            )
+                        });
+                        last_error = Some(VoxForgeError::Engine(format!(
+                            "Error streaming download chunk: {detail}"
                         )));
-                    }
-                    let mut file = tokio::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&chunk_path_for_task)
-                        .await
-                        .map_err(|e| {
-                            VoxForgeError::AudioProcessing(format!(
-                                "Failed to open download chunk: {e}"
+                        if attempt < MAX_ATTEMPTS {
+                            tokio::time::sleep(std::time::Duration::from_secs(
+                                1u64 << attempt.min(3),
                             ))
-                        })?;
-                    let mut res = res;
-                    while let Some(bytes) = res.chunk().await.map_err(|e| {
-                        VoxForgeError::Engine(format!("Error streaming download chunk: {e}"))
-                    })? {
-                        file.write_all(&bytes).await.map_err(|e| {
-                            VoxForgeError::AudioProcessing(format!(
-                                "Failed writing download chunk: {e}"
-                            ))
-                        })?;
-                        if let Some(id) = progress_id.as_deref() {
-                            progress::add_bytes(id, bytes.len() as u64);
+                            .await;
                         }
                     }
-                    file.flush().await.map_err(|e| {
-                        VoxForgeError::AudioProcessing(format!(
-                            "Failed to flush download chunk: {e}"
+                    Err(last_error.unwrap_or_else(|| {
+                        VoxForgeError::Engine(format!(
+                            "Download range {start}-{end} failed after {MAX_ATTEMPTS} attempts"
                         ))
-                    })?;
-                    Ok::<(), VoxForgeError>(())
+                    }))
                 }),
             ));
         }
@@ -1797,6 +1861,119 @@ mod tests {
             store.get("es_ES-carlfm-x_low").await.unwrap().quality_tier,
             QualityTier::CompactEdge
         );
+    }
+
+    /// Minimal local HTTP server that honours `Range` requests and drops the
+    /// very first ranged response mid-body, simulating a CDN reset. Returns the
+    /// base URL plus a log of every `Range` header received.
+    async fn spawn_flaky_range_server(
+        body: Vec<u8>,
+        expected_requests: usize,
+    ) -> (String, std::sync::Arc<tokio::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let ranges = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let ranges_for_task = ranges.clone();
+        tokio::spawn(async move {
+            let mut served = 0usize;
+            while served < expected_requests {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = vec![0u8; 4096];
+                let mut req = Vec::new();
+                loop {
+                    match socket.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            req.extend_from_slice(&buf[..n]);
+                            if req.windows(4).any(|w| w == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                    }
+                }
+                let text = String::from_utf8_lossy(&req);
+                let range = text
+                    .lines()
+                    .find_map(|line| {
+                        let lower = line.to_ascii_lowercase();
+                        lower.strip_prefix("range:").map(|v| v.trim().to_string())
+                    })
+                    .unwrap_or_default();
+                ranges_for_task.lock().await.push(range.clone());
+                served += 1;
+
+                let spec = range.strip_prefix("bytes=").unwrap_or("");
+                let (start, end) = spec
+                    .split_once('-')
+                    .and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)))
+                    .unwrap_or((0, body.len().saturating_sub(1)));
+                let end = end.min(body.len().saturating_sub(1));
+                let slice = &body[start..=end];
+                let full_len = slice.len();
+                let header = format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nContent-Range: bytes {start}-{end}/{}\r\nContent-Length: {full_len}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(header.as_bytes()).await;
+                if served == 1 {
+                    // Deliver a partial prefix then reset the connection.
+                    let _ = socket.write_all(&slice[..slice.len().min(3)]).await;
+                    let _ = socket.flush().await;
+                    drop(socket);
+                } else {
+                    let _ = socket.write_all(slice).await;
+                    let _ = socket.shutdown().await;
+                }
+            }
+        });
+        (format!("http://{addr}"), ranges)
+    }
+
+    #[tokio::test]
+    async fn test_parallel_download_resumes_chunk_after_midstream_reset() {
+        let payload: Vec<u8> = (0u8..24).collect();
+        let (url, ranges) = spawn_flaky_range_server(payload.clone(), 4).await;
+        let dir = std::env::temp_dir().join(format!(
+            "vf-catalog-resume-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        let part_path = dir.join("model.onnx.part");
+        let client = reqwest::Client::new();
+
+        ModelCatalogStore::download_in_parallel(&client, &url, &part_path, 24, 3, None)
+            .await
+            .expect("download must transparently retry and resume the reset chunk");
+
+        let assembled = tokio::fs::read(&part_path).await.unwrap();
+        assert_eq!(assembled, payload);
+        for index in 0..3 {
+            let chunk = ModelCatalogStore::chunk_path(&part_path, index);
+            assert!(
+                !chunk.exists(),
+                "assembled chunk {index} must be cleaned up"
+            );
+        }
+        let seen = ranges.lock().await.clone();
+        assert_eq!(seen.len(), 4, "three chunks plus one resumed retry");
+        let dropped = seen[0]
+            .strip_prefix("bytes=")
+            .and_then(|s| s.split_once('-'))
+            .and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)))
+            .expect("first request carries a byte range");
+        let expected_resume = format!("bytes={}-{}", dropped.0 + 3, dropped.1);
+        assert!(
+            seen.iter().any(|r| r == &expected_resume),
+            "retry must resume from the bytes already on disk ({expected_resume}), saw {seen:?}"
+        );
+        let _ = tokio::fs::remove_dir_all(&dir).await;
     }
 
     #[tokio::test]

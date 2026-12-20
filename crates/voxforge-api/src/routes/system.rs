@@ -1830,10 +1830,17 @@ async fn probe_runtime_status() -> RuntimeStatusResponse {
         annotate_launch_state(&mut kokoro_sidecar, url_port(&kokoro_url, 8880));
     }
     let python_packages = probe_python_packages(python_executable.as_deref()).await;
+    // Honor the explicit override used by portable/isolated installs. The
+    // synthesis engine already resolves VOXFORGE_PIPER_PATH; runtime telemetry
+    // must report the same binary instead of claiming Piper is absent.
+    let env_piper = std::env::var("VOXFORGE_PIPER_PATH")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && Path::new(s).is_file());
     let managed_piper = voxforge_engine::piper::managed_piper_binary_path();
-    let piper_native_installed = managed_piper.is_some();
-    let resolved_piper_bin = managed_piper
-        .map(|p| p.to_string_lossy().to_string())
+    let piper_native_installed = managed_piper.is_some() || env_piper.is_some();
+    let resolved_piper_bin = env_piper
+        .or_else(|| managed_piper.map(|p| p.to_string_lossy().to_string()))
         .or_else(|| piper_cli.then(|| "piper".to_string()));
     let piper_cli_available = piper_native_installed || piper_cli || python_packages.piper;
     let script_path = find_sidecar_script();

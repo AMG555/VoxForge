@@ -170,10 +170,13 @@ pub trait TtsEngine: Send + Sync {
     /// The updated embedding is the weighted average of the current embedding and the new
     /// sample's embedding, incrementing the profile's version and sample_count.
     /// Returns the updated VoiceProfile with `version` and `refined_at` populated.
+    /// `new_reference_transcript`, when supplied, describes the new sample so
+    /// the engine can keep the merged reference audio aligned with a transcript.
     async fn refine_voice_embedding(
         &self,
         _profile: &VoiceProfile,
         _new_reference_audio_base64: &str,
+        _new_reference_transcript: Option<&str>,
     ) -> Result<VoiceProfile> {
         Err(VoxForgeError::Engine(format!(
             "Engine '{}' does not support embedding refinement",

@@ -509,8 +509,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_kokoro_engine_voices_and_synthesis() {
-        let engine = KokoroTtsEngine::new();
+    async fn test_kokoro_engine_voices_and_synthesis_requires_runtime() {
+        let engine = KokoroTtsEngine::new().with_endpoint("http://127.0.0.1:1");
         assert_eq!(engine.id(), "kokoro");
         assert!(engine.is_local());
 
@@ -518,6 +518,8 @@ mod tests {
         assert!(voices.iter().any(|v| v.id == "af_heart"));
         assert!(voices.iter().any(|v| v.id == "am_adam"));
         assert!(voices.iter().any(|v| v.id == "bf_emma"));
+        let langs = engine.capabilities().languages;
+        assert_eq!(langs, vec!["en-US".to_string(), "en-GB".to_string()]);
 
         let req = SynthesisRequest {
             text: "VoxForge synthesis test with Kokoro neural engine.".to_string(),
@@ -527,13 +529,10 @@ mod tests {
             format: AudioContainerFormat::Wav,
         };
 
-        let chunk = engine
+        let err = engine
             .synthesize(&req)
             .await
-            .expect("Synthesis must succeed");
-        assert_eq!(chunk.sample_rate, 24000);
-        assert_eq!(chunk.channels, 1);
-        assert!(!chunk.pcm_data.is_empty());
-        assert!(chunk.is_final);
+            .expect_err("Missing Kokoro runtime must error instead of returning synthetic tone");
+        assert!(err.to_string().contains("Kokoro sidecar unreachable"));
     }
 }

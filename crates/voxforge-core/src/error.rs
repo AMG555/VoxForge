@@ -130,6 +130,12 @@ impl VoxForgeError {
             );
         }
 
+        // Missing configuration (router API key, endpoint, etc.) is an
+        // actionable setup problem, not an engine crash.
+        if low.contains("api key is not configured") || low.contains("endpoint is not configured") {
+            return (424, msg);
+        }
+
         // Configuration / missing model weights
         if low.contains("not found")
             || low.contains("no such file")
@@ -147,5 +153,48 @@ impl VoxForgeError {
 
         // Generic engine error
         (500, msg)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_missing_router_config_is_424() {
+        let err = VoxForgeError::Engine(
+            "Router API key is not configured. Please select your router provider and enter your API key in Voice Lab.".to_string(),
+        );
+        let (status, detail) = err.classify_synthesis_error();
+        assert_eq!(status, 424);
+        assert!(detail.contains("API key is not configured"));
+    }
+
+    #[test]
+    fn classify_missing_endpoint_is_424() {
+        let err = VoxForgeError::Engine("Router endpoint is not configured".to_string());
+        assert_eq!(err.classify_synthesis_error().0, 424);
+    }
+
+    #[test]
+    fn classify_oom_is_503() {
+        let err = VoxForgeError::Engine("CUDA_ERROR_OUT_OF_MEMORY".to_string());
+        let (status, detail) = err.classify_synthesis_error();
+        assert_eq!(status, 503);
+        assert!(detail.contains("out of memory"));
+    }
+
+    #[test]
+    fn classify_timeout_is_504() {
+        let err = VoxForgeError::Engine("request timed out".to_string());
+        assert_eq!(err.classify_synthesis_error().0, 504);
+    }
+
+    #[test]
+    fn classify_generic_is_500() {
+        let err = VoxForgeError::Engine("unexpected backend panic".to_string());
+        let (status, detail) = err.classify_synthesis_error();
+        assert_eq!(status, 500);
+        assert!(detail.contains("unexpected backend panic"));
     }
 }

@@ -145,6 +145,10 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                     "audio_base64": {
                         "type": "string",
                         "description": "Base64 or hex-encoded additional reference audio clip (WAV or PCM)"
+                    },
+                    "transcript": {
+                        "type": "string",
+                        "description": "Optional transcript of the new reference audio sample; lets the engine align the merged reference audio with a transcript"
                     }
                 },
                 "required": ["profile_id", "audio_base64"]

@@ -395,9 +395,17 @@ A: This happens when the reference audio is too short (< 3s) or too noisy. Use
 install the [Neural Sidecar](#neural-sidecar).
 
 **Q: Can I clone a voice in one language and synthesize in another?**  
-A: Yes. Set `language` in the clone request to the target language. The DSP path extracts
-speaker-independent acoustic features (pitch, formants, timbre) that transfer across
-languages. The neural sidecar (CosyVoice2) has native multilingual zero-shot support.
+A: Yes. Pass `language` on `POST /v1/audio/speech` with the target locale (for example an
+English-cloned profile speaking `ml-IN`, `ja-JP`, or `ar-SA`). The neural sidecar (OmniVoice)
+uses the reference clip only for the voice-clone prompt and sends the target `language`
+separately to `generate()`, so the speaker identity carries across languages while the target
+phonology comes from the requested language. The Rust API forwards an explicit `language` to the
+sidecar and, when it is omitted, prefers the profile language only if it matches the text script;
+an unmistakable non-Latin script in the text (Malayalam, Arabic, Japanese, Cyrillic, etc.)
+overrides a mismatched profile language instead of forcing English-style decoding. The DSP
+fallback extracts speaker-independent acoustic features (pitch, formants, timbre) that transfer
+across languages. Identity is approximate across languages and languages absent from the
+OmniVoice/tokenizer catalog fall back to language-agnostic decoding with a warning.
 
 **Q: How many reference clips should I use?**  
 A: 3–5 clips of 10 seconds each from different recording sessions gives the best embedding

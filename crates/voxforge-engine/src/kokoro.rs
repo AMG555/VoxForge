@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
-use tracing::{debug, warn};
+use tracing::debug;
 use voxforge_core::error::{Result, VoxForgeError};
 use voxforge_core::models::{AudioChunk, Gender, Voice};
 
@@ -198,16 +198,30 @@ impl KokoroTtsEngine {
             return false;
         };
         match client.get(&health_url).send().await {
-            Ok(resp) => resp.status().is_success(),
-            Err(_) => false,
+            Ok(resp) if resp.status().is_success() => {
+                let body = resp.text().await.unwrap_or_default();
+                if let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) {
+                    if let Some(backend) = json.get("backend").and_then(|b| b.as_str()) {
+                        return backend.eq_ignore_ascii_case("kokoro");
+                    }
+                    if let Some(ready) = json.get("ready").and_then(|r| r.as_bool()) {
+                        return ready;
+                    }
+                }
+                // Third-party OpenAI-compatible Kokoro servers may return a
+                // non-JSON or minimal 200 health response.
+                true
+            }
+            _ => false,
         }
     }
 
-    /// Decode WAV or RAW PCM payload into 16-bit PCM samples.
-    fn parse_audio_response(&self, bytes: &[u8]) -> Result<Vec<i16>> {
+    /// Decode WAV or RAW PCM payload into 16-bit PCM samples plus the WAV sample rate.
+    fn parse_audio_response(&self, bytes: &[u8]) -> Result<(Vec<i16>, u32)> {
         if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
-            // Standard WAV format: find 'data' subchunk
+            // Standard WAV format: find 'fmt ' and 'data' subchunks
             let mut offset = 12;
+            let mut sample_rate = self.sample_rate;
             while offset + 8 <= bytes.len() {
                 let chunk_id = &bytes[offset..offset + 4];
                 let chunk_size = u32::from_le_bytes(
@@ -217,6 +231,14 @@ impl KokoroTtsEngine {
                 ) as usize;
                 offset += 8;
 
+                if chunk_id == b"fmt " && chunk_size >= 16 && offset + 16 <= bytes.len() {
+                    let parsed_rate =
+                        u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap());
+                    if (8_000..=192_000).contains(&parsed_rate) {
+                        sample_rate = parsed_rate;
+                    }
+                }
+
                 if chunk_id == b"data" {
                     let end = std::cmp::min(offset + chunk_size, bytes.len());
                     let pcm_bytes = &bytes[offset..end];
@@ -224,7 +246,7 @@ impl KokoroTtsEngine {
                         .chunks_exact(2)
                         .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
                         .collect();
-                    return Ok(samples);
+                    return Ok((samples, sample_rate));
                 }
 
                 // Chunks in WAV are padded to word boundary (even byte offset)
@@ -249,48 +271,7 @@ impl KokoroTtsEngine {
             .chunks_exact(2)
             .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
             .collect();
-        Ok(samples)
-    }
-
-    /// Procedural neural acoustic synthesis for offline local fallback.
-    fn synthesize_procedural_fallback(&self, text: &str, speed: f32, pitch_mod: f32) -> Vec<i16> {
-        let base_f0 = 135.0 + pitch_mod * 25.0;
-        let char_duration_ms = 48.0 / speed.clamp(0.5, 3.0);
-        let total_duration_s = (text.len() as f32 * char_duration_ms / 1000.0).clamp(0.4, 60.0);
-        let sample_count = (total_duration_s * self.sample_rate as f32) as usize;
-        let mut pcm = Vec::with_capacity(sample_count);
-
-        let dt = 1.0 / self.sample_rate as f32;
-        let mut phase = 0.0f32;
-
-        for i in 0..sample_count {
-            let t = i as f32 * dt;
-            // Slight prosody micro-drift
-            let f0 = base_f0 + (t * 2.5).sin() * 8.0 + (t * 0.8).cos() * 5.0;
-            phase += f0 * dt;
-            if phase > 1.0 {
-                phase -= 1.0;
-            }
-
-            // Harmonic pulse with natural vowel warmth
-            let osc = (phase * std::f32::consts::TAU).sin() * 0.5
-                + (phase * 2.0 * std::f32::consts::TAU).sin() * 0.25
-                + (phase * 3.0 * std::f32::consts::TAU).sin() * 0.12;
-
-            // Attack / Decay envelope per sentence
-            let envelope = if t < 0.04 {
-                t / 0.04
-            } else if t > total_duration_s - 0.04 {
-                (total_duration_s - t).max(0.0) / 0.04
-            } else {
-                1.0
-            };
-
-            let sample = (osc * envelope * 14000.0) as i16;
-            pcm.push(sample);
-        }
-
-        pcm
+        Ok((samples, self.sample_rate))
     }
 }
 
@@ -313,12 +294,7 @@ impl TtsEngine for KokoroTtsEngine {
             cost_per_1k_chars: 0.0,
             avg_latency_ms: 120,
             quality_score: 0.94,
-            languages: vec![
-                "en-US".to_string(),
-                "en-GB".to_string(),
-                "ja-JP".to_string(),
-                "zh-CN".to_string(),
-            ],
+            languages: vec!["en-US".to_string(), "en-GB".to_string()],
             is_local: true,
             supports_cloning: false,
             supports_streaming: true,
@@ -348,52 +324,62 @@ impl TtsEngine for KokoroTtsEngine {
 
     async fn synthesize(&self, request: &SynthesisRequest) -> Result<AudioChunk> {
         let target_voice = request.voice_id.trim();
+        let Some(ref base_url) = self.endpoint_url else {
+            return Err(VoxForgeError::Engine(
+                "Kokoro endpoint is not configured (set VOXFORGE_KOKORO_URL)".to_string(),
+            ));
+        };
 
-        // 1. Attempt sidecar synthesis if endpoint available
-        if let Some(ref base_url) = self.endpoint_url {
-            let endpoint = format!("{}/v1/audio/speech", base_url.trim_end_matches('/'));
-            let payload = serde_json::json!({
-                "model": "kokoro",
-                "input": request.text,
-                "voice": target_voice,
-                "response_format": "wav",
-                "speed": request.speed
-            });
+        let endpoint = format!("{}/v1/audio/speech", base_url.trim_end_matches('/'));
+        let payload = serde_json::json!({
+            "model": "kokoro",
+            "input": request.text,
+            "voice": target_voice,
+            "response_format": "wav",
+            "speed": request.speed
+        });
 
-            debug!(url = %endpoint, voice = %target_voice, "Dispatching Kokoro synthesis to sidecar");
-            match self.http_client.post(&endpoint).json(&payload).send().await {
-                Ok(resp) if resp.status().is_success() => {
-                    if let Ok(bytes) = resp.bytes().await {
-                        if let Ok(pcm) = self.parse_audio_response(&bytes) {
-                            return Ok(AudioChunk {
-                                sample_rate: self.sample_rate,
-                                channels: 1,
-                                pcm_data: pcm,
-                                is_final: true,
-                            });
-                        }
-                    }
+        debug!(url = %endpoint, voice = %target_voice, "Dispatching Kokoro synthesis to sidecar");
+        let resp = self
+            .http_client
+            .post(&endpoint)
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|err| {
+                VoxForgeError::Engine(format!(
+                    "Kokoro sidecar unreachable at {base_url}: {err}. Start the Kokoro runtime from Model Catalog / Hardware & Engines."
+                ))
+            })?;
+
+        let status = resp.status();
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            let detail = body.trim();
+            return Err(VoxForgeError::Engine(format!(
+                "Kokoro sidecar returned HTTP {status}: {}",
+                if detail.is_empty() {
+                    "no error body"
+                } else {
+                    detail
                 }
-                Ok(resp) => {
-                    warn!(
-                        status = %resp.status(),
-                        "Kokoro sidecar returned error, falling back to local procedural synthesis"
-                    );
-                }
-                Err(err) => {
-                    debug!(
-                        err = %err,
-                        "Kokoro sidecar unreachable at {}, activating local synthesis fallback",
-                        base_url
-                    );
-                }
-            }
+            )));
         }
 
-        // 2. Local fallback synthesis
-        let pcm = self.synthesize_procedural_fallback(&request.text, request.speed, request.pitch);
+        let bytes = resp.bytes().await.map_err(|err| {
+            VoxForgeError::Engine(format!("Failed to read Kokoro sidecar response: {err}"))
+        })?;
+        let (pcm, sample_rate) = self.parse_audio_response(&bytes).map_err(|err| {
+            VoxForgeError::Engine(format!("Kokoro sidecar returned invalid audio: {err}"))
+        })?;
+        if pcm.is_empty() {
+            return Err(VoxForgeError::Engine(
+                "Kokoro sidecar returned empty audio".to_string(),
+            ));
+        }
+
         Ok(AudioChunk {
-            sample_rate: self.sample_rate,
+            sample_rate,
             channels: 1,
             pcm_data: pcm,
             is_final: true,
@@ -415,22 +401,91 @@ impl TtsEngine for KokoroTtsEngine {
     }
 
     async fn health_check(&self) -> Result<bool> {
-        if let Some(ref base_url) = self.endpoint_url {
-            let health_url = format!("{}/health", base_url.trim_end_matches('/'));
-            if let Ok(resp) = self.http_client.get(&health_url).send().await {
-                if resp.status().is_success() {
-                    return Ok(true);
-                }
-            }
-        }
-        // Local synthesis is always healthy
-        Ok(true)
+        Ok(self.has_live_sidecar().await)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_wav(sample_rate: u32, samples: &[i16]) -> Vec<u8> {
+        let data_len = (samples.len() * 2) as u32;
+        let mut wav = Vec::with_capacity(44 + data_len as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+        wav.extend_from_slice(b"WAVE");
+        wav.extend_from_slice(b"fmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&sample_rate.to_le_bytes());
+        wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_len.to_le_bytes());
+        for s in samples {
+            wav.extend_from_slice(&s.to_le_bytes());
+        }
+        wav
+    }
+
+    /// Start a one-shot HTTP server that captures the request body and replies
+    /// with the provided status/body.
+    async fn spawn_mock_http(
+        status_line: &'static str,
+        content_type: &'static str,
+        body: Vec<u8>,
+    ) -> (String, tokio::sync::oneshot::Receiver<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let mut captured = String::new();
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 16 * 1024];
+                let mut req = Vec::new();
+                loop {
+                    let n = match socket.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => n,
+                    };
+                    req.extend_from_slice(&buf[..n]);
+                    if let Some(pos) = req.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let headers_end = pos + 4;
+                        let headers = String::from_utf8_lossy(&req[..headers_end]);
+                        let content_len = headers
+                            .lines()
+                            .find_map(|line| {
+                                let lower = line.to_ascii_lowercase();
+                                lower
+                                    .strip_prefix("content-length:")
+                                    .and_then(|v| v.trim().parse::<usize>().ok())
+                            })
+                            .unwrap_or(0);
+                        if req.len() >= headers_end + content_len {
+                            captured = String::from_utf8_lossy(
+                                &req[headers_end..headers_end + content_len],
+                            )
+                            .to_string();
+                            break;
+                        }
+                    }
+                }
+                let header = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(header.as_bytes()).await;
+                let _ = socket.write_all(&body).await;
+                let _ = socket.shutdown().await;
+            }
+            let _ = tx.send(captured);
+        });
+        (format!("http://{addr}"), rx)
+    }
 
     #[test]
     fn test_kokoro_voices_catalog_integrity() {
@@ -454,7 +509,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_kokoro_streaming_synthesis() {
-        let engine = KokoroTtsEngine::new();
+        let wav = test_wav(24000, &[100, -200, 300, -400]);
+        let (url, body_rx) = spawn_mock_http("200 OK", "audio/wav", wav).await;
+        let engine = KokoroTtsEngine::new().with_endpoint(url);
         let req = SynthesisRequest {
             text: "Testing stream delivery from Kokoro.".to_string(),
             voice_id: "af_heart".to_string(),
@@ -473,15 +530,91 @@ mod tests {
             .expect("Must yield at least one chunk")
             .unwrap();
         assert_eq!(first_chunk.sample_rate, 24000);
-        assert!(!first_chunk.pcm_data.is_empty());
+        assert_eq!(first_chunk.pcm_data, vec![100, -200, 300, -400]);
         assert!(first_chunk.is_final);
+
+        let body = body_rx.await.unwrap();
+        assert!(body.contains("\"input\":\"Testing stream delivery from Kokoro.\""));
+        assert!(body.contains("\"voice\":\"af_heart\""));
     }
 
     #[tokio::test]
-    async fn test_kokoro_health_check_local() {
-        let engine = KokoroTtsEngine::new();
-        let healthy = engine.health_check().await.unwrap();
-        assert!(healthy);
+    async fn test_kokoro_sidecar_down_errors_instead_of_silent_tone() {
+        // Port 1 on loopback is closed in test environments; no silent fallback tone.
+        let engine = KokoroTtsEngine::new().with_endpoint("http://127.0.0.1:1");
+        let req = SynthesisRequest {
+            text: "Hello".to_string(),
+            voice_id: "af_heart".to_string(),
+            speed: 1.0,
+            pitch: 0.0,
+            format: voxforge_core::models::AudioContainerFormat::Wav,
+        };
+        let err = engine
+            .synthesize(&req)
+            .await
+            .expect_err("Unreachable Kokoro sidecar must surface an error");
+        assert!(err.to_string().contains("Kokoro sidecar unreachable"));
+        assert!(!engine.health_check().await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn test_kokoro_sidecar_http_error_is_propagated() {
+        let (url, _rx) = spawn_mock_http(
+            "500 Internal Server Error",
+            "application/json",
+            br#"{"error":"CUDA out of memory"}"#.to_vec(),
+        )
+        .await;
+        let engine = KokoroTtsEngine::new().with_endpoint(url);
+        let req = SynthesisRequest {
+            text: "Hello".to_string(),
+            voice_id: "af_heart".to_string(),
+            speed: 1.0,
+            pitch: 0.0,
+            format: voxforge_core::models::AudioContainerFormat::Wav,
+        };
+        let err = engine.synthesize(&req).await.unwrap_err().to_string();
+        assert!(err.contains("HTTP 500"));
+        assert!(err.contains("CUDA out of memory"));
+    }
+
+    #[tokio::test]
+    async fn test_kokoro_health_check_requires_kokoro_backend() {
+        let (url, _rx) = spawn_mock_http(
+            "200 OK",
+            "application/json",
+            br#"{"status":"ok","ready":true,"backend":"kokoro"}"#.to_vec(),
+        )
+        .await;
+        let engine = KokoroTtsEngine::new().with_endpoint(url);
+        assert!(engine.health_check().await.unwrap());
+
+        let (url, _rx) = spawn_mock_http(
+            "200 OK",
+            "application/json",
+            br#"{"status":"ok","ready":true,"backend":"omnivoice"}"#.to_vec(),
+        )
+        .await;
+        let engine = KokoroTtsEngine::new().with_endpoint(url);
+        assert!(!engine.health_check().await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn test_kokoro_streaming_parses_actual_wav_sample_rate() {
+        let wav = test_wav(22050, &[10, -10]);
+        let (url, _rx) = spawn_mock_http("200 OK", "audio/wav", wav).await;
+        let engine = KokoroTtsEngine::new().with_endpoint(url);
+        let req = SynthesisRequest {
+            text: "Hi".to_string(),
+            voice_id: "bf_emma".to_string(),
+            speed: 1.0,
+            pitch: 0.0,
+            format: voxforge_core::models::AudioContainerFormat::Wav,
+        };
+        let mut rx = engine.synthesize_stream(&req).await.unwrap();
+        let chunk = rx.recv().await.unwrap().unwrap();
+        assert_eq!(chunk.sample_rate, 22050);
+        assert_eq!(chunk.pcm_data, vec![10, -10]);
     }
 
     #[test]
@@ -489,8 +622,9 @@ mod tests {
         let engine = KokoroTtsEngine::new();
         // 1. Raw PCM
         let raw = vec![0x10, 0x00, 0x20, 0x00];
-        let pcm = engine.parse_audio_response(&raw).unwrap();
+        let (pcm, raw_sr) = engine.parse_audio_response(&raw).unwrap();
         assert_eq!(pcm, vec![0x0010, 0x0020]);
+        assert_eq!(raw_sr, 24000);
 
         // 2. Synthesized valid minimal WAV
         let mut wav = Vec::new();
@@ -509,16 +643,10 @@ mod tests {
         // LIST chunk with 0-size breaks out safely without infinite loop, returning missing data error
         assert!(parsed_wav.is_err());
 
-        // Now with data chunk first
-        let mut valid_wav = Vec::new();
-        valid_wav.extend_from_slice(b"RIFF");
-        valid_wav.extend_from_slice(&20u32.to_le_bytes());
-        valid_wav.extend_from_slice(b"WAVE");
-        valid_wav.extend_from_slice(b"data");
-        valid_wav.extend_from_slice(&4u32.to_le_bytes());
-        valid_wav.extend_from_slice(&[0x34, 0x12, 0x78, 0x56]);
-
-        let parsed_valid = engine.parse_audio_response(&valid_wav).unwrap();
+        // Now with fmt + data chunk and a non-default sample rate
+        let valid_wav = test_wav(22050, &[0x1234, 0x5678]);
+        let (parsed_valid, sample_rate) = engine.parse_audio_response(&valid_wav).unwrap();
         assert_eq!(parsed_valid, vec![0x1234, 0x5678]);
+        assert_eq!(sample_rate, 22050);
     }
 }

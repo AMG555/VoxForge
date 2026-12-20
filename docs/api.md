@@ -784,7 +784,10 @@ The stored profile `metadata` records how resolution happened: `language_source`
 #### Neural cloning options on `POST /v1/audio/speech`
 
 When `voice` resolves to a cloned profile, these optional fields tune neural sidecar synthesis:
-`num_step` (`4–64`, default `32`), `precision` (`16`, `24`, or `32` for WAV), `seed`,
+`num_step` (`4–64`, default `32`), `precision` (`16`, `24`, or `32` for WAV), `seed`
+(deterministic default `0` for OmniVoice; pass an explicit value to vary takes; if the default
+seed yields no usable audio for a language/text pair, the sidecar retries deterministic fallback
+seeds and reports it in `x-voxforge-warnings`),
 `instruct` (mapped to OmniVoice canonical delivery tokens), `preprocess_prompt`, `split_sentences`,
 `sentence_pause_ms` (`0–5000`), `isolate_vocals` (requires Demucs; otherwise warns and uses the
 original clip), `mastering`, and `mastering_profile` (`broadcast` or `intimate`).
@@ -801,11 +804,13 @@ Retrieves metadata and speaker embedding for a specific voice profile.
 ### `POST /v1/voices/profiles/{id}/refine`
 
 Adds a reference sample to an existing profile. Increments `version`/`sample_count`, updates the
-speaker embedding, and (for neural cloning) merges the new sample into the stored reference audio,
-clearing the stale transcript so the next synthesis conditions on the updated reference. Cached
-synthesis audio is cleared.
+speaker embedding, and (for neural cloning) merges the new sample into the stored reference audio.
+When both the existing profile transcript and the optional request `transcript` are known, the
+merged reference keeps the combined transcript; otherwise the stale transcript is cleared and the
+next synthesis auto-transcribes the merged reference (split on long pauses). Cached synthesis audio
+is cleared. The request `transcript` is also recorded in profile metadata as provenance.
 
-Request body: `{ "audio_base64": "<base64_or_hex_wav_pcm_mp3_ogg_flac_m4a>" }`.
+Request body: `{ "audio_base64": "<base64_or_hex_wav_pcm_mp3_ogg_flac_m4a>", "transcript": "<optional transcript of the new sample>" }`.
 
 ### `DELETE /v1/voices/profiles/{id}`
 

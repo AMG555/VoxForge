@@ -1334,12 +1334,23 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       return true;
     })
     .filter((v) => voiceLangFilter === 'all' || (v.language || '').toLowerCase() === voiceLangFilter.toLowerCase())
-    .filter(
-      (v) =>
-        v.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        v.language.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        v.engine_id.toLowerCase().includes(searchQuery.toLowerCase())
-    )
+    .filter((v) => {
+      const q = searchQuery.trim().toLowerCase();
+      if (!q) return true;
+      const compact = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, '');
+      const compactQuery = compact(q);
+      return [
+        v.name,
+        v.id,
+        v.language,
+        v.engine_id,
+        v.description || '',
+        ...(v.tags || []),
+      ].some((field) => {
+        const value = (field || '').toLowerCase();
+        return value.includes(q) || (compactQuery.length > 0 && compact(value).includes(compactQuery));
+      });
+    })
     .sort((a, b) => {
       if (voiceSortBy === 'az') return a.name.localeCompare(b.name);
       if (voiceSortBy === 'za') return b.name.localeCompare(a.name);
@@ -1512,7 +1523,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
       const renderTimeMs = Math.round(performance.now() - renderStartTime);
       const renderTimeSec = renderTimeMs / 1000;
-      if (renderTimeSec >= 15 && refinementSteps > 16) {
+      if (renderTimeSec >= 15 && refinementSteps > 24) {
         setSlowRenderNotice({
           durationSec: Math.max(1, Math.round(promptText.length / 15)),
           renderTimeSec: Math.round(renderTimeSec),
@@ -2478,10 +2489,20 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   };
 
   const cudaGpu = hardware?.hardware_profile?.gpus?.find((g) => g.has_cuda);
+  // Trust the live sidecar's reported device: a sidecar already running on a
+  // GPU is proof that a CUDA-enabled PyTorch is available, even if the runtime
+  // probe picked a different Python interpreter.
+  const sidecarOnGpu = Boolean(
+    neuralRunning &&
+      neuralReady &&
+      neuralSidecar?.device &&
+      !['cpu', 'unknown'].includes(String(neuralSidecar.device).toLowerCase())
+  );
   const cpuOnlyOnCudaGpu = Boolean(
     cudaGpu &&
       runtimeStatus?.python_packages?.torch &&
-      runtimeStatus?.python_packages?.cuda_torch === false
+      runtimeStatus?.python_packages?.cuda_torch === false &&
+      !sidecarOnGpu
   );
 
   return (
