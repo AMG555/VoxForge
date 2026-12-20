@@ -9,6 +9,8 @@ import {
   HardwareInfo,
   InstallAcceptedPayload,
   InstallProgress,
+  MaxSetupInstallResponse,
+  MaxSetupPlan,
   PipelineDefinition,
   RefineVoicePayload,
   RuntimeEndpointStatus,
@@ -406,6 +408,31 @@ export const api = {
     );
     if (!res.ok) {
       throw new Error(await apiError(res, 'Model install failed'));
+    }
+    return parseJson(res);
+  },
+
+  /** Tier-aware one-click setup plan for the detected host hardware. */
+  async getMaxSetupPlan(): Promise<MaxSetupPlan> {
+    const res = await request(`${BASE_URL}/v1/catalog/max-setup`, {
+      headers: getHeaders(),
+    });
+    if (!res.ok) throw new Error('Failed to fetch max setup plan');
+    return parseJson(res);
+  },
+
+  /** Queue every missing model in the max setup plan (skips installed models). */
+  async installMaxSetup(options?: { background?: boolean }): Promise<MaxSetupInstallResponse> {
+    const query = options?.background ? '?background=true' : '';
+    const res = await longRequest(
+      `${BASE_URL}/v1/catalog/max-setup/install${query}`,
+      {
+        method: 'POST',
+        headers: getHeaders({ 'Content-Type': 'application/json' }),
+      }
+    );
+    if (!res.ok) {
+      throw new Error(await apiError(res, 'Max setup install failed'));
     }
     return parseJson(res);
   },

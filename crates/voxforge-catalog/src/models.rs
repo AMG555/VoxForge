@@ -106,6 +106,10 @@ pub struct CatalogItem {
     pub installed_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_path: Option<String>,
+    /// Where the installed weights were discovered (`catalog`, `system_models_dir`,
+    /// `huggingface_cache`, `runtime_cache`). `None` when not installed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed_source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_fit: Option<SystemFitAssessment>,
 }

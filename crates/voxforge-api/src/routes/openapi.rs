@@ -107,6 +107,18 @@ pub(crate) const ROUTE_OPERATIONS: &[RouteOperation] = &[
         "Install a catalog model",
     ),
     op(
+        "/v1/catalog/max-setup",
+        GET,
+        "Models",
+        "Get tier-aware one-click max setup plan",
+    ),
+    op(
+        "/v1/catalog/max-setup/install",
+        POST,
+        "Models",
+        "Install every missing model in the max setup plan",
+    ),
+    op(
         "/v1/catalog/installs",
         GET,
         "Models",

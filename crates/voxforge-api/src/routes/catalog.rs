@@ -6,15 +6,20 @@
 //! | GET    | `/v1/catalog/models/{id}`        | Get single model details and status          |
 //! | POST   | `/v1/catalog/models/{id}/install`| Download & register model weights            |
 //! | DELETE | `/v1/catalog/models/{id}`        | Remove installed weights from storage        |
+//! | GET    | `/v1/catalog/max-setup`          | Tier-aware one-click max setup plan          |
+//! | POST   | `/v1/catalog/max-setup/install`  | Install every missing model in that plan     |
 
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
-    response::IntoResponse,
+    response::{IntoResponse, Response},
     Json,
 };
 use serde::{Deserialize, Serialize};
-use voxforge_catalog::{CatalogItem, InstallProgress, ModelType};
+use voxforge_catalog::{
+    installed_model_ids, missing_model_ids, CatalogItem, InstallPhase, InstallProgress,
+    MaxSetupPlan, ModelType,
+};
 use voxforge_core::error::ProblemDetails;
 use voxforge_hardware::HardwareProfile;
 
@@ -55,6 +60,147 @@ pub struct CatalogListResponse {
     pub count: usize,
     pub hardware: HardwareProfile,
     pub models: Vec<CatalogItem>,
+}
+
+/// Result of accepting (or completing) a max-setup install request.
+#[derive(Debug, Serialize)]
+pub struct MaxSetupInstallResponse {
+    /// `accepted` (background job started), `completed`, or `partial`.
+    pub status: &'static str,
+    pub tier: voxforge_hardware::HardwareTier,
+    pub queued_model_ids: Vec<String>,
+    pub skipped_installed_ids: Vec<String>,
+    pub skipped_in_flight_ids: Vec<String>,
+    pub failed_model_ids: Vec<String>,
+    pub progress: Vec<InstallProgress>,
+}
+
+/// `GET /v1/catalog/max-setup` — recommended one-click setup for host tier.
+pub async fn get_max_setup_plan(State(state): State<AppState>) -> Json<MaxSetupPlan> {
+    let plan = state
+        .model_catalog
+        .max_setup_plan(&state.hardware_profile)
+        .await;
+    Json(plan)
+}
+
+/// `POST /v1/catalog/max-setup/install` — queue every missing model in the
+/// max-setup plan, skipping models already installed anywhere on the system.
+///
+/// With `?background=true` the installs run sequentially in a background task
+/// and the call returns `202 Accepted`; otherwise it blocks and reports the
+/// completed/partial result.
+pub async fn install_max_setup(
+    State(state): State<AppState>,
+    Query(query): Query<InstallQuery>,
+) -> Result<Response, (StatusCode, Json<ProblemDetails>)> {
+    let background = query.background.unwrap_or(false);
+    let plan = state
+        .model_catalog
+        .max_setup_plan(&state.hardware_profile)
+        .await;
+
+    let skipped_installed_ids = installed_model_ids(&plan);
+    let mut queued_model_ids = Vec::new();
+    let mut skipped_in_flight_ids = Vec::new();
+    for id in missing_model_ids(&plan) {
+        if voxforge_catalog::progress::begin_if_idle(&id) {
+            voxforge_catalog::progress::set_phase(
+                &id,
+                InstallPhase::Queued,
+                "Queued for max setup",
+            );
+            queued_model_ids.push(id);
+        } else {
+            skipped_in_flight_ids.push(id);
+        }
+    }
+
+    let tier = plan.tier;
+    if background {
+        if queued_model_ids.is_empty() {
+            let progress = collect_max_setup_progress(&queued_model_ids, &skipped_in_flight_ids);
+            return Ok((
+                StatusCode::OK,
+                Json(MaxSetupInstallResponse {
+                    status: "completed",
+                    tier,
+                    queued_model_ids,
+                    skipped_installed_ids,
+                    skipped_in_flight_ids,
+                    failed_model_ids: Vec::new(),
+                    progress,
+                }),
+            )
+                .into_response());
+        }
+        let catalog = state.model_catalog.clone();
+        let hardware = state.hardware_profile.clone();
+        let ids_for_task = queued_model_ids.clone();
+        tokio::spawn(async move {
+            for id in ids_for_task {
+                if let Err(e) = catalog.install(&id, &hardware).await {
+                    tracing::error!(model = %id, error = %e, "Max setup model install failed");
+                }
+            }
+        });
+        let progress = collect_max_setup_progress(&queued_model_ids, &skipped_in_flight_ids);
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(MaxSetupInstallResponse {
+                status: "accepted",
+                tier,
+                queued_model_ids,
+                skipped_installed_ids,
+                skipped_in_flight_ids,
+                failed_model_ids: Vec::new(),
+                progress,
+            }),
+        )
+            .into_response());
+    }
+
+    let mut failed_model_ids = Vec::new();
+    for id in &queued_model_ids {
+        if let Err(e) = state
+            .model_catalog
+            .install(id, &state.hardware_profile)
+            .await
+        {
+            tracing::error!(model = %id, error = %e, "Max setup model install failed");
+            failed_model_ids.push(id.clone());
+        }
+    }
+    let status = if failed_model_ids.is_empty() {
+        "completed"
+    } else {
+        "partial"
+    };
+    let progress = collect_max_setup_progress(&queued_model_ids, &skipped_in_flight_ids);
+    Ok((
+        StatusCode::OK,
+        Json(MaxSetupInstallResponse {
+            status,
+            tier,
+            queued_model_ids,
+            skipped_installed_ids,
+            skipped_in_flight_ids,
+            failed_model_ids,
+            progress,
+        }),
+    )
+        .into_response())
+}
+
+fn collect_max_setup_progress(
+    queued_model_ids: &[String],
+    skipped_in_flight_ids: &[String],
+) -> Vec<InstallProgress> {
+    queued_model_ids
+        .iter()
+        .chain(skipped_in_flight_ids.iter())
+        .filter_map(|id| voxforge_catalog::progress::get(id))
+        .collect()
 }
 
 /// `GET /v1/catalog/models` — browse model weights catalogue.
@@ -206,6 +352,11 @@ pub async fn uninstall_catalog_model(
                     if msg.contains("not currently installed") =>
                 {
                     StatusCode::BAD_REQUEST
+                }
+                voxforge_core::error::VoxForgeError::Engine(ref msg)
+                    if msg.contains("externally managed") =>
+                {
+                    StatusCode::CONFLICT
                 }
                 _ => StatusCode::INTERNAL_SERVER_ERROR,
             };

@@ -188,7 +188,37 @@ export interface CatalogItem {
   status: 'available' | 'downloading' | 'installed' | 'error';
   installed_at?: string;
   local_path?: string;
+  /** Where the installed weights were found on this system. */
+  installed_source?: 'catalog' | 'system_models_dir' | 'huggingface_cache' | 'runtime_cache' | string;
   system_fit?: SystemFitAssessment;
+}
+
+export interface MaxSetupEntry extends CatalogItem {
+  role: 'tts' | 'asr' | 'vad' | 'baseline' | 'extra' | string;
+  reason: string;
+}
+
+export interface MaxSetupPlan {
+  tier: string;
+  tier_label: string;
+  title: string;
+  summary: string;
+  max_models: number;
+  total_bytes: number;
+  missing_bytes: number;
+  installed_count: number;
+  missing_count: number;
+  items: MaxSetupEntry[];
+}
+
+export interface MaxSetupInstallResponse {
+  status: 'accepted' | 'completed' | 'partial';
+  tier: string;
+  queued_model_ids: string[];
+  skipped_installed_ids: string[];
+  skipped_in_flight_ids: string[];
+  failed_model_ids: string[];
+  progress: InstallProgress[];
 }
 
 export interface CatalogListPayload {

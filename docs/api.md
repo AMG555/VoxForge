@@ -1002,6 +1002,8 @@ The MCP `refine_text` tool applies the same language gate, and the Studio UI for
 
 VoxForge provides local lifecycle management for open-weights TTS, ASR, and VAD models. It validates host hardware constraints (RAM, GPU accelerators) and verifies pinned SHA-256 cryptographically before a weight file is moved into place. Every curated entry pins an upstream digest; see `docs/model-provenance.md` for the full manifest and licence notes.
 
+Installation state is reconciled against the whole machine, not just the catalogue download directory. Before listing or serving a model, the backend checks the managed models directory, the AppData/system models directory, HuggingFace hub cache snapshots (`models--<owner>--<repo>`, resolving symlinked blobs and rejecting incomplete snapshots that lack real weights), OpenAI Whisper caches (`base.pt`, `small.pt`), and runtime caches such as Silero VAD. Models already present anywhere report `status: "installed"` with `local_path` pointing at the detected file and `installed_source` identifying where it was found (`catalog`, `system_models_dir`, `huggingface_cache`, or `runtime_cache`), so they never show an Install action again. Externally managed installations are not deleted by catalogue uninstall (`409 Conflict`).
+
 ### `GET /v1/catalog/models`
 
 Browse the model catalog with optional filters.
@@ -1032,7 +1034,8 @@ Browse the model catalog with optional filters.
       "supported_languages": ["en", "es", "fr", "ja", "zh"],
       "status": "installed",
       "installed_at": "2026-09-13T07:30:00Z",
-      "local_path": "models/kokoro-v0_19.onnx"
+      "local_path": "C:\\Users\\me\\.cache\\huggingface\\hub\\...\\model.pth",
+      "installed_source": "huggingface_cache"
     }
   ]
 }
@@ -1044,14 +1047,47 @@ Retrieves details and local installation status for a specific model package.
 
 ### `POST /v1/catalog/models/{id}/install`
 
-Downloads, verifies, and installs model weights. Validates that host memory and GPU accelerator meet minimum hardware constraints.
+Downloads, verifies, and installs model weights. Validates that host memory and GPU accelerator meet minimum hardware constraints. If the model is already installed anywhere on the system, returns the existing installed entry instead of downloading it again.
 
 #### Response (`200 OK`)
 Returns the updated `CatalogItem` with `status: "installed"` and assigned `local_path`.
 
 ### `DELETE /v1/catalog/models/{id}`
 
-Uninstalls local model weights, freeing host storage. Returns `200 OK` with `status: "available"`.
+Uninstalls catalogue-managed local model weights, freeing host storage. Returns `200 OK` with `status: "available"`. Externally detected installations (HuggingFace/runtime caches, other system model directories) return `409 Conflict` with a message naming the managing cache.
+
+### `GET /v1/catalog/max-setup`
+
+Computes a one-click max-setup plan tailored to the host hardware tier (`TIER_1_MINIMAL` to `TIER_4_ENTERPRISE`). The planner picks the highest-fidelity model for TTS, ASR, and VAD that fits the tier (Tier 1 restricts itself to zero-Python native/ONNX runtimes; Tier 2+ includes a native Piper fallback), then fills the tier budget (3/4/5/7 models) with the highest-ranked compatible extras. Models already installed anywhere on the system remain in the plan as `installed`.
+
+#### Response (`200 OK`)
+```json
+{
+  "tier": "TIER_3_PRO",
+  "tier_label": "Tier 3 Pro",
+  "title": "Tier 3 Pro max setup",
+  "summary": "1 of 5 recommended models for Tier 3 Pro already installed · 4 to download (1.5 GB).",
+  "max_models": 5,
+  "total_bytes": 3912187904,
+  "missing_bytes": 1600000000,
+  "installed_count": 1,
+  "missing_count": 4,
+  "items": [
+    {
+      "id": "omnivoice-base",
+      "role": "tts",
+      "reason": "Best studio-flagship text-to-speech that fits Tier 3 Pro (GPU Accelerated).",
+      "status": "installed",
+      "installed_source": "huggingface_cache",
+      "local_path": "C:\\Users\\me\\.cache\\huggingface\\hub\\...\\model.safetensors"
+    }
+  ]
+}
+```
+
+### `POST /v1/catalog/max-setup/install`
+
+Installs every missing model in the tier plan sequentially, skipping already-installed models and models with an install already in flight. With `?background=true` returns `202 Accepted` with `queued_model_ids`, `skipped_installed_ids`, `skipped_in_flight_ids`, and current `progress`; poll `/v1/catalog/installs` or `/v1/catalog/installs/{id}`. Without it, blocks and returns `200 OK` with `status: "completed"` or `"partial"` plus `failed_model_ids`.
 
 ---
 

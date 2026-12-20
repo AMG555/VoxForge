@@ -5,6 +5,8 @@ use tokio::sync::RwLock;
 use voxforge_core::error::{Result, VoxForgeError};
 use voxforge_hardware::HardwareProfile;
 
+use crate::installed::{self, DetectedInstall, InstallRoots};
+use crate::max_setup::{build_max_setup_plan, MaxSetupPlan};
 use crate::models::{
     assess_system_fit, CatalogItem, ModelFormat, ModelStatus, ModelType, QualityTier,
 };
@@ -13,6 +15,7 @@ use crate::models::{
 pub struct ModelCatalogStore {
     items: Arc<RwLock<HashMap<String, CatalogItem>>>,
     allow_simulated_fallback: bool,
+    install_roots: InstallRoots,
 }
 
 impl Default for ModelCatalogStore {
@@ -27,6 +30,7 @@ impl ModelCatalogStore {
         Self {
             items: Arc::new(RwLock::new(HashMap::new())),
             allow_simulated_fallback: false,
+            install_roots: InstallRoots::isolated(Self::models_dir()),
         }
     }
 
@@ -34,6 +38,29 @@ impl ModelCatalogStore {
     pub fn with_simulated_downloads(mut self, allow: bool) -> Self {
         self.allow_simulated_fallback = allow;
         self
+    }
+
+    /// Override the filesystem roots scanned for existing installations.
+    pub fn with_install_roots(mut self, roots: InstallRoots) -> Self {
+        self.install_roots = roots;
+        self
+    }
+
+    /// Re-scan the configured roots and reconcile installed state for every item.
+    ///
+    /// Returns the number of items currently installed. External installations
+    /// that disappeared are cleared; manually installed models stay marked with
+    /// their detected source path.
+    pub async fn refresh_installed(&self) -> usize {
+        let mut map = self.items.write().await;
+        let mut installed_count = 0;
+        for item in map.values_mut() {
+            reconcile_installed_item(item, &self.install_roots, self.allow_simulated_fallback);
+            if item.status == ModelStatus::Installed {
+                installed_count += 1;
+            }
+        }
+        installed_count
     }
 
     fn models_dir() -> std::path::PathBuf {
@@ -118,6 +145,7 @@ impl ModelCatalogStore {
                 installed_at: None,
                 local_path: None,
                 system_fit: None,
+                installed_source: None,
             }
         };
 
@@ -221,6 +249,7 @@ impl ModelCatalogStore {
                 installed_at: None,
                 local_path: None,
                 system_fit: None,
+                installed_source: None,
             },
             CatalogItem {
                 id: "qwen3-tts-base".to_string(),
@@ -257,6 +286,7 @@ impl ModelCatalogStore {
                 installed_at: None,
                 local_path: None,
                 system_fit: None,
+                installed_source: None,
             },
             CatalogItem {
                 id: "whisper-base".to_string(),
@@ -292,6 +322,7 @@ impl ModelCatalogStore {
                 installed_at: None,
                 local_path: None,
                 system_fit: None,
+                installed_source: None,
             },
             CatalogItem {
                 id: "whisper-small".to_string(),
@@ -327,6 +358,7 @@ impl ModelCatalogStore {
                 installed_at: None,
                 local_path: None,
                 system_fit: None,
+                installed_source: None,
             },
             CatalogItem {
                 id: "silero-vad".to_string(),
@@ -362,6 +394,7 @@ impl ModelCatalogStore {
                 installed_at: None,
                 local_path: None,
                 system_fit: None,
+                installed_source: None,
             },
             CatalogItem {
                 id: "omnivoice-base".to_string(),
@@ -398,6 +431,7 @@ impl ModelCatalogStore {
                 installed_at: None,
                 local_path: None,
                 system_fit: None,
+                installed_source: None,
             },
             CatalogItem {
                 id: "indicf5-indic".to_string(),
@@ -447,6 +481,7 @@ impl ModelCatalogStore {
                 installed_at: None,
                 local_path: None,
                 system_fit: None,
+                installed_source: None,
             },
             CatalogItem {
                 id: "pocket-tts".to_string(),
@@ -483,6 +518,7 @@ impl ModelCatalogStore {
                 installed_at: None,
                 local_path: None,
                 system_fit: None,
+                installed_source: None,
             },
             CatalogItem {
                 id: "supertonic-3".to_string(),
@@ -519,6 +555,7 @@ impl ModelCatalogStore {
                 installed_at: None,
                 local_path: None,
                 system_fit: None,
+                installed_source: None,
             },
             CatalogItem {
                 id: "indextts-2_5".to_string(),
@@ -555,6 +592,7 @@ impl ModelCatalogStore {
                 installed_at: None,
                 local_path: None,
                 system_fit: None,
+                installed_source: None,
             },
             CatalogItem {
                 id: "sherpa-onnx-asr".to_string(),
@@ -590,6 +628,7 @@ impl ModelCatalogStore {
                 installed_at: None,
                 local_path: None,
                 system_fit: None,
+                installed_source: None,
             },
             CatalogItem {
                 id: "chatterbox-turbo".to_string(),
@@ -627,6 +666,7 @@ impl ModelCatalogStore {
                 installed_at: None,
                 local_path: None,
                 system_fit: None,
+                installed_source: None,
             },
             CatalogItem {
                 id: "chatterbox-multilingual".to_string(),
@@ -663,6 +703,7 @@ impl ModelCatalogStore {
                 installed_at: None,
                 local_path: None,
                 system_fit: None,
+                installed_source: None,
             },
             CatalogItem {
                 id: "kitten-tts-2".to_string(),
@@ -699,6 +740,7 @@ impl ModelCatalogStore {
                 installed_at: None,
                 local_path: None,
                 system_fit: None,
+                installed_source: None,
             },
             CatalogItem {
                 id: "canto-tts-nano".to_string(),
@@ -735,6 +777,7 @@ impl ModelCatalogStore {
                 installed_at: None,
                 local_path: None,
                 system_fit: None,
+                installed_source: None,
             },
             CatalogItem {
                 id: "f5-tts-v1".to_string(),
@@ -771,16 +814,20 @@ impl ModelCatalogStore {
                 installed_at: None,
                 local_path: None,
                 system_fit: None,
+                installed_source: None,
             },
         ];
 
+        let install_roots = if cfg!(test) {
+            // Unit tests must never pick up the developer's real model caches.
+            InstallRoots::isolated(models_dir.clone())
+        } else {
+            InstallRoots::from_env()
+        };
+
         for item in &mut models {
-            let local_file =
-                models_dir.join(Self::target_filename_for_model(&item.id, item.format));
-            if local_file.exists() {
-                item.status = ModelStatus::Installed;
-                item.installed_at = Some(Utc::now());
-                item.local_path = Some(local_file.to_string_lossy().to_string());
+            if let Some(found) = installed::detect_install(item, &install_roots) {
+                apply_detected_install(item, found);
             }
         }
 
@@ -791,7 +838,8 @@ impl ModelCatalogStore {
 
         Self {
             items: Arc::new(RwLock::new(map)),
-            allow_simulated_fallback: cfg!(test),
+            allow_simulated_fallback: cfg!(test) || skip_download_env(),
+            install_roots,
         }
     }
 
@@ -801,7 +849,10 @@ impl ModelCatalogStore {
         model_type: Option<ModelType>,
         installed_only: bool,
     ) -> Vec<CatalogItem> {
-        let map = self.items.read().await;
+        let mut map = self.items.write().await;
+        for item in map.values_mut() {
+            reconcile_installed_item(item, &self.install_roots, self.allow_simulated_fallback);
+        }
         map.values()
             .filter(|item| {
                 model_type.is_none_or(|t| item.model_type == t)
@@ -853,8 +904,10 @@ impl ModelCatalogStore {
     /// Look up a single catalog item by ID.
     pub async fn get(&self, id: &str) -> Option<CatalogItem> {
         let canonical = Self::canonical_model_id(id);
-        let map = self.items.read().await;
-        map.get(canonical).cloned()
+        let mut map = self.items.write().await;
+        let item = map.get_mut(canonical)?;
+        reconcile_installed_item(item, &self.install_roots, self.allow_simulated_fallback);
+        Some(item.clone())
     }
 
     /// Look up a single catalog item with live host system-fit assessment.
@@ -867,6 +920,12 @@ impl ModelCatalogStore {
             item.system_fit = Some(assess_system_fit(&item, hardware));
             item
         })
+    }
+
+    /// Build the one-click max-setup plan for the detected host hardware tier.
+    pub async fn max_setup_plan(&self, hardware: &HardwareProfile) -> MaxSetupPlan {
+        let items = self.list_for_hardware(None, false, hardware).await;
+        build_max_setup_plan(items, hardware)
     }
 
     /// Install/download a catalog model, validating host hardware constraints first.
@@ -913,6 +972,12 @@ impl ModelCatalogStore {
             })?
         };
 
+        // Already present anywhere on the system: return the detected entry
+        // instead of downloading the same weights a second time.
+        if snapshot.status == ModelStatus::Installed {
+            return Ok(snapshot);
+        }
+
         // Validate hardware RAM
         if hardware.total_memory_mb > 0 && hardware.total_memory_mb < snapshot.min_ram_mb {
             return Err(VoxForgeError::HardwareUnsupported(format!(
@@ -934,10 +999,7 @@ impl ModelCatalogStore {
         let target_path = models_dir.join(&filename);
 
         // Attempt live download if URL is HTTP/HTTPS unless explicitly disabled (or test simulated mode)
-        let skip_download = self.allow_simulated_fallback
-            || std::env::var("VOXFORGE_SKIP_DOWNLOAD")
-                .map(|v| v == "1" || v == "true")
-                .unwrap_or(false);
+        let skip_download = self.allow_simulated_fallback || skip_download_env();
 
         if !skip_download
             && (snapshot.download_url.starts_with("http://")
@@ -1005,6 +1067,7 @@ impl ModelCatalogStore {
         item.status = ModelStatus::Installed;
         item.installed_at = Some(Utc::now());
         item.local_path = Some(target_path.to_string_lossy().to_string());
+        item.installed_source = Some(installed::SOURCE_CATALOG.to_string());
 
         Ok(item.clone())
     }
@@ -1623,6 +1686,15 @@ impl ModelCatalogStore {
             )));
         }
 
+        if let Some(source) = item.installed_source.as_deref() {
+            if source != installed::SOURCE_CATALOG {
+                return Err(VoxForgeError::Engine(format!(
+                    "Model '{}' is externally managed ({source}) and cannot be removed from the catalog; remove it from its original cache instead",
+                    id
+                )));
+            }
+        }
+
         if let Some(ref path_str) = item.local_path {
             let path = std::path::Path::new(path_str);
             if path.exists() {
@@ -1647,9 +1719,56 @@ impl ModelCatalogStore {
         item.status = ModelStatus::Available;
         item.installed_at = None;
         item.local_path = None;
+        item.installed_source = None;
         crate::progress::forget(canonical);
 
         Ok(item.clone())
+    }
+}
+
+fn skip_download_env() -> bool {
+    std::env::var("VOXFORGE_SKIP_DOWNLOAD")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false)
+}
+
+fn apply_detected_install(item: &mut CatalogItem, found: DetectedInstall) {
+    item.status = ModelStatus::Installed;
+    item.local_path = Some(found.path.to_string_lossy().to_string());
+    item.installed_source = Some(found.source.to_string());
+    if item.installed_at.is_none() {
+        item.installed_at = Some(found.installed_at.unwrap_or_else(Utc::now));
+    }
+}
+
+fn reconcile_installed_item(
+    item: &mut CatalogItem,
+    roots: &InstallRoots,
+    allow_simulated_fallback: bool,
+) {
+    if item.status == ModelStatus::Downloading {
+        return;
+    }
+    if let Some(found) = installed::detect_install(item, roots) {
+        apply_detected_install(item, found);
+        return;
+    }
+    if item.status != ModelStatus::Installed {
+        return;
+    }
+    let source = item.installed_source.as_deref();
+    let external_gone = source.is_some() && source != Some(installed::SOURCE_CATALOG);
+    let managed_missing = source == Some(installed::SOURCE_CATALOG)
+        && !allow_simulated_fallback
+        && item
+            .local_path
+            .as_deref()
+            .is_some_and(|path| !std::path::Path::new(path).exists());
+    if external_gone || managed_missing {
+        item.status = ModelStatus::Available;
+        item.installed_at = None;
+        item.local_path = None;
+        item.installed_source = None;
     }
 }
 
@@ -1983,5 +2102,67 @@ mod tests {
         let via_catalog_id = store.get("piper-en-lessac-medium").await.unwrap();
         assert_eq!(via_engine_id.id, "piper-en-lessac-medium");
         assert_eq!(via_engine_id.id, via_catalog_id.id);
+    }
+
+    #[tokio::test]
+    async fn test_system_installed_model_reconciles_and_blocks_external_uninstall() {
+        let tmp = std::env::temp_dir().join(format!(
+            "vf-catalog-system-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let managed = tmp.join("managed");
+        let system = tmp.join("appdata-models");
+        std::fs::create_dir_all(&managed).unwrap();
+        std::fs::create_dir_all(&system).unwrap();
+        let voice = system.join("en_US-lessac-medium.onnx");
+        std::fs::write(&voice, b"onnx-weights").unwrap();
+
+        let roots = InstallRoots {
+            managed_models_dir: managed.clone(),
+            scan_model_dirs: vec![managed, system],
+            hf_hub_dirs: Vec::new(),
+            whisper_cache_dirs: Vec::new(),
+            silero_vad_paths: Vec::new(),
+        };
+        let store = ModelCatalogStore::with_curated_models().with_install_roots(roots);
+
+        let item = store.get("piper-en-lessac-medium").await.unwrap();
+        assert_eq!(item.status, ModelStatus::Installed);
+        assert_eq!(
+            item.installed_source.as_deref(),
+            Some(installed::SOURCE_SYSTEM_MODELS)
+        );
+        assert_eq!(
+            item.local_path.as_deref(),
+            Some(voice.to_string_lossy().as_ref())
+        );
+
+        let err = store.uninstall("piper-en-lessac-medium").await.unwrap_err();
+        assert!(
+            err.to_string().contains("externally managed"),
+            "external install must not be deletable from the catalog: {err}"
+        );
+        assert!(voice.exists(), "external model file must remain untouched");
+
+        let hw = make_test_hardware(16384, false);
+        let plan = store.max_setup_plan(&hw).await;
+        let baseline = plan
+            .items
+            .iter()
+            .find(|entry| entry.model.id == "piper-en-lessac-medium")
+            .expect("piper baseline must be part of a Tier 3 plan");
+        assert_eq!(baseline.model.status, ModelStatus::Installed);
+        assert!(plan.installed_count >= 1);
+        assert!(!missing_model_ids_for_test(&plan).contains(&"piper-en-lessac-medium".to_string()));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    fn missing_model_ids_for_test(plan: &crate::max_setup::MaxSetupPlan) -> Vec<String> {
+        crate::max_setup::missing_model_ids(plan)
     }
 }

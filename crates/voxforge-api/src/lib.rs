@@ -152,7 +152,10 @@ mod tests {
         let hardware = HardwareProbe::probe();
         let catalog = Arc::new(
             voxforge_catalog::ModelCatalogStore::with_curated_models()
-                .with_simulated_downloads(true),
+                .with_simulated_downloads(true)
+                .with_install_roots(voxforge_catalog::InstallRoots::isolated(
+                    std::path::PathBuf::from("models"),
+                )),
         );
         AppState::new(registry, store, hardware, api_key).with_model_catalog(catalog)
     }
@@ -1425,6 +1428,79 @@ mod tests {
             .unwrap();
         let res = app.clone().oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn test_catalog_max_setup_plan_and_install() {
+        let state = setup_test_state(None).await;
+        let app = create_app(state);
+
+        let req = Request::builder()
+            .uri("/v1/catalog/max-setup")
+            .body(Body::empty())
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let plan: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let items = plan["items"].as_array().unwrap();
+        assert!(
+            !items.is_empty(),
+            "max setup must select at least one model"
+        );
+        assert!(items.len() <= plan["max_models"].as_u64().unwrap() as usize);
+        assert!(plan["tier_label"].as_str().unwrap().starts_with("Tier "));
+        assert_eq!(
+            plan["missing_count"].as_u64().unwrap(),
+            items
+                .iter()
+                .filter(|item| item["status"] != "installed")
+                .count() as u64
+        );
+        for item in items {
+            assert!(item["role"].is_string());
+            assert!(item["reason"].is_string());
+        }
+        let initially_installed: Vec<String> = items
+            .iter()
+            .filter(|item| item["status"] == "installed")
+            .map(|item| item["id"].as_str().unwrap().to_string())
+            .collect();
+        let expected_missing = plan["missing_count"].as_u64().unwrap() as usize;
+
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/catalog/max-setup/install")
+            .body(Body::empty())
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let result: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(result["status"], "completed");
+        assert_eq!(
+            result["queued_model_ids"].as_array().unwrap().len(),
+            expected_missing
+        );
+        assert_eq!(
+            result["skipped_installed_ids"].as_array().unwrap().len(),
+            initially_installed.len()
+        );
+        assert!(result["failed_model_ids"].as_array().unwrap().is_empty());
+
+        let req = Request::builder()
+            .uri("/v1/catalog/max-setup")
+            .body(Body::empty())
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let after: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(after["missing_count"].as_u64().unwrap(), 0);
+        assert_eq!(
+            after["installed_count"],
+            after["items"].as_array().unwrap().len()
+        );
     }
 
     #[tokio::test]

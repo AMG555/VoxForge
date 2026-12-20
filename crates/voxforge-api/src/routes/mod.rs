@@ -166,6 +166,11 @@ pub fn build_api_router() -> Router<AppState> {
             "/v1/catalog/models/{id}/install",
             post(catalog::install_catalog_model),
         )
+        .route("/v1/catalog/max-setup", get(catalog::get_max_setup_plan))
+        .route(
+            "/v1/catalog/max-setup/install",
+            post(catalog::install_max_setup),
+        )
         .route("/v1/catalog/installs", get(catalog::list_catalog_installs))
         .route(
             "/v1/catalog/installs/{id}",

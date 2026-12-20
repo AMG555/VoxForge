@@ -15,8 +15,10 @@ import {
   ChevronDown,
   ChevronUp,
   Search,
+  Sparkles,
+  Lock,
 } from 'lucide-react';
-import { CatalogItem, HardwareProfile, InstallProgress, RuntimeStatusResponse } from '../../types';
+import { CatalogItem, HardwareProfile, InstallProgress, MaxSetupPlan, RuntimeStatusResponse } from '../../types';
 import { ScreenHeader } from '../common/ScreenHeader';
 import { StudioSelect, StudioSwitch } from '../common/StudioControls';
 import { isTauriRuntime, openExternalUrl } from '../../services/desktopBridge';
@@ -29,6 +31,29 @@ const RUNTIME_LABELS: Record<string, string> = {
   python_kokoro: 'Optional Kokoro Sidecar',
   python_sidecar: 'Optional Python Sidecar',
   onnx_runtime: 'ONNX Weights',
+};
+
+const MAX_SETUP_ROLE_LABELS: Record<string, string> = {
+  tts: 'Primary TTS',
+  asr: 'Transcription',
+  vad: 'Voice activity',
+  baseline: 'Piper fallback',
+  extra: 'Extra capacity',
+};
+
+const installedSourceLabel = (source?: string): string | null => {
+  switch (source) {
+    case 'huggingface_cache':
+      return 'HF cache';
+    case 'runtime_cache':
+      return 'runtime cache';
+    case 'system_models_dir':
+      return 'system models';
+    case 'catalog':
+      return 'catalog';
+    default:
+      return null;
+  }
 };
 
 const formatBytes = (bytes: number): string => {
@@ -66,6 +91,9 @@ export const ModelCatalog: React.FC = () => {
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [installProgress, setInstallProgress] = useState<Record<string, InstallProgress>>({});
   const cancelledPollsRef = useRef<Set<string>>(new Set());
+  const [maxSetupPlan, setMaxSetupPlan] = useState<MaxSetupPlan | null>(null);
+  const [maxSetupBusy, setMaxSetupBusy] = useState(false);
+  const [maxSetupExpanded, setMaxSetupExpanded] = useState(true);
   const [runtimeBusy, setRuntimeBusy] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [confirmUninstallId, setConfirmUninstallId] = useState<string | null>(null);
@@ -118,12 +146,23 @@ export const ModelCatalog: React.FC = () => {
     }
   };
 
+  const fetchMaxSetup = async () => {
+    try {
+      const plan = await api.getMaxSetupPlan();
+      if (!unmountedRef.current) setMaxSetupPlan(plan);
+    } catch {
+      // Older server or offline: simply hide the max-setup card.
+      if (!unmountedRef.current) setMaxSetupPlan(null);
+    }
+  };
+
   useEffect(() => {
     fetchModels();
   }, [filterType, installedOnly]);
 
   useEffect(() => {
     fetchRuntimes();
+    fetchMaxSetup();
   }, []);
 
   const visibleModels = useMemo(() => {
@@ -288,6 +327,7 @@ export const ModelCatalog: React.FC = () => {
       if (progress.phase === 'installed') {
         setInstallingId((current) => (current === id ? null : current));
         await fetchModels();
+        await fetchMaxSetup();
         setMessage({ text: `Model '${id}' installed successfully and ready!`, type: 'success' });
         return;
       }
@@ -297,6 +337,91 @@ export const ModelCatalog: React.FC = () => {
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, 700));
+    }
+  };
+
+  const handleInstallMaxSetup = async () => {
+    if (!maxSetupPlan || maxSetupBusy) return;
+    setMaxSetupBusy(true);
+    setMessage(null);
+    try {
+      const res = await api.installMaxSetup({ background: true });
+      const queued = res.queued_model_ids || [];
+      const inFlight = res.skipped_in_flight_ids || [];
+      if (res.progress && res.progress.length > 0) {
+        setInstallProgress((prev) => {
+          const next = { ...prev };
+          for (const entry of res.progress) next[entry.model_id] = entry;
+          return next;
+        });
+      }
+      const tracked = [...queued, ...inFlight];
+      if (tracked.length === 0) {
+        await fetchModels();
+        await fetchMaxSetup();
+        setMessage({
+          text:
+            res.skipped_installed_ids.length > 0
+              ? 'Max setup is already complete — all recommended models are installed.'
+              : 'Nothing left to install for this hardware tier.',
+          type: 'success',
+        });
+        return;
+      }
+      let failures: string[] = [];
+      for (;;) {
+        if (unmountedRef.current) return;
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        if (unmountedRef.current) return;
+        const installs = await api.listInstalls();
+        if (unmountedRef.current) return;
+        const byId = new Map(installs.map((entry) => [entry.model_id, entry]));
+        setInstallProgress((prev) => {
+          const next = { ...prev };
+          for (const id of tracked) {
+            const entry = byId.get(id);
+            if (entry) next[id] = entry;
+          }
+          return next;
+        });
+        failures = [];
+        let pending = false;
+        for (const id of tracked) {
+          const entry = byId.get(id);
+          if (!entry) {
+            pending = true;
+            continue;
+          }
+          if (entry.phase === 'failed') {
+            failures.push(entry.message ? `${id}: ${entry.message}` : id);
+          } else if (entry.phase !== 'installed') {
+            pending = true;
+          }
+        }
+        if (!pending) break;
+      }
+      await fetchModels();
+      await fetchMaxSetup();
+      if (failures.length > 0) {
+        setMessage({
+          text: `Max setup finished with ${failures.length} failed model${failures.length === 1 ? '' : 's'}: ${failures.join('; ')}`,
+          type: 'error',
+        });
+      } else {
+        const skipped = res.skipped_installed_ids.length;
+        setMessage({
+          text: `Max setup ready — installed ${queued.length} model${queued.length === 1 ? '' : 's'}${
+            skipped > 0 ? `, kept ${skipped} already-installed model${skipped === 1 ? '' : 's'}` : ''
+          }.`,
+          type: 'success',
+        });
+      }
+    } catch (err: any) {
+      if (!unmountedRef.current) {
+        setMessage({ text: err?.message || 'Max setup install failed', type: 'error' });
+      }
+    } finally {
+      if (!unmountedRef.current) setMaxSetupBusy(false);
     }
   };
 
@@ -366,6 +491,7 @@ export const ModelCatalog: React.FC = () => {
       );
       setMessage({ text: `Model '${id}' uninstalled successfully.`, type: 'success' });
       await fetchModels();
+      await fetchMaxSetup();
     } catch (err: any) {
       setMessage({ text: err.message || `Failed to uninstall '${id}'`, type: 'error' });
     }
@@ -404,6 +530,7 @@ export const ModelCatalog: React.FC = () => {
             onClick={() => {
               void fetchModels();
               void fetchRuntimes();
+              void fetchMaxSetup();
             }}
             disabled={loading}
             className="vf-btn"
@@ -677,6 +804,132 @@ export const ModelCatalog: React.FC = () => {
                 ? 'GPU acceleration detected: OmniVoice 600+ (FP16), IndicF5, and Kokoro-82M deliver maximum cloning realism.'
                 : 'CPU host: IndicF5 (Indic), Kokoro-82M (EN/CJK), and Piper Medium provide highest natural clarity.'}
             </p>
+          </section>
+        )}
+
+        {/* Tier-aware one-click max setup */}
+        {maxSetupPlan && (
+          <section className="vf-panel overflow-hidden" aria-label="Max setup recommendation" data-testid="max-setup-card">
+            <div className="px-3.5 py-3 flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Sparkles className="w-3.5 h-3.5 text-brand shrink-0" />
+                  <h2 className="text-xs font-semibold text-content">Max setup</h2>
+                  <span className="vf-chip font-mono text-2xs">{maxSetupPlan.tier_label}</span>
+                  <span className="text-2xs font-mono vf-tnum text-content-muted">
+                    {maxSetupPlan.installed_count}/{maxSetupPlan.items.length} installed
+                  </span>
+                </div>
+                <p className="text-2xs text-content-secondary leading-relaxed">{maxSetupPlan.summary}</p>
+                <p className="text-2xs text-content-muted leading-relaxed">
+                  One click installs every missing model tuned for this tier. Models already installed anywhere on this PC are kept and never downloaded again.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setMaxSetupExpanded((value) => !value)}
+                  className="vf-btn-quiet h-7 px-2 text-2xs inline-flex items-center gap-1 rounded-md"
+                  aria-expanded={maxSetupExpanded}
+                >
+                  <span>{maxSetupExpanded ? 'Hide plan' : `Show ${maxSetupPlan.items.length} models`}</span>
+                  {maxSetupExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleInstallMaxSetup()}
+                  disabled={maxSetupBusy || maxSetupPlan.missing_count === 0}
+                  className={`vf-btn h-7 px-2.5 text-2xs ${
+                    maxSetupPlan.missing_count > 0 && !maxSetupBusy ? 'vf-btn-primary' : ''
+                  }`}
+                  data-testid="max-setup-install"
+                >
+                  {maxSetupBusy ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : maxSetupPlan.missing_count === 0 ? (
+                    <CheckCircle2 className="w-3 h-3" />
+                  ) : (
+                    <Download className="w-3 h-3" />
+                  )}
+                  <span>
+                    {maxSetupBusy
+                      ? 'Installing max setup…'
+                      : maxSetupPlan.missing_count === 0
+                        ? 'Max setup installed'
+                        : maxSetupPlan.installed_count > 0
+                          ? `Install remaining ${maxSetupPlan.missing_count} · ${formatBytes(maxSetupPlan.missing_bytes)}`
+                          : `Install max setup · ${formatBytes(maxSetupPlan.missing_bytes)}`}
+                  </span>
+                </button>
+              </div>
+            </div>
+            {maxSetupExpanded && maxSetupPlan.items.length > 0 && (
+              <div className="border-t border-line divide-y divide-line bg-ink-900/30">
+                {maxSetupPlan.items.map((entry) => {
+                  const isInstalled = entry.status?.toLowerCase() === 'installed';
+                  const progress = installProgress[entry.id];
+                  const isWorking =
+                    !!progress &&
+                    (progress.phase === 'queued' ||
+                      progress.phase === 'downloading' ||
+                      progress.phase === 'verifying');
+                  const isFailed = progress?.phase === 'failed';
+                  const sourceLabel = installedSourceLabel(entry.installed_source);
+                  return (
+                    <div
+                      key={entry.id}
+                      className="px-3.5 py-2 flex items-center gap-3 text-2xs"
+                      data-testid={`max-setup-item-${entry.id}`}
+                    >
+                      <span
+                        className={`vf-status-dot shrink-0 ${
+                          isInstalled
+                            ? 'bg-success'
+                            : isFailed
+                              ? 'bg-danger'
+                              : isWorking
+                                ? 'bg-brand animate-pulse'
+                                : 'bg-content-muted'
+                        }`}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-content font-medium truncate">{entry.name}</span>
+                          <span className="vf-chip shrink-0 hidden sm:inline">
+                            {MAX_SETUP_ROLE_LABELS[entry.role] || entry.role}
+                          </span>
+                        </div>
+                        <div className="text-content-muted truncate font-mono mt-0.5" title={entry.reason}>
+                          {entry.reason}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0 font-mono vf-tnum">
+                        {isInstalled ? (
+                          <span className="text-success inline-flex items-center gap-1">
+                            <Check className="w-3 h-3" />
+                            <span>Installed{sourceLabel ? ` · ${sourceLabel}` : ''}</span>
+                          </span>
+                        ) : isFailed ? (
+                          <span className="text-danger">Failed</span>
+                        ) : isWorking && progress ? (
+                          <span className="text-content-secondary">
+                            {progress.phase === 'queued'
+                              ? 'Queued'
+                              : progress.phase === 'verifying'
+                                ? 'Verifying'
+                                : progress.percent != null
+                                  ? `${Math.round(progress.percent)}%`
+                                  : 'Downloading'}
+                          </span>
+                        ) : (
+                          <span className="text-content-muted">{formatBytes(entry.size_bytes)}</span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
         )}
 
@@ -1000,25 +1253,45 @@ export const ModelCatalog: React.FC = () => {
                       {/* Status + action */}
                       <div className="md:col-span-3 flex flex-col items-start md:items-end gap-1.5 min-w-0 w-full">
                         {isInstalled ? (
-                          <div className="flex items-center gap-2 max-w-full">
-                            <span className="vf-status text-content-secondary min-w-0">
-                              <span className="vf-status-dot bg-success" />
-                              <span className="truncate">{model.local_path || 'Ready'}</span>
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleUninstall(model.id)}
-                              className={`px-2 py-1 rounded text-2xs font-mono transition-colors shrink-0 inline-flex items-center gap-1 ${
-                                confirmUninstallId === model.id
-                                  ? 'vf-tint-danger font-semibold'
-                                  : 'text-content-muted hover:text-danger hover:bg-elevated'
-                              }`}
-                              title={confirmUninstallId === model.id ? 'Click again to confirm uninstall' : 'Uninstall local weights'}
-                              aria-label="Uninstall model"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              {confirmUninstallId === model.id && <span>Confirm</span>}
-                            </button>
+                          <div className="flex flex-col items-start md:items-end gap-0.5 max-w-full min-w-0 w-full md:w-auto">
+                            <div className="flex items-center gap-2 max-w-full">
+                              <span className="vf-status text-content-secondary">
+                                <span className="vf-status-dot bg-success" />
+                                <span>Installed</span>
+                              </span>
+                              {model.installed_source && model.installed_source !== 'catalog' ? (
+                                <span
+                                  className="inline-flex items-center gap-1 text-2xs font-mono text-content-muted"
+                                  title={`Detected in ${installedSourceLabel(model.installed_source) || model.installed_source}; managed outside the catalog and left untouched by uninstall.`}
+                                >
+                                  <Lock className="w-3 h-3" />
+                                  <span>{installedSourceLabel(model.installed_source) || model.installed_source}</span>
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUninstall(model.id)}
+                                  className={`px-2 py-1 rounded text-2xs font-mono transition-colors shrink-0 inline-flex items-center gap-1 ${
+                                    confirmUninstallId === model.id
+                                      ? 'vf-tint-danger font-semibold'
+                                      : 'text-content-muted hover:text-danger hover:bg-elevated'
+                                  }`}
+                                  title={confirmUninstallId === model.id ? 'Click again to confirm uninstall' : 'Uninstall local weights'}
+                                  aria-label="Uninstall model"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  {confirmUninstallId === model.id && <span>Confirm</span>}
+                                </button>
+                              )}
+                            </div>
+                            {model.local_path && (
+                              <span
+                                className="text-2xs font-mono text-content-muted truncate max-w-[260px]"
+                                title={model.local_path}
+                              >
+                                {model.local_path}
+                              </span>
+                            )}
                           </div>
                         ) : isWorking && progress ? (
                           <div
