@@ -4181,6 +4181,105 @@ mod tests {
     }
 
     #[test]
+    fn test_all_catalog_and_edge_locales_validate_and_route() {
+        let catalog_rows: Vec<(&str, &str)> = LANGUAGE_CATALOG_TSV
+            .lines()
+            .skip(1)
+            .filter_map(|line| {
+                let mut cols = line.split('\t');
+                let id = cols.next()?.trim();
+                let _name = cols.next()?;
+                let iso = cols.next().unwrap_or("").trim();
+                if id.is_empty() {
+                    None
+                } else {
+                    Some((id, iso))
+                }
+            })
+            .collect();
+        assert_eq!(catalog_rows.len(), 646, "catalog row count changed");
+        let unique_ids: std::collections::HashSet<&str> =
+            catalog_rows.iter().map(|(id, _)| *id).collect();
+        assert_eq!(unique_ids.len(), 646, "duplicate catalog language id");
+        for &(id, iso) in &catalog_rows {
+            assert!(is_valid_language_code(id), "catalog id rejected: {id}");
+            if !iso.is_empty() {
+                assert!(is_valid_language_code(iso), "catalog iso rejected: {iso}");
+            }
+            let normalized = normalize_language_code(id);
+            assert!(
+                !normalized.is_empty(),
+                "catalog id normalized to empty: {id}"
+            );
+            assert!(
+                !normalized.eq_ignore_ascii_case("AUTO"),
+                "catalog id normalized to AUTO: {id}"
+            );
+        }
+
+        let make_req = |profile_language: &str, request_language: Option<&str>, text: &str| {
+            ClonedSynthesisRequest {
+                text: text.to_string(),
+                profile: voxforge_core::models::VoiceProfile {
+                    id: "matrix-profile".to_string(),
+                    name: "Matrix".to_string(),
+                    engine_id: "qwen3-tts".to_string(),
+                    description: None,
+                    language: profile_language.to_string(),
+                    gender: None,
+                    reference_audio_path: None,
+                    reference_audio_base64: None,
+                    reference_transcript: None,
+                    embedding: None,
+                    clone_capabilities: None,
+                    similarity_score: None,
+                    sample_count: 1,
+                    version: 1,
+                    metadata: HashMap::new(),
+                    created_at: Utc::now(),
+                    refined_at: None,
+                },
+                speed: 1.0,
+                pitch: 0.0,
+                format: AudioContainerFormat::Wav,
+                language: request_language.map(str::to_string),
+                instruct: None,
+                num_step: None,
+                seed: None,
+                precision: None,
+                preprocess_prompt: None,
+                split_sentences: None,
+                sentence_pause_ms: None,
+                isolate_vocals: None,
+                mastering: None,
+                mastering_profile: None,
+            }
+        };
+
+        for &(locale, _, _) in EDGE_TTS_LANG_TABLE {
+            assert!(
+                is_valid_language_code(locale),
+                "edge locale rejected: {locale}"
+            );
+            let normalized = normalize_language_code(locale);
+            assert!(
+                !normalized.is_empty() && !normalized.eq_ignore_ascii_case("AUTO"),
+                "edge locale normalized badly: {locale} -> {normalized}"
+            );
+            assert_eq!(
+                resolve_cloned_target_language(&make_req(locale, Some(locale), "123")),
+                normalized,
+                "explicit target language mismatch for {locale}"
+            );
+            assert_eq!(
+                resolve_cloned_target_language(&make_req(locale, None, "123")),
+                normalized,
+                "profile target language mismatch for {locale}"
+            );
+        }
+    }
+
+    #[test]
     fn test_normalize_language_code_aliases_and_macros() {
         assert_eq!(normalize_language_code("Portuguese (Brazil)"), "pt-BR");
         assert_eq!(normalize_language_code("Chinese (Simplified)"), "zh-CN");

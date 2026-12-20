@@ -2475,6 +2475,40 @@ def test_resolve_omnivoice_language_warns_for_unknown_target(monkeypatch):
     assert any("not in OmniVoice's catalog" in w for w in warnings)
 
 
+def test_omnivoice_instruct_grammar_and_fallbacks_are_consistent(monkeypatch):
+    monkeypatch.setattr(sidecar, "_LAST_SYNTH_META", {"warnings": []})
+    valid_tokens = set(sidecar._OMNIVOICE_EN_INSTRUCT_VALID) | set(
+        sidecar._OMNIVOICE_ZH_INSTRUCT_VALID
+    )
+    for token in sorted(sidecar._OMNIVOICE_EN_INSTRUCT_VALID):
+        assert sidecar.normalize_omnivoice_instruct(token) == token, token
+    for token in sorted(sidecar._OMNIVOICE_ZH_INSTRUCT_VALID):
+        assert sidecar.normalize_omnivoice_instruct(token) == token, token
+    for _needles, token in sidecar._OMNIVOICE_INSTRUCT_HINTS:
+        assert token in valid_tokens, f"hint maps to invalid OmniVoice token: {token}"
+
+    catalog_ids = {entry["id"] for entry in sidecar.load_languages_catalog()}
+    for base, fallback in sidecar._OMNIVOICE_BASE_FALLBACKS.items():
+        assert fallback in catalog_ids, (base, fallback)
+    assert sidecar._LAST_SYNTH_META.get("warnings", []) == []
+
+
+def test_language_catalog_and_edge_locale_mapping_are_total():
+    rows = _rust_edge_table()
+    locales = [row[0] for row in rows]
+    catalog = sidecar.load_languages_catalog()
+    codes = [entry["id"] for entry in catalog] + [
+        entry["iso"] for entry in catalog if entry.get("iso")
+    ] + locales
+    for code in codes:
+        normalized = sidecar.normalize_language_code(code)
+        assert normalized and normalized != "AUTO", code
+        mapped = sidecar._map_whisper_language_code(normalized)
+        assert mapped is None or (
+            2 <= len(mapped) <= 3 and mapped.isascii() and mapped.isalpha() and mapped.islower()
+        ), (code, normalized, mapped)
+
+
 def test_normalize_language_code_aliases_variants_and_locale_integrity():
     assert sidecar.normalize_language_code("jw") == "jv"
     assert sidecar.normalize_language_code("tl") == "fil"
