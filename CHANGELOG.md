@@ -6,6 +6,17 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.13.2] — 2026-12-20
+
+### Fixed
+- **Studio UI polish and layout cleanup**: desktop TitleBar now uses the real Logo mark and the duplicate sidebar brand is hidden on the desktop rail; Logo SVG IDs are scoped with `useId`; uppercase labels are softened; the Pipeline Canvas bottom toolbar is docked and the Mini-Map is tucked top-right; Mastering Rack and Signal Report are de-boxed; secondary amber CTAs are demoted; Timeline uses 84-bucket track-colored waveforms; Workflows date column is widened; QA Lab callback-ref audio duration is fixed; literal backticks and raw CPUID strings are stripped.
+- **Local Cargo update hint**: update-check message no longer includes markdown backticks.
+
+### Changed
+- Embedded Studio UI rebuilt for `0.13.2` version labels.
+
+---
+
 ## [0.13.1] — 2026-12-19
 
 ### Fixed
