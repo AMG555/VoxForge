@@ -392,7 +392,7 @@ pub(crate) fn curated_spec() -> serde_json::Value {
                 "post": {
                     "tags": ["Voice Cloning"],
                     "summary": "Clone voice from reference audio",
-                    "description": "Zero-shot neural voice cloning from reference audio sample (Base64 payload or validated file path). Extracts 512-D phase-invariant acoustic speaker embedding, vocal tract formants, and prosodic DNA.",
+                    "description": "Zero-shot neural voice cloning from reference audio sample (Base64 payload or validated file path). Extracts 512-D phase-invariant acoustic speaker embedding, vocal tract formants, and measured prosody. Reference audio is stored as-is (background music is not removed at clone time); enable isolate_vocals on synthesis for opt-in sidecar Demucs isolation. Cloning approximates timbre/prosody and does not extract an exact emotion label.",
                     "security": [{ "BearerAuth": [] }],
                     "requestBody": {
                         "required": true,
@@ -641,15 +641,15 @@ pub(crate) fn curated_spec() -> serde_json::Value {
                         },
                         "speed": { "type": "number", "minimum": 0.25, "maximum": 4.0, "default": 1.0 },
                         "pitch": { "type": "number", "minimum": -50.0, "maximum": 50.0, "default": 0.0 },
-                        "language": { "type": "string", "description": "Optional BCP-47/ISO language code for cross-lingual synthesis" },
-                        "instruct": { "type": "string", "description": "Optional expressive delivery instruction" },
+                        "language": { "type": "string", "description": "Optional BCP-47/ISO target language code for cross-lingual synthesis. When omitted, cloned synthesis lets confident text language or non-Latin script override a mismatched profile language." },
+                        "instruct": { "type": "string", "description": "Optional delivery instruction. OmniVoice maps supported wording to canonical gender/age/pitch/whisper/accent tokens and warns about dropped items (other sidecar backends ignore it); it does not extract an exact emotion label from the reference." },
                         "num_step": { "type": "integer", "minimum": 4, "maximum": 64, "default": 32 },
                         "precision": { "type": "integer", "enum": [16, 24, 32], "default": 16 },
                         "seed": { "type": "integer", "description": "Optional deterministic seed" },
                         "preprocess_prompt": { "type": "boolean", "default": true },
                         "split_sentences": { "type": "boolean", "default": true },
                         "sentence_pause_ms": { "type": "integer", "minimum": 0, "maximum": 5000, "default": 180 },
-                        "isolate_vocals": { "type": "boolean", "default": false },
+                        "isolate_vocals": { "type": "boolean", "default": false, "description": "Opt-in Demucs vocal isolation on the reference clip before neural cloning. Default false keeps the raw reference (including any background music). Requires the neural sidecar with Demucs; otherwise warns and uses the raw clip." },
                         "mastering": { "type": "boolean", "default": true },
                         "mastering_profile": { "type": "string", "enum": ["broadcast", "intimate"], "default": "broadcast" }
                     }

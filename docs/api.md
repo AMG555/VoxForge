@@ -776,6 +776,11 @@ Clones a voice by extracting speaker embeddings from a reference audio clip (3�
 
 Cloning is deduplicated: retrying the same engine/name/audio (and same or omitted transcript) with the same resolved language returns the existing profile instead of creating a duplicate. Changing the resolved language creates a distinct profile; exact retries still dedupe.
 
+The reference clip is stored and analyzed as-is: background music is **not** removed at clone time.
+Use a clean reference clip, or enable `isolate_vocals: true` on cloned synthesis (neural sidecar
+with Demucs installed). Cloning approximates reference timbre and prosody; it does not extract or
+reproduce an exact emotion label.
+
 The stored profile `metadata` records how resolution happened: `language_source`
 (`explicit`, `audio-detection`, `transcript-detection`, or `unresolved`),
 `reference_transcript_source` (`provided` or `auto`), and
@@ -783,14 +788,22 @@ The stored profile `metadata` records how resolution happened: `language_source`
 
 #### Neural cloning options on `POST /v1/audio/speech`
 
-When `voice` resolves to a cloned profile, these optional fields tune neural sidecar synthesis:
+When `voice` resolves to a cloned profile, these optional fields tune cloned synthesis:
+`language` (explicit target locale; when omitted, non-Latin script or confidently detected Latin
+text can override a mismatched profile language, while matching regional variants and
+short/ambiguous text keep the profile language),
 `num_step` (`4–64`, default `32`), `precision` (`16`, `24`, or `32` for WAV), `seed`
 (deterministic default `0` for OmniVoice; pass an explicit value to vary takes; if the default
 seed yields no usable audio for a language/text pair, the sidecar retries deterministic fallback
 seeds and reports it in `x-voxforge-warnings`),
-`instruct` (mapped to OmniVoice canonical delivery tokens), `preprocess_prompt`, `split_sentences`,
-`sentence_pause_ms` (`0–5000`), `isolate_vocals` (requires Demucs; otherwise warns and uses the
-original clip), `mastering`, and `mastering_profile` (`broadcast` or `intimate`).
+`instruct` (delivery instruction; OmniVoice maps it to canonical gender/age/pitch/whisper/accent
+tokens and warns about dropped wording, other sidecar backends ignore it — it is not an exact
+reference-emotion extractor),
+`preprocess_prompt`, `split_sentences`,
+`sentence_pause_ms` (`0–5000`), `isolate_vocals` (opt-in, default `false`; neural sidecar runs
+Demucs vocal isolation on the reference clip, requires Demucs or warns and uses the original clip;
+the local DSP path warns and always uses the original clip), `mastering`, and `mastering_profile`
+(`broadcast` or `intimate`).
 
 #### Response (`201 Created`)
 Returns the newly created `VoiceProfile`. `clone_capabilities` — the list of capabilities

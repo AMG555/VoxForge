@@ -2447,6 +2447,34 @@ def test_language_catalog_and_script_tables_cover_all_edge_locales():
             assert resolved in valid_ids, (language_id, normalized, resolved)
 
 
+def test_resolve_omnivoice_language_warns_for_unknown_target(monkeypatch):
+    fake_omni = types.ModuleType("omnivoice")
+    fake_utils = types.ModuleType("omnivoice.utils")
+    fake_lang_map = types.ModuleType("omnivoice.utils.lang_map")
+    fake_lang_map.LANG_IDS = {"en", "ml"}
+    fake_lang_map.LANG_NAME_TO_ID = {"english": "en"}
+    fake_utils.lang_map = fake_lang_map
+    fake_omni.utils = fake_utils
+    monkeypatch.setitem(sys.modules, "omnivoice", fake_omni)
+    monkeypatch.setitem(sys.modules, "omnivoice.utils", fake_utils)
+    monkeypatch.setitem(sys.modules, "omnivoice.utils.lang_map", fake_lang_map)
+
+    class FakeOmniVoiceModel:
+        pass
+
+    FakeOmniVoiceModel.__module__ = "omnivoice.fake"
+    model = FakeOmniVoiceModel()
+
+    monkeypatch.setattr(sidecar, "_LAST_SYNTH_META", {"warnings": []})
+    assert sidecar._resolve_omnivoice_language("ml-IN", model) == "ml"
+    assert sidecar._LAST_SYNTH_META["warnings"] == []
+
+    resolved = sidecar._resolve_omnivoice_language("xx-YY", model)
+    assert resolved == "xx-YY"
+    warnings = sidecar._LAST_SYNTH_META["warnings"]
+    assert any("not in OmniVoice's catalog" in w for w in warnings)
+
+
 def test_normalize_language_code_aliases_variants_and_locale_integrity():
     assert sidecar.normalize_language_code("jw") == "jv"
     assert sidecar.normalize_language_code("tl") == "fil"

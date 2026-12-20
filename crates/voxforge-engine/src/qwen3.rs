@@ -2522,15 +2522,28 @@ impl Qwen3TtsEngine {
         // Final brickwall to guard against any LUFS gain boost causing clipping (look-ahead)
         voxforge_audio::BrickwallLimiter::process_sr(&mut chunk.pcm_data, -0.5, chunk.sample_rate);
 
+        let warnings = local_dsp_synthesis_warnings(request.isolate_vocals);
         Ok((
             chunk,
             None,
             ClonedSynthesisMeta {
                 backend: Some("local-dsp".to_string()),
+                warnings,
                 ..Default::default()
             },
         ))
     }
+}
+
+fn local_dsp_synthesis_warnings(isolate_vocals: Option<bool>) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if isolate_vocals == Some(true) {
+        warnings.push(
+            "isolate_vocals requires the neural sidecar with Demucs; the local DSP path used the raw reference audio."
+                .to_string(),
+        );
+    }
+    warnings
 }
 
 // ---------------------------------------------------------------------------
@@ -3216,14 +3229,24 @@ pub async fn prepare_clone_reference(
     }
 }
 
+/// Minimum confidence for a Latin-script text detector result to override a
+/// mismatched profile language. `lang_detect::detect_language` already returns
+/// `None` for ambiguous/short input; this extra floor keeps that contract
+/// explicit if its scoring changes.
+const MIN_TEXT_TARGET_LANGUAGE_CONFIDENCE: f32 = 0.60;
+
 /// Resolve the target synthesis language for a cloned-voice request.
 ///
-/// Explicit request language wins, then the profile language. A profile
-/// language must not override an unmistakable non-Latin script in the text:
-/// cloning an English voice and asking it to speak Malayalam/Japanese/Arabic
-/// without an explicit `language` must target that script's language, not
-/// force English-accented decoding. When both are unset/AUTO (or the text is
-/// Latin/unknown), infer from the text script/language instead of forcing en-US.
+/// Explicit request language wins, then text evidence, then the profile
+/// language. A profile language must not override an unmistakable non-Latin
+/// script in the text: cloning an English voice and asking it to speak
+/// Malayalam/Japanese/Arabic without an explicit `language` must target that
+/// script's language, not force English-accented decoding. For Latin-script
+/// text, a confident different language also overrides a mismatched profile
+/// (for example an English-cloned voice speaking a full German sentence).
+/// Matching regional variants are preserved (`en-GB` stays `en-GB` for
+/// English text), and short/ambiguous text keeps the profile language. When
+/// both are unset/AUTO, infer from the text instead of forcing en-US.
 fn resolve_cloned_target_language(request: &ClonedSynthesisRequest) -> String {
     let explicit_language = request
         .language
@@ -3238,10 +3261,25 @@ fn resolve_cloned_target_language(request: &ClonedSynthesisRequest) -> String {
     if !profile_language.is_empty() && !profile_language.eq_ignore_ascii_case("AUTO") {
         let normalized_profile = normalize_language_code(profile_language);
         let profile_base = normalized_profile.split('-').next().unwrap_or("");
-        if script.is_empty() || language_matches_script(profile_base, script) {
-            return normalized_profile;
+        if !script.is_empty() {
+            if language_matches_script(profile_base, script) {
+                return normalized_profile;
+            }
+            return normalize_detected_language_code(script);
         }
-        return normalize_detected_language_code(script);
+        // Latin script (or text with no detectable script): let a confident
+        // language classifier catch cross-lingual text against a mismatched
+        // profile. Same-language text keeps the profile's regional variant.
+        if let Some(detected) = crate::lang_detect::detect_language(&request.text) {
+            if detected.confidence >= MIN_TEXT_TARGET_LANGUAGE_CONFIDENCE {
+                let normalized_detected = normalize_detected_language_code(detected.code);
+                let detected_base = normalized_detected.split('-').next().unwrap_or("");
+                if !detected_base.is_empty() && detected_base != profile_base {
+                    return normalized_detected;
+                }
+            }
+        }
+        return normalized_profile;
     }
     if !script.is_empty() {
         return normalize_detected_language_code(script);
@@ -4470,6 +4508,63 @@ mod tests {
             resolve_cloned_target_language(&make_req("AUTO", None, "Hello there, how are you?")),
             "en-US"
         );
+        // A confident Latin-script language different from the profile language
+        // overrides it, matching the non-Latin script behavior.
+        assert_eq!(
+            resolve_cloned_target_language(&make_req(
+                "en-US",
+                None,
+                "Ich heiße Anna und ich arbeite jeden Tag mit einem kleinen Team."
+            )),
+            "de-DE"
+        );
+        assert_eq!(
+            resolve_cloned_target_language(&make_req(
+                "ml-IN",
+                None,
+                "Je m'appelle Marie et je travaille dans une petite équipe tous les jours."
+            )),
+            "fr-FR"
+        );
+        // Same-language Latin text keeps the profile's regional variant.
+        assert_eq!(
+            resolve_cloned_target_language(&make_req(
+                "en-GB",
+                None,
+                "The workshop is quiet and the light is good for this kind of work."
+            )),
+            "en-GB"
+        );
+        // Short or ambiguous Latin text does not have enough evidence to
+        // override the profile language.
+        assert_eq!(
+            resolve_cloned_target_language(&make_req("de-DE", None, "Guten Morgen")),
+            "de-DE"
+        );
+        assert_eq!(
+            resolve_cloned_target_language(&make_req("de-DE", None, "Hello there")),
+            "de-DE"
+        );
+        // Explicit request language still wins over Latin text detection.
+        assert_eq!(
+            resolve_cloned_target_language(&make_req(
+                "en-US",
+                Some("de-DE"),
+                "Hello there, how are you?"
+            )),
+            "de-DE"
+        );
+    }
+
+    #[test]
+    fn test_local_dsp_warns_when_isolate_vocals_requested() {
+        assert!(local_dsp_synthesis_warnings(None).is_empty());
+        assert!(local_dsp_synthesis_warnings(Some(false)).is_empty());
+        let warnings = local_dsp_synthesis_warnings(Some(true));
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("isolate_vocals"));
+        assert!(warnings[0].contains("Demucs"));
+        assert!(warnings[0].contains("raw reference"));
     }
 
     #[test]

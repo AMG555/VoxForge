@@ -4030,12 +4030,15 @@ def _resolve_omnivoice_language(language: str, model: Any) -> Optional[str]:
         fallback = _OMNIVOICE_BASE_FALLBACKS.get(base)
         if fallback and fallback in LANG_IDS:
             return fallback
-        log.warning(
-            "OmniVoice has no catalog entry for language '%s'; leaving unchanged",
-            language,
+        _meta_warn(
+            f"Target language '{language}' is not in OmniVoice's catalog; "
+            "OmniVoice will fall back to language-agnostic decoding."
         )
     except Exception as exc:
-        log.warning("Failed resolving OmniVoice language '%s': %s", language, exc)
+        _meta_warn(
+            f"Failed resolving OmniVoice language '{language}' ({exc}); "
+            "continuing with the requested language tag."
+        )
     return language
 
 

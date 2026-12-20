@@ -189,8 +189,8 @@ export const VoiceTipsModal: React.FC<VoiceTipsModalProps> = ({
                 <div>
                   <h4 className="font-semibold text-content text-sm">The zero-shot cloning principle</h4>
                   <p className="text-xs text-content-secondary mt-1 leading-relaxed">
-                    Voice cloning extracts 512 vocal tract formant resonance coordinates and fundamental pitch dynamics (F0).
-                    The synthesized voice will replicate every acoustic trait of your reference sample — including room reflections, mic proximity, and vocal energy.
+                    Voice cloning extracts 512 vocal tract formant resonance coordinates, fundamental pitch dynamics (F0), and measured prosody/energy contours.
+                    The synthesized voice preserves speaker timbre and approximate delivery — it does not classify or reproduce an exact emotion label, and room/music noise can bleed into the clone.
                   </p>
                 </div>
               </div>
@@ -215,7 +215,7 @@ export const VoiceTipsModal: React.FC<VoiceTipsModalProps> = ({
                     <span>Common pitfalls (avoid this)</span>
                   </div>
                   <ul className="text-xs text-content-secondary space-y-2 list-disc list-inside">
-                    <li><strong className="text-content">Background noise &amp; music:</strong> Never clone audio with background music, AC hum, or computer fans.</li>
+                    <li><strong className="text-content">Background noise &amp; music:</strong> Avoid background music, AC hum, or computer fans. VoxForge keeps reference audio as-is by default; Demucs vocal isolation is opt-in on neural synthesis (requires Demucs installed).</li>
                     <li><strong className="text-content">Room echo &amp; reverb:</strong> Avoid large tiled rooms; synthetic clones will duplicate hollow echo.</li>
                     <li><strong className="text-content">Monotone or whispered input:</strong> Monotone reference audio causes the engine to synthesize flat, lifeless prosody.</li>
                     <li><strong className="text-content">Low bitrate MP3s:</strong> MP3 compression artifacts warp formant filter frequencies.</li>
@@ -430,7 +430,7 @@ export const VoiceTipsModal: React.FC<VoiceTipsModalProps> = ({
                 <div>
                   <h4 className="font-semibold text-content text-sm">100% Neural zero-shot diffusion sidecar</h4>
                   <p className="text-xs text-content-secondary mt-1 leading-relaxed">
-                    By default, VoxForge runs its high-realism biometric DSP engine. For true 100% neural cloning where every breath, accent, and inflection matches your clone sample with zero compromise, VoxForge automatically detects external diffusion sidecars.
+                    By default, VoxForge runs its high-realism biometric DSP engine. When a neural diffusion sidecar is running, VoxForge automatically uses it for closer zero-shot speaker identity and delivery. Reference emotion is transferred approximately through prosody conditioning, not as an exact emotion label.
                   </p>
                 </div>
               </div>
@@ -443,7 +443,7 @@ export const VoiceTipsModal: React.FC<VoiceTipsModalProps> = ({
                       <span className="text-content font-semibold">CosyVoice 2</span>
                       <span className="px-1.5 py-0.5 rounded text-2xs font-mono bg-elevated text-content-secondary border border-line">Port 9000</span>
                     </div>
-                    <p className="text-content-secondary mt-1.5 text-2xs">Alibaba's state-of-the-art multi-lingual diffusion model with zero-shot emotional transfer.</p>
+                    <p className="text-content-secondary mt-1.5 text-2xs">Alibaba's state-of-the-art multilingual diffusion model with zero-shot cloning and cross-lingual transfer.</p>
                   </div>
 
                   <div className="p-3.5 rounded-lg bg-well border border-line">

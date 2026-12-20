@@ -112,6 +112,7 @@ Returns `clarity_rating`, SNR estimate, clipping detection, and improvement reco
 - Record in a quiet room; room noise is the #1 quality killer.
 - Keep the speaker close to the microphone (20–40 cm).
 - Avoid music, reverb, and background voices in the reference clip.
+- **Background music is not removed by default.** The raw reference is saved in the profile and used as-is. On neural sidecar synthesis you can opt in to Demucs vocal isolation with `isolate_vocals: true` (requires Demucs installed; otherwise the response carries a warning and the raw clip is used). The local DSP path never runs Demucs and warns when `isolate_vocals` is requested.
 - For cross-lingual synthesis, include a few seconds in the target language if possible.
 
 ---
@@ -164,8 +165,10 @@ curl -X POST http://localhost:8080/v1/voices/profiles/<id>/refine \
 
 VoxForge routes to a base voice for **130+ BCP-47 locales** (the built-in Edge-TTS voice
 table), chosen by:
-1. **Unicode script detection** — detects the script of the synthesis text directly (23 scripts).
-2. **BCP-47 profile tag** — uses the `language` field set at clone time.
+1. **Explicit request language** — `language` on synthesis always wins.
+2. **Unicode script detection** — detects the script of the synthesis text directly (23 scripts) and overrides a mismatched profile language.
+3. **Latin-script text language detection** — for cloned profiles, confidently detected Latin-script text (e.g. German or French) overrides a mismatched profile language; matching regional variants and short/ambiguous snippets keep the profile tag.
+4. **BCP-47 profile tag** — uses the `language` field set at clone time.
 
 The table below lists the most common locales; it is a subset of the full table.
 
@@ -212,7 +215,7 @@ The Neural Sidecar upgrades VoxForge to **studio-grade zero-shot neural cloning 
 | Backend | Quality | GPU Required | Languages | Key Advantage |
 |---|---|---|---|---|
 | **OmniVoice** (`k2-fsa/OmniVoice`) | ⭐⭐⭐⭐⭐ | Recommended (CUDA/MPS) | **646 languages** (581k hrs) | Massive multilingual zero-shot cloning across 646 locales |
-| **CosyVoice 3** (`Fun-CosyVoice3-0.5B`) | ⭐⭐⭐⭐⭐ | Recommended (CUDA/MPS) | Multilingual | SOTA voice cloning, cross-lingual transfer & emotion/instruction steering |
+| **CosyVoice 3** (`Fun-CosyVoice3-0.5B`) | ⭐⭐⭐⭐⭐ | Recommended (CUDA/MPS) | Multilingual | SOTA voice cloning and cross-lingual transfer |
 | **F5-TTS** | ⭐⭐⭐⭐⭐ | Recommended | EN, ZH, multilingual | Fast flow-matching with high audio fidelity |
 | **Kokoro-82M** | ⭐⭐⭐⭐ | No (CPU OK) | EN, FR, JA, KO, ZH, PT, ES, IT, HI | Lightweight, runs fully offline without dedicated GPU |
 
@@ -400,12 +403,35 @@ English-cloned profile speaking `ml-IN`, `ja-JP`, or `ar-SA`). The neural sideca
 uses the reference clip only for the voice-clone prompt and sends the target `language`
 separately to `generate()`, so the speaker identity carries across languages while the target
 phonology comes from the requested language. The Rust API forwards an explicit `language` to the
-sidecar and, when it is omitted, prefers the profile language only if it matches the text script;
+sidecar and, when it is omitted, prefers the profile language only if it matches the text;
 an unmistakable non-Latin script in the text (Malayalam, Arabic, Japanese, Cyrillic, etc.)
-overrides a mismatched profile language instead of forcing English-style decoding. The DSP
-fallback extracts speaker-independent acoustic features (pitch, formants, timbre) that transfer
-across languages. Identity is approximate across languages and languages absent from the
+overrides a mismatched profile language instead of forcing English-style decoding. For
+Latin-script text, a confident different language detected in the text (for example German text
+with an English-cloned profile) also overrides the profile language, while matching regional
+variants (e.g. `en-GB` for English text) and short/ambiguous snippets keep the profile language.
+The DSP fallback extracts speaker-independent acoustic features (pitch, formants, timbre) that
+transfer across languages. Identity is approximate across languages and languages absent from the
 OmniVoice/tokenizer catalog fall back to language-agnostic decoding with a warning.
+
+**Q: Does cloning reproduce the exact emotion of my reference clip?**
+A: No — not as an exact emotion label. The DSP path measures and transfers approximate prosody
+and timbre cues (F0 mean/range/contour, energy dynamic range, spectral tilt, HNR/breathiness,
+jitter, shimmer, formants) from the reference. Neural sidecars condition on the reference audio
+and prompt transcript for speaker identity; they do not run an explicit reference-emotion
+classifier or forward an exact emotion label. The optional `instruct` field steers delivery
+using the backend's supported controls (for OmniVoice: canonical tokens for gender, age, pitch,
+whisper, and accent; other wording is mapped where safe or reported in `x-voxforge-warnings` and
+dropped). Other sidecar backends (CosyVoice, F5-TTS, Chatterbox, IndicF5) do not expose a
+style/instruction parameter and ignore `instruct`. Use `instruct` or expression tags for
+deliberate emotion shaping rather than expecting exact reference emotion reproduction.
+
+**Q: Is background music in the reference filtered out?**
+A: Not by default. The reference clip is stored and analyzed as-is. `isolate_vocals: true` is an
+explicit opt-in on `POST /v1/audio/speech` for neural cloning: the sidecar runs two-stem Demucs
+vocal isolation before creating the clone prompt. If Demucs is not installed or isolation fails,
+the sidecar warns and falls back to the raw clip. The local DSP path does not run Demucs and
+returns a warning when `isolate_vocals` is requested. For best results, supply a clean reference
+without music.
 
 **Q: How many reference clips should I use?**  
 A: 3–5 clips of 10 seconds each from different recording sessions gives the best embedding

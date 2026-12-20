@@ -4511,9 +4511,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   <StudioSwitch
                     checked={isolateVocals}
                     onChange={setIsolateVocals}
-                    label="Isolate vocals on reference (Demucs)"
+                    label="Isolate vocals on reference (Demucs, sidecar only)"
                     size="sm"
                   />
+                  <div className="text-2xs text-content-muted font-mono leading-snug">
+                    Off by default — background music in the reference is kept unless this is enabled on a neural sidecar with Demucs installed.
+                  </div>
                   {isolateVocals && runtimeStatus && !runtimeStatus.python_packages?.demucs && (
                     <div className="text-2xs text-content-muted font-mono leading-snug">
                       Demucs is not installed — reference clip will be used as-is.
@@ -5689,6 +5692,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     Using {1 + additionalSamples.length} reference samples — embedding centroid will be averaged for higher accuracy.
                   </p>
                 )}
+                <p className="text-2xs font-mono text-content-muted mb-2 text-right leading-snug">
+                  Cloning transfers timbre and measured prosody, not an exact reference emotion label. Background music stays in the saved reference by default; enable Demucs vocal isolation in Synthesis (neural sidecar only) or upload a clean clip.
+                </p>
                 <div className="flex items-center justify-end space-x-3">
                 <button
                   type="button"
