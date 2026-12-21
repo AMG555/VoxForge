@@ -37,6 +37,10 @@ pub struct AppState {
     /// When true, rate limiting trusts `X-Forwarded-For`/`X-Real-IP` (set
     /// `VOXFORGE_TRUST_PROXY=1` only when a trusted proxy rewrites them).
     pub trust_proxy: bool,
+    /// When true, transcription may auto-discover a local neural sidecar on
+    /// well-known ports. Disabled in API unit tests so a developer's live
+    /// sidecar cannot leak into test runs; explicit env URLs still apply.
+    pub sidecar_autodetect: bool,
     /// Pre-built MCP server — shared across all requests to avoid per-request engine re-registration.
     pub mcp_server: Arc<McpServer>,
 }
@@ -66,6 +70,7 @@ impl AppState {
         let trust_proxy = std::env::var("VOXFORGE_TRUST_PROXY")
             .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
             .unwrap_or(false);
+        let sidecar_autodetect = !cfg!(test);
 
         // Build the MCP server once and share it across all HTTP requests via Arc.
         // Previously, mcp_http.rs constructed a new McpServer on EVERY request, which
@@ -101,8 +106,15 @@ impl AppState {
             metrics,
             rate_limiter,
             trust_proxy,
+            sidecar_autodetect,
             mcp_server,
         }
+    }
+
+    /// Override whether transcription may auto-discover a local neural sidecar.
+    pub fn with_sidecar_autodetect(mut self, enabled: bool) -> Self {
+        self.sidecar_autodetect = enabled;
+        self
     }
 
     /// Override the rate limiter threshold (e.g. for deterministic testing).

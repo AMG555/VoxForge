@@ -3603,11 +3603,20 @@ fn explicit_sidecar_config() -> Option<Option<String>> {
 }
 
 /// Resolve the sidecar base URL used by standalone transcription calls.
-fn transcription_sidecar_base_url() -> Option<String> {
+///
+/// Explicit `VOXFORGE_SIDECAR_URL`/`VOXFORGE_QWEN3_URL` configuration always
+/// wins (including explicit disable sentinels). Auto-discovery on well-known
+/// ports is opt-in so callers such as API unit tests can stay hermetic even
+/// when the dependency is compiled without `cfg(test)`.
+fn transcription_sidecar_base_url_with_autodetect(auto_detect: bool) -> Option<String> {
     if let Some(configured) = explicit_sidecar_config() {
         return configured;
     }
-    auto_detected_sidecar_url()
+    if auto_detect {
+        auto_detected_sidecar_url()
+    } else {
+        None
+    }
 }
 
 /// One timed segment returned by the sidecar `/transcribe` endpoint.
@@ -3774,6 +3783,23 @@ pub async fn transcribe_via_sidecar_outcome(
     transcribe_via_sidecar_outcome_with_options(audio_base64, language, false).await
 }
 
+/// Variant of [`transcribe_via_sidecar_outcome`] that lets the caller disable
+/// auto-discovery on well-known local ports while still honoring explicit
+/// `VOXFORGE_SIDECAR_URL`/`VOXFORGE_QWEN3_URL` configuration.
+pub async fn transcribe_via_sidecar_outcome_with_autodetect(
+    audio_base64: &str,
+    language: Option<&str>,
+    auto_detect: bool,
+) -> SidecarTranscriptionOutcome {
+    transcribe_via_sidecar_outcome_with_options_and_autodetect(
+        audio_base64,
+        language,
+        false,
+        auto_detect,
+    )
+    .await
+}
+
 /// Variant of [`transcribe_via_sidecar_outcome`] that controls whether the
 /// sidecar may retry with auto-detected language when an explicit hint yields
 /// a rejected transcript. Public ASR endpoints keep this `false` so callers
@@ -3784,11 +3810,26 @@ pub async fn transcribe_via_sidecar_outcome_with_options(
     language: Option<&str>,
     allow_language_fallback: bool,
 ) -> SidecarTranscriptionOutcome {
+    transcribe_via_sidecar_outcome_with_options_and_autodetect(
+        audio_base64,
+        language,
+        allow_language_fallback,
+        true,
+    )
+    .await
+}
+
+async fn transcribe_via_sidecar_outcome_with_options_and_autodetect(
+    audio_base64: &str,
+    language: Option<&str>,
+    allow_language_fallback: bool,
+    auto_detect: bool,
+) -> SidecarTranscriptionOutcome {
     if audio_base64.trim().is_empty() {
         return SidecarTranscriptionOutcome::Offline;
     }
 
-    let Some(base_url) = transcription_sidecar_base_url() else {
+    let Some(base_url) = transcription_sidecar_base_url_with_autodetect(auto_detect) else {
         return SidecarTranscriptionOutcome::Offline;
     };
 
@@ -3900,13 +3941,31 @@ pub async fn transcribe_via_sidecar_detailed_with_options(
     language: Option<&str>,
     allow_language_fallback: bool,
 ) -> Option<SidecarTranscription> {
-    match transcribe_via_sidecar_outcome_with_options(
-        audio_base64,
-        language,
-        allow_language_fallback,
+    detailed_from_outcome(
+        transcribe_via_sidecar_outcome_with_options(
+            audio_base64,
+            language,
+            allow_language_fallback,
+        )
+        .await,
     )
-    .await
-    {
+}
+
+/// Variant of [`transcribe_via_sidecar_detailed`] that lets the caller disable
+/// auto-discovery on well-known local ports while still honoring explicit
+/// `VOXFORGE_SIDECAR_URL`/`VOXFORGE_QWEN3_URL` configuration.
+pub async fn transcribe_via_sidecar_detailed_with_autodetect(
+    audio_base64: &str,
+    language: Option<&str>,
+    auto_detect: bool,
+) -> Option<SidecarTranscription> {
+    detailed_from_outcome(
+        transcribe_via_sidecar_outcome_with_autodetect(audio_base64, language, auto_detect).await,
+    )
+}
+
+fn detailed_from_outcome(outcome: SidecarTranscriptionOutcome) -> Option<SidecarTranscription> {
+    match outcome {
         SidecarTranscriptionOutcome::Success(parsed) => Some(parsed),
         SidecarTranscriptionOutcome::Offline => None,
         SidecarTranscriptionOutcome::Failed(failure) => {

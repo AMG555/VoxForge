@@ -299,9 +299,10 @@ pub async fn transcribe_audio(
     // model was requested (or none was specified).
     if sidecar_should_handle_model(payload.model.as_deref()) {
         if let Some(sidecar_audio) = sidecar_input_audio(&payload).await {
-            match voxforge_engine::qwen3::transcribe_via_sidecar_outcome(
+            match voxforge_engine::qwen3::transcribe_via_sidecar_outcome_with_autodetect(
                 &sidecar_audio,
                 payload.language.as_deref(),
+                state.sidecar_autodetect,
             )
             .await
             {
@@ -651,8 +652,14 @@ pub async fn try_sidecar_transcribe(audio_base64: &str, language: Option<&str>) 
 pub async fn try_sidecar_transcribe_detailed(
     audio_base64: &str,
     language: Option<&str>,
+    auto_detect: bool,
 ) -> Option<voxforge_engine::qwen3::SidecarTranscription> {
-    voxforge_engine::qwen3::transcribe_via_sidecar_detailed(audio_base64, language).await
+    voxforge_engine::qwen3::transcribe_via_sidecar_detailed_with_autodetect(
+        audio_base64,
+        language,
+        auto_detect,
+    )
+    .await
 }
 
 #[cfg(test)]

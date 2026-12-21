@@ -208,6 +208,7 @@ pub async fn speech_to_speech(
         if let Some(neural) = crate::routes::asr::try_sidecar_transcribe_detailed(
             &payload.audio_base64,
             payload.language.as_deref(),
+            state.sidecar_autodetect,
         )
         .await
         {
