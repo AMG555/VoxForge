@@ -1,4 +1,5 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Download, Pause, Play, RotateCcw, Search, Volume2, VolumeX } from 'lucide-react';
 import { formatTimecode } from '../../utils/voiceHelpers';
 
@@ -286,8 +287,16 @@ export function StudioSelect<T extends string = string>({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [highlightIdx, setHighlightIdx] = useState(0);
-  const [openUp, setOpenUp] = useState(false);
+  const [menuPosition, setMenuPosition] = useState<{
+    left: number;
+    width: number;
+    maxHeight: number;
+    placement: 'top' | 'bottom';
+    top?: number;
+    bottom?: number;
+  } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const listboxId = useId();
 
@@ -310,29 +319,101 @@ export function StudioSelect<T extends string = string>({
     });
   }, [options, query]);
 
+  const updateMenuPosition = useCallback(() => {
+    const trigger = containerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const viewportW = window.innerWidth;
+    const viewportH = window.innerHeight;
+    const margin = 8;
+    const gap = 4;
+    const width = Math.min(Math.max(rect.width, 210), Math.max(120, viewportW - margin * 2));
+    const left = Math.min(Math.max(rect.left, margin), Math.max(margin, viewportW - width - margin));
+    const spaceBelow = viewportH - rect.bottom - gap - margin;
+    const spaceAbove = rect.top - gap - margin;
+    const placeAbove = spaceBelow < 280 && spaceAbove > spaceBelow;
+    const maxHeight = Math.min(320, Math.max(120, placeAbove ? spaceAbove : spaceBelow));
+    const next = placeAbove
+      ? { left, width, maxHeight, placement: 'top' as const, bottom: viewportH - rect.top + gap }
+      : { left, width, maxHeight, placement: 'bottom' as const, top: rect.bottom + gap };
+    setMenuPosition((prev) => {
+      if (
+        prev &&
+        prev.left === next.left &&
+        prev.width === next.width &&
+        prev.maxHeight === next.maxHeight &&
+        prev.placement === next.placement &&
+        prev.top === next.top &&
+        prev.bottom === next.bottom
+      ) {
+        return prev;
+      }
+      return next;
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setMenuPosition(null);
+      return;
+    }
+    updateMenuPosition();
+    const onScroll = (e: Event) => {
+      if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) return;
+      updateMenuPosition();
+    };
+    window.addEventListener('resize', updateMenuPosition);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      window.removeEventListener('resize', updateMenuPosition);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [open, updateMenuPosition]);
+
   useEffect(() => {
     if (!open) return;
-    if (containerRef.current) {
-      const rect = containerRef.current.getBoundingClientRect();
-      setOpenUp(window.innerHeight - rect.bottom < 260 && rect.top > 260);
-    }
     const selIdx = Math.max(0, filtered.findIndex((o) => o.value === value));
     setHighlightIdx(selIdx);
     if (shouldSearch) {
-      window.setTimeout(() => searchInputRef.current?.focus(), 10);
+      const focusTimer = window.setTimeout(() => searchInputRef.current?.focus(), 10);
+      return () => window.clearTimeout(focusTimer);
     }
   }, [open, shouldSearch]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const selectOption = useCallback(
+    (opt: StudioSelectOption<T>) => {
+      onChange(opt.value);
+      setOpen(false);
+      setQuery('');
+    },
+    [onChange]
+  );
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const inTrigger = containerRef.current?.contains(target) ?? false;
+      const inMenu = menuRef.current?.contains(target) ?? false;
+      if (!inTrigger && !inMenu) {
         setOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
+        setOpen(false);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setHighlightIdx((i) => (filtered.length === 0 ? 0 : (i + 1) % filtered.length));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setHighlightIdx((i) => (filtered.length === 0 ? 0 : (i - 1 + filtered.length) % filtered.length));
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        const target = filtered[highlightIdx];
+        if (target) selectOption(target);
+      } else if (e.key === 'Tab') {
         setOpen(false);
       }
     };
@@ -342,13 +423,7 @@ export function StudioSelect<T extends string = string>({
       window.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [open]);
-
-  const selectOption = (opt: StudioSelectOption<T>) => {
-    onChange(opt.value);
-    setOpen(false);
-    setQuery('');
-  };
+  }, [open, filtered, highlightIdx, selectOption]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (disabled) return;
@@ -357,18 +432,6 @@ export function StudioSelect<T extends string = string>({
         e.preventDefault();
         setOpen(true);
       }
-      return;
-    }
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setHighlightIdx((i) => (filtered.length === 0 ? 0 : (i + 1) % filtered.length));
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setHighlightIdx((i) => (filtered.length === 0 ? 0 : (i - 1 + filtered.length) % filtered.length));
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      const target = filtered[highlightIdx];
-      if (target) selectOption(target);
     }
   };
 
@@ -412,14 +475,22 @@ export function StudioSelect<T extends string = string>({
         </span>
       </button>
 
-      {open && (
+      {open && menuPosition && createPortal(
         <div
-          className={`absolute left-0 right-0 min-w-[210px] z-50 rounded-md border border-line-strong bg-surface shadow-elev2 overflow-hidden ${
-            openUp ? 'bottom-full mb-1' : 'top-full mt-1'
-          } ${menuClassName}`}
+          ref={menuRef}
+          style={{
+            position: 'fixed',
+            left: `${menuPosition.left}px`,
+            width: `${menuPosition.width}px`,
+            maxHeight: `${menuPosition.maxHeight}px`,
+            ...(menuPosition.placement === 'top'
+              ? { bottom: `${menuPosition.bottom ?? 0}px` }
+              : { top: `${menuPosition.top ?? 0}px` }),
+          }}
+          className={`z-[100] flex flex-col rounded-md border border-line-strong bg-surface shadow-elev2 overflow-hidden ${menuClassName}`}
         >
           {shouldSearch && (
-            <div className="p-1.5 border-b border-line bg-ink-900/70">
+            <div className="p-1.5 border-b border-line bg-ink-900/70 shrink-0">
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-content-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
@@ -441,7 +512,7 @@ export function StudioSelect<T extends string = string>({
           <ul
             id={listboxId}
             role="listbox"
-            className="max-h-60 overflow-y-auto py-1 vf-scroll"
+            className="flex-1 min-h-0 max-h-60 overflow-y-auto py-1 vf-scroll"
           >
             {filtered.length === 0 ? (
               <li className="px-3 py-3 text-xs text-content-muted text-center">No matching options</li>
@@ -483,7 +554,8 @@ export function StudioSelect<T extends string = string>({
               })
             )}
           </ul>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

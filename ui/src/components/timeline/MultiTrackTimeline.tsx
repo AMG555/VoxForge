@@ -816,7 +816,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
             if (e.key === 'Enter') handleAddClip(activeTrackIdForAdd);
           }}
           placeholder="Type dialogue line to place at playhead or track end…"
-          className="vf-input flex-1 min-w-[160px] h-8 px-3 text-xs"
+          className="vf-input flex-1 min-w-[160px] h-8 px-3 text-xs select-text"
         />
         <button
           type="button"
@@ -839,8 +839,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
 
       {/* Inline Clip Editor Bar */}
       {editingClip && (
-        <div className="px-3 sm:px-4 py-2 bg-surface border-b border-brand/40 flex flex-wrap items-center gap-2 text-xs">
-          <span className="text-2xs font-mono text-brand shrink-0">Editing clip</span>
+        <div className="px-3 sm:px-4 py-2 bg-surface border-b border-brand/40 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
+          <span className="inline-flex items-center gap-1.5 text-2xs font-mono text-brand shrink-0 whitespace-nowrap">
+            <Edit3 className="w-3.5 h-3.5" />
+            Editing clip
+          </span>
           <input
             type="text"
             aria-label="Edit clip dialogue"
@@ -850,26 +853,36 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               if (e.key === 'Enter') handleSaveClipEdit();
               if (e.key === 'Escape') setEditingClip(null);
             }}
-            className="vf-input flex-1 min-w-[180px] h-7 text-xs"
+            placeholder="Clip dialogue"
+            className="vf-input flex-1 basis-56 min-w-[200px] h-8 px-2.5 text-xs select-text"
           />
-          <label className="flex items-center gap-1 text-2xs font-mono text-content-muted">
+          <label className="flex items-center gap-1.5 text-2xs font-mono text-content-muted whitespace-nowrap shrink-0">
             <span>Start (s)</span>
             <input
               type="number"
+              aria-label="Clip start time in seconds"
               step="0.1"
               min="0"
               value={editingClip.startSec}
               onChange={(e) => setEditingClip({ ...editingClip, startSec: e.target.value })}
-              className="vf-input w-16 h-7 px-1.5 text-2xs font-mono vf-tnum"
+              className="vf-input w-20 h-8 px-2 text-2xs font-mono vf-tnum select-text"
             />
           </label>
-          <button type="button" onClick={handleSaveClipEdit} className="vf-btn vf-btn-primary h-7 px-2.5 text-2xs">
-            <Check className="w-3 h-3" />
-            <span>Apply</span>
-          </button>
-          <button type="button" onClick={() => setEditingClip(null)} className="vf-btn h-7 px-2 text-2xs">
-            <X className="w-3 h-3" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+            <button type="button" onClick={handleSaveClipEdit} className="vf-btn vf-btn-primary h-8 px-3 text-2xs">
+              <Check className="w-3.5 h-3.5" />
+              <span>Apply</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditingClip(null)}
+              aria-label="Cancel clip edit"
+              className="vf-btn h-8 px-2.5 text-2xs"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Cancel</span>
+            </button>
+          </div>
         </div>
       )}
 
