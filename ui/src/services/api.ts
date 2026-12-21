@@ -352,9 +352,11 @@ export const api = {
 
   async runAbTest(
     scenario: AbTestScenario,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options?: { includeAudio?: boolean }
   ): Promise<AbTestComparison> {
-    const res = await longRequest(`${BASE_URL}/v1/qa/ab-test`, {
+    const includeAudioQuery = options?.includeAudio ? '?include_audio=true' : '';
+    const res = await longRequest(`${BASE_URL}/v1/qa/ab-test${includeAudioQuery}`, {
       method: 'POST',
       signal,
       headers: getHeaders({ 'Content-Type': 'application/json' }),

@@ -363,8 +363,17 @@ pub(crate) fn curated_spec() -> serde_json::Value {
                 "post": {
                     "tags": ["Quality Assurance"],
                     "summary": "Run A/B voice model evaluation",
-                    "description": "Synthesizes identical text across two candidate configurations and computes latency, SNR, PESQ proxy score, clipping ratios, and duration metrics with automated recommendation.",
+                    "description": "Synthesizes identical text across two candidate configurations and computes latency, real-time factor, RMS/peak loudness, clipping sample counts, and silence detection with an automated recommendation. Pass ?include_audio=true to also return both synthesized WAV files as base64.",
                     "security": [{ "BearerAuth": [] }],
+                    "parameters": [
+                        {
+                            "name": "include_audio",
+                            "in": "query",
+                            "required": false,
+                            "schema": { "type": "boolean", "default": false },
+                            "description": "Return the exact synthesized WAV audio for both variants as base64 fields."
+                        }
+                    ],
                     "requestBody": {
                         "required": true,
                         "content": {
@@ -734,17 +743,25 @@ pub(crate) fn curated_spec() -> serde_json::Value {
                         "scenario_name": { "type": "string" },
                         "variant_a": { "$ref": "#/components/schemas/VariantResult" },
                         "variant_b": { "$ref": "#/components/schemas/VariantResult" },
-                        "recommended_variant": { "type": "string", "example": "Variant A" },
-                        "recommendation_rationale": { "type": "string" }
+                        "latency_delta_ms": { "type": "number", "description": "Variant B latency minus Variant A latency" },
+                        "speedup_ratio": { "type": "number", "description": "Variant A latency divided by Variant B latency" },
+                        "rms_delta_db": { "type": "number", "description": "Variant B RMS minus Variant A RMS" },
+                        "faster_variant": { "type": "string", "enum": ["A", "B", "EQUAL"] },
+                        "recommended_variant": { "type": "string", "enum": ["A", "B"] },
+                        "summary": { "type": "string" },
+                        "audio_a_base64": { "type": "string", "description": "Present when include_audio=true; base64 WAV for Variant A" },
+                        "audio_b_base64": { "type": "string", "description": "Present when include_audio=true; base64 WAV for Variant B" }
                     }
                 },
                 "VariantResult": {
                     "type": "object",
                     "properties": {
-                        "variant_name": { "type": "string" },
+                        "engine_id": { "type": "string" },
+                        "voice_id": { "type": "string" },
                         "latency_ms": { "type": "number" },
-                        "rtf": { "type": "number" },
-                        "audio_metrics": { "$ref": "#/components/schemas/AudioMetrics" }
+                        "audio_duration_seconds": { "type": "number" },
+                        "realtime_factor": { "type": "number" },
+                        "metrics": { "$ref": "#/components/schemas/AudioMetrics" }
                     }
                 },
                 "AudioMetrics": {
@@ -752,11 +769,15 @@ pub(crate) fn curated_spec() -> serde_json::Value {
                     "properties": {
                         "duration_seconds": { "type": "number" },
                         "sample_rate": { "type": "integer" },
-                        "peak_amplitude": { "type": "number" },
-                        "rms_db": { "type": "number" },
-                        "estimated_snr_db": { "type": "number" },
-                        "clipping_ratio": { "type": "number" },
-                        "pesq_proxy_score": { "type": "number" }
+                        "channels": { "type": "integer" },
+                        "total_samples": { "type": "integer" },
+                        "peak_amplitude": { "type": "integer" },
+                        "peak_dbfs": { "type": "number" },
+                        "rms_amplitude": { "type": "number" },
+                        "rms_dbfs": { "type": "number" },
+                        "clipping_samples_count": { "type": "integer" },
+                        "is_silent": { "type": "boolean" },
+                        "snr_estimate_db": { "type": "number" }
                     }
                 },
                 "ModelListResponse": {

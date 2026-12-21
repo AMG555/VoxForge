@@ -138,6 +138,9 @@ export interface AbTestComparison {
   faster_variant: string;
   recommended_variant: string;
   summary: string;
+  /** Present when the API is called with include_audio=true. */
+  audio_a_base64?: string;
+  audio_b_base64?: string;
 }
 
 export interface AbTestScenario {

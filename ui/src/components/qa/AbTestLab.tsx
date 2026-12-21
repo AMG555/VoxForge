@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Award, Loader2, Scale, Eye, EyeOff, Star, ShieldCheck, Upload, FileAudio, Square, X } from 'lucide-react';
 import { AbTestComparison, Voice } from '../../types';
 import { ScreenHeader } from '../common/ScreenHeader';
@@ -9,13 +9,43 @@ interface AbTestLabProps {
   voices: Voice[];
 }
 
+/** Backend caps base64 payloads at 32 MB characters (~24 MiB of raw audio). */
+const MAX_WATERMARK_FILE_BYTES = 24 * 1024 * 1024;
+const PREFERRED_A = ['en-US-AriaNeural', 'en-US-JennyNeural'];
+const PREFERRED_B = ['en-US-GuyNeural', 'en-US-RyanNeural'];
+
+function pickInitialVoices(list: Voice[]): { a: string; b: string } {
+  const usable = list.filter((v) => v.engine_id !== 'mock-tts');
+  const pool = usable.length > 0 ? usable : list;
+  const ids = new Set(pool.map((v) => v.id));
+  const a = PREFERRED_A.find((id) => ids.has(id)) ?? pool[0]?.id ?? 'en-US-AriaNeural';
+  const b =
+    PREFERRED_B.find((id) => ids.has(id) && id !== a) ??
+    pool.find((v) => v.id !== a)?.id ??
+    (a === 'en-US-GuyNeural' ? 'en-US-AriaNeural' : 'en-US-GuyNeural');
+  return { a, b };
+}
+
+function base64ToWavBlob(encoded: string): Blob {
+  const clean = encoded.includes(';base64,')
+    ? encoded.slice(encoded.indexOf(';base64,') + 8)
+    : encoded;
+  const binary = atob(clean);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: 'audio/wav' });
+}
+
 export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
   const [text, setText] = useState<string>(
     '"Do you see how the morning sun transforms the room into a golden paradise?" he whispered with wonder in his voice as his eyes watched the play of light on the old wooden floorboards.'
   );
 
-  const [voiceA, setVoiceA] = useState<string>(voices[0]?.id || 'en-US-AriaNeural');
-  const [voiceB, setVoiceB] = useState<string>(voices[1]?.id || 'en-US-GuyNeural');
+  const initialVoices = useMemo(() => pickInitialVoices(voices), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [voiceA, setVoiceA] = useState<string>(initialVoices.a);
+  const [voiceB, setVoiceB] = useState<string>(initialVoices.b);
   const [speedA, setSpeedA] = useState<number>(1.0);
   const [speedB, setSpeedB] = useState<number>(1.0);
   const [pitchA, setPitchA] = useState<number>(0.0);
@@ -55,15 +85,49 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
     [usableVoices, voices]
   );
 
+  // Keep selections valid if the voice catalog loads asynchronously or changes.
+  useEffect(() => {
+    const pool = usableVoices.length > 0 ? usableVoices : voices;
+    if (pool.length === 0) return;
+    const ids = new Set(pool.map((v) => v.id));
+    if (!ids.has(voiceA) || !ids.has(voiceB)) {
+      const fallback = pickInitialVoices(pool);
+      if (!ids.has(voiceA)) setVoiceA(fallback.a);
+      if (!ids.has(voiceB)) {
+        const nextA = ids.has(voiceA) ? voiceA : fallback.a;
+        const nextB =
+          fallback.b !== nextA || ids.size <= 1
+            ? fallback.b
+            : pool.find((v) => v.id !== nextA)?.id ?? fallback.b;
+        setVoiceB(nextB);
+      }
+    }
+  }, [voices, usableVoices, voiceA, voiceB]);
+
   const switchSyncDeckVariant = (next: 'A' | 'B') => {
     if (next === syncVariant) return;
-    const prevTime = syncAudioRef.current?.currentTime || 0;
-    const wasPlaying = syncAudioRef.current ? !syncAudioRef.current.paused : false;
+    const el = syncAudioRef.current;
+    const prevTime = el?.currentTime || 0;
+    const wasPlaying = el ? !el.paused && !el.ended : false;
     setSyncVariant(next);
     window.requestAnimationFrame(() => {
-      if (!syncAudioRef.current) return;
-      syncAudioRef.current.currentTime = prevTime;
-      if (wasPlaying) syncAudioRef.current.play().catch(console.error);
+      const audio = syncAudioRef.current;
+      if (!audio) return;
+      const resume = () => {
+        const duration =
+          Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : prevTime;
+        audio.currentTime = Math.min(prevTime, Math.max(0, duration - 0.05));
+        if (wasPlaying) {
+          audio.play().catch(() => {
+            // Autoplay may be blocked after a source swap; the user can press play again.
+          });
+        }
+      };
+      if (audio.readyState >= 1) {
+        resume();
+      } else {
+        audio.addEventListener('loadedmetadata', resume, { once: true });
+      }
     });
   };
 
@@ -85,13 +149,28 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    if (verifyingWatermark) {
+      e.target.value = '';
+      return;
+    }
     if (file.size === 0) {
+      setWatermarkResult(null);
       setWatermarkError('The selected audio file is empty.');
       e.target.value = '';
       return;
     }
-    if (file.size > 50 * 1024 * 1024) {
-      setWatermarkError('Audio file exceeds the 50MB verification limit.');
+    if (file.size > MAX_WATERMARK_FILE_BYTES) {
+      setWatermarkResult(null);
+      setWatermarkError('Audio file exceeds the 24 MB WAV verification limit.');
+      e.target.value = '';
+      return;
+    }
+    const isWavName = /\.wav$/i.test(file.name);
+    const isWavType =
+      file.type === 'audio/wav' || file.type === 'audio/x-wav' || file.type === 'audio/wave';
+    if (!isWavName && !isWavType) {
+      setWatermarkResult(null);
+      setWatermarkError('Watermark verification supports uncompressed WAV files only.');
       e.target.value = '';
       return;
     }
@@ -115,7 +194,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
     } catch (err: any) {
       console.error('Watermark verification failed:', err);
       setWatermarkError(
-        err?.message || 'Watermark detection failed. Check that the file is a valid WAV or MP3.'
+        err?.message || 'Watermark detection failed. Check that the file is a valid PCM WAV file.'
       );
     } finally {
       setVerifyingWatermark(false);
@@ -123,49 +202,63 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
     }
   };
 
-  React.useEffect(() => {
+  // Revoke each object URL only after React has swapped the audio element away from it.
+  useEffect(() => {
     return () => {
       if (audioUrlA) URL.revokeObjectURL(audioUrlA);
+    };
+  }, [audioUrlA]);
+
+  useEffect(() => {
+    return () => {
       if (audioUrlB) URL.revokeObjectURL(audioUrlB);
     };
-  }, [audioUrlA, audioUrlB]);
+  }, [audioUrlB]);
 
-  React.useEffect(() => {
+  useEffect(() => {
     return () => {
       abAbortRef.current?.abort();
     };
   }, []);
+
+  // Any change to the test configuration invalidates the previous report/audio.
+  useEffect(() => {
+    setComparison(null);
+    setAudioUrlA(null);
+    setAudioUrlB(null);
+    setAbError('');
+    setIsUnblinded(false);
+    setRatingAlpha(0);
+    setRatingBeta(0);
+    setSyncVariant('A');
+  }, [text, voiceA, voiceB, speedA, speedB, pitchA, pitchB]);
 
   const handleCancelEvaluation = () => {
     if (abAbortRef.current) {
       abAbortRef.current.abort();
       abAbortRef.current = null;
     }
+    setIsRunning(false);
   };
 
   const handleRunEvaluation = async () => {
-    if (!text.trim()) return;
+    if (!text.trim() || isRunning) return;
     abAbortRef.current?.abort();
     const controller = new AbortController();
     abAbortRef.current = controller;
+    setIsRunning(true);
+    setAbError('');
+    setIsUnblinded(false);
+    setRatingAlpha(0);
+    setRatingBeta(0);
+    setBlindSwap(Math.random() > 0.5);
+    setSyncVariant('A');
+    setComparison(null);
+    setAudioUrlA(null);
+    setAudioUrlB(null);
+
     try {
-      setIsRunning(true);
-      setAbError('');
-      setIsUnblinded(false);
-      setRatingAlpha(0);
-      setRatingBeta(0);
-      setBlindSwap(Math.random() > 0.5);
-
-      if (audioUrlA) {
-        URL.revokeObjectURL(audioUrlA);
-        setAudioUrlA(null);
-      }
-      if (audioUrlB) {
-        URL.revokeObjectURL(audioUrlB);
-        setAudioUrlB(null);
-      }
-
-      // Run automated QA A/B test via API
+      // The API synthesizes each variant once and can return the exact WAVs used for metrics.
       const result = await api.runAbTest(
         {
           name: 'Interactive Voice QA Comparison',
@@ -173,31 +266,85 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
           variant_a: { voice_id: voiceA, speed: speedA, pitch: pitchA },
           variant_b: { voice_id: voiceB, speed: speedB, pitch: pitchB },
         },
-        controller.signal
+        controller.signal,
+        { includeAudio: true }
       );
-      if (controller.signal.aborted) return;
-      setComparison(result);
+      if (abAbortRef.current !== controller || controller.signal.aborted) return;
 
-      // Fetch actual audio for both variants so user can audition
-      const [blobA, blobB] = await Promise.all([
-        api.synthesizeDirect({ input: text, voice: voiceA, speed: speedA, pitch: pitchA, signal: controller.signal }),
-        api.synthesizeDirect({ input: text, voice: voiceB, speed: speedB, pitch: pitchB, signal: controller.signal }),
-      ]);
-      if (controller.signal.aborted) return;
+      let blobA: Blob | null = null;
+      let blobB: Blob | null = null;
+      if (result.audio_a_base64) {
+        try {
+          blobA = base64ToWavBlob(result.audio_a_base64);
+        } catch (err) {
+          console.error('Failed to decode Variant A audio from A/B response:', err);
+        }
+      }
+      if (result.audio_b_base64) {
+        try {
+          blobB = base64ToWavBlob(result.audio_b_base64);
+        } catch (err) {
+          console.error('Failed to decode Variant B audio from A/B response:', err);
+        }
+      }
+
+      if (!blobA || !blobB) {
+        // Backward-compatible fallback for older servers without include_audio support.
+        const [fallbackA, fallbackB] = await Promise.all([
+          blobA
+            ? Promise.resolve(blobA)
+            : api.synthesizeDirect({
+                input: text,
+                voice: voiceA,
+                speed: speedA,
+                pitch: pitchA,
+                signal: controller.signal,
+              }),
+          blobB
+            ? Promise.resolve(blobB)
+            : api.synthesizeDirect({
+                input: text,
+                voice: voiceB,
+                speed: speedB,
+                pitch: pitchB,
+                signal: controller.signal,
+              }),
+        ]);
+        blobA = fallbackA;
+        blobB = fallbackB;
+      }
+      if (abAbortRef.current !== controller || controller.signal.aborted) return;
+
+      setComparison(result);
       setAudioUrlA(URL.createObjectURL(blobA));
       setAudioUrlB(URL.createObjectURL(blobB));
     } catch (err: any) {
-      if (!isAbortError(err) && !controller.signal.aborted) {
+      if (!isAbortError(err) && !controller.signal.aborted && abAbortRef.current === controller) {
         console.error('A/B evaluation failed:', err);
         setAbError(err?.message || 'A/B evaluation failed. Check engine status and try again.');
       }
     } finally {
       if (abAbortRef.current === controller) {
         abAbortRef.current = null;
+        setIsRunning(false);
       }
-      setIsRunning(false);
     }
   };
+
+  const canRun = text.trim().length > 0 && !isRunning;
+  const hasAudio = Boolean(audioUrlA && audioUrlB);
+  const totalClipping = comparison
+    ? comparison.variant_a.metrics.clipping_samples_count +
+      comparison.variant_b.metrics.clipping_samples_count
+    : 0;
+  const hasSilentOutput = comparison
+    ? comparison.variant_a.metrics.is_silent || comparison.variant_b.metrics.is_silent
+    : false;
+  const fasterDeltaText = comparison
+    ? comparison.faster_variant === 'EQUAL'
+      ? 'Same speed'
+      : `Variant ${comparison.faster_variant} faster by ${Math.abs(comparison.latency_delta_ms).toFixed(2)} ms`
+    : '';
 
   return (
     <div className="flex-1 flex flex-col h-full bg-app overflow-y-auto vf-scroll">
@@ -212,6 +359,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
               setIsBlindTest(!isBlindTest);
               setIsUnblinded(false);
             }}
+            disabled={isRunning}
             aria-pressed={isBlindTest}
             className={isBlindTest ? 'vf-btn vf-tint-brand h-8' : 'vf-btn h-8'}
           >
@@ -237,7 +385,8 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
               rows={3}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              className="vf-input w-full h-auto p-3 text-xs leading-relaxed resize-y"
+              disabled={isRunning}
+              className="vf-input w-full h-auto p-3 text-xs leading-relaxed resize-y disabled:opacity-50 disabled:cursor-not-allowed"
               placeholder="Enter benchmark text..."
             />
           </div>
@@ -267,6 +416,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                   size="sm"
                   value={voiceA}
                   onChange={setVoiceA}
+                  disabled={isRunning}
                   options={voiceOptions}
                 />
               </div>
@@ -281,6 +431,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                   defaultValue={1.0}
                   value={speedA}
                   onChange={setSpeedA}
+                  disabled={isRunning}
                   valueDisplay={`${speedA.toFixed(2)}x`}
                 />
                 <StudioFader
@@ -292,6 +443,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                   defaultValue={0}
                   value={pitchA}
                   onChange={setPitchA}
+                  disabled={isRunning}
                   valueDisplay={`${pitchA > 0 ? `+${pitchA}` : pitchA} st`}
                 />
               </div>
@@ -318,6 +470,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                   size="sm"
                   value={voiceB}
                   onChange={setVoiceB}
+                  disabled={isRunning}
                   options={voiceOptions}
                 />
               </div>
@@ -332,6 +485,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                   defaultValue={1.0}
                   value={speedB}
                   onChange={setSpeedB}
+                  disabled={isRunning}
                   valueDisplay={`${speedB.toFixed(2)}x`}
                 />
                 <StudioFader
@@ -343,6 +497,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                   defaultValue={0}
                   value={pitchB}
                   onChange={setPitchB}
+                  disabled={isRunning}
                   valueDisplay={`${pitchB > 0 ? `+${pitchB}` : pitchB} st`}
                 />
               </div>
@@ -350,7 +505,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
           </div>
 
           {/* Synchronized A/B Switcher Deck (Non-blind mode or post-reveal) */}
-          {(!isBlindTest || isUnblinded) && audioUrlA && audioUrlB && (
+          {(!isBlindTest || isUnblinded) && hasAudio && (
             <div className="border-t border-line bg-well px-4 py-3 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="vf-label">Synchronized A / B Audition Deck</span>
@@ -377,7 +532,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
               </div>
               <audio
                 ref={attachSyncAudio}
-                src={syncVariant === 'A' ? audioUrlA : audioUrlB}
+                src={(syncVariant === 'A' ? audioUrlA : audioUrlB) ?? undefined}
                 className="hidden"
                 preload="metadata"
               />
@@ -411,9 +566,11 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
 
         <div className="flex justify-center items-center gap-2.5">
           <button
+            type="button"
             onClick={handleRunEvaluation}
-            disabled={isRunning}
-            className="vf-btn vf-btn-primary h-9 px-5"
+            disabled={!canRun}
+            title={!text.trim() ? 'Enter test text first' : undefined}
+            className="vf-btn vf-btn-primary h-9 px-5 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isRunning ? (
               <>
@@ -440,7 +597,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
         </div>
 
         {/* Double-Blind Audition Deck */}
-        {isBlindTest && audioUrlA && audioUrlB && !isUnblinded && (
+        {isBlindTest && hasAudio && !isUnblinded && (
           <section className="vf-panel overflow-hidden">
             <div className="vf-panel-header">
               <div className="flex items-center gap-2">
@@ -461,7 +618,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                     <span className="text-xs font-semibold text-content font-mono">Sample Alpha</span>
                     <span className="text-2xs text-content-muted font-mono">Anonymized</span>
                   </div>
-                  <audio ref={setAlphaAudioEl} src={blindSwap ? audioUrlB : audioUrlA} className="hidden" preload="metadata" />
+                  <audio ref={setAlphaAudioEl} src={(blindSwap ? audioUrlB : audioUrlA) ?? undefined} className="hidden" preload="metadata" />
                   <StudioAudioDeck audioElement={alphaAudioEl} src={blindSwap ? audioUrlB : audioUrlA} compact />
                   <div>
                     <div className="text-2xs font-mono text-content-secondary mb-1">Perceived naturalness (MOS):</div>
@@ -490,7 +647,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                     <span className="text-xs font-semibold text-content font-mono">Sample Beta</span>
                     <span className="text-2xs text-content-muted font-mono">Anonymized</span>
                   </div>
-                  <audio ref={setBetaAudioEl} src={blindSwap ? audioUrlA : audioUrlB} className="hidden" preload="metadata" />
+                  <audio ref={setBetaAudioEl} src={(blindSwap ? audioUrlA : audioUrlB) ?? undefined} className="hidden" preload="metadata" />
                   <StudioAudioDeck audioElement={betaAudioEl} src={blindSwap ? audioUrlA : audioUrlB} compact />
                   <div>
                     <div className="text-2xs font-mono text-content-secondary mb-1">Perceived naturalness (MOS):</div>
@@ -535,13 +692,15 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
             <div className="vf-panel-header">
               <span className="vf-label">Comparison report</span>
               <span className="vf-status text-2xs">
-                <span className={`vf-status-dot ${
-                  comparison.variant_a.metrics.clipping_samples_count + comparison.variant_b.metrics.clipping_samples_count === 0
-                    ? 'bg-success'
-                    : 'bg-danger'
-                }`} />
+                <span
+                  className={`vf-status-dot ${
+                    hasSilentOutput ? 'bg-danger' : totalClipping === 0 ? 'bg-success' : 'bg-danger'
+                  }`}
+                />
                 <span className="font-mono">
-                  {comparison.variant_a.metrics.clipping_samples_count + comparison.variant_b.metrics.clipping_samples_count === 0
+                  {hasSilentOutput
+                    ? 'Silent audio detected'
+                    : totalClipping === 0
                     ? 'QA signal clean'
                     : 'Clipping detected'}
                 </span>
@@ -570,10 +729,12 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
 
               <div className="flex items-center justify-between p-3.5 rounded-md bg-well border border-line">
                 <div className="flex items-center space-x-3">
-                  <Award className="w-5 h-5 text-success shrink-0" />
+                  <Award
+                    className={`w-5 h-5 shrink-0 ${hasSilentOutput ? 'text-caution' : 'text-success'}`}
+                  />
                   <div>
                     <h2 className="text-sm font-semibold text-content">
-                      Winner: Variant {comparison.recommended_variant}
+                      Recommended: Variant {comparison.recommended_variant}
                     </h2>
                     <p className="text-xs text-content-secondary font-mono">{comparison.summary}</p>
                   </div>
@@ -601,14 +762,17 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                       <td className="py-2.5 pr-3 text-content-secondary">Synthesis latency</td>
                       <td className="pr-3">{comparison.variant_a.latency_ms.toFixed(2)} ms</td>
                       <td className="pr-3">{comparison.variant_b.latency_ms.toFixed(2)} ms</td>
-                      <td>{comparison.latency_delta_ms.toFixed(2)} ms (Variant {comparison.faster_variant} faster)</td>
+                      <td>
+                        B-A {comparison.latency_delta_ms >= 0 ? '+' : ''}
+                        {comparison.latency_delta_ms.toFixed(2)} ms ({fasterDeltaText})
+                      </td>
                     </tr>
                     <tr>
                       <td className="py-2.5 pr-3 text-content-secondary">Real-time factor (RTF)</td>
                       <td className="pr-3">{comparison.variant_a.realtime_factor.toFixed(4)}</td>
                       <td className="pr-3">{comparison.variant_b.realtime_factor.toFixed(4)}</td>
                       <td className={Math.max(comparison.variant_a.realtime_factor, comparison.variant_b.realtime_factor) < 0.8 ? 'text-success' : 'text-content-secondary'}>
-                        {Math.max(comparison.variant_a.realtime_factor, comparison.variant_b.realtime_factor) < 0.8 ? 'Faster than real-time' : 'Standard RTF'}
+                        {Math.max(comparison.variant_a.realtime_factor, comparison.variant_b.realtime_factor) < 0.8 ? 'Both faster than real-time' : 'Standard RTF'}
                       </td>
                     </tr>
                     <tr>
@@ -621,16 +785,25 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                       <td className="py-2.5 pr-3 text-content-secondary">RMS loudness</td>
                       <td className="pr-3">{comparison.variant_a.metrics.rms_dbfs.toFixed(1)} dBFS</td>
                       <td className="pr-3">{comparison.variant_b.metrics.rms_dbfs.toFixed(1)} dBFS</td>
-                      <td>Δ {comparison.rms_delta_db.toFixed(1)} dB</td>
+                      <td>
+                        B-A {comparison.rms_delta_db >= 0 ? '+' : ''}
+                        {comparison.rms_delta_db.toFixed(1)} dB
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-2.5 pr-3 text-content-secondary">Silent output</td>
+                      <td className="pr-3">{comparison.variant_a.metrics.is_silent ? 'Yes' : 'No'}</td>
+                      <td className="pr-3">{comparison.variant_b.metrics.is_silent ? 'Yes' : 'No'}</td>
+                      <td className={hasSilentOutput ? 'text-danger' : 'text-success'}>
+                        {hasSilentOutput ? 'Silent audio detected' : 'Audible audio'}
+                      </td>
                     </tr>
                     <tr>
                       <td className="py-2.5 pr-3 text-content-secondary">Clipping samples</td>
                       <td className="pr-3">{comparison.variant_a.metrics.clipping_samples_count}</td>
                       <td className="pr-3">{comparison.variant_b.metrics.clipping_samples_count}</td>
-                      <td className={comparison.variant_a.metrics.clipping_samples_count + comparison.variant_b.metrics.clipping_samples_count === 0 ? 'text-success' : 'text-danger'}>
-                        {comparison.variant_a.metrics.clipping_samples_count + comparison.variant_b.metrics.clipping_samples_count === 0
-                          ? 'Clean / no distortion'
-                          : `${comparison.variant_a.metrics.clipping_samples_count + comparison.variant_b.metrics.clipping_samples_count} clipped samples`}
+                      <td className={totalClipping === 0 ? 'text-success' : 'text-danger'}>
+                        {totalClipping === 0 ? 'Clean / no distortion' : `${totalClipping} clipped samples`}
                       </td>
                     </tr>
                   </tbody>
@@ -655,14 +828,18 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
               <p className="text-xs text-content-secondary leading-relaxed max-w-xl">
                 Detect imperceptible 16-bit neural provenance signatures and check for post-synthesis audio tampering.
               </p>
-              <label className="vf-btn h-8 px-3 cursor-pointer">
+              <label
+                className={`vf-btn h-8 px-3 cursor-pointer ${verifyingWatermark ? 'opacity-50 cursor-not-allowed' : ''}`}
+                aria-disabled={verifyingWatermark}
+              >
                 <Upload className="w-3.5 h-3.5" />
-                <span>Verify audio file</span>
+                <span>Verify WAV file</span>
                 <input
                   type="file"
-                  accept=".wav,.mp3,audio/wav,audio/mpeg"
-                  aria-label="Choose audio file to verify watermark"
+                  accept=".wav,audio/wav,audio/x-wav,audio/wave"
+                  aria-label="Choose WAV file to verify watermark"
                   onChange={handleVerifyWatermarkFile}
+                  disabled={verifyingWatermark}
                   className="hidden"
                 />
               </label>
@@ -727,7 +904,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                   <div className="p-3.5">
                     <span className="text-2xs text-content-secondary block">Decoded payload</span>
                     <span className="text-base font-semibold text-content vf-tnum">
-                      {watermarkResult.payload
+                      {watermarkResult.payload !== undefined && watermarkResult.payload !== null
                         ? `0x${watermarkResult.payload.toString(16).toUpperCase()}`
                         : 'None'}
                     </span>

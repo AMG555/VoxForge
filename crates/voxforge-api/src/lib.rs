@@ -587,6 +587,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_qa_ab_test_include_audio_returns_wav() {
+        let state = setup_test_state(None).await;
+        let app = create_app(state);
+        let payload = serde_json::json!({
+            "name": "Audio Return Test",
+            "text": "Return synthesized audio with the comparison.",
+            "variant_a": { "text": "", "voice_id": "mock-en-female" },
+            "variant_b": { "text": "", "voice_id": "mock-en-male" }
+        });
+
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/qa/ab-test?include_audio=true")
+            .header("Content-Type", "application/json")
+            .body(Body::from(payload.to_string()))
+            .unwrap();
+
+        let res = app.oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["scenario_name"], "Audio Return Test");
+        // Both WAV payloads must be present and base64-encoded RIFF headers.
+        for key in ["audio_a_base64", "audio_b_base64"] {
+            let encoded = json[key].as_str().expect("audio field should be a string");
+            assert!(
+                encoded.starts_with("UklGR"),
+                "{key} should start with RIFF base64"
+            );
+            assert!(encoded.len() > 64, "{key} should contain audio payload");
+        }
+    }
+
+    #[tokio::test]
     async fn test_qa_ab_test_empty_text_rejected() {
         let state = setup_test_state(None).await;
         let app = create_app(state);

@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Play,
   Loader2,
@@ -6,7 +7,6 @@ import {
   ZoomIn,
   ZoomOut,
   Maximize2,
-  RotateCcw,
   Plus,
   Move,
   Sliders,
@@ -188,6 +188,83 @@ const getNodePos = (node: PipelineNode): { x: number; y: number } => {
   return node.position || { x: 100, y: 100 };
 };
 
+const MIN_ZOOM = 0.2;
+const MAX_ZOOM = 2.5;
+const NODE_WIDTH = 256;
+const NODE_HEIGHT = 140;
+const STICKY_NOTE_DEFAULT_HEIGHT = 170;
+const QUICK_ADD_WIDTH = 288;
+const QUICK_ADD_MAX_HEIGHT = 420;
+
+function clampZoom(value: number): number {
+  return Math.min(Math.max(Number(value.toFixed(3)), MIN_ZOOM), MAX_ZOOM);
+}
+
+function getCanvasContentBounds(
+  nodes: PipelineNode[],
+  notes: StickyNoteData[] = []
+): { minX: number; minY: number; maxX: number; maxY: number; width: number; height: number } | null {
+  if (nodes.length === 0 && notes.length === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  nodes.forEach((node) => {
+    const pos = getNodePos(node);
+    minX = Math.min(minX, pos.x);
+    minY = Math.min(minY, pos.y);
+    maxX = Math.max(maxX, pos.x + NODE_WIDTH + 4);
+    maxY = Math.max(maxY, pos.y + NODE_HEIGHT);
+  });
+  notes.forEach((note) => {
+    minX = Math.min(minX, note.position.x);
+    minY = Math.min(minY, note.position.y);
+    maxX = Math.max(maxX, note.position.x + (note.width || 260));
+    maxY = Math.max(maxY, note.position.y + STICKY_NOTE_DEFAULT_HEIGHT);
+  });
+
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    width: Math.max(1, maxX - minX),
+    height: Math.max(1, maxY - minY),
+  };
+}
+
+function computeQuickAddLayout(pos: { clientX: number; clientY: number }): {
+  left: number;
+  top: number;
+  width: number;
+  maxHeight: number;
+} {
+  const margin = 8;
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+  const width = Math.min(QUICK_ADD_WIDTH, Math.max(220, vw - margin * 2));
+  const left = Math.min(
+    Math.max(pos.clientX - 16, margin),
+    Math.max(margin, vw - width - margin)
+  );
+  const spaceBelow = vh - pos.clientY - 12 - margin;
+  const spaceAbove = pos.clientY - 12 - margin;
+  const openUp = spaceBelow < 280 && spaceAbove > spaceBelow;
+  const available = Math.max(
+    140,
+    Math.min(QUICK_ADD_MAX_HEIGHT, Math.max(140, openUp ? spaceAbove : spaceBelow))
+  );
+  const rawTop = openUp ? pos.clientY - 12 - available : pos.clientY + 12;
+  const top = Math.max(margin, Math.min(rawTop, vh - available - margin));
+  return {
+    left: Math.round(left),
+    top: Math.round(top),
+    width: Math.round(width),
+    maxHeight: Math.round(available),
+  };
+}
+
 export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
   voices,
   initialWorkflowId,
@@ -306,7 +383,14 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
   // ── Wire Connection & Release-Wire Quick-Add State ───────────────────────
   const [connectingFrom, setConnectingFrom] = useState<string | null>(null);
   const [pointerCanvasPos, setPointerCanvasPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [quickAddPos, setQuickAddPos] = useState<{ x: number; y: number; connectFromId?: string } | null>(null);
+  const [quickAddPos, setQuickAddPos] = useState<{
+    x: number;
+    y: number;
+    clientX: number;
+    clientY: number;
+    connectFromId?: string;
+  } | null>(null);
+  const [quickAddQuery, setQuickAddQuery] = useState('');
 
   // ── Real-Time Execution & Flow Visualization (n8n Parity) ────────────────
   const [isRunning, setIsRunning] = useState(false);
@@ -332,6 +416,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const pipelineAbortRef = useRef<AbortController | null>(null);
+  const addMenuRef = useRef<HTMLDivElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const quickAddRef = useRef<HTMLDivElement | null>(null);
   // Always-current pipeline, for deferred work (fit-to-view timeout, debounced
   // sticky-note history) that must not capture a stale render.
   const pipelineRef = useRef(pipeline);
@@ -339,6 +426,16 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
   const fitToViewRef = useRef<() => void>(() => {});
   const fitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noteHistoryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const initialFitDoneRef = useRef(false);
+  const zoomRef = useRef(zoom);
+  const panRef = useRef(pan);
+  zoomRef.current = zoom;
+  panRef.current = pan;
+
+  const scheduleFitToView = useCallback((delay = 60) => {
+    if (fitTimeoutRef.current) clearTimeout(fitTimeoutRef.current);
+    fitTimeoutRef.current = setTimeout(() => fitToViewRef.current(), delay);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -346,6 +443,27 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       if (noteHistoryTimerRef.current) clearTimeout(noteHistoryTimerRef.current);
     };
   }, []);
+
+  // Close toolbar menus / connect-next-step menu on outside click.
+  useEffect(() => {
+    if (!showAddMenu && !showMoreMenu && !quickAddPos) return;
+    const handleOutsidePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (showAddMenu && !addMenuRef.current?.contains(target)) {
+        setShowAddMenu(false);
+        setNodeSearchQuery('');
+      }
+      if (showMoreMenu && !moreMenuRef.current?.contains(target)) {
+        setShowMoreMenu(false);
+      }
+      if (quickAddPos && !quickAddRef.current?.contains(target)) {
+        setQuickAddPos(null);
+        setQuickAddQuery('');
+      }
+    };
+    document.addEventListener('pointerdown', handleOutsidePointerDown, true);
+    return () => document.removeEventListener('pointerdown', handleOutsidePointerDown, true);
+  }, [showAddMenu, showMoreMenu, quickAddPos]);
 
   const showToast = useCallback((text: string, type: 'info' | 'error' = 'info') => {
     setToastMessage({ text, type });
@@ -414,14 +532,17 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         setAudioUrl(null);
       }
       setIsDirty(false);
+      setQuickAddPos(null);
+      setQuickAddQuery('');
+      setShowAddMenu(false);
+      setShowMoreMenu(false);
       pushHistory(target);
       // Fit after the switch has painted; the ref always calls the latest
       // handleFitToView (bound to the new pipeline), not this render's stale one.
-      if (fitTimeoutRef.current) clearTimeout(fitTimeoutRef.current);
-      fitTimeoutRef.current = setTimeout(() => fitToViewRef.current(), 60);
+      scheduleFitToView();
       showToast(`Switched to "${target.name}"`);
     },
-    [isDirty, pipeline, audioUrl, pushHistory, showToast]
+    [isDirty, pipeline, audioUrl, pushHistory, scheduleFitToView, showToast]
   );
 
   const handleCloseTab = (e: React.MouseEvent, tabId: string) => {
@@ -438,9 +559,10 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     const created = WorkflowStorage.createWorkflow('Untitled Studio Workflow');
     setOpenTabs(WorkflowStorage.getOpenTabs());
     setPipeline(created);
-    setSelectedNodeIds(created.nodes[0] ? new Set([created.nodes[0].id]) : new Set());
+    setSelectedNodeIds(new Set());
     setIsDirty(false);
     pushHistory(created);
+    scheduleFitToView();
     showToast('Created new workflow project');
   };
 
@@ -827,7 +949,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     });
 
     showToast(`Auto-arranged ${pipeline.nodes.length} nodes into clean columns`);
-  }, [pipeline.nodes, pipeline.edges, pushHistory, showToast]);
+    scheduleFitToView(80);
+  }, [pipeline.nodes, pipeline.edges, pushHistory, scheduleFitToView, showToast]);
 
   // Latest shortcut callbacks, kept in a ref so the global listener binds once
   // instead of unsubscribing/re-subscribing whenever selection or history state
@@ -842,6 +965,12 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     handleUndo,
     handleRedo,
     handleAutoLayout,
+  });
+  const viewportActionsRef = useRef({
+    zoomIn: () => {},
+    zoomOut: () => {},
+    resetZoom: () => {},
+    fitToView: () => {},
   });
   useEffect(() => {
     shortcutActionsRef.current = {
@@ -871,9 +1000,45 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         return;
       }
 
+      // Escape: dismiss transient canvas menus / inline editing / selection
+      if (e.key === 'Escape') {
+        setShowAddMenu(false);
+        setNodeSearchQuery('');
+        setShowMoreMenu(false);
+        setQuickAddPos(null);
+        setQuickAddQuery('');
+        setIsEditingName(false);
+        setSelectedNodeIds(new Set());
+        return;
+      }
+
       // Spacebar hold for Canvas Pan
       if (e.code === 'Space' && !e.repeat) {
         setIsSpacePressed(true);
+      }
+
+      // Zoom / fit shortcuts (n8n-style): + / -, 0 to reset, 1 or F to fit
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (e.key === '+' || e.key === '=') {
+          e.preventDefault();
+          viewportActionsRef.current.zoomIn();
+          return;
+        }
+        if (e.key === '-' || e.key === '_') {
+          e.preventDefault();
+          viewportActionsRef.current.zoomOut();
+          return;
+        }
+        if (e.key === '0') {
+          e.preventDefault();
+          viewportActionsRef.current.resetZoom();
+          return;
+        }
+        if (e.key === '1' || e.key === 'f' || e.key === 'F') {
+          e.preventDefault();
+          viewportActionsRef.current.fitToView();
+          return;
+        }
       }
 
       // Save (Ctrl+S / Cmd+S)
@@ -1008,6 +1173,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     e.stopPropagation();
     setShowAddMenu(false);
     setShowMoreMenu(false);
+    setQuickAddPos(null);
     setDragNoteState({
       noteId,
       startMouseX: e.clientX,
@@ -1048,6 +1214,10 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
   // ── Wire Connections ─────────────────────────────────────────────────────
   const handleConnectStart = (nodeId: string, e: React.PointerEvent) => {
     setConnectingFrom(nodeId);
+    setQuickAddPos(null);
+    setQuickAddQuery('');
+    setShowAddMenu(false);
+    setShowMoreMenu(false);
     if (canvasContainerRef.current) {
       const rect = canvasContainerRef.current.getBoundingClientRect();
       setPointerCanvasPos({
@@ -1130,8 +1300,10 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         setSelectedNodeIds(new Set());
       }
       setShowAddMenu(false);
+      setNodeSearchQuery('');
       setShowMoreMenu(false);
       setQuickAddPos(null);
+      setQuickAddQuery('');
     }
   };
 
@@ -1260,20 +1432,78 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     }
   };
 
+  // Zoom around a point in canvas-container coordinates (keeps that point fixed).
+  const applyZoomAt = useCallback((nextZoom: number, pivotX: number, pivotY: number) => {
+    const prevZoom = zoomRef.current;
+    const prevPan = panRef.current;
+    const clamped = clampZoom(nextZoom);
+    if (clamped === prevZoom) return;
+    const ratio = clamped / prevZoom;
+    const nextPan = {
+      x: Math.round(pivotX - (pivotX - prevPan.x) * ratio),
+      y: Math.round(pivotY - (pivotY - prevPan.y) * ratio),
+    };
+    zoomRef.current = clamped;
+    panRef.current = nextPan;
+    setZoom(clamped);
+    setPan(nextPan);
+  }, []);
+
+  const zoomByStep = useCallback(
+    (delta: number) => {
+      const rect = canvasContainerRef.current?.getBoundingClientRect();
+      const pivotX = rect ? rect.width / 2 : 0;
+      const pivotY = rect ? rect.height / 2 : 0;
+      applyZoomAt(zoomRef.current + delta, pivotX, pivotY);
+    },
+    [applyZoomAt]
+  );
+
   // Pointer Up
-  const handlePointerUp = (e: React.PointerEvent) => {
-    try {
-      (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
-    } catch (err) {
-      console.warn('Pointer capture release failed', err);
+  const handlePointerUp = (e: React.PointerEvent, allowQuickAdd = true) => {
+    const targetEl = e.currentTarget as HTMLElement;
+    if (targetEl.hasPointerCapture?.(e.pointerId)) {
+      try {
+        targetEl.releasePointerCapture(e.pointerId);
+      } catch (err) {
+        console.warn('Pointer capture release failed', err);
+      }
     }
 
     if (connectingFrom && canvasContainerRef.current) {
       const rect = canvasContainerRef.current.getBoundingClientRect();
-      const dropCanvasX = Math.round((e.clientX - rect.left - pan.x) / zoom);
-      const dropCanvasY = Math.round((e.clientY - rect.top - pan.y) / zoom);
-      // Open Quick-Add menu if released on canvas
-      setQuickAddPos({ x: dropCanvasX, y: dropCanvasY, connectFromId: connectingFrom });
+      const target = e.target as HTMLElement;
+      const insideCanvas =
+        e.clientX >= rect.left &&
+        e.clientX <= rect.right &&
+        e.clientY >= rect.top &&
+        e.clientY <= rect.bottom;
+      const onControl = Boolean(target.closest('button, input, textarea, select'));
+      if (allowQuickAdd && insideCanvas && !onControl) {
+        const dropCanvasX = (e.clientX - rect.left - pan.x) / zoom;
+        const dropCanvasY = (e.clientY - rect.top - pan.y) / zoom;
+        // Keep the new node inside the visible canvas area.
+        const visibleLeft = (0 - pan.x) / zoom + 16;
+        const visibleRight = (rect.width - pan.x) / zoom - NODE_WIDTH - 16;
+        const visibleTop = (0 - pan.y) / zoom + 16;
+        const visibleBottom = (rect.height - pan.y) / zoom - NODE_HEIGHT - 16;
+        const clampedX =
+          visibleRight >= visibleLeft
+            ? Math.min(Math.max(dropCanvasX, visibleLeft), visibleRight)
+            : dropCanvasX;
+        const clampedY =
+          visibleBottom >= visibleTop
+            ? Math.min(Math.max(dropCanvasY, visibleTop), visibleBottom)
+            : dropCanvasY;
+        setQuickAddPos({
+          x: Math.round(clampedX),
+          y: Math.round(clampedY),
+          clientX: e.clientX,
+          clientY: e.clientY,
+          connectFromId: connectingFrom,
+        });
+        setQuickAddQuery('');
+      }
     }
 
     if (dragNodeState) {
@@ -1295,6 +1525,10 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
   // ── 2D Swipe Panning (User Request: swipe up/down and side moves screen like in n8n) ─────
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
+    setShowAddMenu(false);
+    setShowMoreMenu(false);
+    setQuickAddPos(null);
+    setQuickAddQuery('');
 
     // If Ctrl key or Meta key is pressed: fine pinch zoom
     if (e.ctrlKey || e.metaKey) {
@@ -1304,13 +1538,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       const mouseY = e.clientY - rect.top;
 
       const zoomDelta = e.deltaY < 0 ? 1.08 : 0.92;
-      const newZoom = Math.min(Math.max(Number((zoom * zoomDelta).toFixed(3)), 0.25), 2.5);
-
-      const newPanX = mouseX - (mouseX - pan.x) * (newZoom / zoom);
-      const newPanY = mouseY - (mouseY - pan.y) * (newZoom / zoom);
-
-      setZoom(newZoom);
-      setPan({ x: Math.round(newPanX), y: Math.round(newPanY) });
+      applyZoomAt(zoomRef.current * zoomDelta, mouseX, mouseY);
       return;
     }
 
@@ -1333,10 +1561,14 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       dy = 0;
     }
 
-    setPan((prev) => ({
-      x: Math.round(prev.x - dx),
-      y: Math.round(prev.y - dy),
-    }));
+    setPan((prev) => {
+      const next = {
+        x: Math.round(prev.x - dx),
+        y: Math.round(prev.y - dy),
+      };
+      panRef.current = next;
+      return next;
+    });
   };
 
   // ── Double-Click Zoom In (User Request: zoom in on double tap / click) ───
@@ -1351,57 +1583,93 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     const mouseX = e.clientX - rect.left;
     const mouseY = e.clientY - rect.top;
 
-    const newZoom = Math.min(Number((zoom * 1.35).toFixed(2)), 2.5);
-    const newPanX = mouseX - (mouseX - pan.x) * (newZoom / zoom);
-    const newPanY = mouseY - (mouseY - pan.y) * (newZoom / zoom);
-
-    setZoom(newZoom);
-    setPan({ x: Math.round(newPanX), y: Math.round(newPanY) });
+    applyZoomAt(zoomRef.current * 1.35, mouseX, mouseY);
   };
 
-  // ── Button Zoom Out & HUD Navigation Controls ───────────────────────────
-  const handleZoomOut = () => {
-    setZoom((z) => Math.max(Number((z - 0.15).toFixed(2)), 0.25));
-  };
+  // ── Button Zoom & HUD Navigation Controls ───────────────────────────────
+  const handleZoomOut = useCallback(() => zoomByStep(-0.15), [zoomByStep]);
+  const handleZoomIn = useCallback(() => zoomByStep(0.15), [zoomByStep]);
 
-  const handleZoomIn = () => {
-    setZoom((z) => Math.min(Number((z + 0.15).toFixed(2)), 2.5));
-  };
-
-  const handleResetZoom = () => {
+  const handleResetZoom = useCallback(() => {
+    const rect = canvasContainerRef.current?.getBoundingClientRect();
+    const bounds = getCanvasContentBounds(pipeline.nodes, pipeline.sticky_notes || []);
+    let nextPan = { x: 60, y: 120 };
+    if (rect && bounds) {
+      nextPan = {
+        x: Math.round(rect.width / 2 - ((bounds.minX + bounds.maxX) / 2) * 1),
+        y: Math.round(rect.height / 2 - ((bounds.minY + bounds.maxY) / 2) * 1),
+      };
+    }
+    zoomRef.current = 1.0;
+    panRef.current = nextPan;
     setZoom(1.0);
-    setPan({ x: 60, y: 120 });
-  };
+    setPan(nextPan);
+  }, [pipeline.nodes, pipeline.sticky_notes]);
 
   const handleFitToView = useCallback(() => {
-    if (pipeline.nodes.length === 0) return;
+    const bounds = getCanvasContentBounds(pipeline.nodes, pipeline.sticky_notes || []);
+    if (!bounds) return;
     const rect = canvasContainerRef.current?.getBoundingClientRect();
-    if (!rect) return;
+    if (!rect || rect.width < 40 || rect.height < 40) return;
 
-    const padding = 80;
-    const xs = pipeline.nodes.map((n) => getNodePos(n).x);
-    const ys = pipeline.nodes.map((n) => getNodePos(n).y);
-    const minX = Math.min(...xs);
-    const maxX = Math.max(...xs) + 260;
-    const minY = Math.min(...ys);
-    const maxY = Math.max(...ys) + 140;
+    const padding = 56;
+    const availableWidth = Math.max(120, rect.width - padding * 2);
+    const availableHeight = Math.max(120, rect.height - padding * 2);
+    const scaleX = availableWidth / bounds.width;
+    const scaleY = availableHeight / bounds.height;
+    const newZoom = clampZoom(Math.min(Math.min(scaleX, scaleY), 1.0));
 
-    const graphWidth = maxX - minX;
-    const graphHeight = maxY - minY;
+    const newPanX = (rect.width - bounds.width * newZoom) / 2 - bounds.minX * newZoom;
+    const newPanY = (rect.height - bounds.height * newZoom) / 2 - bounds.minY * newZoom;
 
-    const scaleX = (rect.width - padding * 2) / graphWidth;
-    const scaleY = (rect.height - padding * 2) / graphHeight;
-    const newZoom = Math.min(Math.max(Math.min(scaleX, scaleY), 0.35), 1.5);
-
-    const newPanX = (rect.width - graphWidth * newZoom) / 2 - minX * newZoom;
-    const newPanY = (rect.height - graphHeight * newZoom) / 2 - minY * newZoom;
-
-    setZoom(Number(newZoom.toFixed(2)));
-    setPan({ x: Math.round(newPanX), y: Math.round(newPanY) });
-  }, [pipeline.nodes]);
+    zoomRef.current = newZoom;
+    panRef.current = { x: Math.round(newPanX), y: Math.round(newPanY) };
+    setZoom(newZoom);
+    setPan(panRef.current);
+  }, [pipeline.nodes, pipeline.sticky_notes]);
 
   // Keep the deferred fit-to-view call pointing at the current handler.
   fitToViewRef.current = handleFitToView;
+  viewportActionsRef.current = {
+    zoomIn: handleZoomIn,
+    zoomOut: handleZoomOut,
+    resetZoom: handleResetZoom,
+    fitToView: handleFitToView,
+  };
+
+  // Fit the initial workflow once the canvas has a real size (first paint).
+  useEffect(() => {
+    if (initialFitDoneRef.current) return;
+    const container = canvasContainerRef.current;
+    if (!container) return;
+    let frame = 0;
+    let attempts = 0;
+    const attemptFit = () => {
+      if (initialFitDoneRef.current) return;
+      const rect = container.getBoundingClientRect();
+      if ((rect.width < 40 || rect.height < 40) && attempts < 30) {
+        attempts += 1;
+        frame = window.requestAnimationFrame(attemptFit);
+        return;
+      }
+      if (rect.width < 40 || rect.height < 40) return;
+      initialFitDoneRef.current = true;
+      handleFitToView();
+    };
+    frame = window.requestAnimationFrame(attemptFit);
+    return () => window.cancelAnimationFrame(frame);
+  }, [handleFitToView]);
+
+  // Re-fit when the desktop inspector opens/closes so nodes never sit under it.
+  const isInspectorOpen = selectedNodeIds.size === 1;
+  const prevInspectorOpenRef = useRef(isInspectorOpen);
+  useEffect(() => {
+    if (prevInspectorOpenRef.current === isInspectorOpen) return;
+    prevInspectorOpenRef.current = isInspectorOpen;
+    if (typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches) {
+      scheduleFitToView(90);
+    }
+  }, [isInspectorOpen, scheduleFitToView]);
 
   // ── Template Insertion ──────────────────────────────────────────────────
   const handleAddNode = (template: typeof NODE_TEMPLATES[0], customPos?: { x: number; y: number }, connectFrom?: string) => {
@@ -1666,6 +1934,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
           setPipeline(imported);
           setIsDirty(true);
           pushHistory(imported);
+          scheduleFitToView(80);
           showToast(`Imported workflow "${imported.name}" (${imported.nodes.length} nodes)`);
         } else {
           showToast('Invalid workflow JSON file format', 'error');
@@ -1880,82 +2149,109 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
           <div className="flex flex-wrap lg:flex-nowrap items-center justify-end gap-1.5 min-w-0 shrink-0">
             {/* Add Node Dropdown */}
-            <div className="relative">
+            <div className="relative" ref={addMenuRef}>
               <button
-                onClick={() => setShowAddMenu((prev) => !prev)}
+                type="button"
+                aria-expanded={showAddMenu}
+                aria-haspopup="menu"
+                onClick={() => {
+                  if (showAddMenu) {
+                    setShowAddMenu(false);
+                    setNodeSearchQuery('');
+                  } else {
+                    setShowAddMenu(true);
+                    setShowMoreMenu(false);
+                    setQuickAddPos(null);
+                    setQuickAddQuery('');
+                  }
+                }}
                 className="vf-btn h-7 px-2.5 font-mono"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Node</span>
               </button>
 
-              {showAddMenu && (
-                <div className="absolute right-0 top-full mt-1.5 w-[min(18rem,calc(100vw-2rem))] bg-surface border border-line-strong rounded-lg shadow-xl z-50 p-2 font-mono text-xs max-h-[28rem] flex flex-col animate-in fade-in zoom-in-95">
-                  <div className="relative mb-2">
-                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-content-muted" />
-                    <input
-                      type="text"
-                      value={nodeSearchQuery}
-                      onChange={(e) => setNodeSearchQuery(e.target.value)}
-                      placeholder="Search nodes (e.g. ASR, Diarize, DSP)..."
-                      className="vf-input h-8 pl-8 pr-3 text-xs"
-                      autoFocus
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape') {
-                          setShowAddMenu(false);
-                          setNodeSearchQuery('');
-                        } else if (e.key === 'Enter') {
-                          const matches = NODE_TEMPLATES.filter(
-                            (tmpl) =>
-                              tmpl.name.toLowerCase().includes(nodeSearchQuery.toLowerCase()) ||
-                              tmpl.category.toLowerCase().includes(nodeSearchQuery.toLowerCase())
-                          );
-                          if (matches.length > 0) {
-                            handleAddNode(matches[0]);
+              {showAddMenu && (() => {
+                const query = nodeSearchQuery.trim().toLowerCase();
+                const matches = NODE_TEMPLATES.filter(
+                  (tmpl) =>
+                    !query ||
+                    tmpl.name.toLowerCase().includes(query) ||
+                    tmpl.category.toLowerCase().includes(query)
+                );
+                return (
+                  <div
+                    role="menu"
+                    aria-label="Add node"
+                    className="absolute right-0 top-full mt-1.5 w-[min(18rem,calc(100vw-2rem))] bg-surface border border-line-strong rounded-lg shadow-xl z-50 p-2 font-mono text-xs max-h-[min(28rem,calc(100vh-8rem))] flex flex-col animate-in fade-in zoom-in-95"
+                  >
+                    <div className="relative mb-2 shrink-0">
+                      <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-content-muted" />
+                      <input
+                        type="text"
+                        value={nodeSearchQuery}
+                        onChange={(e) => setNodeSearchQuery(e.target.value)}
+                        placeholder="Search nodes (e.g. ASR, Diarize, DSP)..."
+                        aria-label="Search nodes to add"
+                        className="vf-input h-8 pl-8 pr-3 text-xs"
+                        autoFocus
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            setShowAddMenu(false);
                             setNodeSearchQuery('');
+                          } else if (e.key === 'Enter') {
+                            if (matches.length > 0) {
+                              handleAddNode(matches[0]);
+                              setNodeSearchQuery('');
+                            }
                           }
-                        }
-                      }}
-                    />
-                  </div>
-
-                    <div className="px-2 py-1 text-2xs font-semibold text-content-muted tracking-wider border-b border-line flex items-center justify-between">
-                    <span>Studio DAG Nodes</span>
-                      <span className="text-2xs text-content-muted">/ to open</span>
-                  </div>
-
-                  <div className="overflow-y-auto space-y-1 mt-1 max-h-72">
-                    {NODE_TEMPLATES.filter(
-                      (tmpl) =>
-                        tmpl.name.toLowerCase().includes(nodeSearchQuery.toLowerCase()) ||
-                        tmpl.category.toLowerCase().includes(nodeSearchQuery.toLowerCase())
-                    ).map((tmpl) => (
-                      <button
-                        key={tmpl.type}
-                        onClick={() => {
-                          handleAddNode(tmpl);
-                          setNodeSearchQuery('');
                         }}
-                        className="w-full px-2.5 py-1.5 rounded-md text-left hover:bg-elevated flex items-center space-x-2.5 text-content transition-colors group/item"
-                      >
-                      <div className="p-1 rounded bg-app border border-line group-hover/item:border-line-strong">
-                          {tmpl.icon}
+                      />
+                    </div>
+
+                    <div className="px-2 py-1 text-2xs font-semibold text-content-muted tracking-wider border-b border-line flex items-center justify-between shrink-0">
+                      <span>Studio DAG Nodes</span>
+                      <span className="text-2xs text-content-muted">/ to open</span>
+                    </div>
+
+                    <div className="overflow-y-auto space-y-1 mt-1 max-h-[min(18rem,calc(100vh-15rem))]">
+                      {matches.length === 0 ? (
+                        <div className="px-2 py-4 text-center text-2xs text-content-muted">
+                          No nodes match “{nodeSearchQuery.trim()}”
                         </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="truncate font-semibold text-xs text-content">
-                            {tmpl.name}
-                          </div>
-                            <div className="text-2xs text-content-muted">{tmpl.category}</div>
-                        </div>
-                      </button>
-                    ))}
+                      ) : (
+                        matches.map((tmpl) => (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            key={tmpl.type}
+                            onClick={() => {
+                              handleAddNode(tmpl);
+                              setNodeSearchQuery('');
+                            }}
+                            className="w-full px-2.5 py-1.5 rounded-md text-left hover:bg-elevated flex items-center space-x-2.5 text-content transition-colors group/item"
+                          >
+                            <div className="p-1 rounded bg-app border border-line group-hover/item:border-line-strong">
+                              {tmpl.icon}
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="truncate font-semibold text-xs text-content">
+                                {tmpl.name}
+                              </div>
+                              <div className="text-2xs text-content-muted">{tmpl.category}</div>
+                            </div>
+                          </button>
+                        ))
+                      )}
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
             </div>
 
             {/* Add Sticky Note */}
             <button
+              type="button"
               onClick={handleAddStickyNote}
               className="vf-btn h-7 px-2.5 font-mono"
               title="Add documentation note to canvas"
@@ -1966,6 +2262,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
             {/* Execute Pipeline button */}
             <button
+              type="button"
               onClick={handleRunPipeline}
               disabled={isRunning}
               className="vf-btn vf-btn-primary h-7 px-3.5 whitespace-nowrap"
@@ -1994,20 +2291,37 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             )}
 
             {/* More menu */}
-            <div className="relative">
+            <div className="relative" ref={moreMenuRef}>
               <button
                 type="button"
                 aria-label="More canvas actions"
                 aria-expanded={showMoreMenu}
-                onClick={() => setShowMoreMenu((prev) => !prev)}
+                aria-haspopup="menu"
+                onClick={() => {
+                  if (showMoreMenu) {
+                    setShowMoreMenu(false);
+                  } else {
+                    setShowMoreMenu(true);
+                    setShowAddMenu(false);
+                    setNodeSearchQuery('');
+                    setQuickAddPos(null);
+                    setQuickAddQuery('');
+                  }
+                }}
                 className="vf-icon-btn h-7 w-7 border border-line hover:border-line-strong"
               >
                 <MoreHorizontal className="w-4 h-4" />
               </button>
 
               {showMoreMenu && (
-                <div className="absolute right-0 top-full mt-1.5 w-52 bg-surface border border-line-strong rounded-lg shadow-xl z-50 py-1.5 font-mono text-xs">
+                <div
+                  role="menu"
+                  aria-label="More canvas actions"
+                  className="absolute right-0 top-full mt-1.5 w-52 bg-surface border border-line-strong rounded-lg shadow-xl z-50 py-1.5 font-mono text-xs"
+                >
                   <button
+                    type="button"
+                    role="menuitem"
                     onClick={() => {
                       setShowMoreMenu(false);
                       handleSelectAll();
@@ -2018,6 +2332,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                     <span>Select All (Ctrl+A)</span>
                   </button>
                   <button
+                    type="button"
+                    role="menuitem"
                     onClick={() => {
                       setShowMoreMenu(false);
                       WorkflowStorage.exportWorkflowJson(pipeline);
@@ -2028,6 +2344,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                     <span>Export JSON</span>
                   </button>
                   <button
+                    type="button"
+                    role="menuitem"
                     onClick={() => {
                       setShowMoreMenu(false);
                       fileInputRef.current?.click();
@@ -2038,6 +2356,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                     <span>Import JSON File...</span>
                   </button>
                   <button
+                    type="button"
+                    role="menuitem"
                     onClick={() => {
                       setShowMoreMenu(false);
                       setShowPasteModal(true);
@@ -2058,8 +2378,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
           ref={canvasContainerRef}
           onPointerDown={handleCanvasPointerDown}
           onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerLeave={handlePointerUp}
+          onPointerUp={(e) => handlePointerUp(e)}
+          onPointerLeave={(e) => handlePointerUp(e, false)}
           onWheel={handleWheel}
           onDoubleClick={handleDoubleClick}
           className={`flex-1 w-full h-full relative overflow-hidden select-none canvas-grid ${
@@ -2265,46 +2585,163 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             })()}
           </div>
 
-          {/* Floating Release-Wire Quick Add Menu */}
-          {quickAddPos && (
-            <div
-            className="absolute z-50 bg-surface border border-line-strong rounded-lg shadow-xl p-2 font-mono text-xs w-60 animate-in fade-in zoom-in-95"
-              style={{
-                left: `${quickAddPos.x * zoom + pan.x}px`,
-                top: `${quickAddPos.y * zoom + pan.y}px`,
-              }}
-            >
-            <div className="flex items-center justify-between pb-1.5 border-b border-line text-2xs text-content-muted">
-                <span>Connect Next Step</span>
-                <button
-                  onClick={() => setQuickAddPos(null)}
-                  className="p-0.5 text-content-muted hover:text-content"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-              <div className="max-h-60 overflow-y-auto space-y-1 mt-1">
-                {NODE_TEMPLATES.map((tmpl) => (
+          {/* Floating Release-Wire Quick Add Menu (portaled so it is never clipped) */}
+          {quickAddPos && (() => {
+            const layout = computeQuickAddLayout(quickAddPos);
+            const query = quickAddQuery.trim().toLowerCase();
+            const matches = NODE_TEMPLATES.filter(
+              (tmpl) =>
+                !query ||
+                tmpl.name.toLowerCase().includes(query) ||
+                tmpl.category.toLowerCase().includes(query)
+            );
+            return createPortal(
+              <div
+                ref={quickAddRef}
+                role="dialog"
+                aria-label="Connect next step"
+                className="fixed z-[70] bg-surface border border-line-strong rounded-lg shadow-2xl p-2 font-mono text-xs flex flex-col animate-in fade-in zoom-in-95"
+                style={{
+                  left: `${layout.left}px`,
+                  top: `${layout.top}px`,
+                  width: `${layout.width}px`,
+                  maxHeight: `${layout.maxHeight}px`,
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-line text-2xs text-content-muted shrink-0">
+                  <span>Connect next step</span>
                   <button
-                    key={tmpl.type}
-                    onClick={() =>
-                      handleAddNode(
-                        tmpl,
-                        { x: quickAddPos.x, y: quickAddPos.y },
-                        quickAddPos.connectFromId
-                      )
-                    }
-                    className="w-full text-left p-1.5 rounded hover:bg-elevated flex items-center space-x-2 text-content"
+                    type="button"
+                    onClick={() => {
+                      setQuickAddPos(null);
+                      setQuickAddQuery('');
+                    }}
+                    aria-label="Close connect next step menu"
+                    className="p-0.5 text-content-muted hover:text-content"
                   >
-                  <div className="p-1 rounded bg-app border border-line">
-                      {tmpl.icon}
-                    </div>
-                    <span className="truncate">{tmpl.name}</span>
+                    <X className="w-3 h-3" />
                   </button>
-                ))}
-              </div>
-            </div>
-          )}
+                </div>
+                <div className="relative mt-1.5 mb-1.5 shrink-0">
+                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-content-muted" />
+                  <input
+                    type="text"
+                    value={quickAddQuery}
+                    onChange={(e) => setQuickAddQuery(e.target.value)}
+                    placeholder="Search steps…"
+                    aria-label="Search next step"
+                    className="vf-input h-8 w-full pl-8 pr-2 text-xs"
+                    autoFocus
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.stopPropagation();
+                        setQuickAddPos(null);
+                        setQuickAddQuery('');
+                      } else if (e.key === 'Enter' && matches.length > 0) {
+                        handleAddNode(
+                          matches[0],
+                          { x: quickAddPos.x, y: quickAddPos.y },
+                          quickAddPos.connectFromId
+                        );
+                      }
+                    }}
+                  />
+                </div>
+                <div className="overflow-y-auto space-y-1 min-h-0 flex-1">
+                  {matches.length === 0 ? (
+                    <div className="px-2 py-4 text-center text-2xs text-content-muted">
+                      No matching steps
+                    </div>
+                  ) : (
+                    matches.map((tmpl) => (
+                      <button
+                        type="button"
+                        key={tmpl.type}
+                        onClick={() =>
+                          handleAddNode(
+                            tmpl,
+                            { x: quickAddPos.x, y: quickAddPos.y },
+                            quickAddPos.connectFromId
+                          )
+                        }
+                        className="w-full text-left p-1.5 rounded hover:bg-elevated flex items-center space-x-2 text-content"
+                      >
+                        <div className="p-1 rounded bg-app border border-line shrink-0">
+                          {tmpl.icon}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-semibold">{tmpl.name}</div>
+                          <div className="text-2xs text-content-muted truncate">{tmpl.category}</div>
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>,
+              document.body
+            );
+          })()}
+
+          {/* Floating n8n-style Viewport Toolbar */}
+          <div
+            role="toolbar"
+            aria-label="Canvas zoom and view controls"
+            className="absolute bottom-3 left-3 z-30 flex items-center gap-0.5 rounded-lg border border-line-strong bg-surface/95 backdrop-blur px-1 py-1 shadow-xl"
+            onPointerDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={handleZoomOut}
+              disabled={zoom <= MIN_ZOOM + 0.001}
+              className="flex items-center justify-center h-9 w-9 rounded-md hover:bg-elevated text-content-secondary hover:text-content transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              title="Zoom out (-)"
+              aria-label="Zoom out"
+            >
+              <ZoomOut className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleResetZoom}
+              className="h-9 min-w-[4rem] px-2 rounded-md hover:bg-elevated text-xs font-mono font-semibold vf-tnum text-content transition-colors"
+              title="Reset zoom to 100% (0)"
+              aria-label={`Zoom level ${Math.round(zoom * 100)} percent. Reset to 100 percent`}
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={handleZoomIn}
+              disabled={zoom >= MAX_ZOOM - 0.001}
+              className="flex items-center justify-center h-9 w-9 rounded-md hover:bg-elevated text-content-secondary hover:text-content transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              title="Zoom in (+)"
+              aria-label="Zoom in"
+            >
+              <ZoomIn className="w-4 h-4" />
+            </button>
+            <div className="w-px h-6 bg-line mx-1" />
+            <button
+              type="button"
+              onClick={handleFitToView}
+              className="flex items-center gap-1.5 h-9 px-2.5 rounded-md hover:bg-elevated text-xs font-mono text-content-secondary hover:text-content transition-colors"
+              title="Fit workflow to view (F)"
+              aria-label="Fit workflow to view"
+            >
+              <Maximize2 className="w-4 h-4" />
+              <span className="hidden sm:inline">Fit</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleAutoLayout}
+              className="flex items-center gap-1.5 h-9 px-2.5 rounded-md hover:bg-elevated text-xs font-mono text-content-secondary hover:text-content transition-colors"
+              title="Auto-arrange nodes (Shift+Alt+L)"
+              aria-label="Auto-arrange nodes"
+            >
+              <LayoutGrid className="w-4 h-4" />
+              <span className="hidden md:inline">Arrange</span>
+            </button>
+          </div>
 
           {/* Optional Mini-Map tucked cleanly in top-right corner */}
           {showMiniMap && (
@@ -2328,70 +2765,15 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
           <div className="flex items-center gap-2 text-2xs font-mono text-content-muted min-w-0">
             <Move className="w-3 h-3 shrink-0" />
             <span className="truncate hidden sm:inline">
-              Drag select · Pan · Dbl-click zoom
+              Scroll to pan · Ctrl+scroll to zoom · Space+drag to move
             </span>
           </div>
 
-          <div className="flex items-center gap-0.5 shrink-0">
-            <button
-              type="button"
-              onClick={handleZoomOut}
-              className="p-1 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
-              title="Zoom Out"
-              aria-label="Zoom Out"
-            >
-              <ZoomOut className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={handleResetZoom}
-              className="px-1.5 py-0.5 rounded hover:bg-elevated text-2xs font-mono vf-tnum text-content-secondary hover:text-content transition-colors"
-              title="Reset to 100%"
-            >
-              {Math.round(zoom * 100)}%
-            </button>
-            <button
-              type="button"
-              onClick={handleZoomIn}
-              className="p-1 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
-              title="Zoom In"
-              aria-label="Zoom In"
-            >
-              <ZoomIn className="w-3.5 h-3.5" />
-            </button>
-            <div className="w-px h-3.5 bg-line mx-1" />
-            <button
-              type="button"
-              onClick={handleFitToView}
-              className="p-1 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
-              title="Fit to Screen"
-              aria-label="Fit workflow to screen"
-            >
-              <Maximize2 className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={handleResetZoom}
-              className="p-1 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
-              title="Center Origin"
-              aria-label="Center origin"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={handleAutoLayout}
-              className="p-1 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
-              title="Auto-Layout DAG (Shift+Alt+L)"
-              aria-label="Auto-layout DAG"
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-            </button>
-            <div className="w-px h-3.5 bg-line mx-1" />
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => setShowMiniMap((m) => !m)}
-              className={`px-1.5 py-0.5 rounded text-2xs font-mono transition-colors ${
+              className={`px-2 py-0.5 rounded text-2xs font-mono transition-colors ${
                 showMiniMap
                   ? 'bg-elevated text-content'
                   : 'text-content-muted hover:text-content hover:bg-elevated'
@@ -2553,11 +2935,19 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                     </div>
                       <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
                         <span className="text-content-secondary">Zoom In</span>
-                      <span className="text-content font-semibold">Double Click</span>
+                      <span className="text-content font-semibold">+ / = · Ctrl+Scroll</span>
                     </div>
                       <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
                         <span className="text-content-secondary">Zoom Out</span>
-                      <span className="text-content font-semibold">HUD [-] Button</span>
+                      <span className="text-content font-semibold">- · Ctrl+Scroll</span>
+                    </div>
+                      <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
+                        <span className="text-content-secondary">Reset Zoom to 100%</span>
+                      <span className="text-content font-semibold">0 · Click %</span>
+                    </div>
+                      <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
+                        <span className="text-content-secondary">Fit Workflow to View</span>
+                      <span className="text-content font-semibold">F / 1 · Fit Button</span>
                     </div>
                   </div>
                 </div>
