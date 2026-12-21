@@ -15,14 +15,27 @@
   },
   "keywords": [
     "tts",
+    "text-to-speech",
     "speech-synthesis",
     "voice-cloning",
+    "zero-shot-voice-cloning",
+    "mcp-server",
     "asr",
     "whisper",
+    "kokoro",
+    "omnivoice",
+    "indicf5",
+    "openai-compatible",
+    "self-hosted-tts",
+    "local-ai",
     "audiobook",
     "audio-pipeline",
-    "ai"
+    "rust"
   ],
+  "homepage": "https://github.com/AMG555/VoxForge#readme",
+  "bugs": {
+    "url": "https://github.com/AMG555/VoxForge/issues"
+  },
   "author": "VoxForge Core Contributors",
   "license": "Apache-2.0 OR MIT",
   "repository": {

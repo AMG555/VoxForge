@@ -15,15 +15,28 @@
   },
   "keywords": [
     "tts",
+    "text-to-speech",
     "speech-synthesis",
     "voice-cloning",
-    "telephony",
-    "telecaller",
-    "audiobook",
+    "zero-shot-voice-cloning",
+    "mcp-server",
+    "kokoro",
+    "omnivoice",
+    "indicf5",
+    "malayalam-tts",
     "piper",
     "whisper",
+    "openai-compatible",
+    "self-hosted-tts",
+    "local-ai",
+    "telephony",
+    "audiobook",
     "rust"
   ],
+  "homepage": "https://github.com/AMG555/VoxForge#readme",
+  "bugs": {
+    "url": "https://github.com/AMG555/VoxForge/issues"
+  },
   "author": "VoxForge Core Contributors",
   "license": "Apache-2.0 OR MIT",
   "repository": {
