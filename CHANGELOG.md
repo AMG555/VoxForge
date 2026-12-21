@@ -6,6 +6,23 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.13.3] — 2026-12-21
+
+### Added
+- **System-wide model install detection**: the catalog now reconciles managed/AppData model directories, HuggingFace hub snapshots, OpenAI Whisper caches, and Silero runtime caches. Detected installs report `installed_source`, skip redundant downloads, and cannot be removed by catalog uninstall (`409 Conflict`).
+- **Tier-aware one-click max setup**: `GET /v1/catalog/max-setup` and `POST /v1/catalog/max-setup/install` build and install a hardware-tier plan covering TTS, ASR, VAD, and compatible extras, with background progress reporting.
+- **Full language-catalog regression coverage**: Rust and sidecar tests cover all 646 catalog language IDs and the Edge locale routing matrix.
+
+### Fixed
+- **Cross-lingual cloning targeting**: explicit request language wins; non-Latin script detection and confidently detected Latin-script text can override a mismatched profile language, while matching regional variants and short/ambiguous text keep the profile language; `AUTO` infers from text.
+- **OmniVoice catalog language collapse**: raw catalog IDs (`acm`, `aeb`, `apc`, `apd`, `arb`, `ary`, `arz`, `no`, `npi`, and others) are preserved end to end across cloned REST routes, MCP, and the sidecar. The UI language selector no longer hides distinct catalog IDs behind substring name matching and renders pinned catalog language names correctly.
+- **Cloning honesty and reference BGM handling**: reference audio is stored and analyzed as-is; `isolate_vocals` is opt-in on cloned synthesis, uses Demucs when available on the neural sidecar, and warns before falling back to the raw clip (the local DSP path never runs Demucs). Docs and UI clarify that delivery/emotion cloning is approximate and `instruct` is not exact reference-emotion extraction.
+- **ASR, runtime recovery, and API/UI parity**: hardened transcription and catalog store recovery, Kokoro/Piper/Qwen3 runtime paths, voice-profile refine transcript handling, deterministic OmniVoice seed fallback warnings, and REST/MCP/UI parity.
+
+### Changed
+- Embedded Studio UI rebuilt for `0.13.3` version labels.
+- README Voice Lab and Model Catalog screenshots refreshed.
+
 ## [0.13.2] — 2026-12-20
 
 ### Fixed
