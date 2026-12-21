@@ -61,16 +61,15 @@ Clone https://github.com/AMG555/VoxForge.git, navigate into VoxForge, launch the
 
 ## 🧪 Proof: What Actually Runs
 
-| Voice Lab — native Piper, offline | Model Catalog — pinned checksum + licence |
+| Voice Lab — studio console & language detection | Model Catalog — host fit & verified weights |
 | :---: | :---: |
-| ![Voice Lab after synthesizing a line with the local Piper engine](assets/screenshots/voice-lab.png) | ![Catalog card showing the Verified badge and License link](assets/screenshots/catalog.png) |
+| ![Voice Lab with studio controls, auto-detect language selector, and voice roster](assets/screenshots/voice-lab.png) | ![Model Catalog showing local runtimes, hardware fit filters, and Verified badges](assets/screenshots/catalog.png) |
 
-Both screenshots were captured from the `0.11.0` build on Windows 11 with the
-pinned `piper-en-lessac-medium` weights installed through the catalogue. The
-left panel rendered the line locally through the native Piper runtime (no
-cloud); the right panel shows the digest-backed `Verified` badge and the
-upstream licence link. Measured latency and the reproduction commands:
-[docs/benchmarks.md](docs/benchmarks.md).
+Both screenshots were captured from the `0.13.1` enterprise UI build on Windows 11.
+The left panel shows Voice Lab with the searchable voice roster, auto-detect language
+bar, and single primary action; the right panel shows Model Catalog with local runtime
+telemetry, quality/hardware filters, and digest-backed `Verified` badges. Measured
+latency and the reproduction commands: [docs/benchmarks.md](docs/benchmarks.md).
 
 ---
 
