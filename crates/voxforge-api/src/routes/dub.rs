@@ -271,7 +271,7 @@ pub async fn dub_script(
                         .as_deref()
                         .map(str::trim)
                         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("AUTO"))
-                        .map(voxforge_engine::qwen3::normalize_language_code);
+                        .map(voxforge_engine::qwen3::normalize_cloned_target_language);
                     let profile_lang = profile.language.trim();
                     let profile_lang_opt = (!profile_lang.is_empty()
                         && !profile_lang.eq_ignore_ascii_case("AUTO"))

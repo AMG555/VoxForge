@@ -2447,6 +2447,65 @@ def test_language_catalog_and_script_tables_cover_all_edge_locales():
             assert resolved in valid_ids, (language_id, normalized, resolved)
 
 
+def test_resolve_omnivoice_language_preserves_catalog_dialects_and_norwegian(monkeypatch):
+    fake_omni = types.ModuleType("omnivoice")
+    fake_utils = types.ModuleType("omnivoice.utils")
+    fake_lang_map = types.ModuleType("omnivoice.utils.lang_map")
+    catalog_ids = {entry["id"] for entry in sidecar.load_languages_catalog()}
+    fake_lang_map.LANG_IDS = catalog_ids
+    fake_lang_map.LANG_NAME_TO_ID = {}
+    fake_utils.lang_map = fake_lang_map
+    fake_omni.utils = fake_utils
+    monkeypatch.setitem(sys.modules, "omnivoice", fake_omni)
+    monkeypatch.setitem(sys.modules, "omnivoice.utils", fake_utils)
+    monkeypatch.setitem(sys.modules, "omnivoice.utils.lang_map", fake_lang_map)
+
+    class FakeOmniVoiceModel:
+        pass
+
+    FakeOmniVoiceModel.__module__ = "omnivoice.fake"
+    model = FakeOmniVoiceModel()
+    for code in (
+        "acm", "aeb", "apc", "apd", "arb", "ary", "arz",
+        "no", "nb", "nn", "npi",
+    ):
+        assert sidecar._resolve_omnivoice_language(code, model) == code
+    # No catalog ID may collapse onto another via macro normalization.
+    for code in sorted(catalog_ids):
+        assert sidecar._resolve_omnivoice_language(code, model) == code, code
+    # Aliases still resolve through normalization.
+    assert sidecar._resolve_omnivoice_language("nor", model) == "nb"
+    assert sidecar._resolve_omnivoice_language("ar", model) == "arb"
+    assert sidecar._resolve_omnivoice_language("acm-IQ", model) == "acm"
+
+
+def test_synthesize_omnivoice_preserves_raw_catalog_language(monkeypatch):
+    captured = {}
+
+    class DummyModel:
+        __module__ = "omnivoice.fake"
+
+        def generate(self, **kwargs):
+            captured["gen_kw"] = kwargs
+            return _make_tone(280.0, 0.4, 24000, amp=0.3)
+
+    fake_omni = types.ModuleType("omnivoice")
+    fake_utils = types.ModuleType("omnivoice.utils")
+    fake_lang_map = types.ModuleType("omnivoice.utils.lang_map")
+    fake_lang_map.LANG_IDS = {"acm", "arb", "en"}
+    fake_lang_map.LANG_NAME_TO_ID = {}
+    fake_utils.lang_map = fake_lang_map
+    fake_omni.utils = fake_utils
+    monkeypatch.setitem(sys.modules, "omnivoice", fake_omni)
+    monkeypatch.setitem(sys.modules, "omnivoice.utils", fake_utils)
+    monkeypatch.setitem(sys.modules, "omnivoice.utils.lang_map", fake_lang_map)
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
+    monkeypatch.setattr(sidecar, "_tts_model", DummyModel())
+    sidecar.synthesize({"text": "Hello there", "language": "acm"})
+    assert captured["gen_kw"]["language"] == "acm"
+
+
 def test_resolve_omnivoice_language_warns_for_unknown_target(monkeypatch):
     fake_omni = types.ModuleType("omnivoice")
     fake_utils = types.ModuleType("omnivoice.utils")

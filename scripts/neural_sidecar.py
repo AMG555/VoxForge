@@ -4017,19 +4017,32 @@ def _resolve_omnivoice_language(language: str, model: Any) -> Optional[str]:
     try:
         from omnivoice.utils.lang_map import LANG_IDS, LANG_NAME_TO_ID
 
-        if language in LANG_IDS:
-            return language
-        lower = language.lower()
-        if lower in LANG_NAME_TO_ID:
-            return LANG_NAME_TO_ID[lower]
-        base = lower.split("-")[0]
-        if lower.startswith("zh-hk"):
-            return "yue" if "yue" in LANG_IDS else "zh"
-        if base in LANG_IDS:
-            return base
-        fallback = _OMNIVOICE_BASE_FALLBACKS.get(base)
-        if fallback and fallback in LANG_IDS:
-            return fallback
+        def _lookup(tag: str) -> Optional[str]:
+            if tag in LANG_IDS:
+                return tag
+            lower = tag.lower()
+            if lower in LANG_NAME_TO_ID:
+                return LANG_NAME_TO_ID[lower]
+            if lower.startswith("zh-hk"):
+                return "yue" if "yue" in LANG_IDS else "zh"
+            base = lower.split("-")[0]
+            if base in LANG_IDS:
+                return base
+            fallback = _OMNIVOICE_BASE_FALLBACKS.get(base)
+            if fallback and fallback in LANG_IDS:
+                return fallback
+            return None
+
+        resolved = _lookup(str(language))
+        if resolved is not None:
+            return resolved
+        # Preserve catalog IDs (e.g. acm, aeb, no) by checking the raw request
+        # first, then normalize aliases like nor -> nb / jw -> jv.
+        normalized = normalize_language_code(language)
+        if normalized != language:
+            resolved = _lookup(normalized)
+            if resolved is not None:
+                return resolved
         _meta_warn(
             f"Target language '{language}' is not in OmniVoice's catalog; "
             "OmniVoice will fall back to language-agnostic decoding."
@@ -4212,7 +4225,8 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
     if not raw_text:
         raise ValueError("Missing 'text' field")
 
-    language = normalize_language_code(body.get("language", "en-US"))
+    raw_requested_language = str(body.get("language", "en-US") or "").strip()
+    language = normalize_language_code(raw_requested_language or "en-US")
     raw_reference_language = body.get("reference_language")
     if raw_reference_language is None or not str(raw_reference_language).strip():
         raw_reference_language = body.get("language", "en-US")
@@ -4408,7 +4422,16 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
             cleaned_wav_bytes = b""
 
         if ACTIVE_BACKEND == "omnivoice":
-            ov_lang = _resolve_omnivoice_language(language, _tts_model)
+            # Resolve from the raw request so catalog-specific dialect IDs
+            # (acm, aeb, arb, ary, no, npi, ...) are not collapsed by the
+            # generic macro normalizer before OmniVoice sees them.
+            ov_requested_language = (
+                raw_requested_language
+                if raw_requested_language
+                and raw_requested_language.upper() != "AUTO"
+                else language
+            )
+            ov_lang = _resolve_omnivoice_language(ov_requested_language, _tts_model)
             base_kw: Dict[str, Any] = {
                 "language": ov_lang,
                 "num_step": refinement_steps,

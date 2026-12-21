@@ -206,15 +206,19 @@ export const SUPPORTED_LANGUAGES: LanguageOption[] = [
 export const ALL_646_LANGUAGES: LanguageOption[] = [
   ...SUPPORTED_LANGUAGES,
   ...languages646Raw
-    .filter(
-      (l) =>
-        !SUPPORTED_LANGUAGES.some(
-          (s) =>
-            s.code.toLowerCase().startsWith(l.id.toLowerCase()) ||
-            s.code.toLowerCase() === l.iso.toLowerCase() ||
-            s.name.toLowerCase().includes(l.name.toLowerCase())
-        )
-    )
+    .filter((l) => {
+      // Only hide catalog rows already covered by an Edge locale code
+      // (e.g. `nb` -> `nb-NO`). Substring name matching used to drop distinct
+      // catalog IDs such as `no` (Norwegian) or `npi` (Nepali) because another
+      // locale name merely contained the same substring; `ory` stays distinct
+      // from `or-IN` for the same reason.
+      const id = l.id.toLowerCase();
+      const iso = l.iso.toLowerCase();
+      return !SUPPORTED_LANGUAGES.some((s) => {
+        const code = s.code.toLowerCase();
+        return code === id || code.startsWith(`${id}-`) || code === iso;
+      });
+    })
     .map((l) => ({
       code: l.id,
       name: `${l.name} (${l.iso.toUpperCase()})`,

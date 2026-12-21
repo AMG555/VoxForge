@@ -318,7 +318,7 @@ pub async fn speech_to_speech(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("AUTO"))
-        .map(voxforge_engine::qwen3::normalize_language_code)
+        .map(voxforge_engine::qwen3::normalize_cloned_target_language)
         .or_else(|| detected_language.clone());
     let prec = payload.precision.unwrap_or(16);
 

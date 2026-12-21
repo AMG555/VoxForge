@@ -77,7 +77,6 @@ import {
 import {
   detectLanguage,
   DetectedLanguage,
-  SUPPORTED_LANGUAGES,
   ALL_646_LANGUAGES,
   normalizeDetectedLanguageCode,
   getSamplePromptForLanguage,
@@ -575,7 +574,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
   const detectedLang: DetectedLanguage = React.useMemo(() => {
     if (selectedLanguageCode !== 'AUTO') {
-      const opt = SUPPORTED_LANGUAGES.find((l) => l.code === selectedLanguageCode);
+      const opt = ALL_646_LANGUAGES.find((l) => l.code === selectedLanguageCode);
       if (opt) {
         return {
           code: opt.code,

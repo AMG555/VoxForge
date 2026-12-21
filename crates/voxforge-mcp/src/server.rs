@@ -514,7 +514,9 @@ impl McpServer {
                                 "Parameter 'language' ('{lang}') must be a valid BCP-47 code (e.g. en-US, ml-IN) or AUTO"
                             ));
                         }
-                        Some(voxforge_engine::qwen3::normalize_language_code(lang))
+                        Some(voxforge_engine::qwen3::normalize_cloned_target_language(
+                            lang,
+                        ))
                     }
                     None => None,
                 };

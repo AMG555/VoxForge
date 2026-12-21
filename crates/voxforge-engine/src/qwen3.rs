@@ -3235,6 +3235,58 @@ pub async fn prepare_clone_reference(
 /// explicit if its scoring changes.
 const MIN_TEXT_TARGET_LANGUAGE_CONFIDENCE: f32 = 0.60;
 
+/// Whether `lang` is an exact language ID from the bundled 646-language
+/// catalog (case/underscore normalized on lookup).
+fn is_catalog_language_id(lang: &str) -> bool {
+    static CATALOG_IDS: OnceLock<std::collections::HashSet<&'static str>> = OnceLock::new();
+    let ids = CATALOG_IDS.get_or_init(|| {
+        LANGUAGE_CATALOG_TSV
+            .lines()
+            .skip(1)
+            .filter_map(|line| {
+                let id = line.split('\t').next()?.trim();
+                if id.is_empty() {
+                    None
+                } else {
+                    Some(id)
+                }
+            })
+            .collect()
+    });
+    let lower = lang.trim().replace('_', "-").to_ascii_lowercase();
+    ids.contains(lower.as_str())
+}
+
+/// Normalize a cloned-synthesis target language without collapsing distinct
+/// catalog IDs that the generic macro map aliases.
+///
+/// `normalize_language_code` intentionally maps ISO macrocodes such as `arb`
+/// and `no` to BCP-47 bases for Edge-TTS/ASR. OmniVoice, however, has separate
+/// catalog entries for Arabic dialects and Norwegian, so collapsing them to
+/// `ar`/`nb` makes distinct requests produce identical conditioning. Preserve
+/// exact catalog IDs (and catalog base IDs whose macro map would change them)
+/// for cloned targets, e.g. `acm` stays `acm`, `no` stays `no`.
+pub fn normalize_cloned_target_language(lang: &str) -> String {
+    let trimmed = lang.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("AUTO") {
+        return "en-US".to_string();
+    }
+    let lower = trimmed.replace('_', "-").to_ascii_lowercase();
+    if is_catalog_language_id(&lower) {
+        return lower;
+    }
+    let normalized = normalize_language_code(trimmed);
+    if let Some(primary) = lower.split('-').next() {
+        if !primary.is_empty() && is_catalog_language_id(primary) {
+            let normalized_base = normalized.split('-').next().unwrap_or("");
+            if normalized_base != primary {
+                return primary.to_string();
+            }
+        }
+    }
+    normalized
+}
+
 /// Resolve the target synthesis language for a cloned-voice request.
 ///
 /// Explicit request language wins, then text evidence, then the profile
@@ -3254,13 +3306,14 @@ fn resolve_cloned_target_language(request: &ClonedSynthesisRequest) -> String {
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("AUTO"));
     if let Some(lang) = explicit_language {
-        return normalize_language_code(lang);
+        return normalize_cloned_target_language(lang);
     }
     let script = detect_script_lang(&request.text);
     let profile_language = request.profile.language.trim();
     if !profile_language.is_empty() && !profile_language.eq_ignore_ascii_case("AUTO") {
-        let normalized_profile = normalize_language_code(profile_language);
-        let profile_base = normalized_profile.split('-').next().unwrap_or("");
+        let normalized_profile = normalize_cloned_target_language(profile_language);
+        let profile_for_matching = normalize_language_code(profile_language);
+        let profile_base = profile_for_matching.split('-').next().unwrap_or("");
         if !script.is_empty() {
             if language_matches_script(profile_base, script) {
                 return normalized_profile;
@@ -4653,6 +4706,95 @@ mod tests {
             )),
             "de-DE"
         );
+
+        // Catalog-specific IDs that the generic macro map aliases must stay
+        // distinct for OmniVoice conditioning instead of collapsing to ar/nb.
+        for (code, expected) in [
+            ("acm", "acm"),
+            ("aeb", "aeb"),
+            ("apc", "apc"),
+            ("apd", "apd"),
+            ("arb", "arb"),
+            ("ary", "ary"),
+            ("arz", "arz"),
+            ("no", "no"),
+            ("npi", "npi"),
+            ("acm-IQ", "acm"),
+            ("no-NO", "no"),
+        ] {
+            assert_eq!(
+                resolve_cloned_target_language(&make_req("AUTO", Some(code), "123")),
+                expected,
+                "explicit catalog target changed for {code}"
+            );
+        }
+        // Profile catalog targets are preserved when they match the text.
+        assert_eq!(
+            resolve_cloned_target_language(&make_req("arb", None, "مرحبا. هذا اختبار.")),
+            "arb"
+        );
+        assert_eq!(
+            resolve_cloned_target_language(&make_req("no", None, "123")),
+            "no"
+        );
+        // Ordinary regional tags still keep their region.
+        assert_eq!(
+            resolve_cloned_target_language(&make_req("en-US", Some("en-US"), "123")),
+            "en-US"
+        );
+    }
+
+    #[test]
+    fn test_cloned_target_language_preserves_all_catalog_ids() {
+        let make_req = |profile_language: &str, request_language: Option<&str>, text: &str| {
+            ClonedSynthesisRequest {
+                text: text.to_string(),
+                profile: voxforge_core::models::VoiceProfile {
+                    id: "catalog-target-profile".to_string(),
+                    name: "Catalog Target".to_string(),
+                    engine_id: "qwen3-tts".to_string(),
+                    description: None,
+                    language: profile_language.to_string(),
+                    gender: None,
+                    reference_audio_path: None,
+                    reference_audio_base64: None,
+                    reference_transcript: None,
+                    embedding: None,
+                    clone_capabilities: None,
+                    similarity_score: None,
+                    sample_count: 1,
+                    version: 1,
+                    metadata: HashMap::new(),
+                    created_at: Utc::now(),
+                    refined_at: None,
+                },
+                speed: 1.0,
+                pitch: 0.0,
+                format: AudioContainerFormat::Wav,
+                language: request_language.map(str::to_string),
+                instruct: None,
+                num_step: None,
+                seed: None,
+                precision: None,
+                preprocess_prompt: None,
+                split_sentences: None,
+                sentence_pause_ms: None,
+                isolate_vocals: None,
+                mastering: None,
+                mastering_profile: None,
+            }
+        };
+        for line in LANGUAGE_CATALOG_TSV.lines().skip(1) {
+            let id = line.split('\t').next().unwrap_or("").trim();
+            if id.is_empty() {
+                continue;
+            }
+            assert_eq!(
+                resolve_cloned_target_language(&make_req("AUTO", Some(id), "123")),
+                id,
+                "explicit catalog target changed for {id}"
+            );
+        }
     }
 
     #[test]

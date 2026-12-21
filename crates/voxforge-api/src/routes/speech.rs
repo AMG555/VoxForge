@@ -722,7 +722,7 @@ pub async fn synthesize_speech(
                     .language
                     .as_deref()
                     .filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("AUTO"))
-                    .map(voxforge_engine::qwen3::normalize_language_code);
+                    .map(voxforge_engine::qwen3::normalize_cloned_target_language);
                 let chunks = split_text_into_chunks(&payload.input, 800);
                 let crossfade_ms = payload.crossfade_ms.unwrap_or(30);
                 let mut pcm_chunks: Vec<Vec<i16>> = Vec::with_capacity(chunks.len());
