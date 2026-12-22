@@ -1309,6 +1309,8 @@ pub struct PythonPackagesStatus {
     pub f5_tts: bool,
     #[serde(default)]
     pub demucs: bool,
+    #[serde(default)]
+    pub pocket: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1534,6 +1536,7 @@ pub(crate) async fn probe_python_packages(python_exe: Option<&str>) -> PythonPac
         indicf5: false,
         f5_tts: false,
         demucs: false,
+        pocket: false,
     };
     let Some(exe) = python_exe else {
         return status;
@@ -1547,7 +1550,7 @@ pub(crate) async fn probe_python_packages(python_exe: Option<&str>) -> PythonPac
         "import importlib.util, json; ",
         "res = {p: importlib.util.find_spec(p) is not None for p in ",
         "('torch','whisper','faster_whisper','omnivoice','kokoro','piper','edge_tts',",
-        "'chatterbox','kittenml','canto_tts','transformers','f5_tts','demucs')}; ",
+        "'chatterbox','kittenml','canto_tts','transformers','f5_tts','demucs','pocket_tts')}; ",
         "print(json.dumps(res))"
     );
     let Some(parsed) =
@@ -1566,6 +1569,7 @@ pub(crate) async fn probe_python_packages(python_exe: Option<&str>) -> PythonPac
     status.kitten = parsed["kittenml"].as_bool().unwrap_or(false);
     status.canto = parsed["canto_tts"].as_bool().unwrap_or(false);
     status.demucs = parsed["demucs"].as_bool().unwrap_or(false);
+    status.pocket = parsed["pocket_tts"].as_bool().unwrap_or(false);
     status.f5_tts = parsed["f5_tts"].as_bool().unwrap_or(false);
     status.indicf5 =
         status.torch && status.f5_tts && parsed["transformers"].as_bool().unwrap_or(false);
@@ -1694,9 +1698,11 @@ pub fn resolve_sidecar_launch_args(
             | "chatterbox"
             | "kitten"
             | "canto"
+            | "pocket"
+            | "voxcpm"
     ) {
         return Err(format!(
-            "Unsupported sidecar backend '{chosen_backend}'. Allowed: auto, omnivoice, indicf5, cosyvoice, f5tts, kokoro, chatterbox, kitten, canto."
+            "Unsupported sidecar backend '{chosen_backend}'. Allowed: auto, omnivoice, indicf5, cosyvoice, f5tts, kokoro, chatterbox, kitten, canto, pocket, voxcpm."
         ));
     }
 
@@ -1734,8 +1740,13 @@ pub fn resolve_runtime_install_packages(target: &str) -> Result<Vec<&'static str
             "f5-tts==1.2.0",
         ]),
         "demucs" => Ok(vec!["demucs==4.1.0"]),
+        "pocket" => Ok(vec![
+            "pocket-tts==4.0.1",
+            "soundfile==0.14.0",
+            "scipy==1.15.3",
+        ]),
         other => Err(format!(
-            "Unknown runtime package '{other}'. Allowed: kokoro, piper, whisper, chatterbox, kitten, canto, indicf5, demucs."
+            "Unknown runtime package '{other}'. Allowed: kokoro, piper, whisper, chatterbox, kitten, canto, indicf5, demucs, pocket."
         )),
     }
 }
@@ -3465,6 +3476,10 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
             resolve_runtime_install_packages("demucs").unwrap(),
             vec!["demucs==4.1.0"]
         );
+        assert_eq!(
+            resolve_runtime_install_packages("pocket").unwrap(),
+            vec!["pocket-tts==4.0.1", "soundfile==0.14.0", "scipy==1.15.3"]
+        );
         for target in [
             "kokoro",
             "piper",
@@ -3474,6 +3489,7 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
             "canto",
             "indicf5",
             "demucs",
+            "pocket",
         ] {
             assert!(
                 resolve_runtime_install_packages(target)
@@ -3508,6 +3524,14 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
         assert_eq!(
             resolve_sidecar_launch_args(Some("canto"), Some(9000)).unwrap(),
             ("canto".to_string(), 9000)
+        );
+        assert_eq!(
+            resolve_sidecar_launch_args(Some("pocket"), Some(9000)).unwrap(),
+            ("pocket".to_string(), 9000)
+        );
+        assert_eq!(
+            resolve_sidecar_launch_args(Some("voxcpm"), Some(9000)).unwrap(),
+            ("voxcpm".to_string(), 9000)
         );
         assert!(resolve_sidecar_launch_args(Some("bash"), Some(9000)).is_err());
         assert!(resolve_sidecar_launch_args(Some("auto"), Some(22)).is_err());

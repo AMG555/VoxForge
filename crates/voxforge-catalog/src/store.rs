@@ -494,35 +494,76 @@ impl ModelCatalogStore {
             CatalogItem {
                 id: "pocket-tts".to_string(),
                 name: "PocketTTS Real-Time CPU Voice".to_string(),
-                description: "Kyutai Labs compact ~100M parameter continuous audio LM engine engineered specifically to stream natural speech faster than real-time on standard laptop CPUs (kyutai/pocket-tts-without-voice-cloning).".to_string(),
+                description: "Kyutai Labs compact ~100M parameter continuous audio LM engine engineered specifically to stream natural speech faster than real-time on standard laptop CPUs (kyutai/pocket-tts-without-voice-cloning, 219 MB English weights).".to_string(),
                 model_type: ModelType::Tts,
                 format: ModelFormat::Safetensors,
-                size_bytes: 225 * 1024 * 1024,
-                sha256: "58aa704a88faad35f22c34ea1cb55c4c5629de8b8e035c6e4936e2673dc07617".to_string(),
-                download_url: "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/main/tts_b6369a24.safetensors".to_string(),
+                size_bytes: 219_029_196,
+                sha256: "4c56cbd171c63e8a26ea61f5d48b8a0cd8f3c51f4652c0ab9a19bfcced8c931d".to_string(),
+                download_url: "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/main/languages/english/model.safetensors".to_string(),
                 docs_url: "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning".to_string(),
                 license: "CC-BY-4.0".to_string(),
                 license_risk: LicenseRisk::Permissive,
                 license_url: "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning".to_string(),
                 pros: vec![
-                    "Tiny 225 MB safetensors package runs smoothly on CPU-only hosts".to_string(),
-                    "Very fast time-to-first-audio for interactive dictation".to_string(),
+                    "Tiny 219 MB safetensors package runs smoothly on CPU-only hosts".to_string(),
+                    "Pocket TTS v4.0.1 synthesizes preset voices faster than real-time on laptop CPUs".to_string(),
+                    "Optional int8 quantization and per-language model selection reduce memory further".to_string(),
                 ],
                 cons: vec![
-                    "This release excludes zero-shot voice cloning weights".to_string(),
-                    "Limited to core European languages (en/fr/de/es/it/pt)".to_string(),
+                    "Non-gated weights exclude voice cloning; only preset voices (alba, cosette, marius, ...)".to_string(),
+                    "Voice cloning requires gated kyutai/pocket-tts weights plus Hugging Face authentication".to_string(),
+                    "Limited to core European languages (en/fr/de/es/it/pt/nl); requires Python + torch".to_string(),
                 ],
                 best_for: vec![
                     "CPU-only laptops needing fast conversational speech".to_string(),
                     "Live voice assistants and screen readers".to_string(),
                 ],
-                min_ram_mb: 512,
+                min_ram_mb: 1024,
                 min_vram_mb: 0,
                 requires_gpu: false,
                 runtime_requirement: "python_sidecar".to_string(),
-                supported_languages: vec!["en".to_string(), "fr".to_string(), "de".to_string(), "es".to_string(), "it".to_string(), "pt".to_string()],
+                supported_languages: vec!["en".to_string(), "fr".to_string(), "de".to_string(), "es".to_string(), "it".to_string(), "pt".to_string(), "nl".to_string()],
                 quality_tier: QualityTier::Standard,
-                quality_rank: 70,
+                quality_rank: 72,
+                status: ModelStatus::Available,
+                installed_at: None,
+                local_path: None,
+                system_fit: None,
+                installed_source: None,
+            },
+            CatalogItem {
+                id: "voxcpm2".to_string(),
+                name: "VoxCPM2 Tokenizer-Free Multilingual TTS".to_string(),
+                description: "OpenBMB VoxCPM2 end-to-end tokenizer-free speech synthesis and zero-shot voice cloning model with 44.1 kHz output (openbmb/VoxCPM2, Apache-2.0).".to_string(),
+                model_type: ModelType::Tts,
+                format: ModelFormat::Safetensors,
+                size_bytes: 4_580_080_592,
+                sha256: "f7f964cfa9da23653baec6e6f7750719977ad944ed9f95fe52fe3a620506891d".to_string(),
+                download_url: "https://huggingface.co/openbmb/VoxCPM2/resolve/main/model.safetensors".to_string(),
+                docs_url: "https://huggingface.co/openbmb/VoxCPM2".to_string(),
+                license: "Apache-2.0".to_string(),
+                license_risk: LicenseRisk::Permissive,
+                license_url: "https://huggingface.co/openbmb/VoxCPM2".to_string(),
+                pros: vec![
+                    "Apache-2.0 weights with high-fidelity multilingual zero-shot cloning".to_string(),
+                    "Tokenizer-free architecture produces natural prosody at 44.1 kHz".to_string(),
+                ],
+                cons: vec![
+                    "Heavy ~4.6 GB safetensors weights plus ~377 MB audiovae checkpoint".to_string(),
+                    "Upstream requires Python >=3.10,<3.13, PyTorch >=2.5, and CUDA >=12.0".to_string(),
+                    "Optional isolated environment only; not part of default pinned sidecar installs".to_string(),
+                ],
+                best_for: vec![
+                    "High-fidelity Chinese/English cloning on 8 GB+ CUDA GPUs".to_string(),
+                    "Users comfortable isolating Python 3.11/3.12 environments".to_string(),
+                ],
+                min_ram_mb: 8192,
+                min_vram_mb: 8192,
+                requires_gpu: true,
+                runtime_requirement: "isolated_python_sidecar".to_string(),
+                supported_languages: vec!["zh".to_string(), "en".to_string()],
+                quality_tier: QualityTier::StudioFlagship,
+                quality_rank: 90,
                 status: ModelStatus::Available,
                 installed_at: None,
                 local_path: None,
@@ -2235,6 +2276,25 @@ mod tests {
         assert!(!missing_model_ids_for_test(&plan).contains(&"piper-en-lessac-medium".to_string()));
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn test_isolated_runtime_model_excluded_from_max_setup() {
+        let store = ModelCatalogStore::with_curated_models();
+        let mut hw = make_test_hardware(32768, true);
+        hw.assigned_tier = HardwareTier::Tier4Enterprise;
+        let plan = store.max_setup_plan(&hw).await;
+        let ids: Vec<&str> = plan
+            .items
+            .iter()
+            .map(|entry| entry.model.id.as_str())
+            .collect();
+        assert!(
+            !ids.contains(&"voxcpm2"),
+            "isolated-runtime models must stay explicit installs, got plan: {ids:?}"
+        );
+        let voxcpm = store.get("voxcpm2").await.unwrap();
+        assert_eq!(voxcpm.runtime_requirement, "isolated_python_sidecar");
     }
 
     fn missing_model_ids_for_test(plan: &crate::max_setup::MaxSetupPlan) -> Vec<String> {

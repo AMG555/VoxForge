@@ -96,16 +96,65 @@ export const ENGINE_REFERENCE_MAP: Record<string, EngineReferenceInfo> = {
       'Commercial Apache-2.0 offline speech generation',
     ],
   },
+  'pocket-tts': {
+    id: 'pocket-tts',
+    name: 'Pocket TTS CPU Engine',
+    category: 'Compact CPU-First Neural Sidecar',
+    description:
+      'Kyutai Labs ~100M continuous audio LM optimized for faster-than-real-time speech on laptop CPUs. Non-gated weights provide preset voices; zero-shot cloning requires gated weights and Hugging Face authentication.',
+    docsUrl: 'https://huggingface.co/kyutai/pocket-tts-without-voice-cloning',
+    docsLabel: 'Pocket TTS Model Card',
+    license: 'CC-BY-4.0 (weights) / MIT (code)',
+    footprint: '~219 MB weights + Pocket TTS Python sidecar',
+    minRamMb: 1024,
+    minVramMb: 0,
+    pros: [
+      'Fast CPU-only synthesis without a GPU',
+      'Small 219 MB English weights, optional int8 quantization',
+    ],
+    cons: [
+      'Non-gated weights exclude voice cloning',
+      'Requires Python + torch; limited European language coverage',
+    ],
+    bestFor: [
+      'Low-RAM laptops and CPU-only conversational agents',
+      'Fast preset-voice dictation and screen readers',
+    ],
+  },
+  'voxcpm2': {
+    id: 'voxcpm2',
+    name: 'VoxCPM2 Multilingual Engine',
+    category: 'Isolated Optional Heavy Sidecar',
+    description:
+      'OpenBMB tokenizer-free TTS and zero-shot cloning model. Requires a separate Python 3.10-3.12 environment with PyTorch and CUDA 12+; not part of default pinned installs.',
+    docsUrl: 'https://huggingface.co/openbmb/VoxCPM2',
+    docsLabel: 'VoxCPM2 Model Card',
+    license: 'Apache-2.0',
+    footprint: '~4.6 GB + 377 MB AudioVAE | optional isolated env',
+    minRamMb: 8192,
+    minVramMb: 8192,
+    pros: [
+      'High-fidelity multilingual zero-shot cloning with Apache-2.0 weights',
+      'Natural 44.1 kHz tokenizer-free synthesis',
+    ],
+    cons: [
+      'Heavy downloads and CUDA requirement',
+      'Needs isolated Python <3.13 environment; not auto-installed',
+    ],
+    bestFor: [
+      '8 GB+ CUDA workstations with isolated Python environments',
+    ],
+  },
   'qwen3-tts': {
     id: 'qwen3-tts',
     name: 'Zero-Shot Voice Cloning & Neural Sidecar',
     category: 'Multi-Backend Cloning + Acoustic Pipeline',
     description:
-      'VoxForge flagship zero-shot voice cloning pipeline: runs fast Rust acoustic embedding + cross-lingual synthesis natively, and automatically upgrades to PyTorch neural sidecar backends (OmniVoice 600+, Chatterbox-Turbo/23Lang, F5-TTS, KittenTTS 2, Canto-TTS) when running on port 9000.',
+      'VoxForge flagship zero-shot voice cloning pipeline: runs fast Rust acoustic embedding + cross-lingual synthesis natively, and automatically upgrades to PyTorch neural sidecar backends (OmniVoice 600+, Chatterbox-Turbo/23Lang, F5-TTS, KittenTTS 2, Canto-TTS, Pocket TTS, optional VoxCPM2) when an appropriate sidecar runs.',
     docsUrl: 'https://huggingface.co/k2-fsa/OmniVoice',
     docsLabel: 'OmniVoice / Neural Docs',
     license: 'Apache-2.0 (VoxForge/Qwen3) · CC-BY-NC weights (OmniVoice/F5)',
-    footprint: '0 MB native Rust mode · 0.5–3.3 GB optional PyTorch sidecars',
+    footprint: '0 MB native Rust mode · 0.5–4.6 GB optional PyTorch sidecars',
     minRamMb: 1024,
     minVramMb: 4096,
     pros: [

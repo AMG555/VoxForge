@@ -2835,3 +2835,103 @@ def test_kokoro_empty_audio_returns_error_instead_of_silent_tone(monkeypatch):
     assert code == 500
     assert "produced no audio" in payload["error"].lower()
 
+
+
+def test_pocket_loader_tracks_model_cloning_capability(monkeypatch):
+    fake_model = types.SimpleNamespace(
+        has_voice_cloning=False,
+        sample_rate=24000,
+    )
+    calls = {}
+
+    class FakeTTSModel:
+        @classmethod
+        def load_model(cls, language=None, quantize=False):
+            calls["language"] = language
+            calls["quantize"] = quantize
+            return fake_model
+
+    fake_module = types.SimpleNamespace(TTSModel=FakeTTSModel)
+    monkeypatch.setitem(sys.modules, "pocket_tts", fake_module)
+    monkeypatch.setenv("POCKET_TTS_LANGUAGE", "english")
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", None)
+    monkeypatch.setattr(sidecar, "ACTIVE_DEVICE", None)
+    monkeypatch.setattr(sidecar, "_POCKET_CLONING", False)
+    monkeypatch.setattr(sidecar, "_tts_model", None)
+
+    assert sidecar._load_pocket("cuda") is True
+    assert sidecar.ACTIVE_BACKEND == "pocket"
+    assert sidecar.ACTIVE_DEVICE == "cpu"
+    assert sidecar._POCKET_CLONING is False
+    assert sidecar._is_cloning_capable("pocket") is False
+    assert calls == {"language": "english", "quantize": False}
+
+    monkeypatch.setattr(sidecar, "_POCKET_CLONING", True)
+    assert sidecar._is_cloning_capable("pocket") is True
+
+
+def test_pocket_synthesis_uses_preset_voice_on_cpu(monkeypatch):
+    calls = {}
+
+    class FakePocket:
+        sample_rate = 24000
+        has_voice_cloning = False
+
+        def get_state_for_audio_prompt(self, voice, truncate=False):
+            calls["voice"] = voice
+            calls["truncate"] = truncate
+            return {"state": True}
+
+        def generate_audio(self, state, text):
+            calls["text"] = text
+            return sidecar.np.stack(
+                [
+                    _make_tone(220.0, 0.3, 24000, amp=0.3),
+                    _make_tone(220.0, 0.3, 24000, amp=0.3),
+                ]
+            )
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "pocket")
+    monkeypatch.setattr(sidecar, "ACTIVE_DEVICE", "cpu")
+    monkeypatch.setattr(sidecar, "_tts_model", FakePocket())
+    handler = _SynthPostHandler(
+        "/v1/audio/speech",
+        {
+            "model": "pocket",
+            "input": "Hello from Pocket.",
+            "voice": "alba",
+            "mastering": False,
+            "speed": 1.0,
+        },
+    )
+    handler.do_POST()
+    kind, code, payload = handler.recorded
+    assert kind == "wav" and code == 200
+    assert payload[:4] == b"RIFF" and len(payload) > 44
+    assert calls["voice"] == "alba"
+    assert calls["text"] == "Hello from Pocket."
+
+
+def test_pocket_non_gated_weights_reject_reference_audio_clearly(monkeypatch):
+    class FakeNonCloningPocket:
+        sample_rate = 24000
+        has_voice_cloning = False
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "pocket")
+    monkeypatch.setattr(sidecar, "ACTIVE_DEVICE", "cpu")
+    monkeypatch.setattr(sidecar, "_tts_model", FakeNonCloningPocket())
+    ref_b64 = base64.b64encode(_wav_bytes_from_f32(_make_tone(200.0, 1.2, 24000))).decode("ascii")
+    handler = _SynthPostHandler(
+        "/v1/audio/speech",
+        {
+            "model": "pocket",
+            "input": "Clone this voice.",
+            "reference_audio": ref_b64,
+            "mastering": False,
+        },
+    )
+    handler.do_POST()
+    kind, code, payload = handler.recorded
+    assert kind == "json"
+    assert code == 400
+    assert "gated" in payload["error"].lower()

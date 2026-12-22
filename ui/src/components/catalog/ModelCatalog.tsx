@@ -31,6 +31,7 @@ const RUNTIME_LABELS: Record<string, string> = {
   native_piper_cli: 'Zero-Python Native C++',
   python_kokoro: 'Optional Kokoro Sidecar',
   python_sidecar: 'Optional Python Sidecar',
+  isolated_python_sidecar: 'Optional Isolated Python Sidecar',
   onnx_runtime: 'ONNX Weights',
 };
 
@@ -268,7 +269,7 @@ export const ModelCatalog: React.FC = () => {
     setSortBy('max_quality');
   };
 
-  const handleInstallRuntime = async (pkg: 'kokoro' | 'piper' | 'whisper' | 'chatterbox' | 'kitten' | 'canto' | 'indicf5' | 'demucs') => {
+  const handleInstallRuntime = async (pkg: 'kokoro' | 'piper' | 'whisper' | 'chatterbox' | 'kitten' | 'canto' | 'indicf5' | 'demucs' | 'pocket') => {
     setRuntimeBusy(`install-${pkg}`);
     setMessage(null);
     try {
@@ -285,7 +286,7 @@ export const ModelCatalog: React.FC = () => {
     }
   };
 
-  const handleStartSidecar = async (backend: 'auto' | 'omnivoice' | 'indicf5' | 'kokoro', port: number) => {
+  const handleStartSidecar = async (backend: 'auto' | 'omnivoice' | 'indicf5' | 'kokoro' | 'pocket', port: number) => {
     setRuntimeBusy(`start-${backend}`);
     setMessage({
       text: `Starting neural sidecar (${backend}) on :${port} — initializing runtime…`,
@@ -810,6 +811,30 @@ export const ModelCatalog: React.FC = () => {
                         <span>IndicF5</span>
                       </button>
                     )}
+                    {!runtimes.neural_sidecar.running && runtimes.python_packages.pocket && (
+                      <button
+                        type="button"
+                        disabled={runtimeBusy !== null}
+                        onClick={() => handleStartSidecar('pocket', 9000)}
+                        className="vf-btn h-7 text-2xs"
+                        title="Start Kyutai Pocket TTS (CPU-first, preset voices; cloning with gated weights)"
+                      >
+                        {runtimeBusy === 'start-pocket' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
+                        <span>Start Pocket TTS</span>
+                      </button>
+                    )}
+                    {!runtimes.python_packages.pocket && runtimes.python_available && (
+                      <button
+                        type="button"
+                        disabled={runtimeBusy !== null}
+                        onClick={() => handleInstallRuntime('pocket')}
+                        className="vf-btn h-7 text-2xs"
+                        title="Install Pocket TTS 4.0.1 (CPU-first, ~219 MB model)"
+                      >
+                        {runtimeBusy === 'install-pocket' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+                        <span>Pocket TTS</span>
+                      </button>
+                    )}
                     {(!runtimes.python_packages.whisper || !runtimes.python_packages.faster_whisper) && runtimes.python_available && (
                       <button
                         type="button"
@@ -937,7 +962,7 @@ export const ModelCatalog: React.FC = () => {
             <p className="text-2xs text-content-muted leading-snug">
               {hostHardware.gpus.some((g) => g.has_cuda || g.has_mps)
                 ? 'GPU acceleration detected: OmniVoice 600+ (FP16), IndicF5, and Kokoro-82M deliver maximum cloning realism.'
-                : 'CPU host: IndicF5 (Indic), Kokoro-82M (EN/CJK), and Piper Medium provide highest natural clarity.'}
+                : 'CPU host: IndicF5 (Indic), Kokoro-82M (EN/CJK), Pocket TTS (fast English), and Piper Medium provide highest natural clarity.'}
             </p>
           </section>
         )}

@@ -88,6 +88,11 @@ fn is_tier1_native_runtime(item: &CatalogItem) -> bool {
 }
 
 fn is_eligible(item: &CatalogItem, hardware: &HardwareProfile) -> bool {
+    // Optional backends that require a separate, non-default Python environment
+    // (e.g. VoxCPM2) must stay explicit user installs, never auto-selected.
+    if item.runtime_requirement == "isolated_python_sidecar" {
+        return false;
+    }
     let fit = item
         .system_fit
         .clone()

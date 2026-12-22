@@ -45,7 +45,7 @@ impl HardwareProbe {
         };
 
         let simd = Self::detect_simd();
-        let gpus = Self::detect_gpus(&os);
+        let gpus = Self::detect_gpus(&os, &arch, total_memory_mb);
         let assigned_tier = Self::determine_tier(total_memory_mb, cpu_physical_cores, &simd, &gpus);
         let recommended_engines = Self::recommend_engines(assigned_tier);
 
@@ -94,45 +94,38 @@ impl HardwareProbe {
         }
     }
 
-    fn detect_gpus(_os: &str) -> Vec<GpuAccelerator> {
-        let mut gpus = Self::query_nvidia_smi();
+    fn detect_gpus(os: &str, arch: &str, total_memory_mb: u64) -> Vec<GpuAccelerator> {
+        let nvidia = Self::query_nvidia_smi();
+        Self::assemble_gpus(os, arch, nvidia, total_memory_mb)
+    }
 
-        if gpus.is_empty() {
-            if let Ok(path) = std::env::var("CUDA_PATH") {
-                gpus.push(GpuAccelerator {
-                    name: format!("NVIDIA CUDA Runtime ({})", path),
-                    vram_mb: 4096,
-                    has_cuda: true,
-                    has_mps: false,
-                    has_directml: cfg!(target_os = "windows"),
-                });
-            }
+    /// Combine real accelerator probes with platform facts. Never fabricate an
+    /// accelerator from environment variables or assume a GPU exists on a host
+    /// where nothing was detected.
+    pub(crate) fn assemble_gpus(
+        os: &str,
+        arch: &str,
+        nvidia_smi: Vec<GpuAccelerator>,
+        total_memory_mb: u64,
+    ) -> Vec<GpuAccelerator> {
+        if !nvidia_smi.is_empty() {
+            return nvidia_smi;
         }
 
-        #[cfg(target_os = "macos")]
-        if gpus.is_empty() && std::env::consts::ARCH == "aarch64" {
-            gpus.push(GpuAccelerator {
-                name: "Apple Silicon Neural Engine / Metal".to_string(),
-                vram_mb: 16384,
+        let is_macos = os.eq_ignore_ascii_case("macos") || os.eq_ignore_ascii_case("darwin");
+        if is_macos && arch.eq_ignore_ascii_case("aarch64") && total_memory_mb > 0 {
+            // Apple Silicon uses unified memory: the GPU can address system RAM,
+            // so report the real installed memory rather than a fixed 16 GB.
+            return vec![GpuAccelerator {
+                name: "Apple Silicon GPU (Metal / unified memory)".to_string(),
+                vram_mb: total_memory_mb,
                 has_cuda: false,
                 has_mps: true,
                 has_directml: false,
-            });
+            }];
         }
 
-        #[cfg(target_os = "windows")]
-        if gpus.is_empty() {
-            // DirectML fallback capability on Windows when no NVIDIA driver/nvidia-smi is present
-            gpus.push(GpuAccelerator {
-                name: "DirectML GPU Hardware Adapter".to_string(),
-                vram_mb: 2048,
-                has_cuda: false,
-                has_mps: false,
-                has_directml: true,
-            });
-        }
-
-        gpus
+        Vec::new()
     }
 
     /// Query `nvidia-smi` for exact GPU model name(s) and VRAM capacity in MiB.
@@ -179,14 +172,16 @@ impl HardwareProbe {
             }
             if let Some((raw_name, raw_vram)) = trimmed.rsplit_once(',') {
                 let name = raw_name.trim();
-                let vram_mb = raw_vram.trim().parse::<u64>().unwrap_or(0);
+                let Ok(vram_mb) = raw_vram.trim().parse::<u64>() else {
+                    continue;
+                };
                 if !name.is_empty() && vram_mb > 0 {
                     gpus.push(GpuAccelerator {
                         name: name.to_string(),
                         vram_mb,
                         has_cuda: true,
                         has_mps: false,
-                        has_directml: cfg!(target_os = "windows"),
+                        has_directml: false,
                     });
                 }
             }
@@ -194,7 +189,7 @@ impl HardwareProbe {
         gpus
     }
 
-    fn determine_tier(
+    pub(crate) fn determine_tier(
         total_ram_mb: u64,
         _cores: usize,
         simd: &SimdSupport,
@@ -214,26 +209,27 @@ impl HardwareProbe {
         }
     }
 
-    fn recommend_engines(tier: HardwareTier) -> Vec<String> {
+    pub(crate) fn recommend_engines(tier: HardwareTier) -> Vec<String> {
         match tier {
             HardwareTier::Tier4Enterprise => vec![
                 "qwen3-tts".to_string(),
-                "kokoro-82m-cuda".to_string(),
-                "piper-onnx".to_string(),
+                "kokoro".to_string(),
+                "piper-tts".to_string(),
                 "edge-tts".to_string(),
             ],
             HardwareTier::Tier3Pro => vec![
-                "kokoro-82m-gpu".to_string(),
-                "kittentts".to_string(),
-                "piper-onnx".to_string(),
+                "kokoro".to_string(),
+                "piper-tts".to_string(),
+                "pocket-tts".to_string(),
                 "edge-tts".to_string(),
             ],
             HardwareTier::Tier2Standard => vec![
-                "piper-onnx".to_string(),
-                "kokoro-82m-cpu".to_string(),
+                "piper-tts".to_string(),
+                "pocket-tts".to_string(),
+                "kokoro".to_string(),
                 "edge-tts".to_string(),
             ],
-            HardwareTier::Tier1Minimal => vec!["edge-tts".to_string(), "piper-low-cpu".to_string()],
+            HardwareTier::Tier1Minimal => vec!["piper-tts".to_string(), "edge-tts".to_string()],
         }
     }
 }

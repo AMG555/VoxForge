@@ -111,6 +111,32 @@ const ENGINE_DESCRIPTORS: Record<string, EngineDescriptor> = {
       dot: 'bg-caution',
     },
   },
+  'pocket-tts': {
+    name: 'Pocket TTS CPU Engine',
+    category: 'Compact CPU-First Sidecar',
+    description: 'Fast CPU-first preset-voice synthesis; voice cloning requires gated weights.',
+    statusBadge: {
+      label: 'Optional sidecar',
+      dot: 'bg-content-muted',
+    },
+    action: {
+      label: 'Open Catalog',
+      tab: 'catalog',
+    },
+  },
+  'voxcpm2': {
+    name: 'VoxCPM2 Multilingual Engine',
+    category: 'Optional Isolated Heavy Sidecar',
+    description: 'High-fidelity cloning model requiring an isolated Python 3.10-3.12 + CUDA environment.',
+    statusBadge: {
+      label: 'Isolated install only',
+      dot: 'bg-content-muted',
+    },
+    action: {
+      label: 'Open Catalog',
+      tab: 'catalog',
+    },
+  },
   'mock-tts': {
     name: 'In-Memory Synthesis Benchmark Harness',
     category: 'Mathematical Test Harness',

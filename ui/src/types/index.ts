@@ -435,6 +435,7 @@ export interface PythonPackagesStatus {
   indicf5?: boolean;
   f5_tts?: boolean;
   demucs?: boolean;
+  pocket?: boolean;
 }
 
 export interface SynthesisMetadata {

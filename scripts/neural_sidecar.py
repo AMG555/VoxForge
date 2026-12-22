@@ -113,6 +113,7 @@ MIN_REFERENCE_SECONDS = 0.25
 ACTIVE_BACKEND: Optional[str] = None
 ACTIVE_DEVICE: Optional[str] = None
 _ACTIVE_MODEL_TAG: Optional[str] = None
+_POCKET_CLONING: bool = False
 _DEVICE_FALLBACK_REASON: Optional[str] = None
 _LOAD_ERROR: Optional[str] = None
 _LAST_DECODE_ERROR: Optional[str] = None
@@ -164,6 +165,7 @@ _CLONING_CAPABLE_BACKENDS = {
     "cosyvoice3",
     "cosyvoice",
     "f5tts",
+    "voxcpm",
 }
 
 
@@ -1089,6 +1091,8 @@ def _default_num_steps() -> int:
 
 
 def _is_cloning_capable(backend: Optional[str]) -> bool:
+    if backend == "pocket":
+        return bool(_POCKET_CLONING)
     return bool(backend) and backend in _CLONING_CAPABLE_BACKENDS
 
 
@@ -1110,6 +1114,8 @@ def _available_backends() -> Dict[str, bool]:
             ("kokoro", "kokoro"),
             ("kitten", "kittenml"),
             ("canto", "canto_tts"),
+            ("pocket", "pocket_tts"),
+            ("voxcpm", "voxcpm"),
             ("whisper", "whisper"),
             ("faster_whisper", "faster_whisper"),
             ("demucs", "demucs"),
@@ -2793,9 +2799,70 @@ def _load_canto(_device: str) -> bool:
         return False
 
 
+def _load_pocket(_device: str) -> bool:
+    """Load Kyutai Pocket TTS (CPU-first; cloning depends on gated weights)."""
+    global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE, _ACTIVE_MODEL_TAG, _POCKET_CLONING, _LOAD_ERROR
+    try:
+        from pocket_tts import TTSModel
+
+        language = os.environ.get("POCKET_TTS_LANGUAGE", "english").strip() or "english"
+        quantize = os.environ.get("POCKET_TTS_QUANTIZE", "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
+        log.info("Loading Pocket TTS (language=%s, quantize=%s, CPU)...", language, quantize)
+        model = TTSModel.load_model(language=language, quantize=quantize)
+        _POCKET_CLONING = bool(getattr(model, "has_voice_cloning", False))
+        _tts_model = model
+        ACTIVE_BACKEND = "pocket"
+        ACTIVE_DEVICE = "cpu"
+        _ACTIVE_MODEL_TAG = f"pocket:kyutai/{language}"
+        _LOAD_ERROR = None
+        log.info(
+            "Pocket TTS loaded (CPU, cloning=%s, sample_rate=%s)",
+            _POCKET_CLONING,
+            getattr(model, "sample_rate", 24000),
+        )
+        return True
+    except Exception as exc:
+        _POCKET_CLONING = False
+        log.debug("Pocket TTS unavailable: %s", exc)
+        return False
+
+
+def _load_voxcpm(device: str) -> bool:
+    """Load VoxCPM2 in an isolated environment (heavy; not part of default pins)."""
+    global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE, _ACTIVE_MODEL_TAG, _LOAD_ERROR
+    try:
+        from voxcpm import VoxCPM
+
+        repo = os.environ.get("VOXCPM_MODEL", "openbmb/VoxCPM2").strip() or "openbmb/VoxCPM2"
+        target_device = "cuda" if device == "cuda" else ("mps" if device == "mps" else "cpu")
+        log.info("Loading VoxCPM (%s) on %s (denoiser off, compile off)...", repo, target_device)
+        model = VoxCPM.from_pretrained(
+            repo,
+            load_denoiser=False,
+            optimize=False,
+            device=target_device,
+        )
+        actual_device = str(getattr(getattr(model, "tts_model", None), "device", target_device))
+        _tts_model = model
+        ACTIVE_BACKEND = "voxcpm"
+        ACTIVE_DEVICE = actual_device
+        _ACTIVE_MODEL_TAG = f"voxcpm:{repo}"
+        _LOAD_ERROR = None
+        log.info("VoxCPM loaded (%s)", actual_device)
+        return True
+    except Exception as exc:
+        log.debug("VoxCPM unavailable: %s", exc)
+        return False
+
+
 def load_backend(preferred: Optional[str] = None) -> bool:
     global ACTIVE_BACKEND, ACTIVE_DEVICE, _DEVICE_FALLBACK_REASON, _LOAD_ERROR, _tts_model
-    global _ACTIVE_MODEL_TAG
+    global _ACTIVE_MODEL_TAG, _POCKET_CLONING
     _configure_runtime_resources()
     ACTIVE_BACKEND = None
     ACTIVE_DEVICE = None
@@ -2803,11 +2870,12 @@ def load_backend(preferred: Optional[str] = None) -> bool:
     _tts_model = None
     _DEVICE_FALLBACK_REASON = None
     _LOAD_ERROR = None
+    _POCKET_CLONING = False
     device = detect_device()
     order = (
         [preferred]
         if preferred
-        else ["omnivoice", "indicf5", "chatterbox", "cosyvoice3", "cosyvoice", "f5tts", "kokoro", "kitten", "canto"]
+        else ["omnivoice", "indicf5", "chatterbox", "cosyvoice3", "cosyvoice", "f5tts", "kokoro", "kitten", "canto", "pocket"]
     )
     loaders = {
         "omnivoice": _load_omnivoice,
@@ -2819,6 +2887,8 @@ def load_backend(preferred: Optional[str] = None) -> bool:
         "kokoro": _load_kokoro,
         "kitten": _load_kitten,
         "canto": _load_canto,
+        "pocket": _load_pocket,
+        "voxcpm": _load_voxcpm,
     }
     for name in order:
         loader = loaders.get(name)
@@ -2840,7 +2910,7 @@ def load_backend(preferred: Optional[str] = None) -> bool:
     log.info("Install one of the following optional sidecar backends if desired:")
     log.info("  1. pip install omnivoice")
     log.info("  2. pip install chatterbox-tts")
-    log.info("  3. pip install kittenml | pip install canto-tts")
+    log.info("  3. pip install kittenml | pip install canto-tts | pip install pocket-tts==4.0.1")
     return False
 
 
@@ -4378,7 +4448,11 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
 
             # Auto-transcribe if transcript missing or invalidated after slicing (>20s clips)
             reference_duration_s = float(win_samples.size) / float(max(ref_sr, 1))
-            if not cleaned_transcript and ACTIVE_BACKEND in _CLONING_CAPABLE_BACKENDS:
+            if (
+                not cleaned_transcript
+                and ACTIVE_BACKEND != "pocket"
+                and _is_cloning_capable(ACTIVE_BACKEND)
+            ):
                 if reference_duration_s < 1.5:
                     _meta_warn(
                         "Reference clip is shorter than 1.5s; skipping automatic "
@@ -4673,6 +4747,61 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                 if os.path.exists(out_wav):
                     os.unlink(out_wav)
 
+        elif ACTIVE_BACKEND == "pocket":
+            pocket_voice = (
+                str(body.get("voice") or "").strip()
+                or os.environ.get("POCKET_TTS_VOICE", "").strip()
+                or "alba"
+            )
+            cloning = bool(getattr(_tts_model, "has_voice_cloning", False))
+            if tmp_path:
+                if not cloning:
+                    raise ValueError(
+                        "Pocket TTS voice cloning requires the gated kyutai/pocket-tts "
+                        "weights and a logged-in Hugging Face account. The non-gated "
+                        "pocket-tts-without-voice-cloning model only supports preset "
+                        f"voices (e.g. '{pocket_voice}')."
+                    )
+                prompt_state = _tts_model.get_state_for_audio_prompt(
+                    Path(tmp_path), truncate=True
+                )
+            else:
+                prompt_state = _tts_model.get_state_for_audio_prompt(pocket_voice)
+            if abs(speed - 1.0) > 1e-3:
+                _meta_warn("Pocket TTS does not support speed control; using native pace.")
+            generated = _tts_model.generate_audio(prompt_state, text)
+            if hasattr(generated, "detach"):
+                generated = generated.detach()
+            if hasattr(generated, "cpu"):
+                generated = generated.cpu()
+            if hasattr(generated, "numpy"):
+                generated = generated.numpy()
+            arr = np.asarray(generated, dtype=np.float32)
+            if arr.ndim == 2:
+                # Pocket returns [channels, samples]; average channels to mono.
+                arr = arr.mean(axis=0)
+            audio_f32 = sanitize_audio(arr.reshape(-1))
+            sr_out = int(getattr(_tts_model, "sample_rate", 24000))
+
+        elif ACTIVE_BACKEND == "voxcpm":
+            vox_kw: Dict[str, Any] = {
+                "text": text,
+                "inference_timesteps": max(4, min(16, refinement_steps)),
+            }
+            if tmp_path:
+                vox_kw["reference_wav_path"] = str(tmp_path)
+            if abs(speed - 1.0) > 1e-3:
+                _meta_warn("VoxCPM does not support speed control; using native pace.")
+            wav = _tts_model.generate(**vox_kw)
+            audio_f32 = _extract_audio_array(wav)
+            sr_out = int(
+                getattr(
+                    getattr(_tts_model, "tts_model", None),
+                    "sample_rate",
+                    getattr(_tts_model, "sample_rate", 44100),
+                )
+            )
+
         else:
             raise RuntimeError(f"No active neural backend loaded (ACTIVE_BACKEND={ACTIVE_BACKEND})")
 
@@ -4919,7 +5048,7 @@ def main():
     parser = argparse.ArgumentParser(description="VoxForge Neural Sidecar")
     parser.add_argument(
         "--backend",
-        choices=["omnivoice", "indicf5", "chatterbox", "cosyvoice", "cosyvoice3", "f5tts", "kokoro", "kitten", "canto"],
+        choices=["omnivoice", "indicf5", "chatterbox", "cosyvoice", "cosyvoice3", "f5tts", "kokoro", "kitten", "canto", "pocket", "voxcpm"],
         default=None,
     )
     parser.add_argument(
@@ -4937,7 +5066,7 @@ def main():
             _LOAD_ERROR or "unknown error",
             args.port,
         )
-    if loaded and ACTIVE_BACKEND in _CLONING_CAPABLE_BACKENDS:
+    if loaded and ACTIVE_BACKEND != "pocket" and _is_cloning_capable(ACTIVE_BACKEND):
         _prefetch_malayalam_asr_async()
     server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), SidecarHandler)
     log.info(

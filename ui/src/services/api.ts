@@ -960,7 +960,7 @@ export const api = {
   },
 
   async startSidecar(
-    backend: 'auto' | 'omnivoice' | 'indicf5' | 'chatterbox' | 'cosyvoice' | 'f5tts' | 'kokoro' | 'kitten' | 'canto' = 'auto',
+    backend: 'auto' | 'omnivoice' | 'indicf5' | 'chatterbox' | 'cosyvoice' | 'f5tts' | 'kokoro' | 'kitten' | 'canto' | 'pocket' | 'voxcpm' = 'auto',
     port?: number
   ): Promise<{ status: string; backend: string; port: number; url: string; message: string }> {
     const res = await longRequest(`${BASE_URL}/v1/system/sidecar/start`, {
@@ -989,7 +989,7 @@ export const api = {
   },
 
   async installRuntimePackage(
-    pkg: 'kokoro' | 'piper' | 'whisper' | 'chatterbox' | 'kitten' | 'canto' | 'indicf5' | 'demucs'
+    pkg: 'kokoro' | 'piper' | 'whisper' | 'chatterbox' | 'kitten' | 'canto' | 'indicf5' | 'demucs' | 'pocket'
   ): Promise<{ status: string; package: string; installed_specs: string[]; message: string }> {
     const res = await longRequest(`${BASE_URL}/v1/system/runtimes/install`, {
       method: 'POST',
