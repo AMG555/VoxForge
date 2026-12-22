@@ -1522,6 +1522,7 @@ mod tests {
             initially_installed.len()
         );
         assert!(result["failed_model_ids"].as_array().unwrap().is_empty());
+        assert!(result["skipped_restricted_ids"].is_array());
 
         let req = Request::builder()
             .uri("/v1/catalog/max-setup")
@@ -1536,6 +1537,101 @@ mod tests {
             after["installed_count"],
             after["items"].as_array().unwrap().len()
         );
+    }
+
+    #[tokio::test]
+    async fn test_restricted_model_install_requires_license_acknowledgment() {
+        let state = setup_test_state(None).await;
+        let app = create_app(state);
+
+        // Blocking and background installs must both reject without ack.
+        for uri in [
+            "/v1/catalog/models/supertonic-3/install",
+            "/v1/catalog/models/supertonic-3/install?background=true",
+            "/v1/catalog/models/supertonic-3/install?acknowledge_license=false",
+        ] {
+            let req = Request::builder()
+                .method("POST")
+                .uri(uri)
+                .body(Body::empty())
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::CONFLICT, "{uri}");
+            let body = res.into_body().collect().await.unwrap().to_bytes();
+            let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(
+                problem["type"],
+                "https://voxforge.org/errors/license-acknowledgment-required"
+            );
+            assert!(problem["detail"]
+                .as_str()
+                .unwrap()
+                .contains("acknowledge_license=true"));
+        }
+
+        let req = Request::builder()
+            .uri("/v1/catalog/models/supertonic-3")
+            .body(Body::empty())
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let item: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(item["status"], "available");
+        assert_eq!(item["license_risk"], "restricted");
+
+        // The camelCase alias with true unlocks the restricted install.
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/catalog/models/supertonic-3/install?acknowledgeLicense=true")
+            .body(Body::empty())
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let installed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(installed["status"], "installed");
+    }
+
+    #[tokio::test]
+    async fn test_max_setup_excludes_restricted_unless_acknowledged() {
+        let state = setup_test_state(None).await;
+        let app = create_app(state);
+
+        let req = Request::builder()
+            .uri("/v1/catalog/max-setup")
+            .body(Body::empty())
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let plan: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let skipped: Vec<String> = plan["skipped_restricted_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        for item in plan["items"].as_array().unwrap() {
+            let risk = item["license_risk"].as_str().unwrap();
+            assert_eq!(risk, "permissive", "default plan must stay permissive");
+            assert!(!skipped.contains(&item["id"].as_str().unwrap().to_string()));
+        }
+
+        let req = Request::builder()
+            .uri("/v1/catalog/max-setup?acknowledge_license=true")
+            .body(Body::empty())
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let acked: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(acked["skipped_restricted_ids"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert!(acked["items"].as_array().unwrap().iter().any(|item| {
+            item["license_risk"] == "restricted" || item["license_risk"] == "unknown"
+        }));
     }
 
     #[tokio::test]

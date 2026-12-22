@@ -159,6 +159,7 @@ Browses the local open-weights neural model catalogue.
 Downloads and verifies neural model weight packages into the local cache.
 - **Inputs:**
   - `model_id` (*string, required*): Model package ID (e.g. `kokoro-v0_19`, `piper-en-lessac-medium`).
+  - `acknowledge_license` (*boolean, optional, default false*): Required to install restricted or unverified-licence models (for example `omnivoice-base`, `f5-tts-v1`, `supertonic-3`, `kitten-tts-2`, `indextts-2_5`). Without it, the tool returns an error naming the upstream terms.
 - **Output:** Installation status, model ID, display name, and local cache path.
 
 ### 13. `benchmark_engine`

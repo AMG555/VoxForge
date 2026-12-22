@@ -264,6 +264,9 @@ enum ModelsCommands {
     Install {
         /// Model identifier to install (e.g. kokoro-v0_19, piper-en-lessac-medium)
         id: String,
+        /// Explicitly acknowledge restricted or unverified upstream model licence terms
+        #[arg(long, default_value_t = false)]
+        acknowledge_license: bool,
     },
 }
 
@@ -978,7 +981,30 @@ async fn run_models(args: ModelsArgs) -> Result<()> {
                 );
             }
         }
-        ModelsCommands::Install { id } => {
+        ModelsCommands::Install {
+            id,
+            acknowledge_license,
+        } => {
+            if !acknowledge_license {
+                if let Some(item) = catalog.get(&id).await {
+                    if item.requires_license_acknowledgment() {
+                        let license_label = if item.license.trim().is_empty() {
+                            "no license declared"
+                        } else {
+                            item.license.as_str()
+                        };
+                        let link = if item.license_url.trim().is_empty() {
+                            String::new()
+                        } else {
+                            format!(" See {} for upstream terms.", item.license_url)
+                        };
+                        anyhow::bail!(
+                            "License acknowledgment required for model '{}' (terms: {license_label}). Re-run with --acknowledge-license to confirm you will comply with the upstream license.{link}",
+                            item.id
+                        );
+                    }
+                }
+            }
             info!(
                 "Initiating download and installation for model package '{}'...",
                 id

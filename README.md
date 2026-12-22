@@ -30,7 +30,7 @@
 
 > [!TIP]
 > **Local-first by default — know which engine leaves the machine**  
-> Piper, Kokoro, Qwen3-TTS and Whisper run on your hardware. Edge-TTS is a Microsoft cloud relay and streams the requested text for synthesis; select a local engine for air-gapped work. The auto-updater checks GitHub Releases at startup unless `VOXFORGE_DISABLE_UPDATE_CHECK=1` is set. No telemetry, no voice recordings uploaded, no tracking.
+> Piper, Kokoro, Qwen3-TTS and Whisper run on your hardware. Edge-TTS is a Microsoft cloud relay and streams the requested text for synthesis; the UI shows a first-use disclosure before the first Edge-TTS request, and you can select a local engine for air-gapped work. Restricted or non-commercial model weights (OmniVoice, F5-TTS, KittenTTS 2, Supertonic, IndexTTS-2) are never bundled and require explicit license acknowledgment before download. Optional Python sidecar dependencies are pinned to exact versions. The auto-updater checks GitHub Releases at startup unless `VOXFORGE_DISABLE_UPDATE_CHECK=1` is set. No telemetry, no voice recordings uploaded, no tracking.
 
 ---
 
@@ -436,4 +436,4 @@ VoxForge is licensed under the **GNU Affero General Public License v3.0 only** (
 
 This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
 
-If you run a modified version of VoxForge as a network service, the AGPL requires you to offer its users the corresponding source code (see sections 5 and 13 of the license). Model weights downloaded by VoxForge remain governed by their own upstream licenses; see [Model Provenance, Checksums & Licences](docs/model-provenance.md).
+If you run a modified version of VoxForge as a network service, the AGPL requires you to offer its users the corresponding source code (see sections 5 and 13 of the license). Model weights downloaded by VoxForge remain governed by their own upstream licenses; see [Model Provenance, Checksums & Licences](docs/model-provenance.md). VoxForge does not bundle third-party weights, requires explicit acknowledgment for restricted/non-commercial or unverified models, and gates cloud engines such as Edge-TTS behind a first-use disclosure.

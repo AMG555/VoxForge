@@ -1716,14 +1716,24 @@ pub fn resolve_sidecar_launch_args(
 
 pub fn resolve_runtime_install_packages(target: &str) -> Result<Vec<&'static str>, String> {
     match target.trim().to_ascii_lowercase().as_str() {
-        "kokoro" => Ok(vec!["kokoro>=0.9.4", "soundfile", "misaki[en]"]),
-        "piper" => Ok(vec!["piper-tts", "pathvalidate"]),
-        "whisper" => Ok(vec!["openai-whisper", "faster-whisper"]),
-        "chatterbox" => Ok(vec!["chatterbox-tts"]),
-        "kitten" => Ok(vec!["kittenml"]),
-        "canto" => Ok(vec!["canto-tts"]),
-        "indicf5" => Ok(vec!["transformers", "accelerate", "soundfile", "scipy", "f5-tts"]),
-        "demucs" => Ok(vec!["demucs"]),
+        "kokoro" => Ok(vec![
+            "kokoro==0.9.4",
+            "soundfile==0.14.0",
+            "misaki[en]==0.9.4",
+        ]),
+        "piper" => Ok(vec!["piper-tts==1.9.2", "pathvalidate==3.3.1"]),
+        "whisper" => Ok(vec!["openai-whisper==20250625", "faster-whisper==1.2.1"]),
+        "chatterbox" => Ok(vec!["chatterbox-tts==0.1.7"]),
+        "kitten" => Ok(vec!["kittenml==0.9.9"]),
+        "canto" => Ok(vec!["canto-tts==0.1.4"]),
+        "indicf5" => Ok(vec![
+            "transformers==5.3.0",
+            "accelerate==1.16.0",
+            "soundfile==0.14.0",
+            "scipy==1.15.3",
+            "f5-tts==1.2.0",
+        ]),
+        "demucs" => Ok(vec!["demucs==4.1.0"]),
         other => Err(format!(
             "Unknown runtime package '{other}'. Allowed: kokoro, piper, whisper, chatterbox, kitten, canto, indicf5, demucs."
         )),
@@ -3419,36 +3429,60 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
     fn test_runtime_allowlists() {
         assert_eq!(
             resolve_runtime_install_packages("kokoro").unwrap(),
-            vec!["kokoro>=0.9.4", "soundfile", "misaki[en]"]
+            vec!["kokoro==0.9.4", "soundfile==0.14.0", "misaki[en]==0.9.4"]
         );
         assert_eq!(
             resolve_runtime_install_packages("piper").unwrap(),
-            vec!["piper-tts", "pathvalidate"]
+            vec!["piper-tts==1.9.2", "pathvalidate==3.3.1"]
         );
         assert_eq!(
             resolve_runtime_install_packages("whisper").unwrap(),
-            vec!["openai-whisper", "faster-whisper"]
+            vec!["openai-whisper==20250625", "faster-whisper==1.2.1"]
         );
         assert_eq!(
             resolve_runtime_install_packages("chatterbox").unwrap(),
-            vec!["chatterbox-tts"]
+            vec!["chatterbox-tts==0.1.7"]
         );
         assert_eq!(
             resolve_runtime_install_packages("kitten").unwrap(),
-            vec!["kittenml"]
+            vec!["kittenml==0.9.9"]
         );
         assert_eq!(
             resolve_runtime_install_packages("canto").unwrap(),
-            vec!["canto-tts"]
+            vec!["canto-tts==0.1.4"]
         );
         assert_eq!(
             resolve_runtime_install_packages("indicf5").unwrap(),
-            vec!["transformers", "accelerate", "soundfile", "scipy", "f5-tts"]
+            vec![
+                "transformers==5.3.0",
+                "accelerate==1.16.0",
+                "soundfile==0.14.0",
+                "scipy==1.15.3",
+                "f5-tts==1.2.0"
+            ]
         );
         assert_eq!(
             resolve_runtime_install_packages("demucs").unwrap(),
-            vec!["demucs"]
+            vec!["demucs==4.1.0"]
         );
+        for target in [
+            "kokoro",
+            "piper",
+            "whisper",
+            "chatterbox",
+            "kitten",
+            "canto",
+            "indicf5",
+            "demucs",
+        ] {
+            assert!(
+                resolve_runtime_install_packages(target)
+                    .unwrap()
+                    .iter()
+                    .all(|spec| spec.contains("==")),
+                "runtime package list for '{target}' must be pinned with == versions"
+            );
+        }
         assert!(resolve_runtime_install_packages("arbitrary; rm -rf /").is_err());
 
         assert_eq!(

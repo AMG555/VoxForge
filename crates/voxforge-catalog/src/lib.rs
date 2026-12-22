@@ -21,7 +21,7 @@ pub use max_setup::{
 };
 pub use mirror_race::{MirrorCandidate, MirrorProbeResult, MirrorRaceManager, MirrorRaceResult};
 pub use models::{
-    assess_system_fit, CatalogItem, ModelFormat, ModelStatus, ModelType, QualityTier,
+    assess_system_fit, CatalogItem, LicenseRisk, ModelFormat, ModelStatus, ModelType, QualityTier,
     SystemFitAssessment, SystemFitTier,
 };
 pub use progress::{InstallPhase, InstallProgress};

@@ -1042,6 +1042,7 @@ Browse the model catalog with optional filters.
       "docs_url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX",
       "license": "Apache-2.0",
       "license_url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX",
+      "license_risk": "permissive",
       "min_ram_mb": 2048,
       "requires_gpu": false,
       "supported_languages": ["en", "es", "fr", "ja", "zh"],
@@ -1062,8 +1063,12 @@ Retrieves details and local installation status for a specific model package.
 
 Downloads, verifies, and installs model weights. Validates that host memory and GPU accelerator meet minimum hardware constraints. If the model is already installed anywhere on the system, returns the existing installed entry instead of downloading it again.
 
+#### Query Parameters
+- `background`: Boolean (`true` / `false`). When true, detaches the download and returns `202 Accepted` with install progress.
+- `acknowledge_license`: Boolean (`true` / `false`), alias `acknowledgeLicense`. Required before installing any model whose `license_risk` is `restricted` or `unknown`. Without it, the endpoint returns `409 Conflict` ProblemDetails with `type: "https://voxforge.org/errors/license-acknowledgment-required"` before any download or background job starts.
+
 #### Response (`200 OK`)
-Returns the updated `CatalogItem` with `status: "installed"` and assigned `local_path`.
+Returns the updated `CatalogItem` with `status: "installed"`, `local_path`, and `license_risk`.
 
 ### `DELETE /v1/catalog/models/{id}`
 
@@ -1073,26 +1078,30 @@ Uninstalls catalogue-managed local model weights, freeing host storage. Returns 
 
 Computes a one-click max-setup plan tailored to the host hardware tier (`TIER_1_MINIMAL` to `TIER_4_ENTERPRISE`). The planner picks the highest-fidelity model for TTS, ASR, and VAD that fits the tier (Tier 1 restricts itself to zero-Python native/ONNX runtimes; Tier 2+ includes a native Piper fallback), then fills the tier budget (3/4/5/7 models) with the highest-ranked compatible extras. Models already installed anywhere on the system remain in the plan as `installed`.
 
+Restricted/unknown-licence models are excluded by default and listed in `skipped_restricted_ids`. Pass `?acknowledge_license=true` (alias `acknowledgeLicense`) to include them after explicit license acknowledgment.
+
 #### Response (`200 OK`)
 ```json
 {
   "tier": "TIER_3_PRO",
   "tier_label": "Tier 3 Pro",
   "title": "Tier 3 Pro max setup",
-  "summary": "1 of 5 recommended models for Tier 3 Pro already installed · 4 to download (1.5 GB).",
+  "summary": "1 of 5 recommended models for Tier 3 Pro already installed · 4 to download (1.5 GB). 2 restricted models excluded pending license acknowledgment.",
   "max_models": 5,
   "total_bytes": 3912187904,
   "missing_bytes": 1600000000,
   "installed_count": 1,
   "missing_count": 4,
+  "skipped_restricted_ids": ["omnivoice-base", "f5-tts-v1"],
   "items": [
     {
-      "id": "omnivoice-base",
+      "id": "kokoro-v0_19",
+      "license_risk": "permissive",
       "role": "tts",
       "reason": "Best studio-flagship text-to-speech that fits Tier 3 Pro (GPU Accelerated).",
       "status": "installed",
       "installed_source": "huggingface_cache",
-      "local_path": "C:\\Users\\me\\.cache\\huggingface\\hub\\...\\model.safetensors"
+      "local_path": "C:\\Users\\me\\.cache\\huggingface\\hub\\...\\model.onnx"
     }
   ]
 }
@@ -1100,7 +1109,7 @@ Computes a one-click max-setup plan tailored to the host hardware tier (`TIER_1_
 
 ### `POST /v1/catalog/max-setup/install`
 
-Installs every missing model in the tier plan sequentially, skipping already-installed models and models with an install already in flight. With `?background=true` returns `202 Accepted` with `queued_model_ids`, `skipped_installed_ids`, `skipped_in_flight_ids`, and current `progress`; poll `/v1/catalog/installs` or `/v1/catalog/installs/{id}`. Without it, blocks and returns `200 OK` with `status: "completed"` or `"partial"` plus `failed_model_ids`.
+Installs every missing model in the tier plan sequentially, skipping already-installed models and models with an install already in flight. Accepts the same `background` and `acknowledge_license` query parameters as `GET /v1/catalog/max-setup`. With `?background=true` returns `202 Accepted` with `queued_model_ids`, `skipped_installed_ids`, `skipped_in_flight_ids`, `skipped_restricted_ids`, and current `progress`; poll `/v1/catalog/installs` or `/v1/catalog/installs/{id}`. Without it, blocks and returns `200 OK` with `status: "completed"` or `"partial"` plus `failed_model_ids`.
 
 ---
 
@@ -1139,7 +1148,7 @@ VoxForge exposes **19 tools**:
 10. **`verify_watermark`**: Detect a previously embedded watermark signature.
 11. **`list_voices`**: Query all available voices across local engines, routers, and cloned profiles.
 12. **`list_models`**: Inspect curated model weights in the local catalog.
-13. **`install_model`**: Download and install a catalog model into the local cache.
+13. **`install_model`**: Download and install a catalog model into the local cache. Restricted or unknown-licence models require `acknowledge_license: true`.
 14. **`benchmark_engine`**: Profile latency, RTF, and throughput of speech engines.
 15. **`get_cluster_status`**: Query host hardware resources and distributed worker cluster status.
 16. **`check_audio`**: Measure duration, sample rate, channels, and loudness of an audio file.

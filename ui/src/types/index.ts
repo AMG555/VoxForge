@@ -165,6 +165,8 @@ export interface SystemFitAssessment {
   reason: string;
 }
 
+export type LicenseRisk = 'permissive' | 'restricted' | 'unknown';
+
 export interface CatalogItem {
   id: string;
   name: string;
@@ -178,6 +180,8 @@ export interface CatalogItem {
   license?: string;
   /** Upstream licence, terms, or model-card page for the weights. */
   license_url?: string;
+  /** Risk classification driving the explicit licence acknowledgment gate. */
+  license_risk?: LicenseRisk;
   pros?: string[];
   cons?: string[];
   best_for?: string[];
@@ -211,6 +215,8 @@ export interface MaxSetupPlan {
   missing_bytes: number;
   installed_count: number;
   missing_count: number;
+  /** Restricted/unknown-licence models excluded unless acknowledged. */
+  skipped_restricted_ids?: string[];
   items: MaxSetupEntry[];
 }
 
@@ -220,6 +226,7 @@ export interface MaxSetupInstallResponse {
   queued_model_ids: string[];
   skipped_installed_ids: string[];
   skipped_in_flight_ids: string[];
+  skipped_restricted_ids?: string[];
   failed_model_ids: string[];
   progress: InstallProgress[];
 }

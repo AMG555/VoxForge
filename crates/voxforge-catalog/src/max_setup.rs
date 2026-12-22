@@ -38,6 +38,10 @@ pub struct MaxSetupPlan {
     pub missing_bytes: u64,
     pub installed_count: usize,
     pub missing_count: usize,
+    /// Restricted/unknown-licence models excluded unless the caller explicitly
+    /// acknowledges their licence terms.
+    #[serde(default)]
+    pub skipped_restricted_ids: Vec<String>,
     pub items: Vec<MaxSetupEntry>,
 }
 
@@ -133,9 +137,13 @@ fn push_selection(
 
 /// Build the max-setup plan from catalogue items (with or without precomputed
 /// `system_fit`) and the detected host hardware profile.
+///
+/// Unless `include_restricted` is true, models whose licence risk is not
+/// permissive are left out of the plan and reported in `skipped_restricted_ids`.
 pub fn build_max_setup_plan(
     mut items: Vec<CatalogItem>,
     hardware: &HardwareProfile,
+    include_restricted: bool,
 ) -> MaxSetupPlan {
     for item in &mut items {
         if item.system_fit.is_none() {
@@ -153,9 +161,19 @@ pub fn build_max_setup_plan(
             .then_with(|| a.id.cmp(&b.id))
     });
 
+    let mut skipped_restricted_ids = Vec::new();
     let eligible: Vec<CatalogItem> = items
         .into_iter()
-        .filter(|item| is_eligible(item, hardware))
+        .filter(|item| {
+            if !is_eligible(item, hardware) {
+                return false;
+            }
+            if !include_restricted && item.requires_license_acknowledgment() {
+                skipped_restricted_ids.push(item.id.clone());
+                return false;
+            }
+            true
+        })
         .collect();
 
     let tier = hardware.assigned_tier;
@@ -315,6 +333,20 @@ pub fn build_max_setup_plan(
         )
     };
 
+    let summary = if skipped_restricted_ids.is_empty() {
+        summary
+    } else {
+        format!(
+            "{summary} {} restricted model{} excluded pending license acknowledgment.",
+            skipped_restricted_ids.len(),
+            if skipped_restricted_ids.len() == 1 {
+                ""
+            } else {
+                "s"
+            }
+        )
+    };
+
     MaxSetupPlan {
         tier,
         tier_label: tier_label.clone(),
@@ -325,6 +357,7 @@ pub fn build_max_setup_plan(
         missing_bytes,
         installed_count,
         missing_count,
+        skipped_restricted_ids,
         items: entries,
     }
 }
@@ -398,6 +431,11 @@ mod tests {
         } else {
             ModelStatus::Available
         };
+        let license_risk = if id == "omnivoice-base" || id == "indextts-2_5" {
+            crate::models::LicenseRisk::Restricted
+        } else {
+            crate::models::LicenseRisk::Permissive
+        };
         CatalogItem {
             id: id.to_string(),
             name: id.to_string(),
@@ -410,6 +448,7 @@ mod tests {
             docs_url: String::new(),
             license: String::new(),
             license_url: String::new(),
+            license_risk,
             pros: Vec::new(),
             cons: Vec::new(),
             best_for: Vec::new(),
@@ -533,7 +572,7 @@ mod tests {
     #[test]
     fn tier1_only_selects_lean_native_runtimes() {
         let hw = hardware(HardwareTier::Tier1Minimal, 2048, 0);
-        let plan = build_max_setup_plan(sample_catalog(), &hw);
+        let plan = build_max_setup_plan(sample_catalog(), &hw, false);
         assert_eq!(plan.max_models, 3);
         assert_eq!(
             ids(&plan),
@@ -548,7 +587,7 @@ mod tests {
     #[test]
     fn tier2_prefers_english_tts_and_covers_all_roles() {
         let hw = hardware(HardwareTier::Tier2Standard, 8192, 0);
-        let plan = build_max_setup_plan(sample_catalog(), &hw);
+        let plan = build_max_setup_plan(sample_catalog(), &hw, false);
         assert_eq!(plan.max_models, 4);
         assert_eq!(
             ids(&plan),
@@ -566,7 +605,7 @@ mod tests {
     #[test]
     fn tier3_gpu_uses_flagship_and_respects_budget() {
         let hw = hardware(HardwareTier::Tier3Pro, 16384, 4096);
-        let plan = build_max_setup_plan(sample_catalog(), &hw);
+        let plan = build_max_setup_plan(sample_catalog(), &hw, true);
         assert_eq!(plan.max_models, 5);
         assert_eq!(plan.items.len(), 5);
         assert_eq!(plan.items[0].model.id, "omnivoice-base");
@@ -574,14 +613,34 @@ mod tests {
         assert_eq!(plan.installed_count, 1);
         assert_eq!(plan.missing_count, 4);
         assert!(plan.missing_bytes < plan.total_bytes);
+        assert!(plan.skipped_restricted_ids.is_empty());
         assert!(!missing_model_ids(&plan).contains(&"omnivoice-base".to_string()));
         assert!(installed_model_ids(&plan).contains(&"omnivoice-base".to_string()));
     }
 
     #[test]
+    fn default_plan_excludes_restricted_models_and_reports_them() {
+        let hw = hardware(HardwareTier::Tier3Pro, 16384, 4096);
+        let plan = build_max_setup_plan(sample_catalog(), &hw, false);
+        let selected = ids(&plan);
+        assert!(!selected.contains(&"omnivoice-base"));
+        assert!(!selected.contains(&"indextts-2_5"));
+        assert!(plan
+            .skipped_restricted_ids
+            .contains(&"omnivoice-base".to_string()));
+        assert!(plan
+            .skipped_restricted_ids
+            .contains(&"indextts-2_5".to_string()));
+        assert!(plan
+            .items
+            .iter()
+            .all(|entry| !entry.model.requires_license_acknowledgment()));
+    }
+
+    #[test]
     fn tier4_includes_three_top_extras() {
         let hw = hardware(HardwareTier::Tier4Enterprise, 32768, 8192);
-        let plan = build_max_setup_plan(sample_catalog(), &hw);
+        let plan = build_max_setup_plan(sample_catalog(), &hw, true);
         assert_eq!(plan.max_models, 7);
         assert_eq!(plan.items.len(), 7);
         let extra_roles = plan

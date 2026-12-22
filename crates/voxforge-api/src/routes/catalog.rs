@@ -18,7 +18,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use voxforge_catalog::{
     installed_model_ids, missing_model_ids, CatalogItem, InstallPhase, InstallProgress,
-    MaxSetupPlan, ModelType,
+    LicenseRisk, MaxSetupPlan, ModelType,
 };
 use voxforge_core::error::ProblemDetails;
 use voxforge_hardware::HardwareProfile;
@@ -34,10 +34,14 @@ pub struct CatalogQuery {
 }
 
 /// `?background=true` detaches the install from the HTTP request.
+/// `?acknowledge_license=true` (alias `acknowledgeLicense`) confirms the caller
+/// accepts restricted or unverified upstream model licence terms.
 #[derive(Debug, Deserialize)]
 pub struct InstallQuery {
     #[serde(default)]
     pub background: Option<bool>,
+    #[serde(default, alias = "acknowledgeLicense")]
+    pub acknowledge_license: Option<bool>,
 }
 
 /// `202 Accepted` body for a background install.
@@ -71,15 +75,61 @@ pub struct MaxSetupInstallResponse {
     pub queued_model_ids: Vec<String>,
     pub skipped_installed_ids: Vec<String>,
     pub skipped_in_flight_ids: Vec<String>,
+    /// Restricted-licence models left out of the plan because acknowledgment
+    /// was not supplied.
+    pub skipped_restricted_ids: Vec<String>,
     pub failed_model_ids: Vec<String>,
     pub progress: Vec<InstallProgress>,
 }
 
+fn license_acknowledgment_problem(
+    item: &CatalogItem,
+    instance: String,
+) -> (StatusCode, Json<ProblemDetails>) {
+    let risk_label = match item.license_risk {
+        LicenseRisk::Restricted => "restricted",
+        LicenseRisk::Unknown => "unverified",
+        LicenseRisk::Permissive => "permissive",
+    };
+    let license_label = if item.license.trim().is_empty() {
+        "no license declared"
+    } else {
+        item.license.as_str()
+    };
+    let license_link = if item.license_url.trim().is_empty() {
+        String::new()
+    } else {
+        format!(" See {} for upstream terms.", item.license_url)
+    };
+    (
+        StatusCode::CONFLICT,
+        Json(ProblemDetails {
+            problem_type: "https://voxforge.org/errors/license-acknowledgment-required".to_string(),
+            title: "License Acknowledgment Required".to_string(),
+            status: 409,
+            detail: format!(
+                "Model '{}' has {} license terms ({license_label}). Re-request with acknowledge_license=true to confirm you will comply with the upstream license.{license_link}",
+                item.id, risk_label
+            ),
+            instance,
+        }),
+    )
+}
+
 /// `GET /v1/catalog/max-setup` — recommended one-click setup for host tier.
-pub async fn get_max_setup_plan(State(state): State<AppState>) -> Json<MaxSetupPlan> {
+///
+/// Restricted/unknown-licence models are excluded unless
+/// `?acknowledge_license=true` (alias `acknowledgeLicense`) is supplied.
+pub async fn get_max_setup_plan(
+    State(state): State<AppState>,
+    Query(query): Query<InstallQuery>,
+) -> Json<MaxSetupPlan> {
     let plan = state
         .model_catalog
-        .max_setup_plan(&state.hardware_profile)
+        .max_setup_plan_with_restricted(
+            &state.hardware_profile,
+            query.acknowledge_license.unwrap_or(false),
+        )
         .await;
     Json(plan)
 }
@@ -95,12 +145,14 @@ pub async fn install_max_setup(
     Query(query): Query<InstallQuery>,
 ) -> Result<Response, (StatusCode, Json<ProblemDetails>)> {
     let background = query.background.unwrap_or(false);
+    let acknowledge_license = query.acknowledge_license.unwrap_or(false);
     let plan = state
         .model_catalog
-        .max_setup_plan(&state.hardware_profile)
+        .max_setup_plan_with_restricted(&state.hardware_profile, acknowledge_license)
         .await;
 
     let skipped_installed_ids = installed_model_ids(&plan);
+    let skipped_restricted_ids = plan.skipped_restricted_ids.clone();
     let mut queued_model_ids = Vec::new();
     let mut skipped_in_flight_ids = Vec::new();
     for id in missing_model_ids(&plan) {
@@ -128,6 +180,7 @@ pub async fn install_max_setup(
                     queued_model_ids,
                     skipped_installed_ids,
                     skipped_in_flight_ids,
+                    skipped_restricted_ids,
                     failed_model_ids: Vec::new(),
                     progress,
                 }),
@@ -153,6 +206,7 @@ pub async fn install_max_setup(
                 queued_model_ids,
                 skipped_installed_ids,
                 skipped_in_flight_ids,
+                skipped_restricted_ids,
                 failed_model_ids: Vec::new(),
                 progress,
             }),
@@ -185,6 +239,7 @@ pub async fn install_max_setup(
             queued_model_ids,
             skipped_installed_ids,
             skipped_in_flight_ids,
+            skipped_restricted_ids,
             failed_model_ids,
             progress,
         }),
@@ -268,6 +323,17 @@ pub async fn install_catalog_model(
     Path(id): Path<String>,
     Query(query): Query<InstallQuery>,
 ) -> Result<axum::response::Response, (StatusCode, Json<ProblemDetails>)> {
+    if !query.acknowledge_license.unwrap_or(false) {
+        if let Some(item) = state.model_catalog.get(&id).await {
+            if item.requires_license_acknowledgment() {
+                return Err(license_acknowledgment_problem(
+                    &item,
+                    format!("/v1/catalog/models/{id}/install"),
+                ));
+            }
+        }
+    }
+
     if query.background.unwrap_or(false) {
         let canonical = voxforge_catalog::ModelCatalogStore::canonical_model_id(&id).to_string();
         // Starting a second download for a model already in flight would reset the

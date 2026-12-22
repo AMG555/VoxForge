@@ -61,6 +61,7 @@ import { VoiceRoster, VoiceSortMode } from './VoiceRoster';
 import { VoiceDesignModal } from './VoiceDesignModal';
 import { VoiceBlendModal } from './VoiceBlendModal';
 import { VoiceMasteringRack } from './VoiceMasteringRack';
+import { ConsentModal } from '../common/ConsentModal';
 import {
   AudioProcessor,
   AudioQualityAssessment,
@@ -114,8 +115,20 @@ export interface VoiceTake {
 const languageLabel = (language?: string | null): string =>
   !language || language.trim().toUpperCase() === 'AUTO' ? 'Auto-detect' : language;
 
-const detectedLanguageOption = (code: string) =>
-  ALL_646_LANGUAGES.find((lang) => lang.code.toLowerCase() === code.toLowerCase());
+const detectedLanguageOption = (code: string) => {
+  return ALL_646_LANGUAGES.find((lang) => lang.code.toLowerCase() === code.toLowerCase());
+};
+
+/** Persisted acknowledgment for the Edge-TTS online Microsoft relay. */
+const EDGE_TTS_CLOUD_ACK_KEY = 'voxforge_edge_tts_cloud_ack';
+
+const hasEdgeTtsCloudAcknowledgment = (): boolean => {
+  try {
+    return window.localStorage.getItem(EDGE_TTS_CLOUD_ACK_KEY) === 'true';
+  } catch {
+    return false;
+  }
+};
 
 interface VoiceLabProps {
   voices: Voice[];
@@ -136,6 +149,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 }) => {
   const dispatch = useAppDispatch();
   const [showEngineGuide, setShowEngineGuide] = useState<boolean>(false);
+  const [showEdgeCloudModal, setShowEdgeCloudModal] = useState<boolean>(false);
   const [showVoiceRoster, setShowVoiceRoster] = useState<boolean>(false);
   const [showInspector, setShowInspector] = useState<boolean>(() =>
     typeof window === 'undefined' ? true : window.innerWidth >= 1280
@@ -1389,12 +1403,43 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     }
   };
 
-  const handleGenerate = async () => {
+  const handleGenerate = async (options?: { skipCloudGate?: boolean }) => {
     if (!text.trim() || !canGenerate) return;
     if (!selectedVoice) {
       setSynthError('No voice is available yet. Wait for the voice roster to load, then try again.');
       return;
     }
+
+    // Ensure target voice matches language family ONLY when a standard preset is active (never override cloned speakers)
+    const isSelectedCustom = isCustomVoice(selectedVoice);
+    let voiceToSynthesize = selectedVoice.id;
+    if (!isSelectedCustom && !manualVoiceOverrideRef.current && autoMatchVoice && detectedLang.suggestedVoiceId) {
+      const currentPrefix = selectedVoice.language ? selectedVoice.language.split('-')[0] : 'en';
+      const targetPrefix = detectedLang.code.split('-')[0];
+      if (currentPrefix !== targetPrefix) {
+        voiceToSynthesize = detectedLang.suggestedVoiceId;
+      }
+    }
+    const effectiveTargetLang =
+      selectedLanguageCode !== 'AUTO'
+        ? selectedLanguageCode
+        : detectedLang.code !== 'unknown'
+        ? detectedLang.nativeTargetCode || detectedLang.code
+        : undefined;
+    const targetVoiceObj = localVoices.find((v) => v.id === voiceToSynthesize) || selectedVoice;
+    const targetModel =
+      targetVoiceObj?.engine_id ||
+      (isCustomVoice(targetVoiceObj) ? 'qwen3-tts' : undefined);
+
+    if (
+      targetVoiceObj?.engine_id === 'edge-tts' &&
+      options?.skipCloudGate !== true &&
+      !hasEdgeTtsCloudAcknowledgment()
+    ) {
+      setShowEdgeCloudModal(true);
+      return;
+    }
+
     synthAbortRef.current?.abort();
     const controller = new AbortController();
     synthAbortRef.current = controller;
@@ -1454,29 +1499,6 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       let blob: Blob;
       const renderStartTime = performance.now();
       const currentSeed = pinnedSeed ?? activeSeed;
-
-      // Ensure target voice matches language family ONLY when a standard preset is active (never override cloned speakers)
-      const isSelectedCustom = isCustomVoice(selectedVoice);
-      let voiceToSynthesize = selectedVoice.id;
-      if (!isSelectedCustom && !manualVoiceOverrideRef.current && autoMatchVoice && detectedLang.suggestedVoiceId) {
-        const currentPrefix = selectedVoice.language ? selectedVoice.language.split('-')[0] : 'en';
-        const targetPrefix = detectedLang.code.split('-')[0];
-        if (currentPrefix !== targetPrefix) {
-          voiceToSynthesize = detectedLang.suggestedVoiceId;
-        }
-      }
-
-      const effectiveTargetLang =
-        selectedLanguageCode !== 'AUTO'
-          ? selectedLanguageCode
-          : detectedLang.code !== 'unknown'
-          ? detectedLang.nativeTargetCode || detectedLang.code
-          : undefined;
-
-      const targetVoiceObj = localVoices.find((v) => v.id === voiceToSynthesize) || selectedVoice;
-      const targetModel =
-        targetVoiceObj?.engine_id ||
-        (isCustomVoice(targetVoiceObj) ? 'qwen3-tts' : undefined);
 
       const synthesisResult = await api.synthesizeDirectWithMeta({
         input: promptText,
@@ -1578,6 +1600,16 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       }
       setIsGenerating(false);
     }
+  };
+
+  const handleConfirmEdgeCloud = () => {
+    try {
+      window.localStorage.setItem(EDGE_TTS_CLOUD_ACK_KEY, 'true');
+    } catch {
+      // Private-mode / quota failures still allow this session to proceed.
+    }
+    setShowEdgeCloudModal(false);
+    void handleGenerate({ skipCloudGate: true });
   };
 
   const handleProviderChange = (provider: 'openrouter' | 'openai' | 'groq' | 'together' | 'custom') => {
@@ -3820,7 +3852,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       )}
                       <button
                         type="button"
-                        onClick={handleGenerate}
+                        onClick={() => void handleGenerate()}
                         disabled={isGenerating || !text.trim()}
                         className="vf-btn vf-btn-primary h-8 px-4"
                       >
@@ -5799,6 +5831,55 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           setSpokenPrompt(newPrompt);
         }}
       />
+
+      {/* Edge-TTS cloud-relay disclosure before first synthesis */}
+      <ConsentModal
+        open={showEdgeCloudModal}
+        eyebrow="Cloud engine disclosure"
+        title="Edge-TTS sends text to Microsoft"
+        icon={<Globe className="w-4 h-4" />}
+        confirmLabel="I understand, synthesize"
+        checkboxLabel="I understand that Edge-TTS sends my text over the internet to the Microsoft Edge online speech relay and is not an offline or private local engine."
+        onClose={() => setShowEdgeCloudModal(false)}
+        onConfirm={handleConfirmEdgeCloud}
+        testId="edge-tts-cloud-modal"
+      >
+        <div className="space-y-2.5">
+          <p>
+            The selected voice uses the{' '}
+            <span className="font-semibold text-content">Microsoft Edge Cloud Relay</span>,
+            not a local model. VoxForge streams the requested text to Microsoft's online
+            neural speech service and receives synthesized audio back.
+          </p>
+          <ul className="rounded-md bg-well border border-line p-2.5 space-y-1.5 text-2xs">
+            <li>• Text leaves this device; do not send confidential or regulated content.</li>
+            <li>• Requires an active internet connection and is unavailable offline.</li>
+            <li>• Use is subject to Microsoft's applicable service terms and availability.</li>
+            <li>• Choose a local engine such as Piper or Kokoro for offline, private synthesis.</li>
+          </ul>
+          <p>
+            Your acknowledgment is stored locally in this browser so you are not prompted on
+            every render. Clear site data to show this warning again.
+          </p>
+          <a
+            href="https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support?tabs=tts"
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(event) => {
+              if (isTauriRuntime()) {
+                event.preventDefault();
+                void openExternalUrl(
+                  'https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support?tabs=tts'
+                );
+              }
+            }}
+            className="inline-flex items-center gap-1.5 text-content underline underline-offset-2 hover:text-caution"
+          >
+            <ExternalLink className="w-3 h-3" />
+            <span>Microsoft neural voice documentation</span>
+          </a>
+        </div>
+      </ConsentModal>
     </div>
   );
 };

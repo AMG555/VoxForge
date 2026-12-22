@@ -53,6 +53,26 @@ pub enum QualityTier {
     StudioFlagship,
 }
 
+/// Licence risk classification for a catalog weight package.
+///
+/// `Unknown` is the serde default so metadata written before this field existed
+/// is treated as restricted and requires explicit user acknowledgment.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LicenseRisk {
+    Permissive,
+    Restricted,
+    #[default]
+    Unknown,
+}
+
+impl LicenseRisk {
+    /// Whether installing this model requires an explicit license acknowledgment.
+    pub fn requires_acknowledgment(self) -> bool {
+        !matches!(self, LicenseRisk::Permissive)
+    }
+}
+
 fn default_quality_rank() -> u8 {
     70
 }
@@ -84,6 +104,9 @@ pub struct CatalogItem {
     /// Upstream licence, terms, or model-card page for the weights.
     #[serde(default)]
     pub license_url: String,
+    /// Risk classification driving the explicit acknowledgment gate.
+    #[serde(default)]
+    pub license_risk: LicenseRisk,
     #[serde(default)]
     pub pros: Vec<String>,
     #[serde(default)]
@@ -112,6 +135,13 @@ pub struct CatalogItem {
     pub installed_source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_fit: Option<SystemFitAssessment>,
+}
+
+impl CatalogItem {
+    /// Whether installing this model requires explicit license acknowledgment.
+    pub fn requires_license_acknowledgment(&self) -> bool {
+        self.license_risk.requires_acknowledgment()
+    }
 }
 
 /// Evaluate how well a catalog model runs on the current machine's CPU, SIMD, RAM, and GPU/VRAM.

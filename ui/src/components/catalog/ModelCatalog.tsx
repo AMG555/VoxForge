@@ -18,9 +18,10 @@ import {
   Sparkles,
   Lock,
 } from 'lucide-react';
-import { CatalogItem, HardwareProfile, InstallProgress, MaxSetupPlan, RuntimeStatusResponse } from '../../types';
+import { CatalogItem, HardwareProfile, InstallProgress, LicenseRisk, MaxSetupPlan, RuntimeStatusResponse } from '../../types';
 import { ScreenHeader } from '../common/ScreenHeader';
 import { StudioSelect, StudioSwitch } from '../common/StudioControls';
+import { ConsentModal } from '../common/ConsentModal';
 import { isTauriRuntime, openExternalUrl } from '../../services/desktopBridge';
 import { api } from '../../services/api';
 import { useAppDispatch } from '../../store';
@@ -75,6 +76,30 @@ const formatEta = (seconds: number): string => {
   return `${hours}h ${minutes % 60}m`;
 };
 
+/** Missing risk metadata is treated as unverified, matching the server serde default. */
+const licenseRiskOf = (item: { license_risk?: LicenseRisk }): LicenseRisk =>
+  item.license_risk ?? 'unknown';
+
+const requiresLicenseAcknowledgment = (item: { license_risk?: LicenseRisk }): boolean =>
+  licenseRiskOf(item) !== 'permissive';
+
+const licenseRiskChipLabel = (risk: LicenseRisk): string => {
+  if (risk === 'restricted') return 'Restricted license';
+  if (risk === 'unknown') return 'License unverified';
+  return 'Permissive';
+};
+
+const licenseRiskDescription = (risk: LicenseRisk): string => {
+  if (risk === 'restricted') return 'Restricted / conditional upstream terms (may be non-commercial)';
+  if (risk === 'unknown') return 'Unverified / no license declared upstream';
+  return 'Permissive';
+};
+
+type LicensePrompt =
+  | { kind: 'model'; model: CatalogItem }
+  | { kind: 'include-restricted'; ids: string[]; models: CatalogItem[] }
+  | { kind: 'max-setup-install'; models: CatalogItem[] };
+
 export const ModelCatalog: React.FC = () => {
   const dispatch = useAppDispatch();
   const [models, setModels] = useState<CatalogItem[]>([]);
@@ -94,6 +119,9 @@ export const ModelCatalog: React.FC = () => {
   const [maxSetupPlan, setMaxSetupPlan] = useState<MaxSetupPlan | null>(null);
   const [maxSetupBusy, setMaxSetupBusy] = useState(false);
   const [maxSetupExpanded, setMaxSetupExpanded] = useState(true);
+  const [maxSetupIncludeRestricted, setMaxSetupIncludeRestricted] = useState(false);
+  const [maxSetupAcknowledged, setMaxSetupAcknowledged] = useState(false);
+  const [licensePrompt, setLicensePrompt] = useState<LicensePrompt | null>(null);
   const [runtimeBusy, setRuntimeBusy] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [confirmUninstallId, setConfirmUninstallId] = useState<string | null>(null);
@@ -146,13 +174,21 @@ export const ModelCatalog: React.FC = () => {
     }
   };
 
-  const fetchMaxSetup = async () => {
+  const fetchMaxSetup = async (acknowledgeLicense: boolean = false) => {
     try {
-      const plan = await api.getMaxSetupPlan();
-      if (!unmountedRef.current) setMaxSetupPlan(plan);
+      const plan = await api.getMaxSetupPlan(
+        acknowledgeLicense ? { acknowledgeLicense: true } : undefined
+      );
+      if (!unmountedRef.current) {
+        setMaxSetupPlan(plan);
+        setMaxSetupAcknowledged(acknowledgeLicense);
+      }
     } catch {
       // Older server or offline: simply hide the max-setup card.
-      if (!unmountedRef.current) setMaxSetupPlan(null);
+      if (!unmountedRef.current) {
+        setMaxSetupPlan(null);
+        setMaxSetupAcknowledged(false);
+      }
     }
   };
 
@@ -162,7 +198,7 @@ export const ModelCatalog: React.FC = () => {
 
   useEffect(() => {
     fetchRuntimes();
-    fetchMaxSetup();
+    fetchMaxSetup(false);
   }, []);
 
   const visibleModels = useMemo(() => {
@@ -327,7 +363,7 @@ export const ModelCatalog: React.FC = () => {
       if (progress.phase === 'installed') {
         setInstallingId((current) => (current === id ? null : current));
         await fetchModels();
-        await fetchMaxSetup();
+        await fetchMaxSetup(maxSetupIncludeRestricted);
         setMessage({ text: `Model '${id}' installed successfully and ready!`, type: 'success' });
         return;
       }
@@ -340,14 +376,18 @@ export const ModelCatalog: React.FC = () => {
     }
   };
 
-  const handleInstallMaxSetup = async () => {
+  const runInstallMaxSetup = async (acknowledgeLicense: boolean) => {
     if (!maxSetupPlan || maxSetupBusy) return;
     setMaxSetupBusy(true);
     setMessage(null);
     try {
-      const res = await api.installMaxSetup({ background: true });
+      const res = await api.installMaxSetup({
+        background: true,
+        acknowledgeLicense,
+      });
       const queued = res.queued_model_ids || [];
       const inFlight = res.skipped_in_flight_ids || [];
+      const skippedRestricted = res.skipped_restricted_ids || [];
       if (res.progress && res.progress.length > 0) {
         setInstallProgress((prev) => {
           const next = { ...prev };
@@ -358,12 +398,14 @@ export const ModelCatalog: React.FC = () => {
       const tracked = [...queued, ...inFlight];
       if (tracked.length === 0) {
         await fetchModels();
-        await fetchMaxSetup();
+        await fetchMaxSetup(acknowledgeLicense);
         setMessage({
           text:
-            res.skipped_installed_ids.length > 0
-              ? 'Max setup is already complete — all recommended models are installed.'
-              : 'Nothing left to install for this hardware tier.',
+            skippedRestricted.length > 0
+              ? `Max setup is complete for acknowledged models; ${skippedRestricted.length} restricted model${skippedRestricted.length === 1 ? '' : 's'} remain excluded.`
+              : res.skipped_installed_ids.length > 0
+                ? 'Max setup is already complete — all recommended models are installed.'
+                : 'Nothing left to install for this hardware tier.',
           type: 'success',
         });
         return;
@@ -401,7 +443,7 @@ export const ModelCatalog: React.FC = () => {
         if (!pending) break;
       }
       await fetchModels();
-      await fetchMaxSetup();
+      await fetchMaxSetup(acknowledgeLicense);
       if (failures.length > 0) {
         setMessage({
           text: `Max setup finished with ${failures.length} failed model${failures.length === 1 ? '' : 's'}: ${failures.join('; ')}`,
@@ -425,7 +467,44 @@ export const ModelCatalog: React.FC = () => {
     }
   };
 
-  const handleInstall = async (id: string) => {
+  const handleInstallMaxSetup = () => {
+    if (!maxSetupPlan || maxSetupBusy) return;
+    const restrictedInPlan = (maxSetupPlan.items || []).filter(requiresLicenseAcknowledgment);
+    if (restrictedInPlan.length > 0 && !maxSetupAcknowledged) {
+      setLicensePrompt({ kind: 'max-setup-install', models: restrictedInPlan });
+      return;
+    }
+    void runInstallMaxSetup(maxSetupAcknowledged);
+  };
+
+  const requestIncludeRestrictedMaxSetup = async () => {
+    const ids = maxSetupPlan?.skipped_restricted_ids || [];
+    if (ids.length === 0) return;
+    let matched = ids
+      .map((id) => models.find((model) => model.id === id))
+      .filter((model): model is CatalogItem => Boolean(model));
+    if (matched.length < ids.length) {
+      try {
+        const fullCatalog = await api.getCatalogDetails();
+        const byId = new Map(fullCatalog.models.map((model) => [model.id, model]));
+        matched = ids
+          .map((id) => byId.get(id))
+          .filter((model): model is CatalogItem => Boolean(model));
+      } catch {
+        // Fall back to whatever the current filtered catalog can show.
+      }
+    }
+    setLicensePrompt({ kind: 'include-restricted', ids, models: matched });
+  };
+
+  const handleExcludeRestrictedMaxSetup = async () => {
+    if (maxSetupBusy) return;
+    setMaxSetupIncludeRestricted(false);
+    setMaxSetupAcknowledged(false);
+    await fetchMaxSetup(false);
+  };
+
+  const runInstallModel = async (id: string, acknowledgeLicense: boolean) => {
     setInstallingId(id);
     setMessage(null);
     setInstallProgress((prev) => {
@@ -436,7 +515,7 @@ export const ModelCatalog: React.FC = () => {
     try {
       // Background mode returns in milliseconds and keeps downloading even if the
       // panel closes; progress then comes from `/v1/catalog/installs/{id}`.
-      const res = await api.installModel(id, { background: true });
+      const res = await api.installModel(id, { background: true, acknowledgeLicense });
       const accepted = res as { progress?: InstallProgress | null };
       if (accepted.progress) {
         setInstallProgress((prev) => ({ ...prev, [id]: accepted.progress as InstallProgress }));
@@ -445,6 +524,55 @@ export const ModelCatalog: React.FC = () => {
     } catch (err: any) {
       setInstallingId((current) => (current === id ? null : current));
       setMessage({ text: err?.message || `Failed to install '${id}'`, type: 'error' });
+    }
+  };
+
+  const handleInstall = (id: string) => {
+    const model = models.find((item) => item.id === id);
+    if (model && requiresLicenseAcknowledgment(model)) {
+      setLicensePrompt({ kind: 'model', model });
+      return;
+    }
+    void runInstallModel(id, false);
+  };
+
+  const handleLicenseConfirm = async () => {
+    const prompt = licensePrompt;
+    if (!prompt) return;
+    if (prompt.kind === 'model') {
+      setLicensePrompt(null);
+      await runInstallModel(prompt.model.id, true);
+      return;
+    }
+    if (prompt.kind === 'include-restricted') {
+      setLicensePrompt(null);
+      setMaxSetupIncludeRestricted(true);
+      setMessage({
+        text: 'Loading max setup plan with restricted models included…',
+        type: 'info',
+      });
+      try {
+        const plan = await api.getMaxSetupPlan({ acknowledgeLicense: true });
+        if (unmountedRef.current) return;
+        setMaxSetupPlan(plan);
+        setMaxSetupAcknowledged(true);
+        setMessage(null);
+      } catch (err: any) {
+        if (unmountedRef.current) return;
+        setMaxSetupIncludeRestricted(false);
+        setMaxSetupAcknowledged(false);
+        setMessage({
+          text: err?.message || 'Failed to load the restricted-model max setup plan',
+          type: 'error',
+        });
+      }
+      return;
+    }
+    if (prompt.kind === 'max-setup-install') {
+      setLicensePrompt(null);
+      setMaxSetupAcknowledged(true);
+      setMaxSetupIncludeRestricted(true);
+      await runInstallMaxSetup(true);
     }
   };
 
@@ -491,7 +619,7 @@ export const ModelCatalog: React.FC = () => {
       );
       setMessage({ text: `Model '${id}' uninstalled successfully.`, type: 'success' });
       await fetchModels();
-      await fetchMaxSetup();
+      await fetchMaxSetup(maxSetupIncludeRestricted);
     } catch (err: any) {
       setMessage({ text: err.message || `Failed to uninstall '${id}'`, type: 'error' });
     }
@@ -518,6 +646,13 @@ export const ModelCatalog: React.FC = () => {
     (bestFitOnly ? 1 : 0) +
     (installedOnly ? 1 : 0) +
     (searchQuery.trim() ? 1 : 0);
+  const skippedRestrictedIds = maxSetupPlan?.skipped_restricted_ids || [];
+  const promptRestrictedIds =
+    licensePrompt?.kind === 'include-restricted'
+      ? licensePrompt.ids
+      : licensePrompt?.kind === 'max-setup-install'
+        ? licensePrompt.models.map((model) => model.id)
+        : [];
 
   return (
     <div className="flex-1 flex flex-col h-full bg-app overflow-y-auto vf-scroll">
@@ -530,7 +665,7 @@ export const ModelCatalog: React.FC = () => {
             onClick={() => {
               void fetchModels();
               void fetchRuntimes();
-              void fetchMaxSetup();
+              void fetchMaxSetup(maxSetupIncludeRestricted);
             }}
             disabled={loading}
             className="vf-btn"
@@ -816,6 +951,9 @@ export const ModelCatalog: React.FC = () => {
                   <Sparkles className="w-3.5 h-3.5 text-brand shrink-0" />
                   <h2 className="text-xs font-semibold text-content">Max setup</h2>
                   <span className="vf-chip font-mono text-2xs">{maxSetupPlan.tier_label}</span>
+                  {maxSetupIncludeRestricted && (
+                    <span className="vf-chip vf-chip-amber text-2xs">Restricted licenses included</span>
+                  )}
                   <span className="text-2xs font-mono vf-tnum text-content-muted">
                     {maxSetupPlan.installed_count}/{maxSetupPlan.items.length} installed
                   </span>
@@ -824,8 +962,45 @@ export const ModelCatalog: React.FC = () => {
                 <p className="text-2xs text-content-muted leading-relaxed">
                   One click installs every missing model tuned for this tier. Models already installed anywhere on this PC are kept and never downloaded again.
                 </p>
+                {skippedRestrictedIds.length > 0 && !maxSetupIncludeRestricted && (
+                  <p className="text-2xs text-caution leading-relaxed flex items-start gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      Restricted or unverified-license models are excluded by default. Review their terms and acknowledge them to include them in this plan.
+                    </span>
+                  </p>
+                )}
+                {maxSetupIncludeRestricted && (
+                  <p className="text-2xs text-content-secondary leading-relaxed">
+                    Restricted-license models are included after your acknowledgment. Verify each upstream license before use.
+                  </p>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {skippedRestrictedIds.length > 0 && !maxSetupIncludeRestricted && (
+                  <button
+                    type="button"
+                    onClick={() => void requestIncludeRestrictedMaxSetup()}
+                    className="vf-btn h-7 px-2 text-2xs inline-flex items-center gap-1"
+                    title="Review restricted-license models before including them"
+                    data-testid="max-setup-include-restricted"
+                  >
+                    <AlertTriangle className="w-3 h-3 text-caution" />
+                    <span>Include {skippedRestrictedIds.length} restricted…</span>
+                  </button>
+                )}
+                {maxSetupIncludeRestricted && (
+                  <button
+                    type="button"
+                    onClick={() => void handleExcludeRestrictedMaxSetup()}
+                    disabled={maxSetupBusy}
+                    className="vf-btn-quiet h-7 px-2 text-2xs inline-flex items-center gap-1 rounded-md"
+                    title="Return to the permissive-only max setup plan"
+                    data-testid="max-setup-exclude-restricted"
+                  >
+                    <span>Permissive only</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setMaxSetupExpanded((value) => !value)}
@@ -837,7 +1012,7 @@ export const ModelCatalog: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleInstallMaxSetup()}
+                  onClick={handleInstallMaxSetup}
                   disabled={maxSetupBusy || maxSetupPlan.missing_count === 0}
                   className={`vf-btn h-7 px-2.5 text-2xs ${
                     maxSetupPlan.missing_count > 0 && !maxSetupBusy ? 'vf-btn-primary' : ''
@@ -898,6 +1073,14 @@ export const ModelCatalog: React.FC = () => {
                           <span className="vf-chip shrink-0 hidden sm:inline">
                             {MAX_SETUP_ROLE_LABELS[entry.role] || entry.role}
                           </span>
+                          {requiresLicenseAcknowledgment(entry) && (
+                            <span
+                              className="vf-chip vf-chip-amber shrink-0"
+                              title={entry.license || 'No license declared'}
+                            >
+                              {licenseRiskChipLabel(licenseRiskOf(entry))}
+                            </span>
+                          )}
                         </div>
                         <div className="text-content-muted truncate font-mono mt-0.5" title={entry.reason}>
                           {entry.reason}
@@ -1126,6 +1309,8 @@ export const ModelCatalog: React.FC = () => {
                   ? `${((model.min_vram_mb ?? 0) / 1024).toFixed(1)} GB VRAM`
                   : 'CPU ready';
                 const quality = qualityLabel(model.quality_tier);
+                const risk = licenseRiskOf(model);
+                const needsLicenseAck = requiresLicenseAcknowledgment(model);
 
                 return (
                   <div key={model.id} className="group">
@@ -1138,6 +1323,14 @@ export const ModelCatalog: React.FC = () => {
                             <span title={`Pinned SHA-256: ${model.sha256}`} className="inline-flex items-center gap-1 text-2xs text-content-muted shrink-0">
                               <ShieldCheck className="w-3 h-3" />
                               <span>Verified</span>
+                            </span>
+                          )}
+                          {needsLicenseAck && (
+                            <span
+                              className="vf-chip vf-chip-amber shrink-0"
+                              title={`${licenseRiskDescription(risk)}${model.license ? ` — ${model.license}` : ''}`}
+                            >
+                              {licenseRiskChipLabel(risk)}
                             </span>
                           )}
                         </div>
@@ -1338,6 +1531,11 @@ export const ModelCatalog: React.FC = () => {
                             onClick={() => handleInstall(model.id)}
                             disabled={isInstalling}
                             className="vf-btn h-7 px-2.5 text-2xs"
+                            title={
+                              needsLicenseAck
+                                ? 'Requires explicit acknowledgment of upstream license terms'
+                                : undefined
+                            }
                           >
                             {isInstalling ? (
                               <>
@@ -1346,8 +1544,12 @@ export const ModelCatalog: React.FC = () => {
                               </>
                             ) : (
                               <>
-                                <Download className="w-3 h-3" />
-                                <span>Install</span>
+                                {needsLicenseAck ? (
+                                  <AlertTriangle className="w-3 h-3 text-caution" />
+                                ) : (
+                                  <Download className="w-3 h-3" />
+                                )}
+                                <span>{needsLicenseAck ? 'Review & install' : 'Install'}</span>
                               </>
                             )}
                           </button>
@@ -1375,6 +1577,108 @@ export const ModelCatalog: React.FC = () => {
           </section>
         )}
       </div>
+
+      <ConsentModal
+        open={licensePrompt !== null}
+        eyebrow="License acknowledgment required"
+        title={
+          licensePrompt?.kind === 'model'
+            ? `Install ${licensePrompt.model.name}?`
+            : licensePrompt?.kind === 'include-restricted'
+              ? 'Include restricted models?'
+              : 'Review restricted models before installing'
+        }
+        icon={<AlertTriangle className="w-4 h-4" />}
+        confirmLabel={
+          licensePrompt?.kind === 'model'
+            ? 'Acknowledge & install'
+            : licensePrompt?.kind === 'include-restricted'
+              ? 'Acknowledge & include'
+              : 'Acknowledge & install max setup'
+        }
+        checkboxLabel="I have reviewed the upstream license and terms for these models, and I understand restricted or unverified-license weights may be non-commercial or require separate permission."
+        onClose={() => setLicensePrompt(null)}
+        onConfirm={() => void handleLicenseConfirm()}
+        testId="license-consent-modal"
+      >
+        {licensePrompt?.kind === 'model' && (
+          <div className="space-y-2.5">
+            <p>
+              <span className="font-semibold text-content">{licensePrompt.model.name}</span>{' '}
+              is classified as{' '}
+              <span className="text-caution font-semibold">
+                {licenseRiskDescription(licenseRiskOf(licensePrompt.model))}
+              </span>
+              .
+            </p>
+            <div className="rounded-md bg-well border border-line p-2.5 font-mono text-2xs space-y-1">
+              <div>
+                <span className="text-content-muted">Model ID: </span>
+                <span className="text-content">{licensePrompt.model.id}</span>
+              </div>
+              <div>
+                <span className="text-content-muted">Upstream license: </span>
+                <span className="text-content">
+                  {licensePrompt.model.license || 'No license declared upstream'}
+                </span>
+              </div>
+            </div>
+            <p>
+              VoxForge does not bundle these weights. Downloading them is your explicit
+              action, and your use of the weights remains governed by the upstream terms.
+              If commercial use matters, confirm the upstream license allows it before
+              installing.
+            </p>
+            {licensePrompt.model.license_url && (
+              <a
+                href={licensePrompt.model.license_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(event) => {
+                  if (isTauriRuntime()) {
+                    event.preventDefault();
+                    void openExternalUrl(licensePrompt.model.license_url!);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 text-content underline underline-offset-2 hover:text-caution"
+              >
+                <ExternalLink className="w-3 h-3" />
+                <span>Read upstream license terms</span>
+              </a>
+            )}
+          </div>
+        )}
+        {licensePrompt && licensePrompt.kind !== 'model' && (
+          <div className="space-y-2.5">
+            <p>
+              These models are excluded from the default max setup plan because their
+              upstream license is restricted, non-commercial, conditional, or not
+              declared:
+            </p>
+            <ul className="rounded-md bg-well border border-line divide-y divide-line text-2xs">
+              {licensePrompt.models.map((model) => (
+                <li key={model.id} className="px-2.5 py-2 flex flex-col gap-0.5">
+                  <span className="text-content font-medium">{model.name}</span>
+                  <span className="font-mono text-content-muted">
+                    {model.id} · {model.license || 'No license declared upstream'} ·{' '}
+                    {licenseRiskChipLabel(licenseRiskOf(model))}
+                  </span>
+                </li>
+              ))}
+              {licensePrompt.models.length < promptRestrictedIds.length && (
+                <li className="px-2.5 py-2 font-mono text-content-muted">
+                  +{promptRestrictedIds.length - licensePrompt.models.length} more not loaded in
+                  the current catalog filter
+                </li>
+              )}
+            </ul>
+            <p>
+              VoxForge will only download these weights after this explicit acknowledgment.
+              Verify each upstream license before use, especially for commercial projects.
+            </p>
+          </div>
+        )}
+      </ConsentModal>
     </div>
   );
 };

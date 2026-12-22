@@ -399,8 +399,14 @@ export const api = {
     return parseJson(res);
   },
 
-  async installModel(id: string, options?: { background?: boolean }): Promise<CatalogItem | InstallAcceptedPayload> {
-    const query = options?.background ? '?background=true' : '';
+  async installModel(
+    id: string,
+    options?: { background?: boolean; acknowledgeLicense?: boolean }
+  ): Promise<CatalogItem | InstallAcceptedPayload> {
+    const params = new URLSearchParams();
+    if (options?.background) params.set('background', 'true');
+    if (options?.acknowledgeLicense) params.set('acknowledge_license', 'true');
+    const query = params.toString() ? `?${params.toString()}` : '';
     const res = await longRequest(
       `${BASE_URL}/v1/catalog/models/${encodeURIComponent(id)}/install${query}`,
       {
@@ -415,8 +421,9 @@ export const api = {
   },
 
   /** Tier-aware one-click setup plan for the detected host hardware. */
-  async getMaxSetupPlan(): Promise<MaxSetupPlan> {
-    const res = await request(`${BASE_URL}/v1/catalog/max-setup`, {
+  async getMaxSetupPlan(options?: { acknowledgeLicense?: boolean }): Promise<MaxSetupPlan> {
+    const query = options?.acknowledgeLicense ? '?acknowledge_license=true' : '';
+    const res = await request(`${BASE_URL}/v1/catalog/max-setup${query}`, {
       headers: getHeaders(),
     });
     if (!res.ok) throw new Error('Failed to fetch max setup plan');
@@ -424,8 +431,14 @@ export const api = {
   },
 
   /** Queue every missing model in the max setup plan (skips installed models). */
-  async installMaxSetup(options?: { background?: boolean }): Promise<MaxSetupInstallResponse> {
-    const query = options?.background ? '?background=true' : '';
+  async installMaxSetup(options?: {
+    background?: boolean;
+    acknowledgeLicense?: boolean;
+  }): Promise<MaxSetupInstallResponse> {
+    const params = new URLSearchParams();
+    if (options?.background) params.set('background', 'true');
+    if (options?.acknowledgeLicense) params.set('acknowledge_license', 'true');
+    const query = params.toString() ? `?${params.toString()}` : '';
     const res = await longRequest(
       `${BASE_URL}/v1/catalog/max-setup/install${query}`,
       {

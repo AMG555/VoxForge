@@ -2159,6 +2159,25 @@ impl McpServer {
                 if model_id.trim().is_empty() {
                     return ToolCallResult::error("Parameter 'model_id' is required");
                 }
+                let acknowledge_license = args
+                    .get("acknowledge_license")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if !acknowledge_license {
+                    if let Some(item) = self.model_catalog.get(model_id).await {
+                        if item.requires_license_acknowledgment() {
+                            let link = if item.license_url.trim().is_empty() {
+                                String::new()
+                            } else {
+                                format!(" See {} for upstream terms.", item.license_url)
+                            };
+                            return ToolCallResult::error(format!(
+                                "License acknowledgment required for model '{}' (terms: {}). Pass acknowledge_license=true to confirm you will comply with the upstream license.{link}",
+                                item.id, item.license
+                            ));
+                        }
+                    }
+                }
                 match self.model_catalog.install(model_id, &self.hardware).await {
                     Ok(item) => ToolCallResult::json(&serde_json::json!({
                         "status": "installed",

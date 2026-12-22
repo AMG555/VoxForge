@@ -8,10 +8,10 @@ VoxForge routes speech synthesis, voice cloning, transcription, and voice activi
 
 | Engine ID | Engine Name | Footprint & Runtime | Min RAM / VRAM | Best For | Pros | Cons | Official Docs |
 |---|---|---|---|---|---|---|---|
-| `edge-tts` | Microsoft Edge Cloud Relay | `0 MB` local · Zero Python (Rust WebSocket) | `128 MB` RAM · CPU Only | Zero-setup instant multilingual speech (Malayalam, Hindi, Arabic, Cantonese, English) | Instant boot, 130+ languages, studio prosody on any laptop | Needs internet; not air-gapped offline | [Microsoft Neural TTS Docs](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support?tabs=tts) |
+| `edge-tts` | Microsoft Edge Cloud Relay | `0 MB` local · Zero Python (Rust WebSocket) | `128 MB` RAM · CPU Only | Zero-setup instant multilingual speech (Malayalam, Hindi, Arabic, Cantonese, English) | Instant boot, 130+ languages, studio prosody on any laptop | Needs internet; text sent to Microsoft relay under its service terms; first-use acknowledgment gate | [Microsoft Neural TTS Docs](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support?tabs=tts) |
 | `piper-tts` | Piper Local Neural ONNX | `~22 MB` CLI + `~60 MB`/voice · Zero Python | `512 MB` RAM · CPU Only | Air-gapped offline narration & low-latency CPU voice agents | 100% offline deterministic VITS ONNX; faster than real-time on CPU | Single-speaker preset per weight; no zero-shot cloning | [Piper Official Repository](https://github.com/rhasspy/piper) |
 | `kokoro` | Kokoro-82M Neural Engine | `310 MB` + Optional Kokoro Python sidecar (`:8880`) | `2.0 GB` RAM · CPU or Entry GPU | Audiobooks & podcasts needing permissive Apache-2.0 quality | Top naturalness at just 82M params; fast on CPU & 4 GB GPUs | Uses curated voicepacks rather than open reference cloning | [Kokoro-82M Model Card](https://huggingface.co/hexgrad/Kokoro-82M) |
-| `qwen3-tts` | Zero-Shot Voice Cloning & Neural Sidecar | `0 MB` native Rust · `0.5–3.3 GB` optional PyTorch sidecars (`:9000`) | `1–4 GB` RAM · `4 GB` VRAM ideal | Custom 3s cloned voices, 600+ locale dubbing via OmniVoice sidecar & Director controls | Native Rust mode works zero-Python; upgrades automatically to OmniVoice/Chatterbox/F5-TTS when sidecar runs | True PyTorch neural diffusion sidecars need ~4 GB+ CUDA/MPS VRAM for real-time speed | [OmniVoice Official Page](https://huggingface.co/k2-fsa/OmniVoice) |
+| `qwen3-tts` | Zero-Shot Voice Cloning & Neural Sidecar | `0 MB` native Rust · `0.5–3.3 GB` optional PyTorch sidecars (`:9000`) | `1–4 GB` RAM · `4 GB` VRAM ideal | Custom 3s cloned voices, 600+ locale dubbing via OmniVoice sidecar & Director controls | Native Rust mode works zero-Python; upgrades automatically to OmniVoice/Chatterbox/F5-TTS when sidecar runs | True PyTorch neural diffusion sidecars need ~4 GB+ CUDA/MPS VRAM; OmniVoice/F5 weights are CC-BY-NC and gated | [OmniVoice Official Page](https://huggingface.co/k2-fsa/OmniVoice) |
 | `openai-router` | OpenAI & OpenRouter Cloud Gateway | `0 MB` local (BYO API Key) | `128 MB` RAM · Cloud | Hybrid production fallback & OpenAI commercial voices | Zero local CPU/GPU load | Paid metered API; no local cloning | [OpenAI TTS Docs](https://platform.openai.com/docs/guides/text-to-speech) |
 | `mock-tts` | In-Memory Synthesis Test Harness | `0 MB` built-in Rust | `64 MB` RAM | Automated CI & DSP pipeline diagnostics only | Sub-ms deterministic WAV output | Emits 440 Hz test tone, not human speech | [Architecture Docs](architecture.md) |
 
@@ -30,11 +30,33 @@ VoxForge routes speech synthesis, voice cloning, transcription, and voice activi
 | `chatterbox-turbo` | Chatterbox-Turbo 350M | Safetensors · `1.8 GB` | `4.0 GB` · `4.0 GB` VRAM | GPU >= 4 GB CUDA/MPS | Sub-150ms TTFB, 5s cloning, 19 tags (`[laugh]`, `[sigh]`), MIT license | English-only; slow on pure CPU | Real-time English voice agents | [ResembleAI/chatterbox-turbo](https://huggingface.co/ResembleAI/chatterbox-turbo) |
 | `chatterbox-multilingual` | Chatterbox 500M Multilingual | Safetensors · `2.0 GB` | `4.0 GB` · `4.0 GB` VRAM | GPU >= 4 GB CUDA/MPS | 23 languages, emotion exaggeration control, PerTh watermark | Heavier than Turbo; prefers CUDA/MPS | Multilingual expressive cloning & dubbing | [ResembleAI/chatterbox](https://huggingface.co/ResembleAI/chatterbox) |
 | `qwen3-tts-base` | Qwen3-TTS 12Hz 0.6B Base | Safetensors · `1.7 GB` | `4.0 GB` · `4.0 GB` VRAM | GPU >= 4 GB CUDA/MPS | Accurate 3s English/Chinese cloning & style steering | English/Mandarin primary; large checkpoint | High-fidelity EN/ZH cloning | [Qwen/Qwen3-TTS-12Hz-0.6B-Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base) |
-| `omnivoice-base` | OmniVoice 600+ Multilingual | Safetensors · `2.3 GB` | `4.0 GB` · `4.0 GB` VRAM | GPU >= 4 GB CUDA/MPS | Covers 600+ langs & cross-lingual cloning | 2.3 GB size; slow on CPU-only hosts | Indic, Arabic, European & global cloning | [k2-fsa/OmniVoice](https://huggingface.co/k2-fsa/OmniVoice) |
+| `omnivoice-base` | OmniVoice 600+ Multilingual | Safetensors · `2.3 GB` | `4.0 GB` · `4.0 GB` VRAM | GPU >= 4 GB CUDA/MPS | Covers 600+ langs & cross-lingual cloning | CC-BY-NC weights; 2.3 GB size; explicit acknowledgment required; slow on CPU-only hosts | Indic, Arabic, European & global non-commercial cloning | [k2-fsa/OmniVoice](https://huggingface.co/k2-fsa/OmniVoice) |
 | `f5-tts-v1` | F5-TTS v1 Base Flow-Matching | Safetensors · `1.3 GB` | `4.0 GB` · `4.0 GB` VRAM | GPU >= 4 GB CUDA/MPS | Very smooth non-robotic cadence across paragraphs | CC-BY-NC-4.0 weight license; needs CUDA for speed | Research & non-commercial narration | [SWivid/F5-TTS](https://huggingface.co/SWivid/F5-TTS) |
-| `indextts-2_5` | IndexTTS 2 Expressive Emotion | PyTorch · `3.3 GB` | `4.0 GB` · `6.0 GB` VRAM | Workstation GPU (6+ GB VRAM) | Top-tier emotion separation & dubbing duration control | Largest 3.3 GB footprint; batch-slow on 4 GB / CPU | Dramatic character acting & film dubbing | [IndexTeam/IndexTTS-2](https://huggingface.co/IndexTeam/IndexTTS-2) |
+| `indextts-2_5` | IndexTTS 2 Expressive Emotion | PyTorch · `3.3 GB` | `4.0 GB` · `6.0 GB` VRAM | Workstation GPU (6+ GB VRAM) | Top-tier emotion separation & dubbing duration control | No licence declared upstream (gated as unverified); largest 3.3 GB footprint; batch-slow on 4 GB / CPU | Dramatic character acting & film dubbing after verifying terms | [IndexTeam/IndexTTS-2](https://huggingface.co/IndexTeam/IndexTTS-2) |
 | `whisper-base` / `whisper-small` / `sherpa-onnx-asr` | Whisper Base · Small · Sherpa Int8 | ONNX · `79` / `336` / `13 MB` | `0.5–2 GB` · CPU | Every machine | Fast offline transcription for clone prep | Small slower on weak CPUs; Sherpa English-only | Reference clip Auto-Transcribe & dictation | [whisper-base](https://huggingface.co/onnx-community/whisper-base) · [whisper-small](https://huggingface.co/onnx-community/whisper-small) · [sherpa-onnx](https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny.en) |
 | `silero-vad` | Silero Voice Activity Detector | ONNX · `2 MB` | `256 MB` · CPU | Every machine | 2 MB, <1ms speech/silence segmentation | VAD filter only | Cleaning noisy reference recordings | [snakers4/silero-vad](https://github.com/snakers4/silero-vad) |
+
+---
+
+## License, cloud-service and dependency notes
+
+- **Edge-TTS is a cloud relay.** VoxForge streams requested text to Microsoft's
+  online neural speech service. The UI shows a first-use disclosure before the
+  first Edge-TTS synthesis and stores the acknowledgment locally. It is not
+  private or offline; choose Piper/Kokoro for local synthesis.
+- **Restricted / non-commercial weights are opt-in.** `omnivoice-base` and
+  `f5-tts-v1` carry CC-BY-NC weights, `supertonic-3` uses OpenRAIL-M,
+  `kitten-tts-2` uses the Stellon Labs Community License, and `indextts-2_5`
+  declares no licence. VoxForge requires explicit acknowledgment (UI dialog,
+  API `acknowledge_license=true`, MCP `acknowledge_license`, or CLI
+  `--acknowledge-license`) before installing them, excludes them from the
+  default max setup plan, and records excluded IDs in `skipped_restricted_ids`.
+- **Optional Python dependencies are pinned.** Core-neural and cloning profiles
+  plus the sidecar launch scripts install exact `==` versions (for example
+  `kokoro==0.9.4`, `omnivoice==0.2.1`, `torch==2.6.0`, `transformers==5.3.0`)
+  and fail closed on partial/unpinned installs. Because upstream backends can
+  conflict (Chatterbox pins `transformers==5.2.0`, OmniVoice needs
+  `transformers>=5.3.0`), install separate backends in isolated environments.
 
 ---
 

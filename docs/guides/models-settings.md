@@ -15,6 +15,13 @@ Browse, install, and uninstall local TTS/ASR weights:
 - `GET /v1/catalog/installs` — Track active/past install jobs.
 - `GET /v1/catalog/max-setup` / `POST /v1/catalog/max-setup/install` — View and install the recommended full setup plan.
 
+### License and cloud gates
+
+- Every catalog item reports `license_risk` (`permissive`, `restricted`, or `unknown`). Restricted and unknown models require explicit acknowledgment before install: tick the dialog in the UI, pass `?acknowledge_license=true` to the API, use `acknowledge_license: true` in MCP `install_model`, or run `voxforge models install <id> --acknowledge-license`.
+- Max setup excludes restricted/unknown models by default and reports them in `skipped_restricted_ids`; the catalog offers an explicit “Include N restricted…” review flow.
+- Edge-TTS is a Microsoft cloud relay. The Voice Lab shows a first-use disclosure before the first Edge-TTS render; the acknowledgment is stored locally in the browser. For offline/private work, choose Piper or Kokoro.
+- Optional Python sidecar packages are pinned to exact `==` versions; backend conflicts (for example Chatterbox vs OmniVoice `transformers` pins) should be installed in isolated environments. See [Model Provenance](../model-provenance.md) and [TTS Engines](../tts-engines.md).
+
 ---
 
 ## 2. Runtime Diagnostics & Sidecar

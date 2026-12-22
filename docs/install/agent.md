@@ -100,7 +100,9 @@ context window.
 
 `install_model` downloads with progress and verifies the pinned SHA-256 before
 the file is moved into place. Every curated entry is pinned (see
-`docs/model-provenance.md`). For shared or multi-tenant hosts set:
+`docs/model-provenance.md`). Restricted or unknown-licence models require
+`acknowledge_license: true`, and the default max-setup plan excludes them
+unless acknowledged. For shared or multi-tenant hosts set:
 
 ```bash
 VOXFORGE_REQUIRE_MODEL_CHECKSUMS=1

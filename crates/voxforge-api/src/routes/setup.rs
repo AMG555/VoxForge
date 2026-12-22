@@ -297,26 +297,26 @@ pub fn resolve_profile_packages(profile: &str) -> Result<Vec<&'static str>, Stri
     match profile.trim().to_ascii_lowercase().as_str() {
         "rust_core" => Ok(Vec::new()),
         "core_neural" => Ok(vec![
-            "kokoro>=0.9.4",
-            "soundfile",
-            "misaki[en]",
-            "piper-tts",
-            "pathvalidate",
-            "openai-whisper",
-            "faster-whisper",
+            "kokoro==0.9.4",
+            "soundfile==0.14.0",
+            "misaki[en]==0.9.4",
+            "piper-tts==1.9.2",
+            "pathvalidate==3.3.1",
+            "openai-whisper==20250625",
+            "faster-whisper==1.2.1",
         ]),
         "full_cloning" => Ok(vec![
-            "torch",
-            "torchaudio",
-            "omnivoice",
-            "demucs",
-            "kokoro>=0.9.4",
-            "soundfile",
-            "misaki[en]",
-            "piper-tts",
-            "pathvalidate",
-            "openai-whisper",
-            "faster-whisper",
+            "torch==2.6.0",
+            "torchaudio==2.6.0",
+            "omnivoice==0.2.1",
+            "demucs==4.1.0",
+            "kokoro==0.9.4",
+            "soundfile==0.14.0",
+            "misaki[en]==0.9.4",
+            "piper-tts==1.9.2",
+            "pathvalidate==3.3.1",
+            "openai-whisper==20250625",
+            "faster-whisper==1.2.1",
         ]),
         other => Err(format!(
             "Unknown runtime profile '{other}'. Allowed: rust_core, core_neural, full_cloning, remote."
@@ -324,11 +324,19 @@ pub fn resolve_profile_packages(profile: &str) -> Result<Vec<&'static str>, Stri
     }
 }
 
+fn is_torch_package_spec(pkg: &str) -> bool {
+    let name = pkg
+        .split(['=', '<', '>', '!', '~', '[', ' '])
+        .next()
+        .unwrap_or(pkg);
+    matches!(name, "torch" | "torchaudio" | "torchvision")
+}
+
 pub fn split_torch_and_standard_packages<'a>(packages: &[&'a str]) -> (Vec<&'a str>, Vec<&'a str>) {
     let mut torch_pkgs = Vec::new();
     let mut standard_pkgs = Vec::new();
     for &pkg in packages {
-        if pkg == "torch" || pkg == "torchaudio" || pkg == "torchvision" {
+        if is_torch_package_spec(pkg) {
             torch_pkgs.push(pkg);
         } else {
             standard_pkgs.push(pkg);
@@ -1452,21 +1460,44 @@ mod tests {
     fn test_profile_package_allowlists() {
         assert!(resolve_profile_packages("rust_core").unwrap().is_empty());
         let core = resolve_profile_packages("core_neural").unwrap();
-        assert!(core.contains(&"piper-tts"));
-        assert!(core.contains(&"openai-whisper"));
-        assert!(core.contains(&"faster-whisper"));
-        assert!(core.iter().any(|p| p.starts_with("kokoro")));
+        assert_eq!(
+            core,
+            vec![
+                "kokoro==0.9.4",
+                "soundfile==0.14.0",
+                "misaki[en]==0.9.4",
+                "piper-tts==1.9.2",
+                "pathvalidate==3.3.1",
+                "openai-whisper==20250625",
+                "faster-whisper==1.2.1",
+            ]
+        );
+        assert!(core.iter().all(|p| p.contains("==")));
 
         let full = resolve_profile_packages("full_cloning").unwrap();
-        assert!(full.contains(&"torch"));
-        assert!(full.contains(&"omnivoice"));
-        assert!(full.contains(&"demucs"));
-        assert!(full.contains(&"faster-whisper"));
+        assert_eq!(
+            full,
+            vec![
+                "torch==2.6.0",
+                "torchaudio==2.6.0",
+                "omnivoice==0.2.1",
+                "demucs==4.1.0",
+                "kokoro==0.9.4",
+                "soundfile==0.14.0",
+                "misaki[en]==0.9.4",
+                "piper-tts==1.9.2",
+                "pathvalidate==3.3.1",
+                "openai-whisper==20250625",
+                "faster-whisper==1.2.1",
+            ]
+        );
+        assert!(full.contains(&"omnivoice==0.2.1"));
+        assert!(full.contains(&"demucs==4.1.0"));
         let (torch_pkgs, std_pkgs) = split_torch_and_standard_packages(&full);
-        assert_eq!(torch_pkgs, vec!["torch", "torchaudio"]);
-        assert!(std_pkgs.contains(&"omnivoice"));
-        assert!(std_pkgs.contains(&"demucs"));
-        assert!(!std_pkgs.contains(&"torch"));
+        assert_eq!(torch_pkgs, vec!["torch==2.6.0", "torchaudio==2.6.0"]);
+        assert!(std_pkgs.contains(&"omnivoice==0.2.1"));
+        assert!(std_pkgs.contains(&"demucs==4.1.0"));
+        assert!(!std_pkgs.iter().any(|p| p.starts_with("torch")));
         assert!(resolve_profile_packages("rm -rf /").is_err());
     }
 

@@ -23,6 +23,45 @@ upstream model card declares, and the exact SHA-256 digest VoxForge pins.
   file, the install fails loudly instead of accepting the new bytes; update the
   pin deliberately and re-run the catalogue tests.
 
+## Licence gates and cloud engines
+
+The catalogue carries a `license_risk` classification (`permissive`,
+`restricted`, or `unknown`; missing metadata defaults to `unknown`):
+
+- **Permissive** models install directly (`piper-*`, `kokoro-v0_19`,
+  `qwen3-tts-base`, `whisper-*`, `silero-vad`, `indicf5-indic`, `pocket-tts`,
+  `sherpa-onnx-asr`, `chatterbox-*`, `canto-tts-nano`).
+- **Restricted / unknown** models — `omnivoice-base` (CC-BY-NC weights),
+  `supertonic-3` (OpenRAIL-M), `indextts-2_5` (no declared licence),
+  `kitten-tts-2` (Stellon Labs Community License), and `f5-tts-v1`
+  (CC-BY-NC-4.0) — are never downloaded or bundled silently.
+
+Restricted and unknown entries require an explicit acknowledgment everywhere:
+
+- **API:** `POST /v1/catalog/models/{id}/install?acknowledge_license=true`;
+  an unacknowledged install returns HTTP 409 ProblemDetails with code
+  `license-acknowledgment-required`. `GET/POST /v1/catalog/max-setup*` accept
+  the same query parameter; by default restricted models are excluded and
+  listed in `skipped_restricted_ids`.
+- **UI:** the Model Catalog marks restricted entries, shows a confirmation
+  dialog before installation or inclusion in max setup, and only sends the
+  acknowledgment after the user ticks the explicit consent checkbox.
+- **MCP:** `install_model` accepts `acknowledge_license: true`.
+- **CLI:** `voxforge models install <id> --acknowledge-license`.
+
+VoxForge release archives do **not** bundle third-party model weights;
+downloading a model is always an explicit user action. `Edge-TTS` is a
+different case: it is a Microsoft cloud relay (not local weights), so the UI
+shows a first-use disclosure that synthesis text leaves the device before any
+Edge-TTS request is made. The acknowledgment is stored locally in the browser.
+
+Optional Python sidecar packages are pinned to exact versions (`==`) in the
+Rust runtime profiles and `scripts/start-sidecar.{bat,sh}`; startup fails closed
+instead of silently installing unpinned packages. Backends with conflicting
+transitive requirements (for example Chatterbox's `transformers==5.2.0` versus
+OmniVoice's `transformers>=5.3.0`) should be installed in separate runtime
+environments rather than combined.
+
 ## Catalogue
 
 Approximate sizes are the values shown in the Studio catalogue. Licences below
@@ -110,7 +149,9 @@ weight-file pin.
 1. Confirm the upstream licence and whether commercial use is allowed.
 2. Fetch the upstream file digest (Hugging Face `lfs.oid`, or hash a
    commit-pinned GitHub file).
-3. Add the entry with `sha256`, `license`, and `license_url` populated.
+3. Add the entry with `sha256`, `license`, `license_url`, and `license_risk`
+   (`permissive` only when the upstream terms clearly allow it; otherwise
+   `restricted` or `unknown`) populated.
 4. Run `cargo test -p voxforge-catalog`. The catalogue test fails if any entry
-   has an empty, malformed, or placeholder digest, a missing licence URL, or a
-   download URL outside the allow-list.
+   has an empty, malformed, or placeholder digest, a missing licence URL, a
+   download URL outside the allow-list, or unclassified licence risk.

@@ -626,6 +626,7 @@ mod tests {
             docs_url: String::new(),
             license: String::new(),
             license_url: String::new(),
+            license_risk: crate::models::LicenseRisk::Permissive,
             pros: Vec::new(),
             cons: Vec::new(),
             best_for: Vec::new(),

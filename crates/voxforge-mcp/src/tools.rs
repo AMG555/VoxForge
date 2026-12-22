@@ -443,13 +443,17 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
         },
         McpTool {
             name: "install_model".to_string(),
-            description: "Download and install an open-weights model package into the local cache directory.".to_string(),
+            description: "Download and install an open-weights model package into the local cache directory. Restricted or unverified-licence models require acknowledge_license=true.".to_string(),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {
                     "model_id": {
                         "type": "string",
                         "description": "Model identifier to install (e.g. kokoro-v0_19, piper-en-lessac-medium)"
+                    },
+                    "acknowledge_license": {
+                        "type": "boolean",
+                        "description": "Explicitly acknowledge restricted or unverified upstream model licence terms (required for non-commercial / unknown-licence models)"
                     }
                 },
                 "required": ["model_id"]

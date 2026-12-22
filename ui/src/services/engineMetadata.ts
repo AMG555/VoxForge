@@ -37,6 +37,7 @@ export const ENGINE_REFERENCE_MAP: Record<string, EngineReferenceInfo> = {
     ],
     cons: [
       'Requires active internet connection (not offline/air-gapped)',
+      'Text is sent to Microsoft\'s online relay and subject to Microsoft service terms',
       'Preset voices only unless paired with VoxForge cross-lingual DSP cloning',
     ],
     bestFor: [
@@ -103,7 +104,7 @@ export const ENGINE_REFERENCE_MAP: Record<string, EngineReferenceInfo> = {
       'VoxForge flagship zero-shot voice cloning pipeline: runs fast Rust acoustic embedding + cross-lingual synthesis natively, and automatically upgrades to PyTorch neural sidecar backends (OmniVoice 600+, Chatterbox-Turbo/23Lang, F5-TTS, KittenTTS 2, Canto-TTS) when running on port 9000.',
     docsUrl: 'https://huggingface.co/k2-fsa/OmniVoice',
     docsLabel: 'OmniVoice / Neural Docs',
-    license: 'MIT / Apache-2.0',
+    license: 'Apache-2.0 (VoxForge/Qwen3) · CC-BY-NC weights (OmniVoice/F5)',
     footprint: '0 MB native Rust mode · 0.5–3.3 GB optional PyTorch sidecars',
     minRamMb: 1024,
     minVramMb: 4096,
@@ -115,6 +116,7 @@ export const ENGINE_REFERENCE_MAP: Record<string, EngineReferenceInfo> = {
     cons: [
       'True neural PyTorch cloning (OmniVoice/Chatterbox/F5-TTS) needs ~4 GB VRAM for real-time speed',
       'Without PyTorch sidecar, uses acoustic prosody mirroring + Edge-TTS cross-lingual base',
+      'Some optional sidecar weights are non-commercial or conditional (OmniVoice, F5-TTS, KittenTTS 2) and require explicit license acknowledgment',
     ],
     bestFor: [
       'Custom cloned speaker voices & 600+ language cross-lingual dubbing',
