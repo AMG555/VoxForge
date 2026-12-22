@@ -6,6 +6,18 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.13.4] — 2026-12-22
+
+### Fixed
+- **Pipeline Canvas workflow view**: the quick-add node menu is now searchable, portaled above clipped panels, and clamped to the viewport; workflows auto-fit on mount, switch, import, arrange, and inspector open/close (including sticky notes); a floating zoom toolbar and keyboard shortcuts cover zoom, reset, and fit; menus close on outside click and Escape.
+- **Timeline voice selector and clip editor**: `StudioSelect` menus render in a viewport-clamped portal with keyboard navigation, fixing overlap and clipping inside the timeline; clip editor interactions were polished.
+- **A/B Testing Lab**: `/v1/qa/ab-test?include_audio=true` returns exact WAVs from the same synthesis used for metrics; recommendations prefer audible audio, then fewer clipped samples, then lower latency; the UI adds double-blind audition/reveal, request cancellation, error recovery, stale-result invalidation, and a WAV-only watermark verifier (including payload `0`).
+- **Hermetic API tests**: transcription sidecar auto-discovery on well-known local ports is disabled in API unit tests, so a developer's running sidecar cannot leak into test results; explicit `VOXFORGE_SIDECAR_URL`/`VOXFORGE_QWEN3_URL` configuration still works.
+
+### Changed
+- **Discoverability metadata**: canonical landing-page URL (`voxforge.run.place`), Open Graph card, JSON-LD, `robots.txt`, `sitemap.xml`, and expanded npm keywords.
+- Embedded Studio UI rebuilt for `0.13.4` version labels.
+
 ## [0.13.3] — 2026-12-21
 
 ### Added

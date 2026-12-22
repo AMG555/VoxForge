@@ -1,7 +1,7 @@
 {
   "name": "voxforge",
   "mcpName": "io.github.amg555/voxforge",
-  "version": "0.13.3",
+  "version": "0.13.4",
   "description": "Unified standalone Tauri desktop app, Rust neural speech workstation & pipeline engine",
   "bin": {
     "voxforge": "bin/voxforge.js"
