@@ -27,10 +27,11 @@ VoxForge supports two distinct MCP communication transports:
                ▼                            ▼
 ┌──────────────────────────────────────────────────────────┐
 │                   VoxForge Core Runtimes                  │
-│  - Engines: Edge, Kokoro, Piper, Qwen3-TTS, OpenAI Router │
+│  - Engines: Edge, Kokoro, Piper, Qwen3-TTS, Pocket TTS,  │
+│    optional VoxCPM2, OpenAI Router                       │
 │  - Whisper ASR & Video Demuxer                           │
 │  - Audio DSP: Watermarking, Time-Stretch, Equalizer      │
-│  - Hardware Probe (SIMD, VRAM Budget, CUDA/DirectML)     │
+│  - Hardware Probe (real SIMD, RAM, NVIDIA/Apple GPU)     │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -53,7 +54,7 @@ VoxForge supports two distinct MCP communication transports:
 VoxForge exposes 19 tools covering the full spectrum of speech engineering:
 
 ### 1. `synthesize_speech`
-Synthesizes speech using local neural TTS engines (Edge-TTS, Kokoro, Piper, Qwen3-TTS), upstream routers, or cloned voices.
+Synthesizes speech using local neural TTS engines (Edge-TTS, Kokoro, Piper, Qwen3-TTS, Pocket TTS, optional VoxCPM2 sidecar), upstream routers, or cloned voices.
 - **Inputs:**
   - `text` (*string, required*): Text content to speak (max 100,000 characters).
   - `voice` (*string, required*): Voice ID, persona name, or cloned profile ID.
@@ -321,3 +322,34 @@ Client configuration (the token is sent as a header, e.g. `Authorization: Bearer
   }
 }
 ```
+
+---
+
+## 7. MCP Directory Listings & Submission Metadata
+
+VoxForge's canonical MCP metadata lives in the repository root:
+
+- **`server.json`** — official MCP Registry manifest (`io.github.amg555/voxforge`)
+  using the npm package `voxforge@0.13.5`, stdio transport, and package
+  argument `mcp` (so `npx -y voxforge mcp` launches pure JSON-RPC on stdio).
+- **`.mcp.json`** — local Cursor/Claude-style workspace configuration; includes
+  the source checkout command (`cargo run -p voxforge-cli -- mcp`).
+- **`packages/voxforge/package.json`** — npm package metadata with `mcpName`
+  matching the `server.json` name. Directory services use this to verify
+  package ownership.
+
+Before submitting a new release, keep `version` in `server.json`,
+`packages/voxforge/package.json`, `Cargo.toml`, and the release tag aligned,
+then validate the manifest against the schema URL at the top of `server.json`.
+
+| Directory | Submission target | Notes |
+| --- | --- | --- |
+| Official MCP Registry | <https://registry.modelcontextprotocol.io/> / <https://github.com/modelcontextprotocol/registry> | Publish from the root `server.json` with the MCP publisher CLI; requires npm package ownership verification and matching `mcpName`/version. |
+| Smithery | <https://smithery.ai/> | Submit the GitHub repository or hosted server URL; point setup at `npx -y voxforge mcp` or the installed `voxforge mcp` binary. |
+| Glama | <https://glama.ai/mcp/servers> | Submit the repository URL; Glama indexes MCP servers from GitHub and package metadata. |
+| PulseMCP | <https://www.pulsemcp.com/> | Submit via the PulseMCP listing form; use the description, repository, and npm package metadata above. |
+| Official `modelcontextprotocol/servers` list | <https://github.com/modelcontextprotocol/servers> | Community server listing requires a PR against the upstream list following its current contribution requirements. |
+
+Submission is an account-holder action; these files prepare the metadata and
+keep the install command consistent across directories. Do not claim a
+listing is live until the directory confirms it.

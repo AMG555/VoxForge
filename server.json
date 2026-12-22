@@ -7,12 +7,22 @@
     "url": "https://github.com/AMG555/VoxForge",
     "source": "github"
   },
+  "websiteUrl": "https://www.voxforge.run.place/",
   "version": "0.13.5",
   "packages": [
     {
       "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "voxforge",
       "version": "0.13.5",
+      "runtimeHint": "npx",
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp",
+          "valueHint": "command"
+        }
+      ],
       "transport": {
         "type": "stdio"
       }

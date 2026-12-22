@@ -155,6 +155,18 @@ else
     printf "\033[1;33mWarning: could not install LICENSE text alongside the binary\033[0m\n"
 fi
 
+# 4c. Install third-party notices alongside the binary
+NOTICES_TARGET="$INSTALL_DIR/THIRD_PARTY_LICENSES.md"
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/../THIRD_PARTY_LICENSES.md" ]; then
+    cp "$SCRIPT_DIR/../THIRD_PARTY_LICENSES.md" "$NOTICES_TARGET"
+elif curl -fsSL "https://github.com/${REPO}/releases/download/${LATEST_TAG}/THIRD_PARTY_LICENSES.md" -o "$NOTICES_TARGET" 2>/dev/null; then
+    :
+elif curl -fsSL "https://raw.githubusercontent.com/${REPO}/main/THIRD_PARTY_LICENSES.md" -o "$NOTICES_TARGET" 2>/dev/null; then
+    :
+else
+    printf "\033[1;33mWarning: could not install THIRD_PARTY_LICENSES.md alongside the binary\033[0m\n"
+fi
+
 # 5. PATH verification & persistence
 case ":$PATH:" in
     *":$INSTALL_DIR:"*)

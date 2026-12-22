@@ -162,6 +162,31 @@ if ($LicenseSource) {
     }
 }
 
+# 4c. Install third-party notices alongside the binary
+$NoticesTarget = "$BinDir\THIRD_PARTY_LICENSES.md"
+$NoticesCandidates = @()
+if ($PSScriptRoot) {
+    $NoticesCandidates += "$PSScriptRoot\..\THIRD_PARTY_LICENSES.md"
+    $NoticesCandidates += "$PSScriptRoot\THIRD_PARTY_LICENSES.md"
+}
+$NoticesCandidates += ".\THIRD_PARTY_LICENSES.md"
+$NoticesSource = $null
+foreach ($NoticesCand in $NoticesCandidates) {
+    if (Test-Path $NoticesCand) {
+        $NoticesSource = $NoticesCand
+        break
+    }
+}
+if ($NoticesSource) {
+    Copy-Item -Path $NoticesSource -Destination $NoticesTarget -Force
+} else {
+    try {
+        Invoke-WebRequest -Uri "https://github.com/$Repo/releases/download/$LatestTag/THIRD_PARTY_LICENSES.md" -OutFile $NoticesTarget -UseBasicParsing -ErrorAction Stop
+    } catch {
+        Write-Warning "Could not install THIRD_PARTY_LICENSES.md alongside the binary: $($_.Exception.Message)"
+    }
+}
+
 # 5. Persist to User PATH
 $UserPath = [Environment]::GetEnvironmentVariable("Path", [EnvironmentVariableTarget]::User)
 if ($UserPath -notlike "*$BinDir*") {

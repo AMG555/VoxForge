@@ -16,7 +16,7 @@
 [![API](https://img.shields.io/badge/API-OpenAI_TTS_Compatible-green.svg)](docs/api.md)
 [![Platform](https://img.shields.io/badge/Platform-Linux_%7C_macOS_%7C_Windows-lightgrey.svg)](docs/architecture.md)
 
-*An open-source, local-first neural speech workstation and native desktop app in Rust. Zero-Python core startup with native Piper C++, zero-shot reference cloning via Qwen3-TTS, 130+ Edge-TTS locales plus native-script routing, optional PyTorch extensions (Chatterbox-Turbo, KittenTTS 2, F5-TTS, Canto-TTS, Kokoro), broadcast DSP mastering, and an MCP server.*
+*An open-source, local-first neural speech workstation and native desktop app in Rust. Zero-Python core startup with native Piper C++, zero-shot reference cloning via Qwen3-TTS, 130+ Edge-TTS locales plus native-script routing, optional PyTorch extensions (Chatterbox-Turbo, KittenTTS 2, F5-TTS, Canto-TTS, Kokoro, CPU-first Pocket TTS, isolated VoxCPM2), broadcast DSP mastering, and an MCP server.*
 
 [Downloads](#-direct-downloads--instant-setup) • [Docs Hub](docs/README.md) • [Quickstart](docs/quickstart.md) • [Guides](docs/guides/README.md) • [API Reference](docs/api-reference/README.md) • [TTS Engines & Models](docs/tts-engines.md) • [Benchmarks](docs/benchmarks.md) • [Installation Guide](docs/installation.md) • [User Manual](docs/user-guide.md) • [Architecture](docs/architecture.md) • [API Spec](docs/api.md) • [MCP](docs/mcp.md) • [Wireframes](docs/wireframes.md)
 
@@ -26,11 +26,11 @@
 
 > [!NOTE]
 > **Project Status: Public Beta — Desktop + API v0.13.5**  
-> Built as a 15-crate Rust workspace with a native **Tauri v2 Desktop App** (`voxforge-desktop`) + CLI/API daemon (`voxforge`): zero-Python startup (`Native Rust Core` + 1-click standalone native Piper C++ runtime) plus optional PyTorch sidecar engines (Chatterbox-Turbo, Chatterbox-23Lang, KittenTTS 2, F5-TTS, Canto-TTS, OmniVoice, CosyVoice, Kokoro). Zero-shot reference cloning runs through the Qwen3-TTS path (English + Mandarin reference audio; other scripts route to the closest available base voice). Also includes voice blend studio, Whisper ASR, visual DAG pipeline builder, 19-tool MCP server, SHA-256 verified auto-updater, and OpenAI-compatible API.
+> Built as a 15-crate Rust workspace with a native **Tauri v2 Desktop App** (`voxforge-desktop`) + CLI/API daemon (`voxforge`): zero-Python startup (`Native Rust Core` + 1-click standalone native Piper C++ runtime) plus optional PyTorch sidecar engines (Chatterbox-Turbo, Chatterbox-23Lang, KittenTTS 2, F5-TTS, Canto-TTS, OmniVoice, CosyVoice, Kokoro, Pocket TTS, and optional isolated VoxCPM2). Zero-shot reference cloning runs through the Qwen3-TTS path (English + Mandarin reference audio; other scripts route to the closest available base voice). Pocket TTS is the CPU-first option (~219 MB preset-voice weights); reference cloning with Pocket requires gated upstream weights and Hugging Face auth. Also includes voice blend studio, Whisper ASR, visual DAG pipeline builder, 19-tool MCP server, SHA-256 verified auto-updater, and OpenAI-compatible API.
 
 > [!TIP]
 > **Local-first by default — know which engine leaves the machine**  
-> Piper, Kokoro, Qwen3-TTS and Whisper run on your hardware. Edge-TTS is a Microsoft cloud relay and streams the requested text for synthesis; the UI shows a first-use disclosure before the first Edge-TTS request, and you can select a local engine for air-gapped work. Restricted or non-commercial model weights (OmniVoice, F5-TTS, KittenTTS 2, Supertonic, IndexTTS-2) are never bundled and require explicit license acknowledgment before download. Optional Python sidecar dependencies are pinned to exact versions. The auto-updater checks GitHub Releases at startup unless `VOXFORGE_DISABLE_UPDATE_CHECK=1` is set. No telemetry, no voice recordings uploaded, no tracking.
+> Piper, Kokoro, Qwen3-TTS, Pocket TTS and Whisper run on your hardware. Edge-TTS is a Microsoft cloud relay and streams the requested text for synthesis; the UI shows a first-use disclosure before the first Edge-TTS request, and you can select a local engine for air-gapped work. Restricted or non-commercial model weights (OmniVoice, F5-TTS, KittenTTS 2, Supertonic, IndexTTS-2) are never bundled and require explicit license acknowledgment before download. Optional Python sidecar dependencies are pinned to exact versions. VoxCPM2 is an optional isolated backend, not part of default pins. The auto-updater checks GitHub Releases at startup unless `VOXFORGE_DISABLE_UPDATE_CHECK=1` is set. No telemetry, no voice recordings uploaded, no tracking.
 
 ---
 
@@ -103,7 +103,7 @@ Install standalone binary into system PATH or cleanly remove it with 1 command:
 
 ## ✨ Key Capabilities
 
-- **🎙️ Unified Multi-Engine Speech Synthesis**: Abstract local neural and cloud speech engines (OmniVoice, CosyVoice 3, Kokoro-82M, Piper ONNX, Edge-TTS, and OpenAI Router) behind a single OpenAI-compatible API (`/v1/audio/speech`).
+- **🎙️ Unified Multi-Engine Speech Synthesis**: Abstract local neural and cloud speech engines (OmniVoice, CosyVoice 3, Kokoro-82M, Piper ONNX, CPU-first Pocket TTS, optional isolated VoxCPM2, Edge-TTS, and OpenAI Router) behind a single OpenAI-compatible API (`/v1/audio/speech`).
 - **🧬 Zero-Shot Voice Cloning & Voice Lab**: Extract 512-D neural speaker identity embeddings from 3-second reference audio (`POST /v1/voices/clone`). Includes 80Hz Butterworth filtering, adaptive energy VAD, peak normalization (-0.5 dBFS), 5-axis Director AI controls, and portable `.voxpersona` bundle sharing.
 - **🌐 Multi-Language & Cross-Lingual Synthesis**: Native script detection for 23 writing systems (Devanagari, Arabic, CJK, Malayalam, Cyrillic, Latin) routes text to the best available voice. Edge-TTS exposes 130+ BCP-47 locales; Piper/Kokoro/Qwen3 coverage depends on the installed weights (see [TTS Engines & Models](docs/tts-engines.md)).
 - **🔀 Voice Blend Studio & Biometric Verification**: Interpolate continuous acoustic speaker embeddings between two voice profiles with spherical linear interpolation (`POST /v1/voices/profiles/blend`), and verify speaker identity similarity across 5 acoustic dimensions (`POST /v1/voices/verify`).
@@ -318,32 +318,69 @@ Connect VoxForge to [n8n](https://n8n.io) to automate speech pipelines, customer
 
 ---
 
+## Engine Comparison Matrix
+
+VRAM values are minimum/recommended targets; "speed" is qualitative because real-time factor depends on CPU, GPU, text length, and batch size. Full model cards, checksums, and license gates live in [TTS Engines & Models](docs/tts-engines.md) and [Model Provenance](docs/model-provenance.md).
+
+| Engine / Model | Runtime | RAM / VRAM | Speed | Voice Cloning | License / Notes |
+|---|---|---|---|---|---|
+| `edge-tts` | Cloud relay (Rust WebSocket) | ~128 MB / 0 | Fast network | No | Microsoft service terms; text leaves device; first-use disclosure |
+| `piper-tts` | Native Piper C++ ONNX (or Python runtime) | 512 MB / 0 | Very fast on CPU | No (preset voices) | Piper C++ MIT; bundled espeak-ng GPL-3.0-or-later; `piper-tts` Python 1.9.2 GPL-3.0-or-later; per-voice terms |
+| `kokoro` | CPU/GPU ONNX + optional Python sidecar | 2 GB / 0–4 GB | Fast on CPU/entry GPU | No (curated voicepacks) | Apache-2.0 |
+| `qwen3-tts` | Native Rust + optional neural sidecars | 1–4 GB / 4 GB ideal | Fast native; backend-dependent | Yes (3s reference; cross-lingual DSP chain) | Apache-2.0 weights; sidecar backend licenses vary (see below) |
+| `pocket-tts` | CPU-first Python sidecar (`pocket-tts==4.0.1`) | 1 GB / 0 | Very fast on CPU | Preset only with non-gated weights; yes with gated `kyutai/pocket-tts` + HF auth | CC-BY-4.0 weights / MIT code; ~219 MB English weights |
+| `voxcpm2` | Optional isolated Python 3.10–3.12 + CUDA 12+ | 8 GB / 8 GB | Heavy; GPU recommended | Yes (zero-shot) | Apache-2.0; ~4.6 GB + ~377 MB AudioVAE; not in default pins |
+| `chatterbox-turbo` | PyTorch sidecar | 4 GB / 4 GB | Very fast (GPU) | Yes | MIT; English-focused |
+| `chatterbox-multilingual` | PyTorch sidecar | 4 GB / 4 GB | Medium (GPU) | Yes | MIT; 23 languages |
+| `omnivoice-base` | PyTorch sidecar | 4 GB / 4 GB | Slow on CPU; medium GPU | Yes (600+ languages) | Apache-2.0 code / CC-BY-NC weights — restricted, explicit acknowledgment |
+| `f5-tts-v1` | PyTorch sidecar | 4 GB / 4 GB | Medium (GPU) | Yes | CC-BY-NC-4.0 weights — restricted, explicit acknowledgment |
+| `kitten-tts-2` | Python sidecar | 1 GB / 0 | Fast on CPU | Limited/preset sidecar path | Stellon Labs Community License — restricted, explicit acknowledgment |
+| `canto-tts-nano` | Python sidecar | 1 GB / 0 | Fast on CPU | No | Apache-2.0; Cantonese/English |
+| `indextts-2_5` | PyTorch sidecar | 4 GB / 6 GB | Medium (GPU) | Yes | No license declared upstream — gated as unknown |
+
+---
+
 ## Hardware Profiler
 
-VoxForge inspects your host hardware on startup to tier model selection automatically:
+VoxForge probes real host capabilities at startup and maps them to a deterministic tier. It does **not** invent a GPU from environment variables or registry hints:
 
-| Tier | Minimum Specifications | Recommended Engines | Latency (TTFB) |
-|---|---|---|---|
-| **Tier 1: Minimal** | 2 CPU Cores, 2GB RAM | `edge-tts` (Cloud Relay), `espeak-ng` | ~120ms |
-| **Tier 2: Standard** | 4 CPU Cores (AVX2), 4GB RAM | `piper` (medium), `kokoro-82m` (ONNX CPU) | ~85ms |
-| **Tier 3: Pro** | 8 CPU Cores, 16GB RAM / 4GB VRAM | `kokoro-82m` (GPU), `kittentts`, `piper` (high) | ~35ms |
-| **Tier 4: Enterprise** | NVIDIA GPU >= 12GB VRAM (CUDA) | `qwen3-tts`, `chat-tts`, `styletts2` | ~45ms |
+- **CPU**: brand, physical cores, logical threads, and runtime SIMD flags (`AVX`, `AVX2`, `AVX-512`, `NEON`).
+- **Memory**: total and available system RAM from `sysinfo`.
+- **NVIDIA GPUs**: parsed from `nvidia-smi --query-gpu=name,memory.total`; malformed output is ignored and no GPU is reported if the probe fails.
+- **Apple Silicon**: on macOS `aarch64`, the integrated GPU is reported as Metal/MPS using the real installed unified-memory size (not a hardcoded value).
+- **No fabricated accelerators**: no `CUDA_PATH`-derived fake GPU, no assumed Windows DirectML adapter, and no hardcoded 16 GB Apple VRAM.
+
+Tier assignment (`HardwareProbe::determine_tier`):
+
+| Tier | Criteria | Recommended Engine IDs |
+|---|---|---|
+| **Tier 1: Minimal** | No CUDA/MPS GPU, no AVX2/NEON, RAM < 6 GB | `piper-tts`, `edge-tts` |
+| **Tier 2: Standard** | AVX2 or NEON, or RAM >= 6 GB (below Tier 3) | `piper-tts`, `pocket-tts`, `kokoro`, `edge-tts` |
+| **Tier 3: Pro** | CUDA/MPS GPU with >= 4 GB VRAM, or RAM >= 12 GB (below Tier 4) | `kokoro`, `piper-tts`, `pocket-tts`, `edge-tts` |
+| **Tier 4: Enterprise** | CUDA/MPS GPU with >= 8 GB VRAM **and** RAM >= 16 GB | `qwen3-tts`, `kokoro`, `piper-tts`, `edge-tts` |
 
 To inspect system capability:
 
 ```bash
-voxforge hardware probe
+voxforge hardware
 ```
 
-Output:
+Example output:
 ```
-[INFO] Hardware Analysis:
-  - CPU: AMD Ryzen 9 5900X (24 threads) [AVX2: YES, AVX-512: NO]
-  - Memory: 32768 MB total (24120 MB free)
-  - Accelerators Detected:
-    * NVIDIA GeForce RTX 3080 (10240 MB VRAM) [CUDA 12.4]
-  - Assigned Profile: TIER_4_ENTERPRISE
-  - Default Local Engine: kokoro-82m-cuda
+=== VoxForge Hardware Analysis ===
+OS:                  Windows
+Architecture:        x86_64
+CPU:                 AMD Ryzen 9 5900X 12-Core Processor
+Physical Cores:      12
+Logical Threads:     24
+Total System RAM:    32768 MB
+Available RAM:       24120 MB
+SIMD Capabilities:   AVX: true, AVX2: true, AVX-512: false, NEON: false
+GPU Adapters:        1
+  [0] NVIDIA GeForce RTX 3080 (VRAM: 10240 MB) [CUDA: true, MPS: false, DirectML: false]
+---------------------------------
+Assigned Tier:       TIER_4_ENTERPRISE
+Recommended Engines: qwen3-tts, kokoro, piper-tts, edge-tts
 ```
 
 ---
@@ -432,7 +469,7 @@ To report security vulnerabilities, please contact `amgt503@gmail.com`.
 
 ## License
 
-VoxForge is licensed under the **GNU Affero General Public License v3.0 only** (`AGPL-3.0-only`). See [LICENSE](LICENSE) for the full license text.
+VoxForge is licensed under the **GNU Affero General Public License v3.0 only** (`AGPL-3.0-only`). See [LICENSE](LICENSE) for the full license text and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for third-party Rust, Piper C++, optional Python, UI, and model-backend notices.
 
 This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
 

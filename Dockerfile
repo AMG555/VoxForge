@@ -45,6 +45,7 @@ WORKDIR /app
 
 # Include license text in the distributed image
 COPY LICENSE /usr/share/doc/voxforge/LICENSE
+COPY THIRD_PARTY_LICENSES.md /usr/share/doc/voxforge/THIRD_PARTY_LICENSES.md
 
 # Copy standalone binary
 COPY --from=rust-builder /usr/src/voxforge/target/release/voxforge /usr/local/bin/voxforge

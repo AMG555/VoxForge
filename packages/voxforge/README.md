@@ -35,8 +35,11 @@ npx github:AMG555/VoxForge clone --name "Nova" --audio sample.wav --out nova.jso
 
 # Local model inventory
 npx github:AMG555/VoxForge models list
+
+# MCP server over stdio (for Claude Desktop, Cursor, etc.)
+npx github:AMG555/VoxForge mcp
 ```
 
 ## License
 
-GNU Affero General Public License v3.0 only (`AGPL-3.0-only`). See [LICENSE](LICENSE) for the full license text.
+GNU Affero General Public License v3.0 only (`AGPL-3.0-only`). See [LICENSE](LICENSE) for the full license text and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for third-party notices.

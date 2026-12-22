@@ -30,7 +30,7 @@ The catalogue carries a `license_risk` classification (`permissive`,
 
 - **Permissive** models install directly (`piper-*`, `kokoro-v0_19`,
   `qwen3-tts-base`, `whisper-*`, `silero-vad`, `indicf5-indic`, `pocket-tts`,
-  `sherpa-onnx-asr`, `chatterbox-*`, `canto-tts-nano`).
+  `voxcpm2`, `sherpa-onnx-asr`, `chatterbox-*`, `canto-tts-nano`).
 - **Restricted / unknown** models — `omnivoice-base` (CC-BY-NC weights),
   `supertonic-3` (OpenRAIL-M), `indextts-2_5` (no declared licence),
   `kitten-tts-2` (Stellon Labs Community License), and `f5-tts-v1`
@@ -83,7 +83,8 @@ are the labels the upstream model cards declare; they are not a legal review.
 | `silero-vad` | `snakers4/silero-vad` | MIT | Pinned to commit `446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4`. |
 | `omnivoice-base` | `k2-fsa/OmniVoice` | CC-BY-NC (weights) / Apache-2.0 (code) | **Non-commercial weights.** |
 | `indicf5-indic` | `Aditya02/IndicF5` | MIT (mirror) | Upstream `AI4Bharat/IndicF5` is MIT and gated. |
-| `pocket-tts` | `kyutai/pocket-tts-without-voice-cloning` | CC-BY-4.0 | No voice cloning in this checkpoint. |
+| `pocket-tts` | `kyutai/pocket-tts-without-voice-cloning` | CC-BY-4.0 (weights) / MIT (code) | Non-gated English weights; preset voices only. Reference cloning needs gated `kyutai/pocket-tts` weights + Hugging Face auth. |
+| `voxcpm2` | `openbmb/VoxCPM2` | Apache-2.0 | Optional isolated Python 3.10–3.12 + CUDA 12+ backend; main `model.safetensors` pinned here, upstream runtime also fetches `audiovae.pth` and tokenizer files. |
 | `supertonic-3` | `Supertone/supertonic` | OpenRAIL-M (weights) / MIT (sample code) | OpenRAIL use restrictions apply. |
 | `indextts-2_5` | `IndexTeam/IndexTTS-2` | Upstream terms (no licence declared) | No licence tag on the model card; treat as all-rights-reserved until clarified. |
 | `sherpa-onnx-asr` | `csukuangfj/sherpa-onnx-whisper-tiny.en` | Apache-2.0 (sherpa-onnx) / MIT (upstream Whisper) | `tiny.en-encoder.int8.onnx`. |
@@ -110,7 +111,8 @@ whisper-small           b37cd6625dc36f9178ec7539a1876b9680ea26a910097e092be39dc7
 silero-vad              f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31
 omnivoice-base          730839316de585f4c8298ec0e1712efc10fb19c6fa4e36eb741cb8d51ebcf6aa
 indicf5-indic           ba7f3671180fb7784e24bd1dafc96e729a38ce02e7f6d3877cdef32525a1865c
-pocket-tts              58aa704a88faad35f22c34ea1cb55c4c5629de8b8e035c6e4936e2673dc07617
+pocket-tts              4c56cbd171c63e8a26ea61f5d48b8a0cd8f3c51f4652c0ab9a19bfcced8c931d
+voxcpm2                 f7f964cfa9da23653baec6e6f7750719977ad944ed9f95fe52fe3a620506891d
 supertonic-3            b861580c56a0cba2a2b82aa697ecb3c5a163c3240c60a0ddfac369d21d054092
 indextts-2_5            baaaeb8b56328da81731dc540a85a7dee32eca9da28f174b05757cb651c602a4
 sherpa-onnx-asr          0ce578b827c94a961aacb8fa14b02f096504b337e5c94be37c36238cbe3e8bc6

@@ -54,6 +54,7 @@ Source: "..\..\dist\voxforge.exe"; DestDir: "{app}"; DestName: "{#MyCliExeName}"
 Source: "..\..\assets\voxforge.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\THIRD_PARTY_LICENSES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\scripts\neural_sidecar.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 
 [Icons]

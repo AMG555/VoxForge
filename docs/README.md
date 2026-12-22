@@ -16,6 +16,7 @@ Enterprise documentation and developer guides for **VoxForge** (`v0.13.5`) — a
 | [MCP Integration](./mcp.md) | Connect Cursor, Claude Code, Codex, and Windsurf to VoxForge's 19 MCP tools. |
 | [Installation](./installation.md) | Desktop installer, CLI, npx launcher, Docker, and source builds. |
 | [Agent Install Guide](./install/agent.md) | Automated setup instructions for AI coding agents. |
+| [Third-Party Licenses](../THIRD_PARTY_LICENSES.md) | Core Rust/C++, Piper, Python sidecar, UI, and model-backend license notices. |
 
 ---
 

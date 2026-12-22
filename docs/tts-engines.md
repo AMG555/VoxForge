@@ -11,7 +11,7 @@ VoxForge routes speech synthesis, voice cloning, transcription, and voice activi
 | `edge-tts` | Microsoft Edge Cloud Relay | `0 MB` local · Zero Python (Rust WebSocket) | `128 MB` RAM · CPU Only | Zero-setup instant multilingual speech (Malayalam, Hindi, Arabic, Cantonese, English) | Instant boot, 130+ languages, studio prosody on any laptop | Needs internet; text sent to Microsoft relay under its service terms; first-use acknowledgment gate | [Microsoft Neural TTS Docs](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support?tabs=tts) |
 | `piper-tts` | Piper Local Neural ONNX | `~22 MB` CLI + `~60 MB`/voice · Zero Python | `512 MB` RAM · CPU Only | Air-gapped offline narration & low-latency CPU voice agents | 100% offline deterministic VITS ONNX; faster than real-time on CPU | Single-speaker preset per weight; no zero-shot cloning | [Piper Official Repository](https://github.com/rhasspy/piper) |
 | `kokoro` | Kokoro-82M Neural Engine | `310 MB` + Optional Kokoro Python sidecar (`:8880`) | `2.0 GB` RAM · CPU or Entry GPU | Audiobooks & podcasts needing permissive Apache-2.0 quality | Top naturalness at just 82M params; fast on CPU & 4 GB GPUs | Uses curated voicepacks rather than open reference cloning | [Kokoro-82M Model Card](https://huggingface.co/hexgrad/Kokoro-82M) |
-| `qwen3-tts` | Zero-Shot Voice Cloning & Neural Sidecar | `0 MB` native Rust · `0.5–3.3 GB` optional PyTorch sidecars (`:9000`) | `1–4 GB` RAM · `4 GB` VRAM ideal | Custom 3s cloned voices, 600+ locale dubbing via OmniVoice sidecar & Director controls | Native Rust mode works zero-Python; upgrades automatically to OmniVoice/Chatterbox/F5-TTS when sidecar runs | True PyTorch neural diffusion sidecars need ~4 GB+ CUDA/MPS VRAM; OmniVoice/F5 weights are CC-BY-NC and gated | [OmniVoice Official Page](https://huggingface.co/k2-fsa/OmniVoice) |
+| `qwen3-tts` | Zero-Shot Voice Cloning & Neural Sidecar | `0 MB` native Rust · `0.5–4.6 GB` optional PyTorch sidecars (`:9000`) | `1–8 GB` RAM · `4–8 GB` VRAM ideal | Custom 3s cloned voices, 600+ locale dubbing via OmniVoice sidecar & Director controls | Native Rust mode works zero-Python; upgrades automatically to OmniVoice/Chatterbox/F5-TTS/Pocket/VoxCPM when an appropriate sidecar runs | True PyTorch neural diffusion sidecars need ~4 GB+ CUDA/MPS VRAM; OmniVoice/F5 weights are CC-BY-NC and gated; VoxCPM2 needs an isolated env | [OmniVoice Official Page](https://huggingface.co/k2-fsa/OmniVoice) |
 | `openai-router` | OpenAI & OpenRouter Cloud Gateway | `0 MB` local (BYO API Key) | `128 MB` RAM · Cloud | Hybrid production fallback & OpenAI commercial voices | Zero local CPU/GPU load | Paid metered API; no local cloning | [OpenAI TTS Docs](https://platform.openai.com/docs/guides/text-to-speech) |
 | `mock-tts` | In-Memory Synthesis Test Harness | `0 MB` built-in Rust | `64 MB` RAM | Automated CI & DSP pipeline diagnostics only | Sub-ms deterministic WAV output | Emits 440 Hz test tone, not human speech | [Architecture Docs](architecture.md) |
 
@@ -23,7 +23,8 @@ VoxForge routes speech synthesis, voice cloning, transcription, and voice activi
 |---|---|---|---|---|---|---|---|---|
 | `piper-en-lessac-medium` (+6 voices) | Piper ONNX Voices (`en-US`, `en-GB`, `es-ES`, `fr-FR`, `de-DE`) | ONNX · `27–60 MB` | `0.5 GB` · CPU | Every machine (incl. Tier 1 Minimal) | Zero Python via native Piper CLI; tiny size; real-time CPU | Preset single speakers only | Offline desktop/embedded assistants | [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices) |
 | `kokoro-v0_19` | Kokoro 82M Multilingual ONNX | ONNX · `310 MB` | `2.0 GB` · CPU/GPU | 4 GB+ RAM CPU or entry GPU | Strong Apache-2.0 prosody & multi-voice blending | No reference cloning; needs Kokoro package | Commercial narration & audiobooks | [onnx-community/Kokoro-82M-v1.0-ONNX](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) |
-| `pocket-tts` | PocketTTS Real-Time CPU Voice | Safetensors · `225 MB` | `0.5 GB` · CPU | CPU-only laptops | Very fast CPU time-to-first-audio; 225 MB | Excludes cloning in this checkpoint; European langs only | Live CPU dictation & readers | [kyutai/pocket-tts-without-voice-cloning](https://huggingface.co/kyutai/pocket-tts-without-voice-cloning) |
+| `pocket-tts` | PocketTTS Real-Time CPU Voice | Safetensors · `219 MB` (English) + `pocket-tts==4.0.1` sidecar | `1.0 GB` · CPU | CPU-only laptops | Tiny 219 MB CPU-first model; faster-than-real-time preset voices; optional int8 quantization | Non-gated weights have no voice cloning (preset voices only); cloning needs gated `kyutai/pocket-tts` weights + Hugging Face auth; limited European languages | CPU dictation, screen readers, live agents | [kyutai/pocket-tts-without-voice-cloning](https://huggingface.co/kyutai/pocket-tts-without-voice-cloning) |
+| `voxcpm2` | VoxCPM2 Tokenizer-Free Multilingual TTS | Safetensors · `~4.6 GB` + `~377 MB` AudioVAE | `8.0 GB` · `8.0 GB` VRAM | 8 GB+ CUDA workstation | 44.1 kHz tokenizer-free synthesis; high-fidelity multilingual zero-shot cloning; Apache-2.0 | Heavy download; upstream needs Python `>=3.10,<3.13`, PyTorch `>=2.5`, CUDA `>=12.0`; optional isolated env only, not in default pins | Chinese/English cloning on CUDA workstations | [openbmb/VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) |
 | `kitten-tts-2` | KittenTTS 2 Lightweight Engine | PyTorch · `510 MB` | `1.0 GB` · CPU | CPU-only or 8 GB laptops | Compact in-context cloning + tags without CUDA | English-focused; less nuance than 500M+ GPU models | Private CPU English synthesis | [KittenML/kitten-tts-2](https://huggingface.co/KittenML/kitten-tts-2) |
 | `canto-tts-nano` | Canto-TTS Nano (HK Cantonese) | ONNX · `421 MB` | `1.0 GB` · CPU | CPU-only machines | ~84% Cantonese tone accuracy + mixed HK English on CPU | Cantonese & English specialized | Offline Hong Kong Cantonese speech | [typangaa/canto-tts-nano](https://huggingface.co/typangaa/canto-tts-nano) |
 | `supertonic-3` | Supertonic High-Fidelity Predictor | ONNX · `2 MB` | `1.0 GB` · CPU | Any CPU host | Very fast ONNX duration prediction | Component weight only; OpenRail-M terms | Fast ONNX timing pipelines | [Supertone/supertonic](https://huggingface.co/Supertone/supertonic) |
@@ -53,10 +54,23 @@ VoxForge routes speech synthesis, voice cloning, transcription, and voice activi
   default max setup plan, and records excluded IDs in `skipped_restricted_ids`.
 - **Optional Python dependencies are pinned.** Core-neural and cloning profiles
   plus the sidecar launch scripts install exact `==` versions (for example
-  `kokoro==0.9.4`, `omnivoice==0.2.1`, `torch==2.6.0`, `transformers==5.3.0`)
-  and fail closed on partial/unpinned installs. Because upstream backends can
-  conflict (Chatterbox pins `transformers==5.2.0`, OmniVoice needs
-  `transformers>=5.3.0`), install separate backends in isolated environments.
+  `kokoro==0.9.4`, `omnivoice==0.2.1`, `torch==2.6.0`, `transformers==5.3.0`,
+  `pocket-tts==4.0.1`) and fail closed on partial/unpinned installs. Because
+  upstream backends can conflict (Chatterbox pins `transformers==5.2.0`,
+  OmniVoice needs `transformers>=5.3.0`), install separate backends in
+  isolated environments.
+- **Pocket TTS cloning is opt-in via gated upstream weights.** The catalog pins
+  the non-gated `kyutai/pocket-tts-without-voice-cloning` English weights and
+  exposes only preset voices (`alba`, `cosette`, `marius`, ...). To enable
+  reference-audio cloning, accept the upstream terms on Hugging Face, sign in
+  locally (`hf auth login`), and install the gated `kyutai/pocket-tts` weights.
+  The sidecar detects the loaded model's `has_voice_cloning` capability and
+  rejects reference audio with a clear error when the non-gated model is active.
+- **VoxCPM2 is an optional isolated backend.** Its package (`voxcpm==2.0.3`)
+  and model files are not part of default pinned profiles or installers. Use a
+  separate Python 3.10–3.12 environment with CUDA/PyTorch and launch
+  `neural_sidecar.py --backend voxcpm`; the Docker/desktop default runtime is
+  unchanged and VoxCPM2 is excluded from automatic max-setup plans.
 
 ---
 

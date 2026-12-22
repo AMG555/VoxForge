@@ -6,13 +6,19 @@ VoxForge supports multiple TTS and voice-cloning engines so you can trade off la
 
 ## Engine Comparison
 
-| Engine ID | Mode | Voice Cloning | Best For | Python Required |
+| Engine / model ID | Mode | Voice Cloning | Best For | Python Required |
 |---|---|---|---|---|
 | `edge-tts` | Online Neural | No | Lowest-setup, 130+ BCP-47 locales, fast synthesis | No |
-| `kokoro-82m` | Local Neural | No | High-quality local English/multilingual synthesis | Optional / ONNX |
-| `piper` | Local ONNX | No | Ultra-fast, lightweight offline CPU synthesis | No |
+| `kokoro` / `kokoro-v0_19` | Local Neural / ONNX + optional sidecar | No (curated voices) | High-quality local English/multilingual synthesis | Optional (sidecar) |
+| `piper-tts` / `piper-en-lessac-medium` | Local ONNX (native Piper C++ or Python) | No (preset voices) | Ultra-fast, lightweight offline CPU synthesis | No (optional for Python path) |
+| `pocket-tts` | CPU-first neural sidecar | Preset only with non-gated weights; **yes** with gated weights + HF auth | Fast CPU-only synthesis on low-RAM laptops | Yes (`pocket-tts==4.0.1`) |
 | `qwen3-tts` | Local Hybrid / Sidecar | **Yes** | Zero-shot cloning, cross-lingual DSP chain, expressive instruct | No (optional sidecar for higher fidelity) |
+| `voxcpm2` | Optional isolated neural sidecar | **Yes** | High-fidelity 44.1 kHz multilingual cloning on 8 GB+ CUDA GPUs | Yes (isolated Python 3.10–3.12 + CUDA) |
 | `auto` | Router | Auto | SLA policy routing via `VoiceRouter` | Depends on target |
+
+VRAM, speed, cloning, and license details for every engine and catalog model are
+summarized in the [README engine comparison matrix](../README.md#engine-comparison-matrix)
+and [TTS Engines & Models](./tts-engines.md).
 
 ---
 
