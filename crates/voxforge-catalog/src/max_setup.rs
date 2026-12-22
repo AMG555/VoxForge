@@ -275,7 +275,30 @@ pub fn build_max_setup_plan(
         );
     }
 
-    // 5. Fill the remaining tier budget with the highest-ranked compatible
+    // 5. When restricted licences were explicitly acknowledged, make the
+    //    opt-in meaningful: give the highest-ranked eligible restricted or
+    //    unknown-licence model the first remaining slot before filling the
+    //    rest with permissive models.
+    if include_restricted && selected.len() < cap {
+        if let Some(item) = eligible.iter().find(|item| {
+            item.requires_license_acknowledgment()
+                && !selected.iter().any(|entry| entry.item.id == item.id)
+        }) {
+            let reason = format!(
+                "Acknowledged {} model selected as an opt-in extra for maximum capability on {} (rank {}).",
+                quality_label(item.quality_tier),
+                tier_label,
+                item.quality_rank
+            );
+            selected.push(Selection {
+                item: item.clone(),
+                role: "extra".to_string(),
+                reason,
+            });
+        }
+    }
+
+    // 6. Fill the remaining tier budget with the highest-ranked compatible
     //    models not already selected.
     for item in &eligible {
         if selected.len() >= cap {
@@ -640,6 +663,39 @@ mod tests {
             .items
             .iter()
             .all(|entry| !entry.model.requires_license_acknowledgment()));
+    }
+
+    #[test]
+    fn acknowledged_restricted_model_is_surfaced_on_cpu_only_tier3() {
+        let hw = hardware(HardwareTier::Tier3Pro, 16384, 0);
+        let mut catalog = sample_catalog();
+        catalog.push(item(
+            "supertonic-3",
+            ModelType::Tts,
+            "onnx_runtime",
+            1024,
+            0,
+            60,
+            &["en"],
+        ));
+        // Mark the low-rank ONNX model as restricted.
+        catalog.last_mut().unwrap().license_risk = crate::models::LicenseRisk::Restricted;
+
+        let default_plan = build_max_setup_plan(catalog.clone(), &hw, false);
+        assert!(default_plan
+            .skipped_restricted_ids
+            .contains(&"supertonic-3".to_string()));
+        assert!(default_plan
+            .items
+            .iter()
+            .all(|entry| entry.model.license_risk == crate::models::LicenseRisk::Permissive));
+
+        let acked_plan = build_max_setup_plan(catalog, &hw, true);
+        assert!(acked_plan.skipped_restricted_ids.is_empty());
+        assert!(acked_plan
+            .items
+            .iter()
+            .any(|entry| entry.model.id == "supertonic-3"));
     }
 
     #[test]

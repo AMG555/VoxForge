@@ -8,6 +8,7 @@ verify/
 .github/
 *.md
 !README.md
+!THIRD_PARTY_LICENSES.md
 !scripts/neural_sidecar.py
 dist/
 .env
