@@ -18,7 +18,7 @@
 
 *An open-source, local-first neural speech workstation and native desktop app in Rust. Zero-Python core startup with native Piper C++, zero-shot reference cloning via Qwen3-TTS, 130+ Edge-TTS locales plus native-script routing, optional PyTorch extensions (Chatterbox-Turbo, KittenTTS 2, F5-TTS, Canto-TTS, Kokoro), broadcast DSP mastering, and an MCP server.*
 
-[Downloads](#-direct-downloads--instant-setup) • [TTS Engines & Models](docs/tts-engines.md) • [Features](#-key-capabilities) • [Benchmarks](docs/benchmarks.md) • [Model Provenance](docs/model-provenance.md) • [Installation Guide](docs/installation.md) • [User Manual](docs/user-guide.md) • [Architecture](docs/architecture.md) • [API Spec](docs/api.md) • [MCP](docs/mcp.md) • [Wireframes](docs/wireframes.md)
+[Downloads](#-direct-downloads--instant-setup) • [Docs Hub](docs/README.md) • [Quickstart](docs/quickstart.md) • [Guides](docs/guides/README.md) • [API Reference](docs/api-reference/README.md) • [TTS Engines & Models](docs/tts-engines.md) • [Benchmarks](docs/benchmarks.md) • [Installation Guide](docs/installation.md) • [User Manual](docs/user-guide.md) • [Architecture](docs/architecture.md) • [API Spec](docs/api.md) • [MCP](docs/mcp.md) • [Wireframes](docs/wireframes.md)
 
 </div>
 
@@ -56,6 +56,19 @@ Clone https://github.com/AMG555/VoxForge.git, navigate into VoxForge, launch the
 | **Linux / macOS 1-Click** | `./run.sh` | Shell launcher for workstation daemon |
 | **Docker (prebuilt)** | `docker run -p 8080:8080 -v voxforge-data:/app/data ghcr.io/amg555/voxforge:latest` | Pulls the release image (backend + embedded UI) |
 | **Docker Compose (source)** | `docker compose up -d` | Builds locally; add `--profile db` for the optional Postgres sidecar |
+
+---
+
+## 📚 Enterprise Documentation & Guides
+
+Full documentation mirroring every workflow, engine, and API route is available in [`docs/`](docs/README.md) (and live at `http://localhost:8080/docs` when running locally):
+
+| Section | Links |
+| :--- | :--- |
+| **Start Here** | [Docs Hub](docs/README.md) · [Quickstart](docs/quickstart.md) · [Local API](docs/local-api.md) · [Call Local Speech](docs/call-local-speech.md) · [MCP Integration](docs/mcp.md) |
+| **Guides** | [Getting Started](docs/guides/getting-started.md) · [Voice Cloning](docs/guides/voice-cloning.md) · [Voice Design](docs/guides/voice-design.md) · [Dubbing](docs/guides/dubbing.md) · [Audiobooks](docs/guides/audiobooks.md) · [Models & Settings](docs/guides/models-settings.md) |
+| **Core Concepts** | [Choosing an Engine](docs/engine-choice.md) · [Authentication](docs/authentication.md) · [Errors & Troubleshooting](docs/errors.md) · [Architecture](docs/architecture.md) |
+| **API Reference** | [Overview](docs/api-reference/README.md) · [Audio](docs/api-reference/audio.md) · [Voices](docs/api-reference/voices.md) · [Dubbing](docs/api-reference/dubbing.md) · [Long-Form](docs/api-reference/long-form.md) · [Engines & Models](docs/api-reference/engines-and-models.md) · [Pronunciation](docs/api-reference/pronunciation.md) · [Watermarking](docs/api-reference/watermarking.md) · [System](docs/api-reference/system-and-settings.md) · [Workers](docs/api-reference/distributed-workers.md) |
 
 ---
 
