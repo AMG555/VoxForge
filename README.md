@@ -10,7 +10,7 @@
 [![Release](https://img.shields.io/badge/Release-v0.13.5-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
 
 [![Status](https://img.shields.io/badge/Status-Public_Beta_v0.13.5-orange.svg)](docs/architecture.md)
-[![License](https://img.shields.io/badge/License-AGPL_3.0_only-blue.svg)](#license)
+[![License](https://img.shields.io/badge/License-AGPL_3.0-blue.svg)](#license)
 [![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange.svg)](https://www.rust-lang.org)
 [![Desktop](https://img.shields.io/badge/Desktop-Tauri_v2_%2B_React_19-61dafb.svg)](https://v2.tauri.app)
 [![API](https://img.shields.io/badge/API-OpenAI_TTS_Compatible-green.svg)](docs/api.md)
