@@ -4,7 +4,7 @@
 
 # VoxForge
 
-**Standalone Rust + Tauri v2 Desktop App, Zero-Shot Voice Cloning & Neural TTS Studio**
+**Lightweight Rust-first Tauri studio for neural TTS & zero-shot voice cloning**
 
 [![Download VoxForge](https://img.shields.io/badge/⬇️_Download-VoxForge_v0.14.0-20bf6b?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyem0tMiAxNWwtNS01IDEuNDEtMS40MUwxMCAxNC4xN2w3LjU5LTcuNTlMMTkgOGwtOSA5eiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/AMG555/VoxForge/releases/latest)
 [![Release](https://img.shields.io/badge/Release-v0.14.0-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
@@ -16,7 +16,7 @@
 [![API](https://img.shields.io/badge/API-OpenAI_TTS_Compatible-green.svg)](docs/api.md)
 [![Platform](https://img.shields.io/badge/Platform-Linux_%7C_macOS_%7C_Windows-lightgrey.svg)](docs/architecture.md)
 
-*An open-source, local-first neural speech workstation and native desktop app in Rust. Zero-Python core startup with native Piper C++, zero-shot reference cloning via Qwen3-TTS, 130+ Edge-TTS locales plus native-script routing, optional PyTorch extensions (Chatterbox-Turbo, KittenTTS 2, F5-TTS, Canto-TTS, Kokoro, CPU-first Pocket TTS, isolated VoxCPM2), broadcast DSP mastering, and an MCP server.*
+*Lightweight Rust-first Tauri studio. Python optional — required only when you choose a PyTorch-backed model; Pocket TTS runs CPU-only via the optional sidecar. Includes zero-shot cloning via Qwen3-TTS, 130+ Edge-TTS locales with native-script routing, optional PyTorch extensions (Chatterbox-Turbo, KittenTTS 2, F5-TTS, Canto-TTS, Kokoro, isolated VoxCPM2), broadcast DSP mastering, and a 19-tool MCP server.*
 
 [Downloads](#-direct-downloads--instant-setup) • [Docs Hub](docs/README.md) • [Quickstart](docs/quickstart.md) • [Guides](docs/guides/README.md) • [API Reference](docs/api-reference/README.md) • [TTS Engines & Models](docs/tts-engines.md) • [Benchmarks](docs/benchmarks.md) • [Installation Guide](docs/installation.md) • [User Manual](docs/user-guide.md) • [Architecture](docs/architecture.md) • [API Spec](docs/api.md) • [MCP](docs/mcp.md) • [Wireframes](docs/wireframes.md)
 
