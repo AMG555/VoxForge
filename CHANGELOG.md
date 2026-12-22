@@ -8,8 +8,11 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.5] — 2026-12-22
+
 ### Changed
-- **License**: Relicensed VoxForge from `Apache-2.0 OR MIT` to the GNU Affero General Public License v3.0 only (`AGPL-3.0-only`). Previous releases remain available under their original licenses. Release archives, container images, the Windows installer, and the npm package now ship the AGPL-3.0 license text.
+- **License**: Relicensed VoxForge from `Apache-2.0 OR MIT` to the GNU Affero General Public License v3.0 only (`AGPL-3.0-only`). Previous releases remain available under their original licenses. Release archives, container images, the Windows installer, local installers, and the npm package now ship the AGPL-3.0 license text.
+- **Version metadata**: Synchronized `0.13.5` across workspace, desktop app, npm package, MCP server manifest, installers, documentation, and embedded Studio UI.
 
 ## [0.13.4] — 2026-12-22
 

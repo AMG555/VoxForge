@@ -1,6 +1,6 @@
 # VoxForge Documentation
 
-Enterprise documentation and developer guides for **VoxForge** (`v0.13.4`) — a Rust-first, local-first AI speech synthesis, zero-shot voice cloning, transcription, dubbing, and MCP server platform with a native Tauri v2 desktop app.
+Enterprise documentation and developer guides for **VoxForge** (`v0.13.5`) — a Rust-first, local-first AI speech synthesis, zero-shot voice cloning, transcription, dubbing, and MCP server platform with a native Tauri v2 desktop app.
 
 > **Interactive OpenAPI Reference:** When VoxForge is running locally, visit [`http://localhost:8080/docs`](http://localhost:8080/docs) (Scalar UI) or fetch the raw schema at [`http://localhost:8080/openapi.json`](http://localhost:8080/openapi.json).
 
