@@ -137,6 +137,31 @@ if (-not (Test-Path $IcoTarget)) {
 
 $IconSource = if (Test-Path $IcoTarget) { "$IcoTarget,0" } else { "$TargetExe,0" }
 
+# 4b. Install license text alongside the binary
+$LicenseTarget = "$BinDir\LICENSE"
+$LicenseCandidates = @()
+if ($PSScriptRoot) {
+    $LicenseCandidates += "$PSScriptRoot\..\LICENSE"
+    $LicenseCandidates += "$PSScriptRoot\LICENSE"
+}
+$LicenseCandidates += ".\LICENSE"
+$LicenseSource = $null
+foreach ($LicenseCand in $LicenseCandidates) {
+    if (Test-Path $LicenseCand) {
+        $LicenseSource = $LicenseCand
+        break
+    }
+}
+if ($LicenseSource) {
+    Copy-Item -Path $LicenseSource -Destination $LicenseTarget -Force
+} else {
+    try {
+        Invoke-WebRequest -Uri "https://github.com/$Repo/releases/download/$LatestTag/LICENSE" -OutFile $LicenseTarget -UseBasicParsing -ErrorAction Stop
+    } catch {
+        Write-Warning "Could not install LICENSE text alongside the binary: $($_.Exception.Message)"
+    }
+}
+
 # 5. Persist to User PATH
 $UserPath = [Environment]::GetEnvironmentVariable("Path", [EnvironmentVariableTarget]::User)
 if ($UserPath -notlike "*$BinDir*") {

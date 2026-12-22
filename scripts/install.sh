@@ -140,6 +140,21 @@ if [ "$DOWNLOAD_SUCCESS" -eq 0 ]; then
     fi
 fi
 
+# 4b. Install license text alongside the binary
+SCRIPT_DIR=""
+if [ -f "$0" ]; then
+    SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+fi
+if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/../LICENSE" ]; then
+    cp "$SCRIPT_DIR/../LICENSE" "$INSTALL_DIR/LICENSE"
+elif curl -fsSL "https://github.com/${REPO}/releases/download/${LATEST_TAG}/LICENSE" -o "$INSTALL_DIR/LICENSE" 2>/dev/null; then
+    :
+elif curl -fsSL "https://raw.githubusercontent.com/${REPO}/main/LICENSE" -o "$INSTALL_DIR/LICENSE" 2>/dev/null; then
+    :
+else
+    printf "\033[1;33mWarning: could not install LICENSE text alongside the binary\033[0m\n"
+fi
+
 # 5. PATH verification & persistence
 case ":$PATH:" in
     *":$INSTALL_DIR:"*)

@@ -53,6 +53,7 @@ Source: "..\..\dist\voxforge-desktop.exe"; DestDir: "{app}"; DestName: "{#MyAppE
 Source: "..\..\dist\voxforge.exe"; DestDir: "{app}"; DestName: "{#MyCliExeName}"; Flags: ignoreversion
 Source: "..\..\assets\voxforge.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\scripts\neural_sidecar.py"; DestDir: "{app}\scripts"; Flags: ignoreversion
 
 [Icons]
