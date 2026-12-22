@@ -30,7 +30,7 @@ FROM debian:bookworm-slim
 LABEL org.opencontainers.image.title="VoxForge" \
       org.opencontainers.image.description="Hardware-adaptive voice synthesis, zero-shot voice cloning, and MCP server" \
       org.opencontainers.image.source="https://github.com/AMG555/VoxForge" \
-      org.opencontainers.image.licenses="Apache-2.0 OR MIT"
+      org.opencontainers.image.licenses="AGPL-3.0-only"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
@@ -42,6 +42,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && useradd --system --uid 10001 --gid voxforge --create-home voxforge
 
 WORKDIR /app
+
+# Include license text in the distributed image
+COPY LICENSE /usr/share/doc/voxforge/LICENSE
 
 # Copy standalone binary
 COPY --from=rust-builder /usr/src/voxforge/target/release/voxforge /usr/local/bin/voxforge

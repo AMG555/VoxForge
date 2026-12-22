@@ -153,7 +153,7 @@ export const ENGINE_REFERENCE_MAP: Record<string, EngineReferenceInfo> = {
       'Deterministic 440 Hz mathematical waveform generator used exclusively for CI regression tests, pipeline dry-runs, and audio transport verification (never speech).',
     docsUrl: 'https://github.com/AMG555/VoxForge/blob/main/docs/architecture.md',
     docsLabel: 'VoxForge Architecture Docs',
-    license: 'Apache-2.0 OR MIT',
+    license: 'AGPL-3.0-only',
     footprint: '0 MB',
     minRamMb: 64,
     minVramMb: 0,

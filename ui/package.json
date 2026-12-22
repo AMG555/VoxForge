@@ -4,6 +4,7 @@
   "version": "0.13.4",
   "description": "Production zero-shot voice cloning studio, visual DAG audio pipeline canvas, and neural speech synthesizer for VoxForge",
   "homepage": "https://github.com/AMG555/VoxForge",
+  "license": "AGPL-3.0-only",
   "keywords": [
     "voice-cloning",
     "zero-shot",

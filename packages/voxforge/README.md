@@ -39,4 +39,4 @@ npx github:AMG555/VoxForge models list
 
 ## License
 
-Apache-2.0 OR MIT
+GNU Affero General Public License v3.0 only (`AGPL-3.0-only`). See [LICENSE](LICENSE) for the full license text.

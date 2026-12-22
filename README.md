@@ -10,7 +10,7 @@
 [![Release](https://img.shields.io/badge/Release-v0.13.4-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
 
 [![Status](https://img.shields.io/badge/Status-Public_Beta_v0.13.4-orange.svg)](docs/architecture.md)
-[![License](https://img.shields.io/badge/License-Apache_2.0_OR_MIT-blue.svg)](#license)
+[![License](https://img.shields.io/badge/License-AGPL_3.0_only-blue.svg)](#license)
 [![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange.svg)](https://www.rust-lang.org)
 [![Desktop](https://img.shields.io/badge/Desktop-Tauri_v2_%2B_React_19-61dafb.svg)](https://v2.tauri.app)
 [![API](https://img.shields.io/badge/API-OpenAI_TTS_Compatible-green.svg)](docs/api.md)
@@ -419,8 +419,8 @@ To report security vulnerabilities, please contact `amgt503@gmail.com`.
 
 ## License
 
-This project is dual-licensed under:
-- **Apache License, Version 2.0** ([LICENSE-APACHE](LICENSE-APACHE))
-- **MIT License** ([LICENSE-MIT](LICENSE-MIT))
+VoxForge is licensed under the **GNU Affero General Public License v3.0 only** (`AGPL-3.0-only`). See [LICENSE](LICENSE) for the full license text.
 
-You may choose either license at your option.
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
+
+If you run a modified version of VoxForge as a network service, the AGPL requires you to offer its users the corresponding source code (see sections 5 and 13 of the license). Model weights downloaded by VoxForge remain governed by their own upstream licenses; see [Model Provenance, Checksums & Licences](docs/model-provenance.md).
