@@ -8,6 +8,24 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.14.0] — 2026-12-22
+
+### Added
+- **Pocket TTS backend**: optional CPU-first `pocket` sidecar (`pocket-tts==4.0.1`) and curated `pocket-tts` catalog model (CC-BY-4.0 non-gated weights). Preset voices work offline; reference cloning is detected from the loaded model's `has_voice_cloning` capability and rejected clearly when the non-gated weights are active.
+- **VoxCPM2 backend**: optional isolated-environment `voxcpm` sidecar (`voxcpm==2.0.3`, Apache-2.0) and curated `voxcpm2` catalog model for 44.1 kHz multilingual cloning on CUDA workstations. Excluded from automatic max-setup plans and default runtime pins.
+- **Explicit license gating**: restricted/unknown catalog models require explicit acknowledgment across UI, API (`acknowledge_license=true`, HTTP 409 `license-acknowledgment-required`), MCP, and CLI (`--acknowledge-license`). Edge-TTS requires a first-use cloud disclosure. Default max setup stays permissive-only and reports `skipped_restricted_ids`; acknowledged restricted models become opt-in extras.
+- **Third-party notices**: `THIRD_PARTY_LICENSES.md` ships in Windows ZIP, macOS/Linux tarballs, Inno Setup installer, Docker image, install scripts, and npm package. MCP directory metadata (`server.json`) and README engine matrix added.
+
+### Changed
+- **Hardware probe precision**: GPU detection uses real `nvidia-smi` results and real Apple Silicon unified memory; fabricated CUDA/DirectML fallbacks removed. Tiering is deterministic, and recommended engine IDs match registered engines (`qwen3-tts`, `kokoro`, `piper-tts`, `edge-tts`, `pocket-tts`).
+- **Pinned optional Python runtimes**: runtime profiles and sidecar launch scripts pin exact `==` package versions and fail closed; synthesis, ASR, and DSP quality thresholds are unchanged.
+- Version `0.14.0` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+### Fixed
+- **Consent dialog accessibility**: license acknowledgment modal traps focus, sets initial focus, closes on Escape, and restores focus to the invoking control.
+- **Studio polish**: replaced the remaining Sparkles icon with `Layers` and moved PyTorch/CUDA runtime status onto a readable separate line.
+- Embedded Studio UI rebuilt for `0.14.0`.
+
 ## [0.13.5] — 2026-12-22
 
 ### Changed

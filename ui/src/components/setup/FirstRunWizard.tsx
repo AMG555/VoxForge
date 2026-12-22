@@ -412,9 +412,14 @@ export const FirstRunWizard: React.FC = () => {
                     </div>
                     <p className="text-2xs text-content-secondary break-all">
                       {status?.managed_venv_python || status?.config.runtime_dir}
-                      {status?.installed_packages.torch ? ' · PyTorch detected' : ''}
-                      {status?.installed_packages.cuda_torch ? ' · CUDA' : ''}
                     </p>
+                    {(status?.installed_packages.torch || status?.installed_packages.cuda_torch) && (
+                      <p className="text-2xs text-content-secondary">
+                        {status?.installed_packages.torch ? 'PyTorch detected' : ''}
+                        {status?.installed_packages.torch && status?.installed_packages.cuda_torch ? ' · ' : ''}
+                        {status?.installed_packages.cuda_torch ? 'CUDA' : ''}
+                      </p>
+                    )}
                   </div>
                   <button
                     type="button"

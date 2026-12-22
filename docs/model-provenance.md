@@ -18,7 +18,7 @@ upstream model card declares, and the exact SHA-256 digest VoxForge pins.
   is checked before any transfer, so a tampered catalogue entry cannot redirect
   an install to an arbitrary origin.
 - Set `VOXFORGE_REQUIRE_MODEL_CHECKSUMS=1` to fail closed on any entry without a
-  pinned digest. All curated entries are pinned as of `v0.13.5`.
+  pinned digest. All curated entries are pinned as of `v0.14.0`.
 - A digest pins **bytes, not intent**. If an upstream repository re-uploads a
   file, the install fails loudly instead of accepting the new bytes; update the
   pin deliberately and re-run the catalogue tests.
@@ -94,7 +94,7 @@ are the labels the upstream model cards declare; they are not a legal review.
 | `canto-tts-nano` | `typangaa/canto-tts-nano` | Apache-2.0 | Compact Cantonese ONNX weights. |
 | `f5-tts-v1` | `SWivid/F5-TTS` | CC-BY-NC-4.0 | **Non-commercial weights.** |
 
-## Pinned checksums (`v0.13.5`)
+## Pinned checksums (`v0.14.0`)
 
 ```text
 piper-en-lessac-medium  5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f

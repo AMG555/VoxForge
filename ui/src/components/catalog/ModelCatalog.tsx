@@ -15,7 +15,7 @@ import {
   ChevronDown,
   ChevronUp,
   Search,
-  Sparkles,
+  Layers,
   Lock,
 } from 'lucide-react';
 import { CatalogItem, HardwareProfile, InstallProgress, LicenseRisk, MaxSetupPlan, RuntimeStatusResponse } from '../../types';
@@ -727,8 +727,8 @@ export const ModelCatalog: React.FC = () => {
                 </div>
                 <span className="text-2xs font-normal font-mono vf-tnum text-content-muted shrink-0">
                   {runtimes.installed_model_files.length === 0
-                    ? 'No weights installed'
-                    : `${runtimes.installed_model_files.length} weight file${runtimes.installed_model_files.length === 1 ? '' : 's'}`}
+                    ? 'No managed weight files'
+                    : `${runtimes.installed_model_files.length} managed weight file${runtimes.installed_model_files.length === 1 ? '' : 's'}`}
                 </span>
               </div>
 
@@ -973,7 +973,7 @@ export const ModelCatalog: React.FC = () => {
             <div className="px-3.5 py-3 flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Sparkles className="w-3.5 h-3.5 text-brand shrink-0" />
+                  <Layers className="w-3.5 h-3.5 text-brand shrink-0" />
                   <h2 className="text-xs font-semibold text-content">Max setup</h2>
                   <span className="vf-chip font-mono text-2xs">{maxSetupPlan.tier_label}</span>
                   {maxSetupIncludeRestricted && (

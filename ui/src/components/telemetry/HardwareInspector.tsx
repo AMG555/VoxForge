@@ -314,8 +314,20 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
 
         {(() => {
           const cudaGpu = hardware?.hardware_profile?.gpus?.find((g) => g.has_cuda);
+          // Trust the live sidecar's reported device: a sidecar already running on a
+          // GPU is proof that CUDA-enabled PyTorch is available, even if the runtime
+          // probe selected a different Python interpreter.
+          const sidecarOnGpu = Boolean(
+            runtimes?.neural_sidecar?.running &&
+              runtimes?.neural_sidecar?.ready &&
+              runtimes?.neural_sidecar?.device &&
+              !['cpu', 'unknown'].includes(String(runtimes.neural_sidecar.device).toLowerCase())
+          );
           const cpuOnlyTorch = Boolean(
-            cudaGpu && runtimes?.python_packages?.torch && !runtimes?.python_packages?.cuda_torch
+            cudaGpu &&
+              runtimes?.python_packages?.torch &&
+              !runtimes?.python_packages?.cuda_torch &&
+              !sidecarOnGpu
           );
           if (!cpuOnlyTorch) return null;
           return (
