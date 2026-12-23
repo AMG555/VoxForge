@@ -30,7 +30,7 @@ npx github:AMG555/VoxForge hardware
 # Speech-to-text transcription with subtitle generation
 npx github:AMG555/VoxForge transcribe lecture.wav --format srt --out subtitles.srt
 
-# Zero-shot voice cloning
+# Reference-conditioned voice cloning (requires ready neural sidecar, or --tone-match)
 npx github:AMG555/VoxForge clone --name "Nova" --audio sample.wav --out nova.json
 
 # Local model inventory

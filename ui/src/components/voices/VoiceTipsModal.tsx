@@ -187,10 +187,11 @@ export const VoiceTipsModal: React.FC<VoiceTipsModalProps> = ({
               <div className="p-4 rounded-lg bg-elevated border border-line flex items-start space-x-3">
                 <Info className="w-4 h-4 text-content-muted shrink-0 mt-0.5" />
                 <div>
-                  <h4 className="font-semibold text-content text-sm">The zero-shot cloning principle</h4>
+                  <h4 className="font-semibold text-content text-sm">How VoxForge cloning works</h4>
                   <p className="text-xs text-content-secondary mt-1 leading-relaxed">
-                    Voice cloning extracts 512 vocal tract formant resonance coordinates, fundamental pitch dynamics (F0), and measured prosody/energy contours.
-                    The synthesized voice preserves speaker timbre and approximate delivery — it does not classify or reproduce an exact emotion label, and room/music noise can bleed into the clone.
+                    Reference clips are analyzed into a 512-D handcrafted acoustic feature vector (vocal-tract formant resonances, fundamental pitch dynamics F0, and measured prosody/energy contours — not a learned neural embedding).
+                    Neural reference cloning requires a ready, cloning-capable sidecar; without one, requests fail closed unless you explicitly opt in to non-neural Tone Match (Edge-TTS + DSP heuristics).
+                    Cloning transfers timbre and approximate delivery — it does not classify or reproduce an exact emotion label, and room/music noise can bleed into the clone.
                   </p>
                 </div>
               </div>
@@ -428,9 +429,9 @@ export const VoiceTipsModal: React.FC<VoiceTipsModalProps> = ({
               <div className="p-4 rounded-lg bg-elevated border border-line flex items-start space-x-3">
                 <Cpu className="w-4 h-4 text-content-muted shrink-0 mt-0.5" />
                 <div>
-                  <h4 className="font-semibold text-content text-sm">100% Neural zero-shot diffusion sidecar</h4>
+                  <h4 className="font-semibold text-content text-sm">Optional neural reference-cloning sidecar</h4>
                   <p className="text-xs text-content-secondary mt-1 leading-relaxed">
-                    By default, VoxForge runs its high-realism biometric DSP engine. When a neural diffusion sidecar is running, VoxForge automatically uses it for closer zero-shot speaker identity and delivery. Reference emotion is transferred approximately through prosody conditioning, not as an exact emotion label.
+                    Neural cloning is delivered by an optional sidecar (OmniVoice, opt-in IndicF5, Chatterbox-Turbo, CosyVoice 2/3, F5-TTS, gated Pocket TTS, or optional isolated VoxCPM2). The sidecar can also run synthesis-only backends (Kokoro, KittenTTS 2, Canto-TTS) that are not used for reference cloning. Restricted or unverified backends require explicit license acknowledgment before start. When a sidecar is ready and cloning-capable, VoxForge routes clone requests to it; when it is not, requests fail closed unless non-neural Tone Match (Edge-TTS + DSP heuristics) is explicitly opted in. Reference emotion is transferred approximately through prosody conditioning, not as an exact emotion label.
                   </p>
                 </div>
               </div>
@@ -440,26 +441,26 @@ export const VoiceTipsModal: React.FC<VoiceTipsModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                   <div className="p-3.5 rounded-lg bg-well border border-line">
                     <div className="flex items-center justify-between">
-                      <span className="text-content font-semibold">CosyVoice 2</span>
-                      <span className="px-1.5 py-0.5 rounded text-2xs font-mono bg-elevated text-content-secondary border border-line">Port 9000</span>
+                      <span className="text-content font-semibold">OmniVoice</span>
+                      <span className="px-1.5 py-0.5 rounded text-2xs font-mono bg-elevated text-content-secondary border border-line">omnivoice</span>
                     </div>
-                    <p className="text-content-secondary mt-1.5 text-2xs">Alibaba's state-of-the-art multilingual diffusion model with zero-shot cloning and cross-lingual transfer.</p>
+                    <p className="text-content-secondary mt-1.5 text-2xs">OmniVoice reference-conditioned multilingual cloning with cross-lingual transfer. Weights are CC-BY-NC; explicit license acknowledgment required before starting the sidecar.</p>
+                  </div>
+
+                  <div className="p-3.5 rounded-lg bg-well border border-line">
+                    <div className="flex items-center justify-between">
+                      <span className="text-content font-semibold">Chatterbox-Turbo</span>
+                      <span className="px-1.5 py-0.5 rounded text-2xs font-mono bg-elevated text-content-secondary border border-line">chatterbox</span>
+                    </div>
+                    <p className="text-content-secondary mt-1.5 text-2xs">Conversational reference cloning optimized for natural laughter, sighs, and expressive speech. CosyVoice 2/3, F5-TTS, IndicF5 (opt-in), gated Pocket TTS, and VoxCPM2 are also cloning-capable; Kokoro, KittenTTS 2, and Canto-TTS are synthesis-only.</p>
                   </div>
 
                   <div className="p-3.5 rounded-lg bg-well border border-line">
                     <div className="flex items-center justify-between">
                       <span className="text-content font-semibold">F5-TTS</span>
-                      <span className="px-1.5 py-0.5 rounded text-2xs font-mono bg-elevated text-content-secondary border border-line">Port 8880</span>
+                      <span className="px-1.5 py-0.5 rounded text-2xs font-mono bg-elevated text-content-secondary border border-line">f5tts</span>
                     </div>
-                    <p className="text-content-secondary mt-1.5 text-2xs">Flow-matching non-autoregressive neural TTS engine for ultra-fast expressive cloning.</p>
-                  </div>
-
-                  <div className="p-3.5 rounded-lg bg-well border border-line">
-                    <div className="flex items-center justify-between">
-                      <span className="text-content font-semibold">Chatterbox / ChatTTS</span>
-                      <span className="px-1.5 py-0.5 rounded text-2xs font-mono bg-elevated text-content-secondary border border-line">Port 5000</span>
-                    </div>
-                    <p className="text-content-secondary mt-1.5 text-2xs">Conversational engine optimized for natural laughter, sighs, and conversational speech.</p>
+                    <p className="text-content-secondary mt-1.5 text-2xs">Flow-matching non-autoregressive neural TTS engine for fast expressive cloning. Weights are CC-BY-NC-4.0; explicit license acknowledgment required before starting the sidecar.</p>
                   </div>
                 </div>
               </div>
@@ -467,7 +468,7 @@ export const VoiceTipsModal: React.FC<VoiceTipsModalProps> = ({
               <div className="p-3.5 rounded-lg bg-well border border-line space-y-2">
                 <h5 className="text-xs font-semibold text-content">How auto-detection works</h5>
                 <p className="text-xs text-content-secondary leading-relaxed">
-                  Simply run any of the above models locally (or in Docker/WSL). VoxForge continuously probes ports <code className="text-content bg-elevated px-1 py-0.5 rounded border border-line">9000</code>, <code className="text-content bg-elevated px-1 py-0.5 rounded border border-line">8880</code>, and <code className="text-content bg-elevated px-1 py-0.5 rounded border border-line">5000</code>. When detected, VoxForge transparently routes reference audio directly to the neural sidecar with zero manual configuration.
+                  Simply run the neural sidecar locally (default port <code className="text-content bg-elevated px-1 py-0.5 rounded border border-line">9000</code>) or in Docker/WSL. VoxForge continuously probes ports <code className="text-content bg-elevated px-1 py-0.5 rounded border border-line">9000</code>, <code className="text-content bg-elevated px-1 py-0.5 rounded border border-line">8880</code>, <code className="text-content bg-elevated px-1 py-0.5 rounded border border-line">9880</code>, <code className="text-content bg-elevated px-1 py-0.5 rounded border border-line">8000</code>, and <code className="text-content bg-elevated px-1 py-0.5 rounded border border-line">5000</code>. Only a ready, cloning-capable sidecar is used for cloning; set <code className="text-content bg-elevated px-1 py-0.5 rounded border border-line">VOXFORGE_SIDECAR_URL=off</code> to disable probing.
                 </p>
               </div>
             </div>

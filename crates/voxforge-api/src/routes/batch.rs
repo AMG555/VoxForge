@@ -48,6 +48,10 @@ pub struct BatchRenderRequest {
     /// Optional output archive name (sanitized, `.zip` enforced).
     #[serde(default)]
     pub zip_name: Option<String>,
+    /// Explicit opt-in to non-neural Tone Match (Edge-TTS + DSP) for legacy
+    /// cloned profiles when no cloning-capable neural sidecar is ready.
+    #[serde(default)]
+    pub allow_tone_match: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -89,6 +93,15 @@ struct BatchManifestLine {
     end_seconds: f64,
     bytes: usize,
     sha256: String,
+    /// Backend actually used for this line (e.g. `omnivoice`, `local-dsp`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backend: Option<String>,
+    /// Device used by the backend when reported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device: Option<String>,
+    /// User-facing warnings reported for this line.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    warnings: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -391,7 +404,7 @@ pub async fn render_batch(
         let speed = line.speed.unwrap_or(1.0).clamp(0.25, 4.0);
         let pitch = line.pitch.unwrap_or(0.0).clamp(-50.0, 50.0);
 
-        let (pcm_raw, src_rate) = synthesize_script_line(
+        let (pcm_raw, src_rate, meta) = synthesize_script_line(
             &state,
             ScriptLineSynthesis {
                 speaker: voice,
@@ -403,6 +416,7 @@ pub async fn render_batch(
                 seed: line.seed,
                 precision: Some(16),
                 format: AudioContainerFormat::Wav,
+                allow_tone_match: body.allow_tone_match,
                 instance: "/v1/audio/batch",
             },
         )
@@ -466,6 +480,9 @@ pub async fn render_batch(
             end_seconds: cursor_seconds + duration,
             bytes: bytes_len,
             sha256,
+            backend: meta.backend,
+            device: meta.device,
+            warnings: meta.warnings,
         });
         cues.push((cursor_seconds, cursor_seconds + duration, line.text.clone()));
         cursor_seconds += duration + gap_seconds;

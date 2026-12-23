@@ -268,7 +268,44 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
     }
 }
 
-/// Qwen3-TTS Neural Engine with reference-audio zero-shot voice cloning capabilities.
+const TONE_MATCH_MODE_WARNING: &str = "Rendered with non-neural Tone Match (Edge-TTS + DSP). This matches timbre/prosody heuristics; it is not neural voice cloning.";
+
+#[derive(Debug, Clone)]
+struct SidecarCloningReady {
+    base_url: String,
+    backend: Option<String>,
+    device: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct CloningModeResolution {
+    mode: &'static str,
+    base_url: Option<String>,
+    backend: Option<String>,
+    device: Option<String>,
+    warning: Option<String>,
+}
+
+/// Derive the sidecar base URL from a configured endpoint that may include
+/// `/synthesize` or another route suffix.
+fn sidecar_base_url(url: &str) -> String {
+    let trimmed = url.trim().trim_end_matches('/');
+    let mut base = trimmed;
+    for suffix in ["/synthesize", "/transcribe", "/health"] {
+        if let Some(stripped) = base.strip_suffix(suffix) {
+            base = stripped;
+            break;
+        }
+    }
+    base.trim_end_matches('/').to_string()
+}
+
+/// VoxForge Studio Engine — honest display name for the `qwen3-tts` engine ID.
+///
+/// The legacy ID stays `qwen3-tts` for API, profile, and alias compatibility.
+/// Neural reference cloning is provided by the optional Python sidecar; when no
+/// cloning-capable sidecar is ready, only the explicit `allow_tone_match`
+/// opt-in selects the non-neural Edge-TTS + DSP Tone Match path.
 pub struct Qwen3TtsEngine {
     sample_rate: u32,
     clone_count: AtomicUsize,
@@ -389,6 +426,113 @@ impl Qwen3TtsEngine {
         detected
     }
 
+    /// Probe the sidecar `/health` endpoint and require a ready, cloning-capable
+    /// backend before neural cloning is allowed.
+    async fn probe_sidecar_cloning_ready(&self, url: &str) -> Result<SidecarCloningReady> {
+        let base = sidecar_base_url(url);
+        let health_url = format!("{base}/health");
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(2))
+            .build()
+            .map_err(|e| {
+                VoxForgeError::Engine(format!("Failed to build sidecar health probe client: {e}"))
+            })?;
+        let resp = client.get(&health_url).send().await.map_err(|e| {
+            VoxForgeError::Engine(format!(
+                "Voice cloning requires a ready, cloning-capable neural sidecar, but {health_url} is unreachable ({e}). Start the neural sidecar in Runtime Setup, or explicitly opt in to non-neural Tone Match (Edge-TTS + DSP) with allow_tone_match=true."
+            ))
+        })?;
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        let parsed: serde_json::Value =
+            serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+        let ready = parsed
+            .get("ready")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let cloning_capable = parsed
+            .get("cloning_capable")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let backend = parsed
+            .get("backend")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let device = parsed
+            .get("device")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let backend_label = backend.clone().unwrap_or_else(|| "unknown".to_string());
+        if !status.is_success() && status.as_u16() != 503 {
+            return Err(VoxForgeError::Engine(format!(
+                "Neural sidecar health check at {health_url} returned HTTP {} (backend='{backend_label}'). Start a cloning-capable sidecar, or explicitly opt in to non-neural Tone Match (Edge-TTS + DSP) with allow_tone_match=true.",
+                status.as_u16()
+            )));
+        }
+        if !ready {
+            let sidecar_error = parsed
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("sidecar reported ready=false");
+            return Err(VoxForgeError::Engine(format!(
+                "Neural sidecar at {base} is not ready (backend='{backend_label}', error='{sidecar_error}'). Wait for weights to load or start a cloning-capable sidecar; non-neural Tone Match (Edge-TTS + DSP) requires explicit allow_tone_match=true."
+            )));
+        }
+        if !cloning_capable {
+            return Err(VoxForgeError::Engine(format!(
+                "Neural sidecar backend '{backend_label}' at {base} is ready but not cloning-capable. Start OmniVoice/F5-TTS/Pocket (cloning) sidecar, or explicitly opt in to non-neural Tone Match (Edge-TTS + DSP) with allow_tone_match=true."
+            )));
+        }
+        Ok(SidecarCloningReady {
+            base_url: base,
+            backend,
+            device,
+        })
+    }
+
+    /// Resolve whether cloning should use the neural sidecar or the explicit
+    /// non-neural Tone Match opt-in. Fails closed when neither applies.
+    async fn resolve_cloning_mode(&self, allow_tone_match: bool) -> Result<CloningModeResolution> {
+        if let Some(url) = self.resolve_sidecar_url() {
+            match self.probe_sidecar_cloning_ready(&url).await {
+                Ok(ready) => {
+                    return Ok(CloningModeResolution {
+                        mode: "neural-sidecar",
+                        base_url: Some(ready.base_url),
+                        backend: ready.backend,
+                        device: ready.device,
+                        warning: None,
+                    });
+                }
+                Err(err) if allow_tone_match => {
+                    return Ok(CloningModeResolution {
+                        mode: "tone-match",
+                        base_url: None,
+                        backend: None,
+                        device: None,
+                        warning: Some(format!(
+                            "Rendered with non-neural Tone Match (Edge-TTS + DSP) because the neural sidecar is unavailable: {err}"
+                        )),
+                    });
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        if allow_tone_match {
+            return Ok(CloningModeResolution {
+                mode: "tone-match",
+                base_url: None,
+                backend: None,
+                device: None,
+                warning: Some(TONE_MATCH_MODE_WARNING.to_string()),
+            });
+        }
+        Err(VoxForgeError::Engine(
+            "Voice cloning requires a ready, cloning-capable neural sidecar, but none is configured or detected. Start the neural sidecar (Runtime Setup → Full Cloning Studio), or explicitly opt in to non-neural Tone Match (Edge-TTS + DSP) with allow_tone_match=true."
+                .to_string(),
+        ))
+    }
+
     /// Synthesize base (non-cloned) text for scripts with no working Edge voice
     /// (Punjabi Gurmukhi, Odia) through the local OmniVoice sidecar.
     async fn synthesize_base_via_sidecar(
@@ -487,7 +631,7 @@ impl Qwen3TtsEngine {
         })
     }
 
-    /// Extract a 512-dimensional speaker embedding vector from reference audio samples.
+    /// Extract a 512-dimensional handcrafted acoustic feature vector from reference audio samples.
     /// Applies acoustic pre-conditioning: silence trimming, 70Hz high-pass filter
     /// (cuts mic thumps and room rumble), target RMS normalization, multi-scale acoustic analysis
     /// (F0 intonation, formants, 16-band perceptual filterbank), and L2 unit-vector normalization.
@@ -650,7 +794,7 @@ impl Qwen3TtsEngine {
         embedding
     }
 
-    /// Computes cosine similarity between two 512-dimensional speaker embeddings.
+    /// Computes cosine similarity between two 512-dimensional handcrafted acoustic feature vectors.
     ///
     /// Embeddings produced by `extract_speaker_embedding` are L2 unit-normalized, so the
     /// cosine similarity *is* the dot product. We compute it directly in one pass.
@@ -831,7 +975,7 @@ impl TtsEngine for Qwen3TtsEngine {
     }
 
     fn name(&self) -> &'static str {
-        "Qwen3-TTS Neural Engine"
+        "VoxForge Studio Engine"
     }
 
     fn is_local(&self) -> bool {
@@ -857,7 +1001,7 @@ impl TtsEngine for Qwen3TtsEngine {
         let mut list = vec![
             Voice {
                 id: "qwen3-female-conversational".to_string(),
-                name: "Qwen3 Conversational Female".to_string(),
+                name: "VoxForge Conversational Female".to_string(),
                 engine_id: self.id().to_string(),
                 language: "en-US".to_string(),
                 gender: Gender::Female,
@@ -869,7 +1013,7 @@ impl TtsEngine for Qwen3TtsEngine {
             },
             Voice {
                 id: "qwen3-male-narrator".to_string(),
-                name: "Qwen3 Studio Narrator".to_string(),
+                name: "VoxForge Studio Narrator".to_string(),
                 engine_id: self.id().to_string(),
                 language: "en-US".to_string(),
                 gender: Gender::Male,
@@ -888,6 +1032,9 @@ impl TtsEngine for Qwen3TtsEngine {
         // Append cloned profiles so resolve_voice finds them
         let profiles = self.cloned_profiles.read().await;
         for p in profiles.values() {
+            let is_tone_match = p.metadata.get("cloning_mode").map(String::as_str)
+                == Some("tone-match")
+                || p.metadata.get("zero_shot").map(String::as_str) == Some("false");
             list.push(Voice {
                 id: p.id.clone(),
                 name: format!("{} (Cloned)", p.name),
@@ -895,11 +1042,22 @@ impl TtsEngine for Qwen3TtsEngine {
                 language: p.language.clone(),
                 gender: p.gender.clone().unwrap_or(Gender::Neutral),
                 sample_rate_hz: self.sample_rate,
-                tags: vec!["cloned".to_string(), "zero-shot".to_string()],
-                description: p
-                    .description
-                    .clone()
-                    .or_else(|| Some("Zero-shot cloned voice profile".to_string())),
+                tags: if is_tone_match {
+                    vec![
+                        "cloned".to_string(),
+                        "tone-match".to_string(),
+                        "non-neural".to_string(),
+                    ]
+                } else {
+                    vec!["cloned".to_string(), "reference-conditioned".to_string()]
+                },
+                description: p.description.clone().or_else(|| {
+                    Some(if is_tone_match {
+                        "Non-neural Tone Match voice profile (Edge-TTS + DSP)".to_string()
+                    } else {
+                        "Reference-conditioned cloned voice profile".to_string()
+                    })
+                }),
             });
         }
 
@@ -947,6 +1105,7 @@ impl TtsEngine for Qwen3TtsEngine {
                 isolate_vocals: None,
                 mastering: None,
                 mastering_profile: None,
+                allow_tone_match: false,
             };
             return self.synthesize_cloned(&cloned_req).await;
         }
@@ -1165,7 +1324,7 @@ impl TtsEngine for Qwen3TtsEngine {
         };
 
         // A reference that decodes to (near-)nothing, or to digital silence, produces
-        // an all-zero speaker embedding. That profile is stored and returned as a
+        // an all-zero acoustic feature vector. That profile is stored and returned as a
         // success, but it cannot actually clone anything. Reject it as the
         // client-input problem it is (mirrors `refine_voice_embedding`).
         if pcm.len() < 2400 {
@@ -1177,7 +1336,7 @@ impl TtsEngine for Qwen3TtsEngine {
         }
         if pcm.iter().all(|&s| s == 0) {
             return Err(VoxForgeError::Config(
-                "Reference audio is digital silence; a speaker embedding cannot be extracted from an empty signal".to_string(),
+                "Reference audio is digital silence; an acoustic feature vector cannot be extracted from an empty signal".to_string(),
             ));
         }
 
@@ -1205,6 +1364,7 @@ impl TtsEngine for Qwen3TtsEngine {
                 )));
             }
         }
+        let cloning_mode = self.resolve_cloning_mode(request.allow_tone_match).await?;
         let primary_embedding = Self::extract_speaker_embedding(&pcm);
 
         // Multi-sample aggregation: compute per-sample embeddings and average them.
@@ -1313,8 +1473,29 @@ impl TtsEngine for Qwen3TtsEngine {
         let profile_id = format!("qwen3-cloned-{}", Uuid::new_v4());
 
         let mut metadata = HashMap::new();
+        metadata.extend(request.metadata.clone());
         metadata.insert("engine".to_string(), "qwen3-tts".to_string());
-        metadata.insert("zero_shot".to_string(), "true".to_string());
+        metadata.insert(
+            "zero_shot".to_string(),
+            if cloning_mode.mode == "neural-sidecar" {
+                "true"
+            } else {
+                "false"
+            }
+            .to_string(),
+        );
+        metadata.insert("cloning_mode".to_string(), cloning_mode.mode.to_string());
+        if let Some(ref backend) = cloning_mode.backend {
+            metadata.insert("cloning_backend".to_string(), backend.clone());
+        } else if cloning_mode.mode == "tone-match" {
+            metadata.insert("cloning_backend".to_string(), "local-dsp".to_string());
+        }
+        if let Some(ref device) = cloning_mode.device {
+            metadata.insert("cloning_device".to_string(), device.clone());
+        }
+        if let Some(ref warning) = cloning_mode.warning {
+            metadata.insert("cloning_warning".to_string(), warning.clone());
+        }
         if let Some(ref f) = ref_features {
             metadata.insert("f0_mean_hz".to_string(), format!("{:.1}", f.f0_mean_hz));
             metadata.insert(
@@ -1368,8 +1549,6 @@ impl TtsEngine for Qwen3TtsEngine {
                 metadata.insert("f0_contour_8".to_string(), contour_str);
             }
         }
-        metadata.extend(request.metadata.clone());
-
         // Record aggregation quality in metadata for observability
         metadata.insert("sample_count".to_string(), format!("{}", sample_count));
         if let Some(sim) = similarity_score {
@@ -1381,11 +1560,19 @@ impl TtsEngine for Qwen3TtsEngine {
             format!("{:.3}", primary_quality),
         );
 
-        let mut clone_capabilities = vec![
-            "zero-shot".to_string(),
-            "cross-lingual".to_string(),
-            "prosody-transfer".to_string(),
-        ];
+        let mut clone_capabilities = if cloning_mode.mode == "neural-sidecar" {
+            vec![
+                "reference-conditioned".to_string(),
+                "cross-lingual".to_string(),
+                "prosody-transfer".to_string(),
+            ]
+        } else {
+            vec![
+                "tone-match".to_string(),
+                "cross-lingual".to_string(),
+                "prosody-transfer".to_string(),
+            ]
+        };
         if sample_count > 1 {
             clone_capabilities.push("multi-sample-aggregated".to_string());
         }
@@ -1463,6 +1650,13 @@ impl TtsEngine for Qwen3TtsEngine {
                 "New reference audio is too short; minimum 100ms (2400 samples at 24kHz) required"
                     .to_string(),
             ));
+        }
+
+        // Keep the fail-closed contract: refining a neural/sidecar profile needs
+        // a ready cloning sidecar, while explicitly created Tone Match profiles
+        // remain refinable without one.
+        if profile.metadata.get("cloning_mode").map(String::as_str) != Some("tone-match") {
+            self.resolve_cloning_mode(false).await?;
         }
 
         // Neural cloning conditions on the stored reference clip, not the Rust
@@ -1627,8 +1821,23 @@ impl Qwen3TtsEngine {
     ) -> Result<(AudioChunk, Option<Vec<f32>>, ClonedSynthesisMeta)> {
         let target_lang = resolve_cloned_target_language(request);
 
-        // 1. Dynamic sidecar resolution: check configured URL, env, or cached auto-detected ports
-        let sidecar_url = self.resolve_sidecar_url();
+        // 1. Resolve cloning mode. Neural sidecar must be ready AND cloning-capable;
+        // otherwise only the explicit allow_tone_match opt-in (or a profile that
+        // was explicitly created in tone-match mode) may use non-neural DSP.
+        let allow_tone_match = request.allow_tone_match
+            || request
+                .profile
+                .metadata
+                .get("cloning_mode")
+                .map(String::as_str)
+                == Some("tone-match");
+        let cloning_mode = self.resolve_cloning_mode(allow_tone_match).await?;
+        let sidecar_url = if cloning_mode.mode == "neural-sidecar" {
+            self.resolve_sidecar_url()
+                .or_else(|| cloning_mode.base_url.clone())
+        } else {
+            None
+        };
 
         if let Some(ref url) = sidecar_url {
             let num_step: u32 = request
@@ -1915,7 +2124,7 @@ impl Qwen3TtsEngine {
                         "Neural sidecar HTTP request failed"
                     );
                     return Err(voxforge_core::error::VoxForgeError::Engine(format!(
-                        "Neural sidecar unreachable at {url}: {err}. Restart the neural sidecar from Runtime Setup, or disable the sidecar to use the local DSP fallback."
+                        "Neural sidecar unreachable at {url}: {err}. Restart the neural sidecar from Runtime Setup, or explicitly opt in to non-neural Tone Match (Edge-TTS + DSP) with allow_tone_match=true."
                     )));
                 }
             }
@@ -2522,7 +2731,12 @@ impl Qwen3TtsEngine {
         // Final brickwall to guard against any LUFS gain boost causing clipping (look-ahead)
         voxforge_audio::BrickwallLimiter::process_sr(&mut chunk.pcm_data, -0.5, chunk.sample_rate);
 
-        let warnings = local_dsp_synthesis_warnings(request.isolate_vocals);
+        let mut warnings = local_dsp_synthesis_warnings(request.isolate_vocals);
+        if let Some(ref mode_warning) = cloning_mode.warning {
+            warnings.insert(0, mode_warning.clone());
+        } else {
+            warnings.insert(0, TONE_MATCH_MODE_WARNING.to_string());
+        }
         Ok((
             chunk,
             None,
@@ -3995,6 +4209,357 @@ mod tests {
     use super::*;
     use voxforge_core::models::AudioContainerFormat;
 
+    struct MockSidecar {
+        base_url: String,
+        handle: tokio::task::JoinHandle<()>,
+    }
+
+    impl MockSidecar {
+        fn endpoint(&self) -> String {
+            format!("{}/synthesize", self.base_url)
+        }
+    }
+
+    impl Drop for MockSidecar {
+        fn drop(&mut self) {
+            self.handle.abort();
+        }
+    }
+
+    /// Hermetic loopback sidecar for cloning-mode tests. Serves `health_status`
+    /// and `health_body` on every GET, and when `wav` is Some serves a WAV on
+    /// POST with the supplied sidecar metadata headers.
+    async fn spawn_mock_sidecar(
+        health_status: u16,
+        health_body: &'static str,
+        wav: Option<Vec<u8>>,
+    ) -> MockSidecar {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    match socket.read(&mut chunk).await {
+                        Ok(0) | Err(_) => break None,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                break Some(pos + 4);
+                            }
+                        }
+                    }
+                };
+                let Some(header_end) = header_end else {
+                    continue;
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+                let content_length = head
+                    .lines()
+                    .find_map(|line| {
+                        let lower = line.to_ascii_lowercase();
+                        lower
+                            .strip_prefix("content-length:")
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                while buf.len() < header_end + content_length {
+                    match socket.read(&mut chunk).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let is_get = head.starts_with("GET ");
+                let (status_line, headers, body): (&str, String, Vec<u8>) = if is_get {
+                    (
+                        if health_status == 200 {
+                            "HTTP/1.1 200 OK"
+                        } else {
+                            "HTTP/1.1 503 Service Unavailable"
+                        },
+                        "Content-Type: application/json\r\n".to_string(),
+                        health_body.as_bytes().to_vec(),
+                    )
+                } else if let Some(ref wav_bytes) = wav {
+                    (
+                        "HTTP/1.1 200 OK",
+                        "Content-Type: audio/wav\r\n\
+                         X-VoxForge-Backend: omnivoice\r\n\
+                         X-VoxForge-Device: cpu\r\n\
+                         X-VoxForge-Transcript-Source: auto\r\n\
+                         X-VoxForge-Warnings: prompt cache miss | transcript reviewed\r\n"
+                            .to_string(),
+                        wav_bytes.clone(),
+                    )
+                } else {
+                    (
+                        "HTTP/1.1 503 Service Unavailable",
+                        "Content-Type: application/json\r\n".to_string(),
+                        br#"{"error":"synth unavailable"}"#.to_vec(),
+                    )
+                };
+                let response_head = format!(
+                    "{status_line}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(response_head.as_bytes()).await;
+                let _ = socket.write_all(&body).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        MockSidecar {
+            base_url: format!("http://{addr}"),
+            handle,
+        }
+    }
+
+    fn valid_clone_pcm() -> Vec<i16> {
+        (0..2400)
+            .map(|i| (((i % 100) * 120) - 5000) as i16)
+            .collect()
+    }
+
+    fn clone_request_for_tests(pcm: &[i16], allow_tone_match: bool) -> CloneVoiceRequest {
+        let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+        CloneVoiceRequest {
+            name: "Mode Test Speaker".to_string(),
+            engine_id: "qwen3-tts".to_string(),
+            reference_audio_base64: Some(hex::encode(bytes)),
+            reference_audio_path: None,
+            reference_audio_url: None,
+            reference_transcript: Some("Mode test reference sentence.".to_string()),
+            additional_reference_audio_base64: vec![],
+            language: "en-US".to_string(),
+            description: None,
+            gender: Some(Gender::Female),
+            metadata: HashMap::new(),
+            allow_tone_match,
+        }
+    }
+
+    fn synth_request_for_profile(
+        profile: VoiceProfile,
+        allow_tone_match: bool,
+    ) -> ClonedSynthesisRequest {
+        ClonedSynthesisRequest {
+            text: "Testing honest backend metadata.".to_string(),
+            profile,
+            speed: 1.0,
+            pitch: 0.0,
+            format: AudioContainerFormat::Wav,
+            language: None,
+            instruct: None,
+            num_step: None,
+            seed: None,
+            precision: None,
+            preprocess_prompt: None,
+            split_sentences: None,
+            sentence_pause_ms: None,
+            isolate_vocals: None,
+            mastering: None,
+            mastering_profile: None,
+            allow_tone_match,
+        }
+    }
+
+    #[tokio::test]
+    async fn test_engine_display_name_preserves_legacy_id_and_voice_ids() {
+        let engine = Qwen3TtsEngine::default();
+        assert_eq!(engine.id(), "qwen3-tts");
+        assert_eq!(engine.name(), "VoxForge Studio Engine");
+        let voices = engine.voices().await.unwrap();
+        let conversational = voices
+            .iter()
+            .find(|v| v.id == "qwen3-female-conversational")
+            .expect("legacy conversational voice id must remain stable");
+        assert_eq!(conversational.name, "VoxForge Conversational Female");
+        let narrator = voices
+            .iter()
+            .find(|v| v.id == "qwen3-male-narrator")
+            .expect("legacy narrator voice id must remain stable");
+        assert_eq!(narrator.name, "VoxForge Studio Narrator");
+    }
+
+    #[tokio::test]
+    async fn test_clone_voice_fails_closed_without_sidecar_or_opt_in() {
+        let engine = Qwen3TtsEngine::default();
+        let req = clone_request_for_tests(&valid_clone_pcm(), false);
+        let err = engine
+            .clone_voice(&req)
+            .await
+            .expect_err("cloning must fail closed without a ready sidecar");
+        let message = err.to_string();
+        assert!(
+            message.contains("allow_tone_match"),
+            "error must explain the explicit opt-in: {message}"
+        );
+        assert!(
+            message.contains("neural sidecar"),
+            "error must name the missing neural sidecar: {message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_clone_voice_tone_match_opt_in_marks_profile_honestly() {
+        let engine = Qwen3TtsEngine::default();
+        let mut req = clone_request_for_tests(&valid_clone_pcm(), true);
+        req.metadata
+            .insert("cloning_mode".to_string(), "neural-sidecar".to_string());
+        let profile = engine
+            .clone_voice(&req)
+            .await
+            .expect("explicit Tone Match opt-in must succeed without a sidecar");
+        assert_eq!(
+            profile.metadata.get("cloning_mode").map(String::as_str),
+            Some("tone-match"),
+            "caller metadata must not overwrite the authoritative mode"
+        );
+        assert_eq!(
+            profile.metadata.get("zero_shot").map(String::as_str),
+            Some("false")
+        );
+        assert_eq!(
+            profile.metadata.get("cloning_backend").map(String::as_str),
+            Some("local-dsp")
+        );
+        assert!(profile
+            .metadata
+            .get("cloning_warning")
+            .is_some_and(|w| w.contains("non-neural Tone Match")));
+        let capabilities = profile.clone_capabilities.unwrap_or_default();
+        assert!(capabilities.iter().any(|c| c == "tone-match"));
+        assert!(!capabilities.iter().any(|c| c == "zero-shot"));
+    }
+
+    #[tokio::test]
+    async fn test_dead_sidecar_fails_closed_and_opt_in_resolves_tone_match() {
+        let engine = Qwen3TtsEngine::default().with_endpoint("http://127.0.0.1:1");
+        let req = clone_request_for_tests(&valid_clone_pcm(), false);
+        assert!(
+            engine.clone_voice(&req).await.is_err(),
+            "unreachable sidecar must fail closed without opt-in"
+        );
+        let resolution = engine
+            .resolve_cloning_mode(true)
+            .await
+            .expect("explicit opt-in must resolve to Tone Match when sidecar is dead");
+        assert_eq!(resolution.mode, "tone-match");
+        assert!(resolution
+            .warning
+            .as_deref()
+            .is_some_and(|w| w.contains("non-neural Tone Match")));
+
+        let profile = engine
+            .clone_voice(&clone_request_for_tests(&valid_clone_pcm(), true))
+            .await
+            .expect("Tone Match opt-in must still create a profile when sidecar is dead");
+        assert_eq!(
+            profile.metadata.get("cloning_mode").map(String::as_str),
+            Some("tone-match")
+        );
+        assert!(profile
+            .metadata
+            .get("cloning_warning")
+            .is_some_and(|w| w.contains("unavailable")));
+    }
+
+    #[tokio::test]
+    async fn test_sidecar_not_ready_or_not_cloning_capable_fails_closed() {
+        let not_ready = spawn_mock_sidecar(
+            503,
+            r#"{"status":"starting","ready":false,"backend":"omnivoice","cloning_capable":false,"error":"loading weights"}"#,
+            None,
+        )
+        .await;
+        let engine = Qwen3TtsEngine::default().with_endpoint(not_ready.endpoint());
+        let req = clone_request_for_tests(&valid_clone_pcm(), false);
+        let err = engine
+            .clone_voice(&req)
+            .await
+            .expect_err("ready=false sidecar must fail closed");
+        assert!(err.to_string().contains("not ready"), "got: {err}");
+        let tone_match = engine
+            .clone_voice(&clone_request_for_tests(&valid_clone_pcm(), true))
+            .await
+            .expect("explicit opt-in may use Tone Match when sidecar is not ready");
+        assert!(tone_match
+            .metadata
+            .get("cloning_warning")
+            .is_some_and(|w| w.contains("not ready")));
+
+        let non_cloning = spawn_mock_sidecar(
+            200,
+            r#"{"status":"ready","ready":true,"backend":"kokoro","cloning_capable":false,"device":"cpu"}"#,
+            None,
+        )
+        .await;
+        let engine = Qwen3TtsEngine::default().with_endpoint(non_cloning.endpoint());
+        let err = engine
+            .clone_voice(&req)
+            .await
+            .expect_err("non-cloning sidecar must fail closed");
+        assert!(
+            err.to_string().contains("not cloning-capable"),
+            "got: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_neural_sidecar_synthesis_returns_backend_metadata() {
+        let pcm: Vec<i16> = (0..2400).map(|i| ((i % 200) - 100) as i16 * 80).collect();
+        let wav = voxforge_audio::WavEncoder::encode_pcm16_to_wav(&pcm, 24000, 1).unwrap();
+        let mock = spawn_mock_sidecar(
+            200,
+            r#"{"status":"ready","ready":true,"backend":"omnivoice","cloning_capable":true,"device":"cpu"}"#,
+            Some(wav),
+        )
+        .await;
+        let engine = Qwen3TtsEngine::default().with_endpoint(mock.endpoint());
+        let profile = engine
+            .clone_voice(&clone_request_for_tests(&valid_clone_pcm(), false))
+            .await
+            .expect("ready cloning sidecar must allow clone_voice");
+        assert_eq!(
+            profile.metadata.get("cloning_mode").map(String::as_str),
+            Some("neural-sidecar")
+        );
+        assert_eq!(
+            profile.metadata.get("zero_shot").map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(
+            profile.metadata.get("cloning_backend").map(String::as_str),
+            Some("omnivoice")
+        );
+        assert_eq!(
+            profile.metadata.get("cloning_device").map(String::as_str),
+            Some("cpu")
+        );
+
+        let (chunk, _, meta) = engine
+            .synthesize_cloned_hq_with_meta(&synth_request_for_profile(profile, false))
+            .await
+            .expect("mock neural sidecar synthesis must succeed");
+        assert!(!chunk.pcm_data.is_empty());
+        assert_eq!(meta.backend.as_deref(), Some("omnivoice"));
+        assert_eq!(meta.device.as_deref(), Some("cpu"));
+        assert_eq!(meta.transcript_source.as_deref(), Some("auto"));
+        assert_eq!(
+            meta.warnings,
+            vec!["prompt cache miss", "transcript reviewed"]
+        );
+        assert!(meta
+            .warnings
+            .iter()
+            .all(|w| !w.contains("non-neural Tone Match")));
+    }
+
     #[tokio::test]
     async fn test_qwen3_cloning_and_synthesis() {
         let engine = Qwen3TtsEngine::default();
@@ -4016,6 +4581,7 @@ mod tests {
             description: Some("Custom cloned speaker".to_string()),
             gender: Some(Gender::Female),
             metadata: HashMap::new(),
+            allow_tone_match: true,
         };
 
         let profile = engine
@@ -4043,6 +4609,7 @@ mod tests {
             isolate_vocals: None,
             mastering: None,
             mastering_profile: None,
+            allow_tone_match: true,
         };
 
         match engine.synthesize_cloned(&synth_req).await {
@@ -4079,12 +4646,13 @@ mod tests {
             description: None,
             gender: None,
             metadata: HashMap::new(),
+            allow_tone_match: false,
         }
     }
 
     #[tokio::test]
     async fn test_clone_voice_rejects_too_short_reference() {
-        // A 50 ms reference cannot yield a real speaker embedding; cloning used to
+        // A 50 ms reference cannot yield a real handcrafted acoustic feature vector; cloning used to
         // succeed and store an all-zero embedding instead.
         let engine = Qwen3TtsEngine::default();
         let pcm: Vec<i16> = (0..1200).map(|i| ((i % 100) * 100 - 5000) as i16).collect();
@@ -4365,6 +4933,7 @@ mod tests {
                 isolate_vocals: None,
                 mastering: None,
                 mastering_profile: None,
+                allow_tone_match: false,
             }
         };
 
@@ -4664,6 +5233,7 @@ mod tests {
                 isolate_vocals: None,
                 mastering: None,
                 mastering_profile: None,
+                allow_tone_match: false,
             }
         };
 
@@ -4841,6 +5411,7 @@ mod tests {
                 isolate_vocals: None,
                 mastering: None,
                 mastering_profile: None,
+                allow_tone_match: false,
             }
         };
         for line in LANGUAGE_CATALOG_TSV.lines().skip(1) {
@@ -5051,6 +5622,7 @@ mod tests {
             description: Some("Speaker cloned from local WAV path".to_string()),
             gender: Some(Gender::Male),
             metadata: HashMap::new(),
+            allow_tone_match: true,
         };
 
         let profile = engine
@@ -5093,6 +5665,7 @@ mod tests {
             description: None,
             gender: None,
             metadata: HashMap::new(),
+            allow_tone_match: true,
         };
 
         let profile = engine
@@ -5146,6 +5719,7 @@ mod tests {
             description: None,
             gender: None,
             metadata: HashMap::new(),
+            allow_tone_match: true,
         };
 
         let profile_v1 = engine

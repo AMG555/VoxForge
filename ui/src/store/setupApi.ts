@@ -92,6 +92,7 @@ export const setupApi = createApi({
         runtime_dir: string;
         custom_python?: string;
         telemetry_opt_in: boolean;
+        acknowledge_license?: boolean;
       }
     >({
       query: (body) => ({

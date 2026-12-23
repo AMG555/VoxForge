@@ -120,6 +120,10 @@ pub struct OpenAiSpeechRequest {
     /// Optional neural mastering profile ("broadcast" or "intimate").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mastering_profile: Option<String>,
+    /// Explicit opt-in to non-neural Tone Match (Edge-TTS + DSP) for cloned
+    /// profiles when no cloning-capable neural sidecar is ready.
+    #[serde(default, alias = "tone_match")]
+    pub allow_tone_match: bool,
     /// Optional SLA-policy-based routing. When present the engine is chosen
     /// automatically by `VoiceRouter`; `model` and `voice` still select the
     /// voice *within* the chosen engine as before.
@@ -758,6 +762,7 @@ pub async fn synthesize_speech(
                         isolate_vocals: payload.isolate_vocals,
                         mastering: payload.mastering,
                         mastering_profile: payload.mastering_profile.clone(),
+                        allow_tone_match: payload.allow_tone_match,
                     };
                     let (chunk, opt_f32, chunk_meta) = engine
                         .synthesize_cloned_hq_with_meta(&cloned_req)

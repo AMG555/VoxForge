@@ -101,7 +101,7 @@ impl ModelCatalogStore {
                 (QualityTier::Standard, 74)
             };
             let mut cons = vec![
-                "Single-speaker preset (no zero-shot voice cloning)".to_string(),
+                "Single-speaker preset (no reference voice cloning)".to_string(),
                 "Fixed intonation with limited emotional steering".to_string(),
             ];
             if quality_tier == QualityTier::CompactEdge {
@@ -126,7 +126,7 @@ impl ModelCatalogStore {
                 license_risk: LicenseRisk::Permissive,
                 license_url: "https://huggingface.co/rhasspy/piper-voices".to_string(),
                 pros: vec![
-                    "Zero Python required via native Piper C++ CLI".to_string(),
+                    "No Python required via native Piper C++ CLI".to_string(),
                     "100% offline ONNX inference faster than real-time on CPU".to_string(),
                     "Tiny disk & RAM footprint (~60 MB)".to_string(),
                 ],
@@ -163,7 +163,7 @@ impl ModelCatalogStore {
             piper_voice_entry(
                 "en_US-amy-medium",
                 "Piper Amy Medium (en-US)",
-                "Warm, conversational English (US) female Piper ONNX voice ideal for assistants and UI feedback with zero Python dependency.",
+                "Warm, conversational English (US) female Piper ONNX voice ideal for assistants and UI feedback; no Python required for core synthesis.",
                 "en-US",
                 "en/en_US/amy/medium/en_US-amy-medium.onnx",
                 60,
@@ -233,7 +233,7 @@ impl ModelCatalogStore {
                     "Rich built-in multi-voice style blending".to_string(),
                 ],
                 cons: vec![
-                    "No arbitrary zero-shot reference cloning (uses curated voicepacks)".to_string(),
+                    "No arbitrary reference cloning (uses curated voicepacks)".to_string(),
                     "Requires optional Python Kokoro sidecar runtime".to_string(),
                 ],
                 best_for: vec![
@@ -247,44 +247,6 @@ impl ModelCatalogStore {
                 supported_languages: vec!["en".to_string(), "es".to_string(), "fr".to_string(), "ja".to_string(), "zh".to_string()],
                 quality_tier: QualityTier::HighQuality,
                 quality_rank: 86,
-                status: ModelStatus::Available,
-                installed_at: None,
-                local_path: None,
-                system_fit: None,
-                installed_source: None,
-            },
-            CatalogItem {
-                id: "qwen3-tts-base".to_string(),
-                name: "Qwen3-TTS 12Hz 0.6B Base".to_string(),
-                description: "Zero-shot voice cloning speech transformer using discrete 12 Hz acoustic tokens and speaker conditioning for natural English and Mandarin cloning (Qwen/Qwen3-TTS-12Hz-0.6B-Base).".to_string(),
-                model_type: ModelType::Tts,
-                format: ModelFormat::Safetensors,
-                size_bytes: 1745 * 1024 * 1024,
-                sha256: "180b3b10eb1c9f1b4db7806d5475bae3071c0243c299d49926bab1da3b6946f6".to_string(),
-                download_url: "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base/resolve/main/model.safetensors".to_string(),
-                docs_url: "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base".to_string(),
-                license: "Apache-2.0".to_string(),
-                license_risk: LicenseRisk::Permissive,
-                license_url: "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base".to_string(),
-                pros: vec![
-                    "Strong 3-second zero-shot timbre fidelity in English & Chinese".to_string(),
-                    "Supports prosody & style instruction steering".to_string(),
-                ],
-                cons: vec![
-                    "1.7 GB weight size and slower generation without CUDA GPU".to_string(),
-                    "Focused primarily on English and Mandarin".to_string(),
-                ],
-                best_for: vec![
-                    "High-fidelity English/Chinese zero-shot cloning".to_string(),
-                    "Director style-controlled dialogue".to_string(),
-                ],
-                min_ram_mb: 4096,
-                min_vram_mb: 4096,
-                requires_gpu: false,
-                runtime_requirement: "python_sidecar".to_string(),
-                supported_languages: vec!["en".to_string(), "zh".to_string()],
-                quality_tier: QualityTier::HighQuality,
-                quality_rank: 87,
                 status: ModelStatus::Available,
                 installed_at: None,
                 local_path: None,
@@ -442,23 +404,24 @@ impl ModelCatalogStore {
             },
             CatalogItem {
                 id: "indicf5-indic".to_string(),
-                name: "IndicF5 11-Language Indic Voice Clone (MIT Mirror)".to_string(),
-                description: "Ungated MIT mirror of AI4Bharat IndicF5 engineered for high-naturalness cross-lingual Indian voice cloning (Malayalam, Hindi, Tamil, Telugu, Kannada, Bengali, Marathi, Gujarati, Punjabi, Odia, Assamese) on CPU or GPU (Aditya02/IndicF5).".to_string(),
+                name: "IndicF5 11-Language Indic Voice Clone (Community Mirror)".to_string(),
+                description: "Community mirror of AI4Bharat IndicF5 for cross-lingual Indian voice cloning (Malayalam, Hindi, Tamil, Telugu, Kannada, Bengali, Marathi, Gujarati, Punjabi, Odia, Assamese); upstream weights are NOT bundled and the mirror's licence/redistribution terms are unverified (Aditya02/IndicF5).".to_string(),
                 model_type: ModelType::Tts,
                 format: ModelFormat::Safetensors,
                 size_bytes: 1180 * 1024 * 1024,
                 sha256: "ba7f3671180fb7784e24bd1dafc96e729a38ce02e7f6d3877cdef32525a1865c".to_string(),
                 download_url: "https://huggingface.co/Aditya02/IndicF5/resolve/main/model.safetensors".to_string(),
                 docs_url: "https://huggingface.co/Aditya02/IndicF5".to_string(),
-                license: "MIT (mirror)".to_string(),
-                license_risk: LicenseRisk::Permissive,
+                license: "Unverified community mirror (upstream AI4Bharat IndicF5 terms)".to_string(),
+                license_risk: LicenseRisk::Unknown,
                 license_url: "https://huggingface.co/Aditya02/IndicF5".to_string(),
                 pros: vec![
                     "Top Indic articulation & cross-lingual cloning (Hindi ref -> Malayalam script) on CPU or GPU".to_string(),
-                    "Zero HuggingFace token/gating required (Aditya02/IndicF5 MIT mirror)".to_string(),
+                    "No HuggingFace token/gating required for the community mirror".to_string(),
                     "Pairs cleanly with per-sentence silence splitting and close-mic mastering".to_string(),
                 ],
                 cons: vec![
+                    "Licence and redistribution terms are unverified — explicit acknowledgment required; not bundled or in default max setup".to_string(),
                     "Specialized for 11 Indian languages (use OmniVoice or Chatterbox for European/CJK)".to_string(),
                     "Requires optional Python transformers runtime (`transformers`, `accelerate`, `soundfile`)".to_string(),
                 ],
@@ -1972,14 +1935,16 @@ mod tests {
         assert_eq!(indextts.license_risk, LicenseRisk::Unknown);
         assert!(indextts.requires_license_acknowledgment());
 
+        let indicf5 = store.get("indicf5-indic").await.unwrap();
+        assert_eq!(indicf5.license_risk, LicenseRisk::Unknown);
+        assert!(indicf5.requires_license_acknowledgment());
+
         for id in [
             "piper-en-lessac-medium",
             "kokoro-v0_19",
-            "qwen3-tts-base",
             "whisper-base",
             "whisper-small",
             "silero-vad",
-            "indicf5-indic",
             "pocket-tts",
             "sherpa-onnx-asr",
             "chatterbox-turbo",
@@ -2004,8 +1969,8 @@ mod tests {
         let store = ModelCatalogStore::with_curated_models();
         let hw = make_test_hardware(256, false); // Only 256MB RAM
 
-        // Try installing qwen3-tts-base which needs 4096MB
-        let res = store.install("qwen3-tts-base", &hw).await;
+        // Try installing chatterbox-turbo which needs 4096MB
+        let res = store.install("chatterbox-turbo", &hw).await;
         assert!(res.is_err());
     }
 

@@ -1,8 +1,8 @@
 //! Portable Persona Bundles (`.voxpersona`).
 //!
 //! Encapsulates complete vocal identity assets:
-//! 1. Speaker metadata and 512-D neural acoustic embedding vectors.
-//! 2. Reference WAV audio samples for zero-shot conditioning.
+//! 1. Speaker metadata and 512-D handcrafted acoustic feature vectors.
+//! 2. Reference WAV audio samples for reference-conditioned cloning.
 //! 3. Default Director AI prosody baseline parameters.
 //! 4. Optional visual avatar icon / picture.
 

@@ -112,6 +112,11 @@ export interface VoiceTake {
   precision?: 16 | 24 | 32;
   num_step?: number;
   renderTimeMs?: number;
+  /** Actual rendering backend reported by the server (e.g. "omnivoice", "local-dsp"). */
+  backend?: string;
+  device?: string;
+  transcriptSource?: string;
+  warnings?: string[];
 }
 
 /** A profile may legitimately have no resolved language ("AUTO"); render that as a choice, not a code. */
@@ -223,7 +228,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [runtimeStatusError, setRuntimeStatusError] = useState<string | null>(null);
   const [runtimeActionBusy, setRuntimeActionBusy] = useState<string | null>(null);
   const [runtimeActionInfo, setRuntimeActionInfo] = useState<string | null>(null);
-  const autoStartSidecarRef = useRef<boolean>(false);
+  const [sidecarLicensePrompt, setSidecarLicensePrompt] = useState<{
+    backend: 'auto' | 'omnivoice' | 'indicf5';
+    port: number;
+    name: string;
+    license: string;
+    licenseUrl: string;
+  } | null>(null);
 
   const refreshRuntimeStatus = async () => {
     // Health is fast (lightweight sidecar probe) while host runtime inspection
@@ -327,12 +338,16 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     return () => window.clearInterval(id);
   }, [isGenerating]);
 
-  const handleStartSidecarQuick = async (backend: 'auto' | 'omnivoice' | 'indicf5' | 'kokoro', port: number) => {
+  const runStartSidecarQuick = async (
+    backend: 'auto' | 'omnivoice' | 'indicf5' | 'kokoro',
+    port: number,
+    acknowledgeLicense: boolean
+  ) => {
     setRuntimeActionBusy(`start-${backend}`);
     setRuntimeActionInfo(null);
     setSynthError(null);
     try {
-      const res = await api.startSidecar(backend, port);
+      const res = await api.startSidecar(backend, port, { acknowledgeLicense });
       setRuntimeActionInfo(res.message || `Requested ${backend} sidecar start`);
       await refreshRuntimeStatus();
     } catch (err: any) {
@@ -343,18 +358,34 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     }
   };
 
-  // Auto-activate the neural sidecar once per page load when OmniVoice is
-  // installed and the sidecar is neither running nor already starting.
-  useEffect(() => {
-    if (autoStartSidecarRef.current || !runtimeStatus) return;
-    if (runtimeActionBusy) return;
-    const ns = runtimeStatus.neural_sidecar;
-    if (ns.running || ns.starting) return;
-    if (runtimeStatus.python_packages?.omnivoice && runtimeStatus.python_available) {
-      autoStartSidecarRef.current = true;
-      handleStartSidecarQuick('omnivoice', 9000);
+  const handleStartSidecarQuick = (
+    backend: 'auto' | 'omnivoice' | 'indicf5' | 'kokoro',
+    port: number
+  ) => {
+    if (backend === 'auto' || backend === 'omnivoice' || backend === 'indicf5') {
+      const notice =
+        backend === 'indicf5'
+          ? {
+              name: 'IndicF5 (unverified Aditya02/IndicF5 mirror)',
+              license: 'Unverified community mirror; upstream AI4Bharat/IndicF5 is MIT and gated',
+              licenseUrl: 'https://huggingface.co/Aditya02/IndicF5',
+            }
+          : {
+              name:
+                backend === 'auto'
+                  ? 'Auto-selected neural sidecar'
+                  : 'OmniVoice (k2-fsa/OmniVoice)',
+              license:
+                backend === 'auto'
+                  ? 'Auto selection may load OmniVoice CC-BY-NC weights, F5-TTS CC-BY-NC-4.0 weights, KittenTTS 2, or the unverified IndicF5 mirror'
+                  : 'CC-BY-NC (weights) / Apache-2.0 (code); non-commercial',
+              licenseUrl: 'https://huggingface.co/k2-fsa/OmniVoice',
+            };
+      setSidecarLicensePrompt({ backend, port, ...notice });
+      return;
     }
-  }, [runtimeStatus, runtimeActionBusy]);
+    void runStartSidecarQuick(backend, port, false);
+  };
 
   const handleInstallRuntimeQuick = async (pkg: 'kokoro' | 'piper' | 'whisper') => {
     setRuntimeActionBusy(`install-${pkg}`);
@@ -952,6 +983,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [cloneTranscript, setCloneTranscript] = useState<string>('');
   const [cloneGender, setCloneGender] = useState<'male' | 'female' | 'neutral'>('neutral');
   const [cloneLanguage, setCloneLanguage] = useState<string>('AUTO');
+  const [cloneAllowToneMatch, setCloneAllowToneMatch] = useState<boolean>(false);
+  const [allowToneMatch, setAllowToneMatch] = useState<boolean>(false);
   const [cloneAudioBase64, setCloneAudioBase64] = useState<string>('');
   const [cloneFileName, setCloneFileName] = useState<string>('');
   const [isCloning, setIsCloning] = useState<boolean>(false);
@@ -1553,6 +1586,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         isolate_vocals: isolateVocals,
         mastering: neuralMastering,
         mastering_profile: masteringProfile,
+        allow_tone_match: allowToneMatch,
         signal: controller.signal,
       });
       blob = synthesisResult.blob;
@@ -1560,7 +1594,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       const synthNotices = [...synthesisResult.metadata.warnings];
       if (synthesisResult.metadata.backend === 'local-dsp') {
         synthNotices.unshift(
-          'Neural sidecar not connected; rendered with local DSP voice fallback. Start the sidecar in Runtime Setup for neural cloning.'
+          'Non-neural Tone Match (Edge-TTS + DSP) was used — no cloning-capable neural sidecar was ready, and Tone Match was explicitly opted in.'
         );
       }
       if (synthNotices.length > 0) {
@@ -1614,6 +1648,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         precision: audioPrecision,
         num_step: refinementSteps,
         renderTimeMs,
+        backend: synthesisResult.metadata.backend,
+        device: synthesisResult.metadata.device,
+        transcriptSource: synthesisResult.metadata.transcriptSource,
+        warnings: synthesisResult.metadata.warnings,
       };
       setTakes((prev) => [newTake, ...prev]);
       setActiveTakeId(newTake.id);
@@ -1813,7 +1851,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           ? detectedLang.nativeTargetCode || detectedLang.code
           : undefined;
 
-      const blob = await api.speechToSpeech({
+      const stsResult = await api.speechToSpeechWithMeta({
         audio_base64: stsInputBase64,
         target_voice: selectedVoiceId,
         speed: stsSpeed,
@@ -1822,9 +1860,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         instruct: instruct.trim() || undefined,
         seed: pinnedSeed ?? activeSeed,
         precision: audioPrecision,
+        allow_tone_match: allowToneMatch,
         signal: controller.signal,
       });
+      const blob = stsResult.blob;
       if (controller.signal.aborted) return;
+      if (stsResult.metadata.warnings.length > 0) {
+        setSynthNotice(stsResult.metadata.warnings.join(' '));
+      }
 
       const url = URL.createObjectURL(blob);
       setStsConvertedUrl(url);
@@ -1843,6 +1886,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         effectsApplied: false,
         speed: stsSpeed,
         pitch: 0,
+        backend: stsResult.metadata.backend,
+        device: stsResult.metadata.device,
+        transcriptSource: stsResult.metadata.transcriptSource,
+        warnings: stsResult.metadata.warnings,
       };
       setTakes((prev) => [newTake, ...prev]);
       setActiveTakeId(newTake.id);
@@ -2404,6 +2451,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           : undefined,
         gender: cloneGender,
         language: resolvedLang,
+        allow_tone_match: cloneAllowToneMatch,
         metadata: {
           num_step: refinementSteps.toString(),
           precision: audioPrecision.toString(),
@@ -2412,6 +2460,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         },
       });
 
+      const isToneMatchProfile =
+        res.metadata?.cloning_mode === 'tone-match' || res.metadata?.zero_shot === 'false';
+      const sampleLabel =
+        additionalSamples.length > 0
+          ? `${1 + additionalSamples.length} reference samples`
+          : 'reference sample';
       const newVoice: Voice = {
         id: res.id,
         name: `${cloneName} (Cloned)`,
@@ -2419,12 +2473,20 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         language: res.language || resolvedLang,
         gender: cloneGender,
         sample_rate_hz: 24000,
-        tags: ['cloned', 'zero-shot', 'cross-lingual'],
-        description: `Zero-shot voice profile generated from ${additionalSamples.length > 0 ? `${1 + additionalSamples.length} reference samples` : 'reference sample'} (${res.language || resolvedLang})`,
+        tags: isToneMatchProfile
+          ? ['cloned', 'tone-match', 'non-neural', 'cross-lingual']
+          : ['cloned', 'reference-conditioned', 'cross-lingual'],
+        description: isToneMatchProfile
+          ? `Non-neural Tone Match profile (Edge-TTS + DSP heuristics, not neural cloning) generated from ${sampleLabel} (${res.language || resolvedLang})`
+          : `Neural reference-conditioned voice profile generated from ${sampleLabel} (${res.language || resolvedLang})`,
         similarity_score: res.similarity_score,
         version: res.version,
         sample_count: res.sample_count,
       };
+      const cloningWarning = res.metadata?.cloning_warning;
+      if (cloningWarning) {
+        setSynthNotice(cloningWarning);
+      }
       setLocalVoices((prev) => [newVoice, ...prev.filter((v) => v.id !== newVoice.id)]);
       onVoiceCreated?.(newVoice);
       manualVoiceOverrideRef.current = true;
@@ -2437,6 +2499,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       setCloneSourceUrl('');
       setCloneFileName('');
       setCloneLanguage('AUTO');
+      setCloneAllowToneMatch(false);
       setCalibrationScriptIdx(0);
       setCalibrationTranscriptSynced(false);
       setAdditionalSamples([]);
@@ -2500,7 +2563,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         language: res.language || designLanguage,
         gender: res.gender || designGender,
         sample_rate_hz: 24000,
-        tags: ['designed', 'ai-archetype', 'zero-shot'],
+        tags: ['designed', 'ai-archetype', 'synthetic'],
         description: res.description || `AI designed voice: "${designPrompt.trim()}"`,
       };
 
@@ -2543,7 +2606,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         language: res.blended_profile.language || voiceAObj?.language || 'en-US',
         gender: (res.blended_profile.gender as any) || voiceAObj?.gender || 'neutral',
         sample_rate_hz: 24000,
-        tags: ['blended', 'hybrid', 'zero-shot', 'cross-lingual'],
+        tags: ['blended', 'hybrid', 'reference-conditioned', 'cross-lingual'],
         description:
           blendDescription.trim() ||
           `Hybrid blend: ${voiceAObj?.name || 'Voice A'} (${((1 - blendWeightB) * 100).toFixed(0)}%) + ${
@@ -2650,7 +2713,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       'piper-tts': 'Piper ONNX',
       kokoro: 'Kokoro 82M',
       'openai-router': 'API router',
-      'qwen3-tts': 'Zero-shot clone',
+      'qwen3-tts': 'VoxForge Studio',
       'mock-tts': 'Test tone',
     };
     const label = labels[engineId] || engineId;
@@ -3808,10 +3871,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         <span>
                           <strong className="text-content">Sidecar offline:</strong>{' '}
                           {canStartOmni
-                            ? 'OmniVoice is installed but the sidecar is not running. Start it to use neural cloning instead of the lightweight acoustic fallback.'
+                            ? 'OmniVoice is installed but the sidecar is not running. Start it to enable neural cloning (Tone Match requires explicit opt-in).'
                             : canStartIndic
                             ? 'start IndicF5 (:9000) for studio Indic cloning accuracy.'
-                            : 'install OmniVoice / IndicF5 in Runtime Setup for full neural cloning fidelity.'}
+                            : 'install OmniVoice / IndicF5 in Runtime Setup for neural cloning; offline Tone Match requires explicit opt-in.'}
                         </span>
                       </div>
                       {canStartOmni ? (
@@ -4733,6 +4796,28 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     label="Neural mastering"
                     size="sm"
                   />
+                  {selectedVoice?.engine_id === 'qwen3-tts' && (
+                    <div className="rounded-lg border border-line bg-ink-900 px-2.5 py-2 space-y-1.5">
+                      <label className="flex items-start gap-2 cursor-pointer text-2xs">
+                        <input
+                          type="checkbox"
+                          checked={allowToneMatch}
+                          onChange={(e) => setAllowToneMatch(e.target.checked)}
+                          className="mt-0.5"
+                        />
+                        <span className="text-content-secondary">
+                          <strong className="text-content">Allow non-neural Tone Match if sidecar unavailable</strong>
+                          {' '}(Edge-TTS + DSP; fail closed when off)
+                        </span>
+                      </label>
+                      {allowToneMatch && (
+                        <p role="note" className="pl-5 text-2xs text-content-muted leading-snug">
+                          Not neural cloning. Text is sent to Microsoft&apos;s online Edge-TTS relay, then local DSP
+                          applies timbre/prosody heuristics. Leave off to require a cloning-capable neural sidecar.
+                        </p>
+                      )}
+                    </div>
+                  )}
                   <div className={neuralMastering ? '' : 'opacity-40 pointer-events-none'}>
                     <span className="block text-2xs text-content-muted mb-1">Mastering profile</span>
                     <StudioSelect
@@ -4825,6 +4910,29 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                           <span className="text-2xs font-mono text-content-muted">{take.timestamp}</span>
                         </div>
                         <div className="text-xs font-medium text-content truncate">{take.voiceName}</div>
+                        {take.backend && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span
+                              className={`text-2xs font-mono px-1.5 py-0.5 rounded border ${
+                                take.backend === 'local-dsp'
+                                  ? 'bg-caution/10 text-caution border-caution/30'
+                                  : 'bg-elevated text-content-secondary border-line'
+                              }`}
+                            >
+                              {take.backend === 'local-dsp'
+                                ? 'Tone Match · non-neural'
+                                : `Neural · ${take.backend}${take.device ? ` (${String(take.device).toUpperCase()})` : ''}`}
+                            </span>
+                          </div>
+                        )}
+                        {take.warnings && take.warnings.length > 0 && (
+                          <p
+                            className="text-2xs text-content-muted leading-snug line-clamp-2"
+                            title={take.warnings.join(' ')}
+                          >
+                            {take.warnings[0]}
+                          </p>
+                        )}
                         <p className="text-2xs text-content-secondary line-clamp-2 italic">"{take.text}"</p>
                         <div className="flex items-center justify-between gap-1 pt-1">
                           <button
@@ -4919,7 +5027,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   ? ` · ${neuralBackendLabel || 'Neural'} Sidecar${neuralSidecar?.device_name ? ` (${formatDeviceLabel(neuralSidecar.device_name)})` : ''}`
                   : neuralStarting
                   ? ' · Sidecar loading…'
-                  : ' · Native Rust fallback'
+                  : ' · Sidecar offline (fail-closed)'
                 : ''}
             </span>
           )}
@@ -5031,7 +5139,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-content">Voice Cloning Studio</h3>
-                    <p className="text-2xs text-content-secondary font-mono">Zero-shot speaker acoustic embedding extraction</p>
+                    <p className="text-2xs text-content-secondary font-mono">512-D handcrafted acoustic features · neural sidecar required for cloning, or explicit non-neural Tone Match</p>
                 </div>
               </div>
               <div className="flex items-center space-x-2">
@@ -5179,7 +5287,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       <span>
                         {neuralStarting
                           ? 'Sidecar loading OmniVoice weights… neural cloning activates automatically when ready.'
-                          : `Sidecar offline · standalone covers 130+ languages${runtimeStatus?.python_packages.omnivoice ? '; start sidecar for 600+ lang OmniVoice.' : '.'}`}
+                          : `Sidecar offline · neural cloning unavailable${runtimeStatus?.python_packages.omnivoice ? '; start sidecar for OmniVoice, or opt in to non-neural Tone Match.' : '; enable Tone Match opt-in for Edge-TTS + DSP.'}`}
                       </span>
                       {!neuralStarting && runtimeStatus?.python_packages.omnivoice && (
                         <button
@@ -5196,7 +5304,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   {neuralRunning && neuralReady && (
                     <div className="pt-1.5 border-t border-line/60 text-2xs font-mono text-content-secondary">
                       Neural sidecar ready: {neuralBackendLabel || neuralSidecar?.backend}
-                      {neuralSidecar?.device_name ? ` · ${formatDeviceLabel(neuralSidecar.device_name)}` : ''} · {neuralSidecar?.cloning_capable ? 'zero-shot cloning active' : 'cloning unsupported by current backend'}
+                      {neuralSidecar?.device_name ? ` · ${formatDeviceLabel(neuralSidecar.device_name)}` : ''} · {neuralSidecar?.cloning_capable ? 'neural cloning ready' : 'cloning unsupported by current backend'}
                     </div>
                   )}
                   {neuralRunning && !neuralReady && neuralSidecar?.error && (
@@ -6025,6 +6133,28 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     Using {1 + additionalSamples.length} reference samples — embedding centroid will be averaged for higher accuracy.
                   </p>
                 )}
+                <div className="mb-2.5 rounded-lg border border-line bg-surface px-3 py-2 text-2xs">
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={cloneAllowToneMatch}
+                      onChange={(e) => setCloneAllowToneMatch(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span className="text-content-secondary">
+                      <strong className="text-content">Allow non-neural Tone Match if needed</strong> — when no
+                      cloning-capable neural sidecar is ready, use Edge-TTS + DSP heuristics instead of failing closed.
+                      Left off, cloning requires a ready neural sidecar.
+                    </span>
+                  </label>
+                  {cloneAllowToneMatch && (
+                    <p role="note" className="mt-1.5 pl-5 text-2xs text-content-muted leading-snug">
+                      Edge cloud disclosure: Tone Match is not neural voice cloning. It synthesizes with
+                      Microsoft Edge online TTS (text is sent to Microsoft&apos;s online relay) and applies local
+                      DSP timbre/prosody matching.
+                    </p>
+                  )}
+                </div>
                 <p className="text-2xs font-mono text-content-muted mb-2 text-right leading-snug">
                   Cloning transfers timbre and measured prosody, not an exact reference emotion label. Background music stays in the saved reference by default; enable Demucs vocal isolation in Synthesis (neural sidecar only) or upload a clean clip.
                 </p>
@@ -6189,6 +6319,55 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             <span>Microsoft neural voice documentation</span>
           </a>
         </div>
+      </ConsentModal>
+
+      {/* Restricted-license disclosure before starting a sidecar backend that downloads non-commercial or unverified weights */}
+      <ConsentModal
+        open={sidecarLicensePrompt !== null}
+        eyebrow="License acknowledgment required"
+        title={
+          sidecarLicensePrompt
+            ? `Start ${sidecarLicensePrompt.name} sidecar?`
+            : 'Start sidecar?'
+        }
+        icon={<AlertTriangle className="w-4 h-4" />}
+        confirmLabel="Acknowledge & start sidecar"
+        checkboxLabel="I have reviewed the upstream license terms and understand these weights may be non-commercial or governed by unverified terms."
+        onClose={() => setSidecarLicensePrompt(null)}
+        onConfirm={() => {
+          const prompt = sidecarLicensePrompt;
+          setSidecarLicensePrompt(null);
+          if (prompt) void runStartSidecarQuick(prompt.backend, prompt.port, true);
+        }}
+        testId="sidecar-license-modal"
+      >
+        {sidecarLicensePrompt && (
+          <div className="space-y-2.5">
+            <p>
+              <span className="font-semibold text-content">{sidecarLicensePrompt.name}</span> has
+              restricted or unverified terms: {sidecarLicensePrompt.license}.
+            </p>
+            <p>
+              VoxForge does not bundle these weights. Starting the sidecar may download them from
+              upstream under those terms.
+            </p>
+            <a
+              href={sidecarLicensePrompt.licenseUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(event) => {
+                if (isTauriRuntime()) {
+                  event.preventDefault();
+                  void openExternalUrl(sidecarLicensePrompt.licenseUrl);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 text-content underline underline-offset-2 hover:text-caution"
+            >
+              <ExternalLink className="w-3 h-3" />
+              <span>Read upstream license terms</span>
+            </a>
+          </div>
+        )}
       </ConsentModal>
     </div>
   );

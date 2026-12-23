@@ -12,6 +12,9 @@ use tokio::sync::Mutex;
 use voxforge_core::error::ProblemDetails;
 use voxforge_hardware::HardwareProfile;
 
+use crate::routes::license_gate::{
+    runtime_license_acknowledgment_problem, runtime_profile_license,
+};
 use crate::routes::system::{
     check_command_exists, probe_python_executable, probe_python_packages, suppress_console_window,
     PythonPackagesStatus,
@@ -28,6 +31,10 @@ pub struct DesktopConfig {
     pub custom_python: Option<String>,
     pub remote_server_url: Option<String>,
     pub telemetry_opt_in: bool,
+    /// True only when the user explicitly acknowledged OmniVoice's CC-BY-NC
+    /// weights during `full_cloning` setup. Gates background auto-start.
+    #[serde(default)]
+    pub omnivoice_license_acknowledged: bool,
 }
 
 impl Default for DesktopConfig {
@@ -39,6 +46,7 @@ impl Default for DesktopConfig {
             custom_python: None,
             remote_server_url: None,
             telemetry_opt_in: false,
+            omnivoice_license_acknowledged: false,
         }
     }
 }
@@ -60,6 +68,10 @@ pub struct RuntimeProfileSpec {
     pub requires_python: bool,
     pub packages: Vec<String>,
     pub recommended: bool,
+    /// True when installing this profile downloads restricted-license weights
+    /// that require explicit acknowledgment (`acknowledge_license=true`).
+    pub requires_license_acknowledgment: bool,
+    pub license_notice: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -113,6 +125,8 @@ pub struct StartSetupInstallRequest {
     pub runtime_dir: Option<String>,
     pub custom_python: Option<String>,
     pub telemetry_opt_in: Option<bool>,
+    #[serde(default, alias = "acknowledgeLicense")]
+    pub acknowledge_license: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -365,11 +379,13 @@ pub fn runtime_profile_specs() -> Vec<RuntimeProfileSpec> {
         RuntimeProfileSpec {
             id: "rust_core".to_string(),
             title: "Instant Rust Core".to_string(),
-            subtitle: "Zero Python setup. Edge-TTS 130+ languages, DSP mastering & acoustic cloning ready now.".to_string(),
+            subtitle: "No Python required for core synthesis. Edge-TTS 130+ languages, DSP mastering, and explicit Tone Match cloning ready now.".to_string(),
             disk_estimate_gb: 0.0,
             requires_python: false,
             packages: Vec::new(),
             recommended: false,
+            requires_license_acknowledgment: false,
+            license_notice: None,
         },
         RuntimeProfileSpec {
             id: "core_neural".to_string(),
@@ -383,11 +399,13 @@ pub fn runtime_profile_specs() -> Vec<RuntimeProfileSpec> {
                 .map(String::from)
                 .collect(),
             recommended: true,
+            requires_license_acknowledgment: false,
+            license_notice: None,
         },
         RuntimeProfileSpec {
             id: "full_cloning".to_string(),
             title: "Full Cloning Studio".to_string(),
-            subtitle: "Everything in Core Neural plus PyTorch + OmniVoice 600+ language zero-shot neural cloning.".to_string(),
+            subtitle: "Everything in Core Neural plus PyTorch and OmniVoice 600+ language neural cloning. OmniVoice weights are CC-BY-NC (non-commercial) and require explicit acknowledgment.".to_string(),
             disk_estimate_gb: 4.5,
             requires_python: true,
             packages: resolve_profile_packages("full_cloning")
@@ -396,6 +414,10 @@ pub fn runtime_profile_specs() -> Vec<RuntimeProfileSpec> {
                 .map(String::from)
                 .collect(),
             recommended: false,
+            requires_license_acknowledgment: true,
+            license_notice: Some(
+                "Full Cloning installs omnivoice==0.2.1. OmniVoice code is Apache-2.0 but its model weights are CC-BY-NC (non-commercial); VoxForge does not bundle them, and downloading/using them is governed by upstream terms. See https://huggingface.co/k2-fsa/OmniVoice".to_string(),
+            ),
         },
     ]
 }
@@ -1107,6 +1129,7 @@ async fn execute_install_pipeline(
     runtime_dir: PathBuf,
     custom_python: Option<String>,
     telemetry_opt_in: bool,
+    omnivoice_license_acknowledged: bool,
 ) {
     let result: Result<(), String> = async {
         update_step("checking_env", "running", None, 8).await;
@@ -1308,6 +1331,8 @@ async fn execute_install_pipeline(
         cfg.runtime_dir = runtime_dir.to_string_lossy().to_string();
         cfg.custom_python = custom_python.filter(|s| !s.trim().is_empty());
         cfg.telemetry_opt_in = telemetry_opt_in;
+        cfg.omnivoice_license_acknowledged =
+            profile == "full_cloning" && omnivoice_license_acknowledged;
         save_desktop_config(&cfg)?;
         apply_desktop_config_env();
 
@@ -1372,6 +1397,17 @@ pub async fn start_setup_install_handler(
         )
     })?;
 
+    let acknowledge_license = req.acknowledge_license.unwrap_or(false);
+    if let Some(notice) = runtime_profile_license(&profile) {
+        if !acknowledge_license {
+            return Err(runtime_license_acknowledgment_problem(
+                &format!("Runtime profile '{profile}' (includes omnivoice==0.2.1)"),
+                &notice,
+                "/v1/system/setup/install",
+            ));
+        }
+    }
+
     let runtime_dir = req
         .runtime_dir
         .map(|s| s.trim().to_string())
@@ -1423,6 +1459,7 @@ pub async fn start_setup_install_handler(
         runtime_dir,
         custom_python,
         telemetry_opt_in,
+        acknowledge_license,
     ));
 
     Ok(Json(snapshot))
@@ -1517,6 +1554,7 @@ mod tests {
             custom_python: None,
             remote_server_url: None,
             telemetry_opt_in: false,
+            omnivoice_license_acknowledged: false,
         };
         save_desktop_config_to(&tmp, &cfg).expect("should write desktop-config.json");
         let reloaded = load_desktop_config_from(&tmp);

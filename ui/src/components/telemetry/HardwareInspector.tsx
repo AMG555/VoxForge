@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { HardwareInfo, RuntimeStatusResponse, SystemUpdateInfo } from '../../types';
 import { ScreenHeader } from '../common/ScreenHeader';
+import { ConsentModal } from '../common/ConsentModal';
 import { isTauriRuntime, openExternalUrl } from '../../services/desktopBridge';
 import { api } from '../../services/api';
 import {
@@ -103,11 +104,11 @@ const ENGINE_DESCRIPTORS: Record<string, EngineDescriptor> = {
     },
   },
   'qwen3-tts': {
-    name: 'Qwen3 Zero-Shot Voice Cloner',
-    category: 'Acoustic Conditioning Transformer',
-    description: 'Speaker embedding extraction and zero-shot voice cloning transformer pipeline.',
+    name: 'VoxForge Studio Engine',
+    category: 'Fail-Closed Cloning + Optional Neural Sidecar',
+    description: 'Legacy ID qwen3-tts: 512-D acoustic feature extraction with fail-closed neural sidecar cloning or explicit non-neural Tone Match opt-in.',
     statusBadge: {
-      label: 'Cloning ready',
+      label: 'Sidecar-gated',
       dot: 'bg-caution',
     },
   },
@@ -160,6 +161,10 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [expandedEngines, setExpandedEngines] = useState<Set<string>>(new Set());
   const [actionNotice, setActionNotice] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [sidecarLicensePrompt, setSidecarLicensePrompt] = useState<{
+    backend: 'omnivoice';
+    port: number;
+  } | null>(null);
 
   const toggleEngineDetails = (engineId: string) => {
     setExpandedEngines((prev) => {
@@ -186,11 +191,15 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
     void refreshRuntimes();
   }, []);
 
-  const handleStartSidecar = async (backend: 'auto' | 'omnivoice' | 'kokoro', port: number) => {
+  const runStartSidecar = async (
+    backend: 'auto' | 'omnivoice' | 'kokoro',
+    port: number,
+    acknowledgeLicense: boolean
+  ) => {
     setBusyAction(`start-${backend}`);
     setActionNotice(null);
     try {
-      const res = await api.startSidecar(backend, port);
+      const res = await api.startSidecar(backend, port, { acknowledgeLicense });
       setActionNotice({ text: res.message });
       for (let i = 0; i < 8; i++) {
         await new Promise((r) => setTimeout(r, 1000));
@@ -206,6 +215,14 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
     } finally {
       setBusyAction(null);
     }
+  };
+
+  const handleStartSidecar = (backend: 'auto' | 'omnivoice' | 'kokoro', port: number) => {
+    if (backend === 'auto' || backend === 'omnivoice') {
+      setSidecarLicensePrompt({ backend: 'omnivoice', port });
+      return;
+    }
+    void runStartSidecar(backend, port, false);
   };
 
   const handleInstallRuntime = async (pkg: 'kokoro' | 'piper' | 'whisper') => {
@@ -402,7 +419,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
                   ? { label: 'Sidecar live (:9000)', dot: 'bg-success' }
                   : runtimes.python_packages.omnivoice
                   ? { label: 'OmniVoice ready (stopped)', dot: 'bg-caution' }
-                  : { label: 'Rust native mode', dot: 'bg-content-muted' };
+                  : { label: 'Sidecar offline · fail-closed', dot: 'bg-caution' };
               }
 
               const ref = ENGINE_REFERENCE_MAP[engineId];
@@ -607,6 +624,45 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
           )}
         </section>
       </div>
+
+      <ConsentModal
+        open={sidecarLicensePrompt !== null}
+        eyebrow="License acknowledgment required"
+        title="Start OmniVoice sidecar?"
+        icon={<AlertTriangle className="w-4 h-4" />}
+        confirmLabel="Acknowledge & start sidecar"
+        checkboxLabel="I have reviewed OmniVoice's CC-BY-NC weight license and understand the weights are non-commercial."
+        onClose={() => setSidecarLicensePrompt(null)}
+        onConfirm={() => {
+          const prompt = sidecarLicensePrompt;
+          setSidecarLicensePrompt(null);
+          if (prompt) void runStartSidecar(prompt.backend, prompt.port, true);
+        }}
+        testId="sidecar-license-modal"
+      >
+        <div className="space-y-2.5">
+          <p>
+            <span className="font-semibold text-content">OmniVoice (k2-fsa/OmniVoice)</span> code
+            is Apache-2.0, but its model weights are CC-BY-NC (non-commercial). VoxForge does not
+            bundle these weights; starting the sidecar may download them under upstream terms.
+          </p>
+          <a
+            href="https://huggingface.co/k2-fsa/OmniVoice"
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(event) => {
+              if (isTauriRuntime()) {
+                event.preventDefault();
+                void openExternalUrl('https://huggingface.co/k2-fsa/OmniVoice');
+              }
+            }}
+            className="inline-flex items-center gap-1.5 text-content underline underline-offset-2 hover:text-caution"
+          >
+            <ExternalLink className="w-3 h-3" />
+            <span>Read upstream license terms</span>
+          </a>
+        </div>
+      </ConsentModal>
     </div>
   );
 };

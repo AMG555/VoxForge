@@ -28,7 +28,7 @@ RUN cargo build --release --locked --bin voxforge
 FROM debian:bookworm-slim
 
 LABEL org.opencontainers.image.title="VoxForge" \
-      org.opencontainers.image.description="Hardware-adaptive voice synthesis, zero-shot voice cloning, and MCP server" \
+      org.opencontainers.image.description="Hardware-adaptive voice synthesis, explicit voice cloning, and MCP server (optional Python sidecar for neural cloning)" \
       org.opencontainers.image.source="https://github.com/AMG555/VoxForge" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 
@@ -56,7 +56,9 @@ RUN mkdir -p /app/data /app/models \
 USER voxforge
 
 ENV VOXFORGE_PORT=8080
-ENV VOXFORGE_HOST=0.0.0.0
+# Loopback by default. To publish the API beyond this container, set
+# VOXFORGE_HOST=0.0.0.0 together with a non-empty VOXFORGE_API_KEY.
+ENV VOXFORGE_HOST=127.0.0.1
 ENV VOXFORGE_MODELS_DIR=/app/models
 ENV VOXFORGE_PROFILES_DIR=/app/data/profiles
 ENV VOXFORGE_RATE_LIMIT_RPM=600
@@ -69,5 +71,8 @@ EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
   CMD curl -fsS http://localhost:8080/health || exit 1
 
+# ENTRYPOINT ["voxforge", "serve"] reads VOXFORGE_HOST (default loopback) and
+# VOXFORGE_API_KEY from the environment; pass --host/--api-key via `docker run`
+# arguments to override them explicitly.
 ENTRYPOINT ["voxforge", "serve"]
-CMD ["--port", "8080", "--host", "0.0.0.0", "--data-dir", "/app/data"]
+CMD ["--port", "8080", "--data-dir", "/app/data"]

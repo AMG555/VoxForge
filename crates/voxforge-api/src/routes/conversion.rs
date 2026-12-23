@@ -68,6 +68,10 @@ pub struct SpeechToSpeechRequest {
     pub mastering: Option<bool>,
     #[serde(default)]
     pub mastering_profile: Option<String>,
+    /// Explicit opt-in to non-neural Tone Match (Edge-TTS + DSP) when no
+    /// cloning-capable neural sidecar is ready.
+    #[serde(default)]
+    pub allow_tone_match: bool,
 }
 
 pub const MAX_AUDIO_PAYLOAD_CHARS: usize = 32 * 1024 * 1024;
@@ -368,6 +372,7 @@ pub async fn speech_to_speech(
                 isolate_vocals: payload.isolate_vocals,
                 mastering: payload.mastering,
                 mastering_profile: payload.mastering_profile.clone(),
+                allow_tone_match: payload.allow_tone_match,
             };
             let (chunk, opt_f32, chunk_meta) = eng
                 .synthesize_cloned_hq_with_meta(&cloned_req)

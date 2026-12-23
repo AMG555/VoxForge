@@ -22,10 +22,32 @@ pub async fn health_check() -> Json<Value> {
     }))
 }
 
+/// Explicit disable sentinels (`off`, `none`, `disabled`) mean "never probe the
+/// sidecar" for both the health endpoint and the cloning/ASR engines.
+fn sidecar_probe_disabled(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "off" | "none" | "disabled"
+    )
+}
+
 /// Probe the neural sidecar backend via its HTTP `/health` endpoint so callers
 /// can tell "not running" apart from "process up but backend failed to load".
 /// Uses the first configured/well-known reachable port with a short timeout.
 async fn probe_sidecar_backend() -> Value {
+    let explicit = std::env::var("VOXFORGE_SIDECAR_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            std::env::var("VOXFORGE_QWEN3_URL")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        });
+    if let Some(raw) = explicit {
+        if sidecar_probe_disabled(&raw) {
+            return json!({ "running": false, "ready": false });
+        }
+    }
     let candidates = {
         let mut v = Vec::new();
         if let Ok(url) = std::env::var("VOXFORGE_SIDECAR_URL") {
@@ -142,6 +164,16 @@ mod tests {
         assert!(!res.0["version"].as_str().unwrap().is_empty());
         // neural_sidecar field must be present (running: true or false)
         assert!(res.0.get("neural_sidecar").is_some());
+    }
+
+    #[test]
+    fn test_sidecar_probe_disable_sentinels() {
+        for raw in ["off", "none", "disabled", " OFF ", "Disabled"] {
+            assert!(sidecar_probe_disabled(raw), "{raw}");
+        }
+        for raw in ["", "http://127.0.0.1:9000", "localhost:9000"] {
+            assert!(!sidecar_probe_disabled(raw), "{raw}");
+        }
     }
 
     #[tokio::test]

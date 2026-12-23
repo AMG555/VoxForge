@@ -8,8 +8,8 @@ use voxforge_audio::{MediaProcessor, WavEncoder};
 use voxforge_catalog::ModelCatalogStore;
 use voxforge_core::models::{AudioContainerFormat, CloneVoiceRequest, ClonedSynthesisRequest};
 use voxforge_engine::{
-    EdgeTtsEngine, EngineRegistry, KokoroTtsEngine, MockTtsEngine, OpenAiRouterEngine,
-    PiperTtsEngine, Qwen3TtsEngine, SynthesisRequest, VoiceProfileStore,
+    ClonedSynthesisMeta, EdgeTtsEngine, EngineRegistry, KokoroTtsEngine, MockTtsEngine,
+    OpenAiRouterEngine, PiperTtsEngine, Qwen3TtsEngine, SynthesisRequest, VoiceProfileStore,
 };
 use voxforge_hardware::{HardwareProbe, HardwareProfile};
 use voxforge_pipeline::{PipelineExecutor, PipelineTemplates};
@@ -34,6 +34,26 @@ where
     match tokio::task::spawn_blocking(f).await {
         Ok(result) => result,
         Err(join_err) => Err(format!("Background task failed to complete: {join_err}")),
+    }
+}
+
+/// Attach non-audio render metadata (backend, device, transcript source,
+/// warnings) to a JSON tool response when the engine reported any.
+fn attach_synthesis_meta(payload: &mut serde_json::Value, meta: &ClonedSynthesisMeta) {
+    let Some(obj) = payload.as_object_mut() else {
+        return;
+    };
+    if let Some(backend) = meta.backend.as_deref() {
+        obj.insert("backend".to_string(), serde_json::json!(backend));
+    }
+    if let Some(device) = meta.device.as_deref() {
+        obj.insert("device".to_string(), serde_json::json!(device));
+    }
+    if let Some(source) = meta.transcript_source.as_deref() {
+        obj.insert("transcript_source".to_string(), serde_json::json!(source));
+    }
+    if !meta.warnings.is_empty() {
+        obj.insert("warnings".to_string(), serde_json::json!(meta.warnings));
     }
 }
 
@@ -631,9 +651,13 @@ impl McpServer {
                             isolate_vocals,
                             mastering,
                             mastering_profile: mastering_profile.clone(),
+                            allow_tone_match: args
+                                .get("allow_tone_match")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false),
                         };
-                        match engine.synthesize_cloned_hq(&synth_req).await {
-                            Ok((chunk, opt_f32)) => {
+                        match engine.synthesize_cloned_hq_with_meta(&synth_req).await {
+                            Ok((chunk, opt_f32, meta)) => {
                                 let bits = precision.unwrap_or(16);
                                 let wav_bytes =
                                     if let (Some(f32_buf), true) = (opt_f32.as_ref(), bits > 16) {
@@ -665,23 +689,27 @@ impl McpServer {
                                     {
                                         return ToolCallResult::error(e);
                                     }
-                                    return ToolCallResult::json(&serde_json::json!({
+                                    let mut payload = serde_json::json!({
                                         "status": "success",
                                         "voice_profile": profile.name,
                                         "duration_seconds": duration,
                                         "output_file": out_path.to_string_lossy(),
                                         "size_bytes": wav_bytes.len(),
                                         "sample_rate": chunk.sample_rate
-                                    }));
+                                    });
+                                    attach_synthesis_meta(&mut payload, &meta);
+                                    return ToolCallResult::json(&payload);
                                 }
 
-                                return ToolCallResult::json(&serde_json::json!({
+                                let mut payload = serde_json::json!({
                                     "status": "success",
                                     "voice_profile": profile.name,
                                     "duration_seconds": duration,
                                     "audio_wav_hex": hex::encode(&wav_bytes),
                                     "sample_rate": chunk.sample_rate
-                                }));
+                                });
+                                attach_synthesis_meta(&mut payload, &meta);
+                                return ToolCallResult::json(&payload);
                             }
                             Err(e) => return ToolCallResult::error(e.to_string()),
                         }
@@ -900,6 +928,10 @@ impl McpServer {
                     description: desc.map(|d| d.to_string()),
                     gender: None,
                     metadata,
+                    allow_tone_match: args
+                        .get("allow_tone_match")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
                 };
 
                 match engine.clone_voice(&clone_req).await {
@@ -1576,6 +1608,7 @@ impl McpServer {
                 let mut target_name = String::new();
                 let mut synth_pcm: Vec<i16> = Vec::new();
                 let mut synth_rate = 24000u32;
+                let mut synth_meta = ClonedSynthesisMeta::default();
                 if let Some(profile) = self.voice_profiles.get(target_voice).await {
                     if let Some(engine) = self
                         .engine_registry
@@ -1614,12 +1647,17 @@ impl McpServer {
                             isolate_vocals: None,
                             mastering: None,
                             mastering_profile: None,
+                            allow_tone_match: args
+                                .get("allow_tone_match")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false),
                         };
-                        match engine.synthesize_cloned_hq(&cloned_req).await {
-                            Ok((chunk, _)) => {
+                        match engine.synthesize_cloned_hq_with_meta(&cloned_req).await {
+                            Ok((chunk, _, meta)) => {
                                 target_name = profile.name.clone();
                                 synth_pcm = chunk.pcm_data;
                                 synth_rate = chunk.sample_rate;
+                                synth_meta = meta;
                             }
                             Err(e) => {
                                 return ToolCallResult::error(format!(
@@ -1679,7 +1717,7 @@ impl McpServer {
                     if let Err(e) = std::fs::write(out_path, &wav_bytes) {
                         return ToolCallResult::error(format!("Failed saving audio: {e}"));
                     }
-                    return ToolCallResult::json(&serde_json::json!({
+                    let mut payload = serde_json::json!({
                         "status": "success",
                         "transcribed_text": source_text,
                         "detected_language": detected_language,
@@ -1687,17 +1725,21 @@ impl McpServer {
                         "duration_seconds": duration,
                         "output_file": out_path.to_string_lossy(),
                         "size_bytes": wav_bytes.len()
-                    }));
+                    });
+                    attach_synthesis_meta(&mut payload, &synth_meta);
+                    return ToolCallResult::json(&payload);
                 }
 
-                ToolCallResult::json(&serde_json::json!({
+                let mut payload = serde_json::json!({
                     "status": "success",
                     "transcribed_text": source_text,
                     "detected_language": detected_language,
                     "target_voice": target_name,
                     "duration_seconds": duration,
                     "audio_wav_hex": hex::encode(&wav_bytes)
-                }))
+                });
+                attach_synthesis_meta(&mut payload, &synth_meta);
+                ToolCallResult::json(&payload)
             }
 
             "execute_pipeline" => {
@@ -2607,7 +2649,7 @@ mod tests {
                     "engine_id": "mock-tts",
                     "reference_audio_base64": audio_b64,
                     "language": "en-US",
-                    "description": "Zero-shot cloned voice via MCP"
+                    "description": "Reference-conditioned cloned voice via MCP"
                 }
             }
         });

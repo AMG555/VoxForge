@@ -5,7 +5,7 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
     vec![
         McpTool {
             name: "synthesize_speech".to_string(),
-            description: "Generate speech audio using local neural TTS engines (Edge-TTS, Kokoro, Piper, Qwen3-TTS) or cloned voice profiles. Supports directly writing the output audio file to disk.".to_string(),
+            description: "Generate speech audio using local TTS engines (Edge-TTS cloud relay, Kokoro, Piper, VoxForge Studio Engine / legacy qwen3-tts) or cloned voice profiles. Cloning requires a ready cloning-capable neural sidecar or explicit allow_tone_match opt-in. Supports directly writing the output audio file to disk.".to_string(),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -77,6 +77,10 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                         "enum": ["broadcast", "intimate"],
                         "description": "Neural cloning only: mastering profile ('broadcast' or 'intimate'). Default is broadcast"
                     },
+                    "allow_tone_match": {
+                        "type": "boolean",
+                        "description": "Cloned profiles only: explicitly opt in to non-neural Tone Match (Edge-TTS + DSP) when no cloning-capable neural sidecar is ready. Default false (fails closed)."
+                    },
                     "output_file": {
                         "type": "string",
                         "description": "Optional local file path to save the generated WAV audio (.wav). Avoids returning large hex/base64 payload in model context."
@@ -92,7 +96,7 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
         },
         McpTool {
             name: "clone_voice".to_string(),
-            description: "Extract high-dimensional speaker embeddings from reference audio to create a persistent cloned voice profile.".to_string(),
+            description: "Extract a 512-D handcrafted acoustic feature vector (not a learned neural embedding) from reference audio to create a persistent cloned voice profile. Requires a ready cloning-capable neural sidecar, or explicit allow_tone_match=true for non-neural Tone Match; otherwise fails closed.".to_string(),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -123,6 +127,10 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                     "reference_transcript": {
                         "type": "string",
                         "description": "Optional exact text transcript of reference audio to improve cloning fidelity. Auto-transcribed via the neural sidecar when omitted"
+                    },
+                    "allow_tone_match": {
+                        "type": "boolean",
+                        "description": "Explicitly opt in to non-neural Tone Match (Edge-TTS + DSP) when no cloning-capable neural sidecar is ready. Default false (fails closed)."
                     }
                 },
                 "required": ["name"],
@@ -134,7 +142,7 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
         },
         McpTool {
             name: "refine_voice".to_string(),
-            description: "Refine an existing cloned voice profile by incorporating a new reference audio sample. Updates the speaker embedding centroid using weighted averaging and increments the profile version.".to_string(),
+            description: "Refine an existing cloned voice profile by incorporating a new reference audio sample. Updates the 512-D handcrafted acoustic feature centroid using weighted averaging and increments the profile version. Neural refinement requires a ready sidecar; Tone Match profiles stay on the explicit non-neural path.".to_string(),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -156,7 +164,7 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
         },
         McpTool {
             name: "export_voice_profile".to_string(),
-            description: "Export a cloned voice profile as a self-contained .voxpersona persona bundle (profile metadata, 512-D embedding, prosody defaults, and Base64-inlined reference audio) that can be imported on any machine. Optionally writes the bundle JSON to a local file.".to_string(),
+            description: "Export a cloned voice profile as a self-contained .voxpersona persona bundle (profile metadata, 512-D acoustic feature vector, prosody defaults, and Base64-inlined reference audio) that can be imported on any machine. Optionally writes the bundle JSON to a local file.".to_string(),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -252,6 +260,10 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                     "preserve_tempo": {
                         "type": "boolean",
                         "description": "Whether to preserve the exact duration of the source speech"
+                    },
+                    "allow_tone_match": {
+                        "type": "boolean",
+                        "description": "Explicitly opt in to non-neural Tone Match (Edge-TTS + DSP) for cloned targets when no cloning-capable neural sidecar is ready. Default false (fails closed)."
                     },
                     "output_file": {
                         "type": "string",
@@ -425,7 +437,7 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
         },
         McpTool {
             name: "list_models".to_string(),
-            description: "Browse the local open-weights model catalogue (Piper, Kokoro, Whisper, Qwen3, Silero).".to_string(),
+            description: "Browse the local open-weights model catalogue (Piper, Kokoro, Whisper, sidecar models, Silero). Restricted or unverified entries require acknowledge_license.".to_string(),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -547,7 +559,7 @@ pub fn get_mcp_resources() -> Vec<McpResource> {
             name: "Model Weights Catalogue".to_string(),
             mime_type: Some("application/json".to_string()),
             description: Some(
-                "Open-weights packages (Piper, Kokoro, Whisper, Qwen3) and installation state"
+                "Open-weights packages (Piper, Kokoro, Whisper, sidecar models, Silero) and installation state"
                     .to_string(),
             ),
         },

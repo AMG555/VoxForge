@@ -762,7 +762,7 @@ Update worker liveness and timestamp. If worker was offline, restores status to 
 
 ## 15. Voice Cloning & Persistent Voice Profiles
 
-VoxForge enables zero-shot voice cloning and persistent profile management. Engines supporting zero-shot speaker conditioning (such as `qwen3-tts`) extract high-dimensional speaker embeddings from reference audio (raw PCM/WAV encoded in base64 or file path) and condition synthesis dynamically.
+VoxForge supports reference-conditioned voice cloning and persistent profile management. Reference analysis extracts a 512-D **handcrafted acoustic feature vector** (F0, formants, HNR, shimmer, cepstra — not a learned neural embedding). Neural cloning requires a ready, cloning-capable sidecar; without one, `POST /v1/voices/clone` fails closed unless the caller explicitly opts in with `"allow_tone_match": true` (non-neural Edge-TTS + DSP heuristics).
 
 ### `GET /v1/voices/profiles`
 
@@ -789,7 +789,7 @@ Returns all stored persistent voice profiles, including built-in defaults.
 
 ### `POST /v1/voices/clone`
 
-Clones a voice by extracting speaker embeddings from a reference audio clip (3–10 seconds of 16kHz audio recommended).
+Clones a voice from a reference audio clip (3–10 seconds of 16kHz audio recommended). Requires a ready, cloning-capable neural sidecar, or explicit `"allow_tone_match": true` opt-in for non-neural Edge-TTS + DSP Tone Match; otherwise returns `503` with `https://voxforge.org/errors/cloning-failed`.
 
 #### Request Body
 ```json
@@ -810,6 +810,7 @@ Clones a voice by extracting speaker embeddings from a reference audio clip (3�
 - `additional_reference_audio_base64` *(optional)*: Extra clips whose acoustic embeddings are averaged with the primary reference for a more stable speaker identity.
 - `reference_audio_url` *(optional)*: HTTP(S) URL of the reference audio (SSRF-validated).
 - `gender` *(optional)*: `male`, `female`, or `neutral`.
+- `allow_tone_match` *(optional, default `false`)*: Explicit opt-in to non-neural Tone Match (Edge-TTS cloud relay + DSP prosody/formant heuristics) when no cloning-capable sidecar is available. Never selected automatically; profile metadata records `cloning_mode=tone-match` and `cloning_backend=local-dsp`, and synthesized audio metadata reports `backend=local-dsp` with a non-neural warning.
 - `metadata` *(optional)*: Free-form string map stored with the profile.
 
 Cloning is deduplicated: retrying the same engine/name/audio (and same or omitted transcript) with the same resolved language returns the existing profile instead of creating a duplicate. Changing the resolved language creates a distinct profile; exact retries still dedupe.
@@ -838,9 +839,10 @@ seeds and reports it in `x-voxforge-warnings`),
 tokens and warns about dropped wording, other sidecar backends ignore it — it is not an exact
 reference-emotion extractor),
 `preprocess_prompt`, `split_sentences`,
+`allow_tone_match` (explicit non-neural Tone Match opt-in; required to use Edge-TTS + DSP when no sidecar is ready),
 `sentence_pause_ms` (`0–5000`), `isolate_vocals` (opt-in, default `false`; neural sidecar runs
 Demucs vocal isolation on the reference clip, requires Demucs or warns and uses the original clip;
-the local DSP path warns and always uses the original clip), `mastering`, and `mastering_profile`
+the non-neural Tone Match path warns and always uses the original clip), `mastering`, and `mastering_profile`
 (`broadcast` or `intimate`).
 
 #### Response (`201 Created`)
@@ -850,12 +852,13 @@ on the response; it is not a request field.
 
 ### `GET /v1/voices/profiles/{id}`
 
-Retrieves metadata and speaker embedding for a specific voice profile.
+Retrieves metadata and acoustic feature vector for a specific voice profile.
 
 ### `POST /v1/voices/profiles/{id}/refine`
 
 Adds a reference sample to an existing profile. Increments `version`/`sample_count`, updates the
-speaker embedding, and (for neural cloning) merges the new sample into the stored reference audio.
+handcrafted acoustic feature centroid, and (for neural cloning) merges the new sample into the stored reference audio.
+Restricted backends require explicit license acknowledgment before a sidecar can start.
 When both the existing profile transcript and the optional request `transcript` are known, the
 merged reference keeps the combined transcript; otherwise the stale transcript is cleared and the
 next synthesis auto-transcribes the merged reference (split on long pauses). Cached synthesis audio
@@ -869,7 +872,7 @@ Deletes a stored voice profile. Returns `204 No Content`.
 
 ### `POST /v1/voices/verify`
 
-Forensic acoustic verification endpoint. Evaluates test audio against a target voice profile, analyzing 512-D neural speaker embedding similarity (cosine), pitch alignment ($F_0$ in Hz), vocal tract formant resonances ($F_1, F_2$), and cadence energy dynamics.
+Forensic acoustic verification endpoint. Evaluates test audio against a target voice profile, analyzing 512-D handcrafted acoustic feature vector similarity (cosine), pitch alignment ($F_0$ in Hz), vocal tract formant resonances ($F_1, F_2$), and cadence energy dynamics.
 
 #### Request Body
 ```json
@@ -905,7 +908,7 @@ Any persistent profile ID or name can be passed directly to `POST /v1/audio/spee
 ```json
 {
   "voice": "profile-narrator-alex",
-  "input": "This audio is synthesized using cloned speaker embeddings.",
+  "input": "This audio is synthesized using a cloned voice profile.",
   "response_format": "wav"
 }
 ```
@@ -1148,7 +1151,7 @@ Uninstalls catalogue-managed local model weights, freeing host storage. Returns 
 
 ### `GET /v1/catalog/max-setup`
 
-Computes a one-click max-setup plan tailored to the host hardware tier (`TIER_1_MINIMAL` to `TIER_4_ENTERPRISE`). The planner picks the highest-fidelity model for TTS, ASR, and VAD that fits the tier (Tier 1 restricts itself to zero-Python native/ONNX runtimes; Tier 2+ includes a native Piper fallback), then fills the tier budget (3/4/5/7 models) with the highest-ranked compatible extras. Models already installed anywhere on the system remain in the plan as `installed`.
+Computes a one-click max-setup plan tailored to the host hardware tier (`TIER_1_MINIMAL` to `TIER_4_ENTERPRISE`). The planner picks the highest-fidelity model for TTS, ASR, and VAD that fits the tier (Tier 1 restricts itself to runtimes that do not require Python; Tier 2+ includes a native Piper fallback), then fills the tier budget (3/4/5/7 models) with the highest-ranked compatible extras. Models already installed anywhere on the system remain in the plan as `installed`.
 
 Restricted/unknown-licence models are excluded by default and listed in `skipped_restricted_ids`. Pass `?acknowledge_license=true` (alias `acknowledgeLicense`) to include them after explicit license acknowledgment.
 
@@ -1209,7 +1212,7 @@ voxforge mcp
 VoxForge exposes **19 tools**:
 
 1. **`synthesize_speech`**: Generate speech audio directly using any registered voice or cloned identity.
-2. **`clone_voice`**: Zero-shot voice cloning from reference audio samples.
+2. **`clone_voice`**: Reference-conditioned voice cloning from reference audio samples (requires ready cloning-capable neural sidecar, or explicit `allow_tone_match: true` for non-neural Tone Match).
 3. **`refine_voice`**: Improve an existing voice profile with additional reference audio.
 4. **`transcribe_audio`**: Audio speech recognition (ASR) to text or timestamped segments.
 5. **`speech_to_speech`**: Transcribe a source recording and re-synthesize it in a target voice persona.
@@ -1262,7 +1265,7 @@ Serves bundled Vite frontend assets (JavaScript bundles, CSS stylesheets, SVGs, 
 Any path that does not match an API prefix (`/v1/`, `/health`, `/metrics`, `/docs`, `/openapi.json`, `/mcp`) and does not resolve to a static asset file automatically streams `index.html`. This powers HTML5 client-side navigation without server-side 404 errors across all Webstation studio tabs:
 - `/studio` - Text-to-Speech playground and DAW multitrack inspector
 - `/voices` - Voice browser and engine capability explorer
-- `/cloning` - Zero-shot speaker cloning studio
+- `/cloning` - Reference-conditioned speaker cloning studio
 - `/transcribe` - Automated speech recognition (ASR) tool
 - `/pipeline` - Visual DAG pipeline editor
 - `/catalog` - Model weights downloader and hardware validator
@@ -1415,7 +1418,7 @@ Authorization: Bearer <api_key>
 | GET  | `/v1/voices` | List all voices from all engines |
 | GET  | `/v1/voices/profiles` | List all stored voice profiles |
 | POST | `/v1/voices/clone` | Clone a voice from reference audio |
-| POST | `/v1/voices/design` | Synthesize 512-D neural acoustic embedding from text prompt & Director AI |
+| POST | `/v1/voices/design` | Synthesize 512-D handcrafted acoustic feature profile from text prompt & Director AI |
 | GET  | `/v1/voices/{id}/export` | Export voice profile as a portable `.voxpersona` bundle |
 | POST | `/v1/voices/import` | Import portable `.voxpersona` bundle into persistent voice store |
 | POST | `/v1/voices/assess` | Quality grade reference audio for SNR, RMS, peak dBFS, and clipping |

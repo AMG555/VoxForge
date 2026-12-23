@@ -20,18 +20,18 @@ export const ENGINE_REFERENCE_MAP: Record<string, EngineReferenceInfo> = {
   'edge-tts': {
     id: 'edge-tts',
     name: 'Microsoft Edge Cloud Relay',
-    category: 'Zero-Python Rust Cloud Neural',
+    category: 'Rust Cloud Relay',
     description:
       'Pure-Rust WebSocket relay streaming 130+ high-naturalness Microsoft Azure neural voices (incl. English, Malayalam, Hindi, Arabic, Cantonese HK, Japanese) with sub-second response and zero local model weight footprint.',
     docsUrl:
       'https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support?tabs=tts',
     docsLabel: 'Microsoft Neural Voice Docs',
     license: 'Cloud Service Terms',
-    footprint: '0 MB local · Zero Python',
+    footprint: '0 MB local',
     minRamMb: 128,
     minVramMb: 0,
     pros: [
-      'Instant startup with zero Python or GB weight downloads',
+      'Instant startup with no Python required and no GB weight downloads',
       'Covers 130+ languages & regional scripts accurately',
       'Clean studio-ready prosody even on low-spec laptops',
     ],
@@ -48,22 +48,22 @@ export const ENGINE_REFERENCE_MAP: Record<string, EngineReferenceInfo> = {
   'piper-tts': {
     id: 'piper-tts',
     name: 'Piper Local Neural ONNX Engine',
-    category: 'Offline Native C++ / Zero Python',
+    category: 'Offline Native C++ / No Python Required',
     description:
       'Fast local VITS neural ONNX synthesis running natively via pre-built C++ Piper runtime without Python. Delivers deterministic, completely offline privacy with compact ~27–60 MB per-voice weights.',
     docsUrl: 'https://github.com/rhasspy/piper',
     docsLabel: 'Piper Official Repo',
     license: 'MIT (Binary) / Per-Voice',
-    footprint: '~22 MB CLI + ~60 MB/voice · Zero Python',
+    footprint: '~22 MB CLI + ~60 MB/voice · No Python required',
     minRamMb: 512,
     minVramMb: 0,
     pros: [
-      '100% offline, private, and deterministic with zero Python dependency',
+      '100% offline, private, and deterministic; no Python required for core synthesis',
       'Faster than real-time on standard laptop CPUs',
       'Tiny disk & RAM footprint (~60 MB per voice)',
     ],
     cons: [
-      'Single-speaker preset per weight file (no zero-shot voice cloning)',
+      'Single-speaker preset per weight file (no reference voice cloning)',
       'Requires downloading at least one .onnx voice weight from Model Catalog',
     ],
     bestFor: [
@@ -147,29 +147,29 @@ export const ENGINE_REFERENCE_MAP: Record<string, EngineReferenceInfo> = {
   },
   'qwen3-tts': {
     id: 'qwen3-tts',
-    name: 'Zero-Shot Voice Cloning & Neural Sidecar',
-    category: 'Multi-Backend Cloning + Acoustic Pipeline',
+    name: 'VoxForge Studio Engine',
+    category: 'Fail-Closed Cloning + Optional Neural Sidecar',
     description:
-      'VoxForge flagship zero-shot voice cloning pipeline: runs fast Rust acoustic embedding + cross-lingual synthesis natively, and automatically upgrades to PyTorch neural sidecar backends (OmniVoice 600+, Chatterbox-Turbo/23Lang, F5-TTS, KittenTTS 2, Canto-TTS, Pocket TTS, optional VoxCPM2) when an appropriate sidecar runs.',
+      'Legacy engine ID qwen3-tts (kept for API and profile compatibility). Reference cloning extracts a 512-D handcrafted acoustic feature vector and requires a ready, cloning-capable neural sidecar (OmniVoice, opt-in IndicF5, Chatterbox-Turbo, CosyVoice 2/3, F5-TTS, gated Pocket TTS, optional isolated VoxCPM2). The sidecar also serves synthesis-only backends (Kokoro, KittenTTS 2, Canto-TTS). Without a cloning-capable sidecar, only explicit Tone Match opt-in selects non-neural Edge-TTS + DSP heuristics; otherwise cloning fails closed.',
     docsUrl: 'https://huggingface.co/k2-fsa/OmniVoice',
-    docsLabel: 'OmniVoice / Neural Docs',
-    license: 'Apache-2.0 (VoxForge/Qwen3) · CC-BY-NC weights (OmniVoice/F5)',
-    footprint: '0 MB native Rust mode · 0.5–4.6 GB optional PyTorch sidecars',
+    docsLabel: 'OmniVoice / Neural Sidecar Docs',
+    license: 'AGPL-3.0-only (VoxForge) · per-model sidecar licenses (OmniVoice/F5 CC-BY-NC)',
+    footprint: '0 MB built-in Rust core · 0.2–4.6 GB optional PyTorch sidecars',
     minRamMb: 1024,
     minVramMb: 4096,
     pros: [
-      'Instant Rust cross-lingual cloning works zero-Python out of the box',
-      'Unlocks true neural cloning (OmniVoice, Chatterbox-Turbo, F5-TTS) with sidecar',
-      'Supports 3s cloning, Director prosody controls & Broadcast DSP mastering',
+      'Fail-closed: requests never silently fall back to non-neural synthesis',
+      'Tone Match is explicit opt-in with an Edge-TTS cloud-text disclosure',
+      'Reports actual backend/device metadata on clones and every render',
     ],
     cons: [
-      'True neural PyTorch cloning (OmniVoice/Chatterbox/F5-TTS) needs ~4 GB VRAM for real-time speed',
-      'Without PyTorch sidecar, uses acoustic prosody mirroring + Edge-TTS cross-lingual base',
-      'Some optional sidecar weights are non-commercial or conditional (OmniVoice, F5-TTS, KittenTTS 2) and require explicit license acknowledgment',
+      'Neural cloning requires a running cloning-capable Python sidecar',
+      'Tone Match (Edge-TTS + DSP) is not neural cloning and sends text to Microsoft online TTS',
+      'Some sidecar weights are non-commercial or conditional (OmniVoice, F5-TTS, KittenTTS 2) and require explicit license acknowledgment',
     ],
     bestFor: [
-      'Custom cloned speaker voices & 600+ language cross-lingual dubbing',
-      'Machines with >=4 GB CUDA/MPS GPU (or CPU batch mode via KittenTTS/Canto-TTS)',
+      'Neural cloned voices and cross-lingual dubbing with a ready sidecar',
+      'Machines with >=4 GB CUDA/MPS VRAM, or explicit CPU Tone Match opt-in',
     ],
   },
   'openai-router': {
@@ -190,7 +190,7 @@ export const ENGINE_REFERENCE_MAP: Record<string, EngineReferenceInfo> = {
     ],
     cons: [
       'Requires paid API key (OPENAI_API_KEY) and sends text externally',
-      'No local zero-shot cloning',
+      'No local reference cloning',
     ],
     bestFor: [
       'Production cloud fallback or hybrid BYO-key enterprise teams',
@@ -284,8 +284,8 @@ export function assessEngineSystemFit(
     return {
       tier: engineId === 'qwen3-tts' ? 'good' : 'cpu_slow',
       score: engineId === 'qwen3-tts' ? 78 : 55,
-      label: engineId === 'qwen3-tts' ? 'Rust Ready · GPU Ideal' : 'CPU Slow',
-      reason: `Rust cross-lingual cloning runs cleanly now; optional PyTorch diffusion models recommend ${(ref.minVramMb / 1024).toFixed(1)} GB CUDA/MPS VRAM.`,
+      label: engineId === 'qwen3-tts' ? 'Sidecar Optional · GPU Ideal' : 'CPU Slow',
+      reason: `Neural cloning needs a ready cloning-capable sidecar; optional PyTorch models recommend ${(ref.minVramMb / 1024).toFixed(1)} GB CUDA/MPS VRAM. Without one, only explicit non-neural Tone Match opt-in is available.`,
     };
   }
 

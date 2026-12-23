@@ -306,7 +306,7 @@ pub async fn clone_voice(
                 title: "Cloning Unsupported".to_string(),
                 status: 400,
                 detail: format!(
-                    "Engine '{}' does not support zero-shot voice cloning",
+                    "Engine '{}' does not support reference-audio voice cloning",
                     body.engine_id
                 ),
                 instance: "/v1/voices/clone".to_string(),
@@ -406,19 +406,21 @@ pub async fn clone_voice(
 
     let profile = engine.clone_voice(&body).await.map_err(|e| {
         // Too-short or undecodable reference audio is a client-input problem
-        // (engine reports it as Config), not a server fault.
+        // (engine reports it as Config), not a server fault. Engine failures on
+        // clone are fail-closed sidecar readiness/availability errors -> 503.
         let status = match &e {
             VoxForgeError::Config(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            VoxForgeError::Engine(_) => StatusCode::SERVICE_UNAVAILABLE,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (
             status,
             Json(ProblemDetails {
                 problem_type: "https://voxforge.org/errors/cloning-failed".to_string(),
-                title: if status == StatusCode::UNPROCESSABLE_ENTITY {
-                    "Voice Cloning Rejected"
-                } else {
-                    "Voice Cloning Failed"
+                title: match status {
+                    StatusCode::UNPROCESSABLE_ENTITY => "Voice Cloning Rejected",
+                    StatusCode::SERVICE_UNAVAILABLE => "Neural Sidecar Unavailable",
+                    _ => "Voice Cloning Failed",
                 }
                 .to_string(),
                 status: status.as_u16(),
@@ -434,7 +436,7 @@ pub async fn clone_voice(
 }
 
 /// `POST /v1/voices/profiles/{id}/refine` — add a new reference sample to an existing voice profile,
-/// updating the speaker embedding centroid and incrementing the profile version.
+/// updating the handcrafted acoustic feature centroid and incrementing the profile version.
 #[derive(Debug, Deserialize)]
 pub struct RefineVoiceRequest {
     /// Base64-encoded additional reference audio sample.
@@ -511,18 +513,21 @@ pub async fn refine_voice_profile(
         .map_err(|e| {
             // A too-short or undecodable sample (engine `Config` error) is
             // caused by the request, so it must not be reported as a 500.
+            // Engine errors during refinement are fail-closed sidecar readiness
+            // or availability failures -> 503.
             let status = match &e {
                 VoxForgeError::Config(_) => StatusCode::UNPROCESSABLE_ENTITY,
+                VoxForgeError::Engine(_) => StatusCode::SERVICE_UNAVAILABLE,
                 _ => StatusCode::INTERNAL_SERVER_ERROR,
             };
             (
                 status,
                 Json(ProblemDetails {
                     problem_type: "https://voxforge.org/errors/refinement-failed".to_string(),
-                    title: if status == StatusCode::UNPROCESSABLE_ENTITY {
-                        "Voice Refinement Rejected"
-                    } else {
-                        "Voice Refinement Failed"
+                    title: match status {
+                        StatusCode::UNPROCESSABLE_ENTITY => "Voice Refinement Rejected",
+                        StatusCode::SERVICE_UNAVAILABLE => "Neural Sidecar Unavailable",
+                        _ => "Voice Refinement Failed",
                     }
                     .to_string(),
                     status: status.as_u16(),
@@ -1219,7 +1224,7 @@ pub async fn fetch_reference_url(
     Ok(Json(res))
 }
 
-/// `POST /v1/voices/assess` — evaluate reference audio quality for zero-shot voice cloning.
+/// `POST /v1/voices/assess` — evaluate reference audio quality for voice cloning.
 pub async fn assess_reference_audio(
     Json(body): Json<AssessAudioRequest>,
 ) -> Result<Json<VoiceAudioAssessment>, (StatusCode, Json<ProblemDetails>)> {
@@ -1317,9 +1322,8 @@ pub async fn assess_reference_audio(
     }
 
     if recommendations.is_empty() {
-        recommendations.push(
-            "Studio-grade reference audio ready for zero-shot neural voice cloning.".to_string(),
-        );
+        recommendations
+            .push("Studio-grade reference audio ready for neural voice cloning.".to_string());
     }
 
     Ok(Json(VoiceAudioAssessment {
@@ -2051,7 +2055,7 @@ pub async fn compare_profiles(
                 problem_type: "https://voxforge.org/errors/missing-embedding".to_string(),
                 title: "Missing Speaker Embedding".to_string(),
                 status: 422,
-                detail: "One or both profiles lack a speaker embedding vector".to_string(),
+                detail: "One or both profiles lack an acoustic feature vector".to_string(),
                 instance: "/v1/voices/profiles/compare".to_string(),
             }),
         ));
@@ -2226,14 +2230,14 @@ pub async fn blend_profiles(
                 title: "Incompatible Speaker Embeddings".to_string(),
                 status: 422,
                 detail:
-                    "Both profiles must contain non-empty, matching-dimension speaker embeddings"
+                    "Both profiles must contain non-empty, matching-dimension acoustic feature vectors"
                         .to_string(),
                 instance: "/v1/voices/profiles/blend".to_string(),
             }),
         ));
     }
 
-    // Spherical linear / normalized linear interpolation of speaker embeddings
+    // Spherical linear / normalized linear interpolation of acoustic feature vectors
     let mut blended_emb = Vec::with_capacity(emb_a.len());
     let mut sum_sq = 0.0f32;
     for i in 0..emb_a.len() {
@@ -2254,7 +2258,15 @@ pub async fn blend_profiles(
     // Interpolate acoustic metadata (F0, formants, syllable rate, jitter, shimmer)
     let mut metadata = HashMap::new();
     metadata.insert("engine".to_string(), "qwen3-tts".to_string());
-    metadata.insert("zero_shot".to_string(), "true".to_string());
+    let source_is_neural = |p: &voxforge_core::models::VoiceProfile| {
+        p.metadata.get("zero_shot").map(String::as_str) == Some("true")
+            || p.metadata.get("cloning_mode").map(String::as_str) == Some("neural-sidecar")
+    };
+    if source_is_neural(&profile_a) || source_is_neural(&profile_b) {
+        metadata.insert("zero_shot".to_string(), "true".to_string());
+    } else {
+        metadata.insert("zero_shot".to_string(), "false".to_string());
+    }
     metadata.insert("blended".to_string(), "true".to_string());
     metadata.insert(
         "blended_from".to_string(),
@@ -2335,7 +2347,7 @@ pub async fn blend_profiles(
         embedding: Some(blended_emb),
         clone_capabilities: Some(vec![
             "cross_lingual".to_string(),
-            "zero_shot".to_string(),
+            "reference-conditioned".to_string(),
             "blended".to_string(),
         ]),
         similarity_score: Some(cosine_similarity_to_a.min(cosine_similarity_to_b)),

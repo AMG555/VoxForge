@@ -181,10 +181,8 @@ terms declared by their upstream model cards; they are not a legal review.
 | --- | --- | --- |
 | `piper-en-lessac-medium` and Piper voices | `rhasspy/piper-voices` | MIT repository / per-voice terms (check each `MODEL_CARD`) |
 | `kokoro-v0_19` | `onnx-community/Kokoro-82M-v1.0-ONNX` | Apache-2.0 |
-| `qwen3-tts-base` | `Qwen/Qwen3-TTS-12Hz-0.6B-Base` | Apache-2.0 |
 | `whisper-base`, `whisper-small` | `onnx-community/whisper-*` | MIT (upstream Whisper) |
 | `silero-vad` | `snakers4/silero-vad` | MIT |
-| `indicf5-indic` | `Aditya02/IndicF5` mirror | MIT (upstream `AI4Bharat/IndicF5` is MIT and gated) |
 | `pocket-tts` | `kyutai/pocket-tts-without-voice-cloning` | CC-BY-4.0 (weights) / MIT (code) |
 | `voxcpm2` | `openbmb/VoxCPM2` | Apache-2.0 |
 | `sherpa-onnx-asr` | `csukuangfj/sherpa-onnx-whisper-tiny.en` | Apache-2.0 (sherpa-onnx) / MIT (upstream Whisper) |
@@ -199,16 +197,23 @@ Hugging Face authentication, and acceptance of the upstream model terms.
 
 | Catalog / backend | Upstream | License / restriction |
 | --- | --- | --- |
-| `omnivoice-base` | `k2-fsa/OmniVoice` | CC-BY-NC (weights) / Apache-2.0 (code); **non-commercial** |
-| `f5-tts-v1` | `SWivid/F5-TTS` | CC-BY-NC-4.0; **non-commercial** |
-| `kitten-tts-2` | `KittenML/kitten-tts-2` | Stellon Labs Community License; review upstream terms |
+| `omnivoice-base` (and `omnivoice` sidecar/runtime profile) | `k2-fsa/OmniVoice` | CC-BY-NC (weights) / Apache-2.0 (code); **non-commercial** |
+| `f5-tts-v1` (and `f5tts` sidecar) | `SWivid/F5-TTS` | CC-BY-NC-4.0; **non-commercial** |
+| `kitten-tts-2` (and `kitten` sidecar/runtime package) | `KittenML/kitten-tts-2` | Stellon Labs Community License; review upstream terms |
 | `supertonic-3` | `Supertone/supertonic` | OpenRAIL-M (weights) / MIT (sample code); use restrictions apply |
 | `indextts-2_5` | `IndexTeam/IndexTTS-2` | No license declared upstream; treated as all-rights-reserved/unknown |
+| `indicf5-indic` (and `indicf5` sidecar/runtime package) | `Aditya02/IndicF5` mirror | Mirror license **unverified**; upstream `AI4Bharat/IndicF5` is MIT and gated; remote code disabled unless `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1` |
 
-Restricted/unknown models are excluded from default max-setup plans and
-require explicit acknowledgment through the UI, API, MCP, or CLI before
-download. See [docs/model-provenance.md](docs/model-provenance.md) for the
-full gate behavior and SHA-256 list.
+Restricted/unknown models, sidecar backends, runtime packages, and the
+`full_cloning` runtime profile (which installs `omnivoice==0.2.1`) are excluded
+from default max-setup plans and require explicit acknowledgment through the UI,
+API (`acknowledge_license=true`), MCP, or CLI before download or start. See
+[docs/model-provenance.md](docs/model-provenance.md) for the full gate behavior
+and SHA-256 list.
+
+Sidecar model downloads use pinned upstream commit SHAs (OmniVoice, Kokoro-82M,
+KittenTTS, faster-whisper-base, and opt-in IndicF5) unless explicitly overridden
+through the documented `*_REVISION` environment variables.
 
 ### Cloud engines and external services
 

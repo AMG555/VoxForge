@@ -20,7 +20,7 @@
     "text-to-speech",
     "speech-synthesis",
     "voice-cloning",
-    "zero-shot-voice-cloning",
+    "reference-conditioned-voice-cloning",
     "mcp-server",
     "asr",
     "whisper",

@@ -1,6 +1,6 @@
 //! Voice Design & Semantic Archetype Engine.
 //!
-//! Synthesizes custom 512-dimensional neural acoustic speaker embeddings from
+//! Synthesizes custom 512-dimensional handcrafted acoustic feature profiles from
 //! free-text descriptive prompts and 5-axis Director AI controls via 40+ semantic
 //! anchor archetypes.
 
@@ -581,7 +581,7 @@ impl ArchetypeBank {
         }
     }
 
-    /// Synthesizes a 512-D neural acoustic embedding vector from text description and Director controls.
+    /// Synthesizes a 512-D handcrafted acoustic feature profile from text description and Director controls.
     pub fn design_voice(&self, req: &VoiceDesignRequest) -> VoiceProfile {
         let prompt_lower = req.prompt.to_lowercase();
         let words: Vec<&str> = prompt_lower
@@ -767,11 +767,11 @@ impl ArchetypeBank {
             reference_audio_path: None,
             reference_audio_base64: None,
             reference_transcript: Some(
-                "The voice identity was engineered through neural archetype design.".to_string(),
+                "The voice identity was generated from acoustic archetype parameters.".to_string(),
             ),
             embedding: Some(final_embedding),
             clone_capabilities: Some(vec![
-                "zero-shot-synthesis".to_string(),
+                "designed-synthesis".to_string(),
                 "cross-lingual".to_string(),
                 "director-prosody".to_string(),
             ]),

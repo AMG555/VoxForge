@@ -95,10 +95,12 @@ curl -fsSL https://raw.githubusercontent.com/AMG555/VoxForge/main/scripts/uninst
 Build and launch the self-contained workstation (daemon + embedded visual UI) from a cloned repository:
 
 ```bash
-docker compose up -d
+VOXFORGE_API_KEY="$(openssl rand -hex 32)" docker compose up -d
 ```
 
-Open `http://localhost:8080` in your web browser.
+Compose binds only to `127.0.0.1:8080` and requires `VOXFORGE_API_KEY`. Open `http://localhost:8080` in your web browser.
+
+For a prebuilt local-only container: `docker run -p 127.0.0.1:8080:8080 -e VOXFORGE_HOST=0.0.0.0 -e VOXFORGE_API_KEY=<your-key> -v voxforge-data:/app/data ghcr.io/amg555/voxforge:latest`. The image binds loopback inside the container by default; exposing it requires `VOXFORGE_HOST=0.0.0.0` and an API key.
 
 ---
 
@@ -231,25 +233,26 @@ VoxForge auto-probes compute hardware on initialization. You can verify availabl
 
 ### 4.1 Turnkey Neural Stack (`docker-compose.neural.yml`)
 To launch VoxForge with dedicated offline neural containers:
-- **VoxForge Daemon**: HTTP API, WebSocket streaming, and embedded Webstation UI on port `8080`.
-- **Faster-Whisper Container**: Local OpenAI-compatible ASR engine on port `8000`.
-- **Kokoro-FastAPI Container**: Ultra-fast local neural TTS engine on port `8880`.
+- **VoxForge Daemon**: HTTP API, WebSocket streaming, and embedded Webstation UI on loopback `127.0.0.1:8080` (requires `VOXFORGE_API_KEY`).
+- **Faster-Whisper Container**: Local OpenAI-compatible ASR engine exposed only on the internal Docker network (`expose`, no host port).
+- **Kokoro-FastAPI Container**: Ultra-fast local neural TTS engine exposed only on the internal Docker network (`expose`, no host port).
+- **Neural cloning container** (optional profile): OmniVoice (`omnivoice==0.2.1`) with CC-BY-NC weights; requires explicit license acknowledgment and `acknowledge_license` handling. IndicF5 is opt-in only.
 
 ```bash
-docker compose -f docker-compose.neural.yml up -d
+VOXFORGE_API_KEY="$(openssl rand -hex 32)" docker compose -f docker-compose.neural.yml up -d
 ```
 
 ### 4.2 Standalone Container & Optional PostgreSQL (`docker-compose.yml`)
-Launch VoxForge as a self-contained non-root container:
+Launch VoxForge as a self-contained non-root container (binds only to `127.0.0.1:8080`, requires `VOXFORGE_API_KEY`):
 
 ```bash
-docker compose up -d
+VOXFORGE_API_KEY="$(openssl rand -hex 32)" docker compose up -d
 ```
 
-To also launch an accompanying PostgreSQL service:
+To also launch an accompanying PostgreSQL service (requires `POSTGRES_PASSWORD`; no host port is published):
 
 ```bash
-docker compose --profile db up -d
+VOXFORGE_API_KEY="$(openssl rand -hex 32)" POSTGRES_PASSWORD="$(openssl rand -hex 16)" docker compose --profile db up -d
 ```
 
 ---

@@ -97,7 +97,7 @@ impl EngineRegistry {
                 return Ok((engine.clone(), voice));
             }
         }
-        // If voice_id is explicitly a custom, zero-shot, or cloned voice profile,
+        // If voice_id is explicitly a custom, cloned, or designed voice profile,
         // resolve to qwen3-tts first. Only ids carrying a known custom prefix
         // qualify: an arbitrary string (a typo, or a vendor voice name like
         // "alloy") must NOT be silently accepted as a custom voice, or the
@@ -122,7 +122,7 @@ impl EngineRegistry {
                     gender: voxforge_core::models::Gender::Neutral,
                     sample_rate_hz: 24000,
                     tags: vec!["cloned".to_string(), "custom".to_string()],
-                    description: Some("Custom zero-shot voice profile".to_string()),
+                    description: Some("Custom cloned voice profile".to_string()),
                 };
                 return Ok((engine, fallback_voice));
             }

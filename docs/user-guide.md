@@ -19,7 +19,7 @@ voxforge <COMMAND> [OPTIONS]
 | `serve` | Start HTTP REST, WebSocket, and embedded Webstation UI server | `voxforge serve --open` |
 | `synth` | Synthesize speech text directly to audio file | `voxforge synth "Hello world" --voice alloy --out out.wav` |
 | `transcribe` | Transcribe speech audio/video to text, SRT, VTT, or JSON subtitles | `voxforge transcribe clip.wav --format srt --out clip.srt` |
-| `clone` | Extract zero-shot speaker embedding profile from reference audio | `voxforge clone --name "Rachel" --audio sample.wav` |
+| `clone` | Extract 512-D handcrafted acoustic feature profile from reference audio (requires ready neural sidecar or explicit Tone Match opt-in) | `voxforge clone --name "Rachel" --audio sample.wav` |
 | `models` | Manage local neural model packages and download weights | `voxforge models list` |
 | `hardware` | Inspect host CPU, SIMD, RAM, and GPU compute capabilities | `voxforge hardware` |
 | `engines` | List registered speech engines and available voices | `voxforge engines` |
@@ -93,7 +93,7 @@ voxforge transcribe lecture.wav --format json --out timestamps.json
 
 ### 1.5 `voxforge clone`
 
-Extracts a 512-dimensional zero-shot speaker acoustic embedding vector from a short clean reference audio sample (3-15 seconds) and saves a reusable `VoiceProfile` JSON file.
+Extracts a 512-D handcrafted acoustic feature vector (not a learned neural embedding) from a short clean reference audio sample (3-15 seconds) and saves a reusable `VoiceProfile` JSON file. Neural cloning requires a ready, cloning-capable sidecar; without one, the CLI fails closed unless you pass `--tone-match` for explicit non-neural Edge-TTS + DSP Tone Match.
 
 ```bash
 voxforge clone --name "<NAME>" --audio <PATH> [OPTIONS]
@@ -184,7 +184,7 @@ voxforge mcp
 | `VOXFORGE_ROUTER_API_KEY` | String | `None` | Bearer token for upstream model router (automatically masked in logs) |
 | `VOXFORGE_ROUTER_MODEL` | String | `tts-1` | Model identifier sent in router payloads |
 | `VOXFORGE_ASR_URL` | String | `None` | Upstream OpenAI-compatible transcription endpoint (Faster-Whisper / WhisperX) |
-| `VOXFORGE_QWEN3_URL` | String | `None` | Upstream zero-shot voice cloning service endpoint |
+| `VOXFORGE_QWEN3_URL` | String | `None` | Legacy alias for `VOXFORGE_SIDECAR_URL` (local neural sidecar endpoint used for reference-conditioned cloning and ASR) |
 | `VOXFORGE_FFMPEG_PATH` | String | `ffmpeg` | Custom binary path for FFmpeg audio demuxing and video muxing |
 | `RUST_LOG` | String | `info` | Logging verbosity (`error`, `warn`, `info`, `debug`, `trace`) |
 
@@ -268,12 +268,12 @@ The Pipeline Canvas is a visual node-based Directed Acyclic Graph (DAG) editor e
 
 ---
 
-### 3.3 Voice Lab & Zero-Shot Acoustic Cloning Studio
+### 3.3 Voice Lab & Reference-Conditioned Cloning Studio
 
-The Voice Lab provides an interactive sound engineering playground for exploring voices, tuning prosody, and cloning zero-shot speaker profiles from audio samples.
+The Voice Lab provides an interactive sound engineering playground for exploring voices, tuning prosody, and creating reference-conditioned speaker profiles from audio samples. Neural cloning requires a ready, cloning-capable sidecar; explicit non-neural Tone Match (`allow_tone_match: true`) uses Edge-TTS + DSP heuristics and is never selected automatically.
 
 #### Acoustic Playground & Visualizers
-- **Engine & Voice Filter**: Filter across 18+ voices by language, gender, and provider (Edge-TTS, Piper, Kokoro-82M, Qwen3-TTS, KittenTTS).
+- **Engine & Voice Filter**: Filter across 18+ voices by language, gender, and provider (Edge-TTS, Piper, Kokoro-82M, VoxForge Studio Engine, KittenTTS).
 - **Parametric Sliders**: Real-time speaking rate (`0.50x` to `2.00x`) and pitch adjustment (`-12` to `+12` semitones).
 - **Integrated FFT Spectrum Analyzer**: 64-band live frequency visualizer showing harmonic distribution during playback.
 - **Oscilloscope Waveform**: Real-time time-domain audio rendering showing dynamics and zero-crossings.
@@ -287,7 +287,7 @@ Clicking **"Clone New Voice"** launches the studio voice cloning interface:
    - **Dynamic Noise Gate**: Silences background room noise and breathing below `-42 dBFS` with a 20ms soft-release envelope.
    - **True Peak Normalization**: Automatically scales audio levels to `-0.5 dBFS`, maximizing signal-to-noise ratio while avoiding digital clipping.
    - **Sample Rate Transcoding**: Resamples to linear 16-bit 24,000 Hz mono PCM WAV for neural conditioning.
-3. **512-Dimensional Acoustic Embedding**: Conditioning extractors calculate speaker identity vectors capturing pitch contours, formant distribution, and vocal timbre.
+3. **512-D Handcrafted Acoustic Features**: Conditioning extractors calculate a handcrafted acoustic feature vector (not a learned neural embedding) capturing pitch contours, formant distribution, and vocal timbre. Neural synthesis requires a ready, cloning-capable sidecar, or explicit non-neural Tone Match opt-in.
 4. **Persistent Profile Storage**:
    - Cloned voices are synchronized immediately with browser local storage (`voxforge_custom_voices`) and the backend SQLite/Postgres database.
    - Cloned profiles appear instantly in the Voice Lab directory and in DAG Canvas `VoiceAssigner` dropdown menus.
@@ -385,7 +385,7 @@ VoxForge includes a built-in Model Context Protocol (MCP) server adhering to the
 | Tool Name | Parameters | Description |
 | :--- | :--- | :--- |
 | `synthesize_speech` | `text`, `voice_id`, `speed`, `pitch`, `engine` | Generates speech audio buffer from input text |
-| `clone_voice` | `name`, `audio_path`, `transcript`, `gender` | Extracts 512-D speaker acoustic embedding and saves persistent profile |
+| `clone_voice` | `name`, `audio_path`, `transcript`, `gender`, `allow_tone_match` | Extracts 512-D handcrafted acoustic feature vector and saves persistent profile (sidecar required unless `allow_tone_match`) |
 | `transcribe_audio` | `audio_path`, `format`, `language` | Transcribes audio to text, SRT, VTT, or timestamped JSON |
 | `execute_pipeline` | `pipeline_json` | Runs full multi-speaker audio graph and returns master WAV |
 | `list_voices` | `engine`, `language` | Returns all available built-in and cloned voice profiles |

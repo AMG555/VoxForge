@@ -29,12 +29,14 @@ The catalogue carries a `license_risk` classification (`permissive`,
 `restricted`, or `unknown`; missing metadata defaults to `unknown`):
 
 - **Permissive** models install directly (`piper-*`, `kokoro-v0_19`,
-  `qwen3-tts-base`, `whisper-*`, `silero-vad`, `indicf5-indic`, `pocket-tts`,
-  `voxcpm2`, `sherpa-onnx-asr`, `chatterbox-*`, `canto-tts-nano`).
+  `whisper-*`, `silero-vad`, `pocket-tts`, `voxcpm2`, `sherpa-onnx-asr`,
+  `chatterbox-*`, `canto-tts-nano`).
 - **Restricted / unknown** models — `omnivoice-base` (CC-BY-NC weights),
   `supertonic-3` (OpenRAIL-M), `indextts-2_5` (no declared licence),
-  `kitten-tts-2` (Stellon Labs Community License), and `f5-tts-v1`
-  (CC-BY-NC-4.0) — are never downloaded or bundled silently.
+  `kitten-tts-2` (Stellon Labs Community License), `f5-tts-v1`
+  (CC-BY-NC-4.0), and `indicf5-indic` (unverified community mirror) — are never
+  downloaded or bundled silently. The unsupported `qwen3-tts-base` catalog entry
+  has been removed; VoxForge's Studio Engine does not download those weights.
 
 Restricted and unknown entries require an explicit acknowledgment everywhere:
 
@@ -43,11 +45,28 @@ Restricted and unknown entries require an explicit acknowledgment everywhere:
   `license-acknowledgment-required`. `GET/POST /v1/catalog/max-setup*` accept
   the same query parameter; by default restricted models are excluded and
   listed in `skipped_restricted_ids`.
+- **Runtime setup and sidecar API:** `POST /v1/system/setup/install` requires
+  `acknowledge_license=true` for `full_cloning` (installs `omnivoice==0.2.1`);
+  `POST /v1/system/runtimes/install` requires it for `indicf5` and `kitten`;
+  `POST /v1/system/sidecar/start` requires it for `auto`, `omnivoice`,
+  `indicf5`, `f5tts`, and `kitten`. Unacknowledged calls return the same HTTP
+  409 `license-acknowledgment-required` ProblemDetails.
+- **IndicF5 remote code:** the default `Aditya02/IndicF5` mirror is pinned to a
+  reviewed commit SHA and is disabled unless
+  `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1` is set explicitly; it is never selected
+  by sidecar `auto` backend order.
 - **UI:** the Model Catalog marks restricted entries, shows a confirmation
   dialog before installation or inclusion in max setup, and only sends the
-  acknowledgment after the user ticks the explicit consent checkbox.
-- **MCP:** `install_model` accepts `acknowledge_license: true`.
+  acknowledgment after the user ticks the explicit consent checkbox. The setup
+  wizard and sidecar start controls enforce the same explicit checkbox/dialog.
+- **MCP:** `install_model` and cloning/synthesis sidecar calls accept
+  `acknowledge_license: true`.
 - **CLI:** `voxforge models install <id> --acknowledge-license`.
+
+Sidecar model downloads default to pinned Hugging Face commit SHAs for
+OmniVoice, Kokoro-82M, KittenTTS, faster-whisper-base, and opt-in IndicF5.
+Override only deliberately via `OMNIVOICE_REVISION`, `KOKORO_REVISION`,
+`KITTEN_REVISION`, `VOXFORGE_WHISPER_REVISION`, or `INDICF5_REVISION`.
 
 VoxForge release archives do **not** bundle third-party model weights;
 downloading a model is always an explicit user action. `Edge-TTS` is a
@@ -77,12 +96,11 @@ are the labels the upstream model cards declare; they are not a legal review.
 | `fr_FR-siwis-medium` | `rhasspy/piper-voices` | MIT repository / per-voice terms | Same as above. |
 | `de_DE-thorsten-medium` | `rhasspy/piper-voices` | MIT repository / per-voice terms | Same as above. |
 | `kokoro-v0_19` | `onnx-community/Kokoro-82M-v1.0-ONNX` | Apache-2.0 | ONNX conversion of Kokoro-82M. |
-| `qwen3-tts-base` | `Qwen/Qwen3-TTS-12Hz-0.6B-Base` | Apache-2.0 | Reference-cloning path (`model.safetensors`). |
 | `whisper-base` | `onnx-community/whisper-base` | MIT (upstream Whisper) | ONNX encoder conversion. |
 | `whisper-small` | `onnx-community/whisper-small` | MIT (upstream Whisper) | ONNX encoder conversion. |
 | `silero-vad` | `snakers4/silero-vad` | MIT | Pinned to commit `446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4`. |
 | `omnivoice-base` | `k2-fsa/OmniVoice` | CC-BY-NC (weights) / Apache-2.0 (code) | **Non-commercial weights.** |
-| `indicf5-indic` | `Aditya02/IndicF5` | MIT (mirror) | Upstream `AI4Bharat/IndicF5` is MIT and gated. |
+| `indicf5-indic` | `Aditya02/IndicF5` | **Unknown** (unverified community mirror) | Upstream `AI4Bharat/IndicF5` is MIT and gated. Sidecar remote code disabled unless `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1`; default repo pinned to commit `2e5d2a01831de19cad0255fb4ce89e0fcd2c377e`. |
 | `pocket-tts` | `kyutai/pocket-tts-without-voice-cloning` | CC-BY-4.0 (weights) / MIT (code) | Non-gated English weights; preset voices only. Reference cloning needs gated `kyutai/pocket-tts` weights + Hugging Face auth. |
 | `voxcpm2` | `openbmb/VoxCPM2` | Apache-2.0 | Optional isolated Python 3.10–3.12 + CUDA 12+ backend; main `model.safetensors` pinned here, upstream runtime also fetches `audiovae.pth` and tokenizer files. |
 | `supertonic-3` | `Supertone/supertonic` | OpenRAIL-M (weights) / MIT (sample code) | OpenRAIL use restrictions apply. |
@@ -105,7 +123,6 @@ es_ES-carlfm-x_low      d69677323a907cd4963f42b29c20a98b5d6bfa7f3e64df339915e465
 fr_FR-siwis-medium      b1d946fd68d0347155fa59bce0a018924abbef3c1561181db45ca463d83963ef
 de_DE-thorsten-medium   fd270eb3d1ebf91d763f8a0f949b1b1bebdfefaea18c3aaf8577dd34536e064f
 kokoro-v0_19            8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb
-qwen3-tts-base          180b3b10eb1c9f1b4db7806d5475bae3071c0243c299d49926bab1da3b6946f6
 whisper-base            a9f3b752833b49e880dec91ee5b6d936112be7c3ea07c221024ba493439f46fe
 whisper-small           b37cd6625dc36f9178ec7539a1876b9680ea26a910097e092be39dc766320c7b
 silero-vad              f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31

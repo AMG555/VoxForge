@@ -11,8 +11,9 @@ Supported Neural Backends (tried in priority order):
      - Diffusion flow-matching with configurable refinement steps (8-64, default 24).
      - Automatic reference transcription via faster-whisper / openai-whisper.
      - Prompt caching + automatic best-window slicing for long references.
-  2. IndicF5 (Aditya02/IndicF5 ungated mirror of ai4bharat/IndicF5)
+  2. IndicF5 (13 languages; disabled by default — requires explicit remote-code opt-in)
      - 11 Indic languages (Malayalam, Hindi, Tamil, Telugu, Kannada, Bengali, Marathi, Gujarati, Punjabi, Odia, Assamese)
+     - Default Aditya02/IndicF5 is an unverified community mirror; set VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1 to enable
   3. Chatterbox / Chatterbox-Turbo (ResembleAI)
   4. CosyVoice 3 / 2 (FunAudioLLM/Fun-CosyVoice3-0.5B)
   5. F5-TTS (SWivid/F5-TTS)
@@ -35,7 +36,13 @@ Environment variables:
   VOXFORGE_MALAYALAM_ASR_MODEL  Malayalam ASR model path/HF repo override
   VOXFORGE_ASR_CACHE_DIR   Cache directory for downloaded ASR models
   OMNIVOICE_CHECKPOINT     HuggingFace ID or local path (default: k2-fsa/OmniVoice)
+  OMNIVOICE_REVISION       Pinned commit SHA override for OmniVoice downloads
   INDICF5_MODEL            HuggingFace ID or local path (default: Aditya02/IndicF5)
+  INDICF5_REVISION         Pinned commit SHA override for IndicF5 downloads
+  VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1  Opt in to IndicF5 trust_remote_code loading (off by default)
+  KOKORO_REVISION          Pinned commit SHA override for hexgrad/Kokoro-82M
+  KITTEN_REVISION          Pinned commit SHA override for KittenTTS model download
+  VOXFORGE_WHISPER_REVISION Pinned commit SHA override for faster-whisper-base fetches
   COSYVOICE_MODEL_DIR      Local CosyVoice 3 model dir
   F5TTS_MODEL              F5-TTS model checkpoint
 """
@@ -48,6 +55,7 @@ import gc
 import hashlib
 import http.server
 import importlib.util
+import inspect
 import io
 import json
 import logging
@@ -103,6 +111,16 @@ DEFAULT_OMNIVOICE_STEPS = 32
 # sounds garbled even for simple sentences. Callers can still pass an explicit
 # seed to vary takes.
 DEFAULT_OMNIVOICE_SEED = 0
+# Pinned upstream Hugging Face commits for models the sidecar downloads at
+# runtime. Pinning by commit SHA prevents a moving `main` branch from silently
+# changing weights or code. Each default can be overridden with the matching
+# environment variable when intentionally upgrading.
+PINNED_OMNIVOICE_REVISION = "3fc979d1cd72492cd679c5ac2611e0d7ac047ba1"
+PINNED_INDICF5_REVISION = "2e5d2a01831de19cad0255fb4ce89e0fcd2c377e"
+PINNED_KOKORO_REVISION = "f3ff3571791e39611d31c381e3a41a3af07b4987"
+PINNED_KITTEN_REVISION = "c02725660cea441db4c383af69f1f26f5cd00947"
+PINNED_WHISPER_BASE_REVISION = "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66"
+DEFAULT_INDICF5_MODEL = "Aditya02/IndicF5"
 # If the deterministic default seed yields an empty/silent waveform (observed
 # with some language/text combinations), retry a short deterministic list before
 # failing so default-seed requests stay reproducible yet don't 500.
@@ -1090,6 +1108,51 @@ def _default_num_steps() -> int:
     return DEFAULT_OMNIVOICE_STEPS
 
 
+def _pinned_revision(env_name: str, default_sha: str) -> str:
+    """Resolve an explicit env override or the pinned upstream commit SHA."""
+    return os.environ.get(env_name, "").strip() or default_sha
+
+
+def _is_local_model_path(repo_id: str) -> bool:
+    candidate = os.path.expanduser(str(repo_id or "").strip())
+    return bool(candidate) and os.path.exists(candidate)
+
+
+def _pass_supported_kwargs(fn: Any, kwargs: Dict[str, Any], label: str) -> Dict[str, Any]:
+    """Filter optional kwargs (like `revision`) to those accepted by `fn`.
+
+    Some third-party loaders do not forward a Hugging Face `revision` argument.
+    Dropping an unsupported pin is logged loudly instead of failing startup, so
+    a library upgrade cannot break the default engine while still surfacing the
+    unpinned download in logs.
+    """
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return dict(kwargs)
+    params = sig.parameters
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return dict(kwargs)
+    supported = {k: v for k, v in kwargs.items() if k in params}
+    dropped = sorted(set(kwargs) - set(supported))
+    if dropped:
+        log.warning(
+            "%s loader does not accept %s; downloading without a pinned revision",
+            label,
+            ", ".join(dropped),
+        )
+    return supported
+
+
+def _indicf5_remote_code_allowed() -> bool:
+    """IndicF5's mirrored repo executes custom remote code on load.
+
+    Loading remote Python from an unverified community mirror is opt-in only.
+    """
+    raw = os.environ.get("VOXFORGE_ALLOW_INDICF5_REMOTE_CODE", "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
 def _is_cloning_capable(backend: Optional[str]) -> bool:
     if backend == "pocket":
         return bool(_POCKET_CLONING)
@@ -1121,9 +1184,13 @@ def _available_backends() -> Dict[str, bool]:
             ("demucs", "demucs"),
         )
     }
-    # IndicF5 remote code requires both transformers and the F5-TTS package;
-    # advertising it on transformers alone was a false positive.
-    available["indicf5"] = _module_available("transformers") and _module_available("f5_tts")
+    # IndicF5 remote code requires both transformers and the F5-TTS package, and
+    # is advertised only when the opt-in remote-code flag is explicit.
+    available["indicf5"] = (
+        _module_available("transformers")
+        and _module_available("f5_tts")
+        and _indicf5_remote_code_allowed()
+    )
     return available
 
 
@@ -1392,10 +1459,19 @@ def _ensure_whisper_tokenizer_files(model_dir: Path, local_files_only: bool) -> 
         except Exception as exc:
             log.warning("Cannot fetch Whisper tokenizer fallback: %s", exc)
             return False
-        downloaded = hf_hub_download("Systran/faster-whisper-base", "tokenizer.json")
+        tokenizer_revision = _pinned_revision(
+            "VOXFORGE_WHISPER_REVISION", PINNED_WHISPER_BASE_REVISION
+        )
+        downloaded = hf_hub_download(
+            "Systran/faster-whisper-base", "tokenizer.json", revision=tokenizer_revision
+        )
         shutil.copyfile(downloaded, tokenizer)
         try:
-            pre = hf_hub_download("Systran/faster-whisper-base", "preprocessor_config.json")
+            pre = hf_hub_download(
+                "Systran/faster-whisper-base",
+                "preprocessor_config.json",
+                revision=tokenizer_revision,
+            )
             shutil.copyfile(pre, model_dir / "preprocessor_config.json")
         except Exception:
             pass
@@ -1586,6 +1662,9 @@ def _prefetch_general_asr_async() -> None:
 
             snapshot_download(
                 repo_id="Systran/faster-whisper-base",
+                revision=_pinned_revision(
+                    "VOXFORGE_WHISPER_REVISION", PINNED_WHISPER_BASE_REVISION
+                ),
                 local_files_only=False,
                 allow_patterns=["*.json", "*.txt", "*.bin"],
             )
@@ -2409,6 +2488,7 @@ def _load_omnivoice(device: str, _allow_cpu_fallback: bool = True) -> bool:
 
     try:
         checkpoint = os.environ.get("OMNIVOICE_CHECKPOINT", "k2-fsa/OmniVoice")
+        revision = _pinned_revision("OMNIVOICE_REVISION", PINNED_OMNIVOICE_REVISION)
         env_dtype = os.environ.get("VOXFORGE_OMNIVOICE_DTYPE", "").strip().lower()
         vram_mib = 0
         is_cuda = device == "cuda" and torch.cuda.is_available()
@@ -2475,7 +2555,13 @@ def _load_omnivoice(device: str, _allow_cpu_fallback: bool = True) -> bool:
         last_exc: Optional[Exception] = None
         for idx, load_kw in enumerate(attempts):
             try:
-                _tts_model = OmniVoice.from_pretrained(checkpoint, **load_kw)
+                call_kw = dict(load_kw)
+                if not _is_local_model_path(checkpoint):
+                    call_kw["revision"] = revision
+                call_kw = _pass_supported_kwargs(
+                    OmniVoice.from_pretrained, call_kw, "OmniVoice"
+                )
+                _tts_model = OmniVoice.from_pretrained(checkpoint, **call_kw)
                 ACTIVE_BACKEND = "omnivoice"
                 ACTIVE_DEVICE = "cpu" if load_kw.get("device_map") == "cpu" else device
                 _ACTIVE_MODEL_TAG = (
@@ -2666,7 +2752,12 @@ class _KokoroEngine:
         if self._model is None:
             from kokoro import KModel
 
-            self._model = KModel(repo_id="hexgrad/Kokoro-82M").to(self.device).eval()
+            revision = _pinned_revision("KOKORO_REVISION", PINNED_KOKORO_REVISION)
+            kwargs = {"repo_id": "hexgrad/Kokoro-82M"}
+            if not _is_local_model_path(kwargs["repo_id"]):
+                kwargs["revision"] = revision
+            kwargs = _pass_supported_kwargs(KModel, kwargs, "Kokoro KModel")
+            self._model = KModel(**kwargs).to(self.device).eval()
         return self._model
 
     def pipeline_for(self, lang_code: str) -> Any:
@@ -2674,11 +2765,16 @@ class _KokoroEngine:
         if code not in self._pipelines:
             from kokoro import KPipeline
 
-            self._pipelines[code] = KPipeline(
-                lang_code=code,
-                repo_id="hexgrad/Kokoro-82M",
-                model=self._ensure_model(),
-            )
+            revision = _pinned_revision("KOKORO_REVISION", PINNED_KOKORO_REVISION)
+            kwargs = {
+                "lang_code": code,
+                "repo_id": "hexgrad/Kokoro-82M",
+                "model": self._ensure_model(),
+            }
+            if not _is_local_model_path(kwargs["repo_id"]):
+                kwargs["revision"] = revision
+            kwargs = _pass_supported_kwargs(KPipeline, kwargs, "Kokoro KPipeline")
+            self._pipelines[code] = KPipeline(**kwargs)
         return self._pipelines[code]
 
     def __call__(
@@ -2741,8 +2837,13 @@ def _load_kitten(device: str) -> bool:
         from kittenml import KittenTTS
 
         model_id = os.environ.get("KITTEN_TTS_MODEL", "KittenML/kitten-tts-mini-0.8")
+        revision = _pinned_revision("KITTEN_REVISION", PINNED_KITTEN_REVISION)
         log.info("Loading KittenTTS (%s)...", model_id)
-        _tts_model = KittenTTS(model_id)
+        load_kw: Dict[str, Any] = {}
+        if not _is_local_model_path(model_id):
+            load_kw["revision"] = revision
+        load_kw = _pass_supported_kwargs(KittenTTS, load_kw, "KittenTTS")
+        _tts_model = KittenTTS(model_id, **load_kw) if load_kw else KittenTTS(model_id)
         ACTIVE_BACKEND = "kitten"
         ACTIVE_DEVICE = device
         log.info("KittenTTS loaded on %s", device)
@@ -2753,15 +2854,43 @@ def _load_kitten(device: str) -> bool:
 
 
 def _load_indicf5(device: str) -> bool:
-    """Load Aditya02/IndicF5 (MIT ungated mirror of ai4bharat/IndicF5) for 11 Indic languages."""
+    """Load an IndicF5 checkpoint for 11 Indic languages.
+
+    The default `Aditya02/IndicF5` mirror is an unverified community copy of
+    AI4Bharat/IndicF5 that requires `trust_remote_code=True`. Loading custom
+    remote code is opt-in via `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1`, and the
+    default repo is pinned to a reviewed commit SHA.
+    """
     global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE, _LOAD_ERROR
+    if not _indicf5_remote_code_allowed():
+        _LOAD_ERROR = (
+            "IndicF5 is disabled because its mirror requires trust_remote_code; "
+            "set VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1 to opt in explicitly"
+        )
+        log.warning("%s", _LOAD_ERROR)
+        return False
     try:
         from transformers import AutoModel
         import torch
 
-        repo = os.environ.get("INDICF5_MODEL", "Aditya02/IndicF5")
+        default_repo = DEFAULT_INDICF5_MODEL
+        repo = (os.environ.get("INDICF5_MODEL", "").strip() or default_repo)
         log.info("Loading IndicF5 (%s) on %s...", repo, device)
-        model = AutoModel.from_pretrained(repo, trust_remote_code=True)
+        load_kw: Dict[str, Any] = {"trust_remote_code": True}
+        if not _is_local_model_path(repo):
+            env_revision = os.environ.get("INDICF5_REVISION", "").strip()
+            if repo == default_repo:
+                load_kw["revision"] = env_revision or PINNED_INDICF5_REVISION
+            elif env_revision:
+                load_kw["revision"] = env_revision
+            else:
+                _LOAD_ERROR = (
+                    f"Refusing to load unpinned IndicF5 repo '{repo}'; set INDICF5_REVISION "
+                    "to an explicit commit SHA or use a local model path"
+                )
+                log.warning("%s", _LOAD_ERROR)
+                return False
+        model = AutoModel.from_pretrained(repo, **load_kw)
         model.eval()
         actual_device = "cpu" if device == "cpu" else device
         if device == "cuda" and torch.cuda.is_available():
@@ -2875,7 +3004,7 @@ def load_backend(preferred: Optional[str] = None) -> bool:
     order = (
         [preferred]
         if preferred
-        else ["omnivoice", "indicf5", "chatterbox", "cosyvoice3", "cosyvoice", "f5tts", "kokoro", "kitten", "canto", "pocket"]
+        else ["omnivoice", "chatterbox", "cosyvoice3", "cosyvoice", "f5tts", "kokoro", "kitten", "canto", "pocket"]
     )
     loaders = {
         "omnivoice": _load_omnivoice,

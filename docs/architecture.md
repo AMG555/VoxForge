@@ -29,7 +29,7 @@ C4Context
     System(voxforge, "VoxForge Workstation", "Orchestrates speech synthesis pipelines, hardware-accelerated inference, and audio mastering.")
 
     System_Ext(edge_tts, "Microsoft Edge TTS", "Upstream cloud relay for free high-fidelity speech synthesis.")
-    System_Ext(huggingface, "Model Registries (HF / Local)", "Stores ONNX and safetensors weights for Piper, Kokoro, Qwen3-TTS.")
+    System_Ext(huggingface, "Model Registries (HF / Local)", "Stores ONNX and safetensors weights for Piper, Kokoro, Whisper, and optional sidecar models.")
     System_Ext(postgres, "PostgreSQL / Supabase", "External relational persistence for pipelines, voices, and audio metadata.")
 
     Rel(developer, voxforge, "Designs audio DAG pipelines & manages models", "HTTPS / WebSocket")
@@ -93,11 +93,11 @@ crates/
 │   ├── src/registry.rs    # Thread-safe EngineRegistry with LRU audio cache
 │   ├── src/identity.rs    # [Phase 2B] VoiceIdentityResolver: portable voices across engines
 │   ├── src/profile_store.rs # [Phase 5] VoiceProfileStore: persistent voice cloning profiles
-│   ├── src/voice_design.rs  # VoiceDesign: text prompts to 512-D neural embeddings via 40+ archetypes
+│   ├── src/voice_design.rs  # VoiceDesign: text prompts to 512-D handcrafted acoustic feature profiles via 40+ archetypes
 │   ├── src/persona.rs       # PersonaBundle: portable .voxpersona identity archive packaging
 │   ├── src/pronunciation.rs # PronunciationLexicon & SsmlLite: ReDoS-safe dictionary & SSML pre-parser
 │   ├── src/vram_budget.rs   # VramBudgetManager: hardware memory ceilings and LRU engine eviction
-│   ├── src/qwen3.rs       # [Phase 5] Qwen3TtsEngine: zero-shot speaker embedding cloning
+│   ├── src/qwen3.rs       # [Phase 5] Qwen3TtsEngine (display: VoxForge Studio Engine): fail-closed sidecar-gated cloning
 │   ├── src/piper.rs       # [Phase 10] PiperTtsEngine: offline Piper neural ONNX engine & sidecar
 │   ├── src/edge_tts/      # Microsoft Edge TTS WebSocket client
 │   ├── src/router.rs      # OpenAI-compatible pass-through engine

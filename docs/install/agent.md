@@ -13,7 +13,7 @@ Try these in order and keep the first that succeeds:
 | Path | Command | Requirements |
 | --- | --- | --- |
 | npm runner | `npx github:AMG555/VoxForge serve --open` | Node.js 16+ |
-| Container | `docker run -d -p 8080:8080 -v voxforge-data:/app/data ghcr.io/amg555/voxforge:latest` | Docker |
+| Container | `docker run -d -p 127.0.0.1:8080:8080 -e VOXFORGE_HOST=0.0.0.0 -e VOXFORGE_API_KEY=<your-key> -v voxforge-data:/app/data ghcr.io/amg555/voxforge:latest` | Docker (loopback-only publish + API key required) |
 | Source | `git clone https://github.com/AMG555/VoxForge.git && cd VoxForge && cargo run --bin voxforge -- serve --open` | Rust 1.80+, Node 20+ for UI rebuilds |
 
 Windows source builds need the MSVC toolchain. The repository ships

@@ -6,15 +6,15 @@ services:
     container_name: voxforge-daemon
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       - VOXFORGE_PORT=8080
       - VOXFORGE_HOST=0.0.0.0
+      - VOXFORGE_API_KEY=${VOXFORGE_API_KEY:?Set VOXFORGE_API_KEY (e.g. openssl rand -hex 32)}
       - VOXFORGE_ASR_URL=http://faster-whisper:8000/v1
       - VOXFORGE_PIPER_URL=http://kokoro-tts:8880
       - VOXFORGE_QWEN3_URL=http://neural-cloning:9000
       - VOXFORGE_MODELS_DIR=/app/models
-      - VOXFORGE_API_KEY=${VOXFORGE_API_KEY:-}
       - RUST_LOG=info
     volumes:
       - voxforge-data:/app/data
@@ -37,8 +37,9 @@ services:
     image: fedirz/faster-whisper-server:latest-cpu
     container_name: voxforge-faster-whisper
     restart: unless-stopped
-    ports:
-      - "8000:8000"
+    # Reachable only from the compose network at faster-whisper:8000.
+    expose:
+      - "8000"
     environment:
       - WHISPER_MODEL=base
     volumes:
@@ -48,8 +49,8 @@ services:
     image: ghcr.io/remsky/kokoro-fastapi:latest
     container_name: voxforge-kokoro-tts
     restart: unless-stopped
-    ports:
-      - "8880:8880"
+    expose:
+      - "8880"
     volumes:
       - kokoro-cache:/app/api/src/weights
 
@@ -57,8 +58,12 @@ services:
     image: python:3.11-slim
     container_name: voxforge-neural-cloning
     restart: unless-stopped
-    ports:
-      - "9000:9000"
+    # Reachable only from the compose network at neural-cloning:9000.
+    # Note: OmniVoice weights are CC-BY-NC (non-commercial). Starting this
+    # service downloads them from upstream under those terms. IndicF5 remote
+    # code stays disabled unless VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1 is set.
+    expose:
+      - "9000"
     working_dir: /app
     volumes:
       - .:/app
@@ -66,7 +71,7 @@ services:
     environment:
       - VOXFORGE_SIDECAR_PORT=9000
     command: >
-      bash -c "pip install --no-cache-dir numpy soundfile faster-whisper omnivoice f5-tts &&
+      bash -c "pip install --no-cache-dir numpy soundfile faster-whisper omnivoice==0.2.1 f5-tts &&
                python scripts/neural_sidecar.py"
 
 volumes:

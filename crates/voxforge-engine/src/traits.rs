@@ -25,7 +25,7 @@ pub struct EngineCapabilities {
     pub languages: Vec<String>,
     /// True when the engine runs locally (no upstream network needed).
     pub is_local: bool,
-    /// True when the engine supports zero-shot voice cloning.
+    /// True when the engine supports reference-audio voice cloning.
     #[serde(default)]
     pub supports_cloning: bool,
     /// True when the engine supports streaming output chunks.
@@ -126,7 +126,7 @@ pub trait TtsEngine: Send + Sync {
     ) -> Result<mpsc::Receiver<Result<AudioChunk>>>;
     async fn health_check(&self) -> Result<bool>;
 
-    /// Whether this engine supports reference-audio zero-shot voice cloning.
+    /// Whether this engine supports reference-audio voice cloning.
     fn supports_cloning(&self) -> bool {
         false
     }

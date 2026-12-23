@@ -1,6 +1,6 @@
 # VoxForge Documentation
 
-Enterprise documentation and developer guides for **VoxForge** (`v0.14.0`) — a Rust-first, local-first AI speech synthesis, zero-shot voice cloning, transcription, dubbing, and MCP server platform with a native Tauri v2 desktop app.
+Enterprise documentation and developer guides for **VoxForge** (`v0.14.0`) — a Rust-first, local-first AI speech synthesis, reference-conditioned voice cloning, transcription, dubbing, and MCP server platform with a native Tauri v2 desktop app.
 
 > **Interactive OpenAPI Reference:** When VoxForge is running locally, visit [`http://localhost:8080/docs`](http://localhost:8080/docs) (Scalar UI) or fetch the raw schema at [`http://localhost:8080/openapi.json`](http://localhost:8080/openapi.json).
 
@@ -26,7 +26,7 @@ Step-by-step workflows for every major capability in the desktop app and studio 
 
 - [Guides Overview](./guides/README.md)
 - [Getting Started](./guides/getting-started.md) — First launch, runtime setup wizard, and hardware probe.
-- [Voice Cloning](./guides/voice-cloning.md) — Zero-shot cloning, refinement, `.voxpersona` export/import, and neural sidecar. (Deep technical reference: [voice-cloning.md](./voice-cloning.md))
+- [Voice Cloning](./guides/voice-cloning.md) — Reference-conditioned cloning, refinement, `.voxpersona` export/import, and neural sidecar. (Deep technical reference: [voice-cloning.md](./voice-cloning.md))
 - [Voice Design](./guides/voice-design.md) — Create synthetic voices, blend profiles, and compose in-character.
 - [Dubbing & Multi-Speaker Scripts](./guides/dubbing.md) — Multi-voice script dubbing and speech-to-speech conversion.
 - [Audiobooks & Long-Form](./guides/audiobooks.md) — Manuscript parsing, chapter checkpointing, and resumable rendering.
@@ -39,7 +39,7 @@ Step-by-step workflows for every major capability in the desktop app and studio 
 
 | Topic | Description |
 |---|---|
-| [Choosing an Engine](./engine-choice.md) | Compare Edge-TTS, Kokoro-82M, Piper, Qwen3-TTS, and optional Python sidecar models. |
+| [Choosing an Engine](./engine-choice.md) | Compare Edge-TTS, Kokoro-82M, Piper, VoxForge Studio Engine (legacy `qwen3-tts`), and optional Python sidecar models. |
 | [TTS Engines Deep Dive](./tts-engines.md) | Architecture, voice tables, and cross-lingual script routing (130+ BCP-47 locales). |
 | [Architecture](./architecture.md) | 15-crate Rust workspace, embedded SPA, `McpServer` singleton, and DSP pipeline. |
 | [Authentication & Security](./authentication.md) | Opt-in Bearer / `x-api-key` auth, constant-time comparison, and loopback safety. |

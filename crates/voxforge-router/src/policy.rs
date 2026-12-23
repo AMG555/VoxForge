@@ -45,7 +45,7 @@ pub struct SynthesisPolicy {
     #[serde(default)]
     pub style: VoiceStyle,
 
-    /// Enforce voice cloning capability. Candidates without zero-shot cloning are strictly rejected.
+    /// Enforce voice cloning capability. Candidates that are not cloning-capable are strictly rejected.
     #[serde(default)]
     pub require_cloning: bool,
 

@@ -102,7 +102,7 @@ export const VoiceDesignModal: React.FC<VoiceDesignModalProps> = ({
             <div>
               <h3 className="text-sm font-semibold text-content">Voice Design Studio</h3>
               <p className="text-xs text-content-muted">
-                Synthesize a 512-D neural embedding from description and 5-axis modifiers
+                Synthesize a 512-D acoustic feature profile from description and 5-axis modifiers
               </p>
             </div>
           </div>

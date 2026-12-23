@@ -23,8 +23,9 @@ Download the latest release binary for Windows, macOS, or Linux, or run from sou
 
 ### Option C: Docker
 ```bash
-docker compose up -d
+VOXFORGE_API_KEY="$(openssl rand -hex 32)" docker compose up -d
 ```
+Compose binds only to `127.0.0.1:8080` and requires `VOXFORGE_API_KEY`; the optional `--profile db` requires `POSTGRES_PASSWORD`.
 
 For full installation options including the optional Python neural sidecar, see [installation.md](./installation.md).
 

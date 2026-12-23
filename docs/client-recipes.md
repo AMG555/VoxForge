@@ -14,7 +14,7 @@ voxforge serve --port 8080
 Then pick a voice from `GET /v1/voices` (`af_heart`, `en-US-AriaNeural`,
 `en_US-lessac-medium`, a cloned profile id, …) and a `model` from
 `GET /v1/models` (`kokoro`, `edge-tts`, `piper-tts`, `qwen3-tts`,
-`openai-router`). The `model` and `voice` fields must agree — sending
+`openai-router` — display name for `qwen3-tts` is VoxForge Studio Engine). The `model` and `voice` fields must agree — sending
 `model: piper-tts` with a Kokoro voice returns a 400.
 
 ---

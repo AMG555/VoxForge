@@ -187,7 +187,7 @@ Detailed hardware telemetry panel with automated capability benchmark.
 |   [x] AVX    [x] AVX2    [ ] AVX-512   [ ] NEON  | Kokoro-82M   Local  CUDA / ONNX  32ms      [ ACTIVE/GPU ]  |
 | Memory: 32,768 MB Total | 24,120 MB Available    | Piper-TTS    Local  CPU / AVX2   65ms      [ ACTIVE/CPU ]  |
 |                                                  | KittenTTS    Local  DirectML    48ms      [ STANDBY ]     |
-| GPU Accelerators:                                | Qwen3-TTS    Local  CUDA         145ms     [ NOT LOADED ]  |
+| GPU Accelerators:                                | VoxForge Studio Engine Local CUDA   145ms     [ NOT LOADED ]  |
 |   Device 0: NVIDIA GeForce RTX 3080              |                                                            |
 |   VRAM: 10,240 MB Total | 7,810 MB Free          | [ Run Automated Hardware Benchmark ]                       |
 |   Compute Driver: CUDA 12.4 (Driver 555.42)      | Benchmark Results:                                         |

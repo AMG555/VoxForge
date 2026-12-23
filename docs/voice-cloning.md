@@ -1,10 +1,11 @@
 # Voice Cloning — VoxForge
 
-> **Studio-Grade Voice Cloning**  
-> VoxForge's cloning pipeline provides high-fidelity voice cloning across four key
-> quality axes: sub-semitone F0 precision, robust multi-sample aggregation, 25-language
-> cross-lingual transfer, and broadcast-grade mastering. For true zero-shot neural audio
-> token cloning, attach the optional [Neural Sidecar](#neural-sidecar) below.
+> **Reference-Conditioned Voice Cloning**  
+> VoxForge uses a fail-closed cloning pipeline: reference analysis extracts a 512-D
+> handcrafted acoustic feature vector (not a learned neural embedding), and synthesis
+> requires a ready, cloning-capable [Neural Sidecar](#neural-sidecar). Explicit
+> non-neural Tone Match (`allow_tone_match: true`) opts into Edge-TTS + DSP heuristics
+> only; there is no silent fallback.
 
 ---
 
@@ -15,10 +16,10 @@
 3. [Reference Audio Requirements](#reference-audio-requirements)
 4. [Multi-Sample Aggregation](#multi-sample-aggregation)
 5. [Language Support (130+ languages)](#language-support)
-6. [Neural Sidecar — True Zero-Shot Cloning](#neural-sidecar)
+6. [Neural Sidecar — Reference-Conditioned Cloning](#neural-sidecar)
 7. [Exporting & Importing Voice Profiles](#exporting--importing-voice-profiles)
 8. [Speaker Verification & Comparison](#speaker-verification--comparison)
-9. [DSP Quality Chain](#dsp-quality-chain)
+9. [DSP Tone Match Quality Chain](#dsp-tone-match-quality-chain)
 10. [FAQ](#faq)
 
 ---
@@ -28,7 +29,7 @@
 ```mermaid
 flowchart LR
     REF["Reference Audio\n(5–30s WAV)"] --> TRIM["Silence Trimmer\n70Hz HPF • RMS Norm"]
-    TRIM --> EMB["512-D Speaker\nEmbedding Extractor\n(F0 parabolic interp • formants\nHNR • shimmer • cepstra)"]
+    TRIM --> EMB["512-D Handcrafted Acoustic\nFeature Extractor\n(F0 parabolic interp • formants\nHNR • shimmer • cepstra — not learned)"]
     EMB --> CENTROID["Outlier-Filtered\nL2 Centroid\n(2σ rejection)"]
     CENTROID --> PROFILE[("VoiceProfile\n.json / .voxpersona")]
 
@@ -40,17 +41,26 @@ flowchart LR
     TREMOR --> MASTER["Broadcast Mastering\nEQ • Compress • De-ess • Limit"]
     MASTER --> WAV["Output WAV\n24kHz 16-bit"]
 
-    SIDECAR["Neural Sidecar\n(F5-TTS / CosyVoice2 / Kokoro)"]
-    SIDECAR -.->|"VOXFORGE_SIDECAR_URL set"| SYNTH
+    SIDECAR["Optional Neural Sidecar\n(OmniVoice / Chatterbox / F5 / CosyVoice / VoxCPM)"]
+    SIDECAR -.->|"ready + cloning-capable"| SYNTH
 ```
 
-**Without a sidecar** (default): Pure-DSP path. VoxForge extracts acoustic features from
-the reference audio and bends a high-fidelity Edge-TTS base voice to match the speaker's
-pitch, formants, jitter, shimmer, and timbre. High quality; no GPU required.
+**Without a neural sidecar** (default): cloning **fails closed** for new
+requests. Reference analysis still extracts a 512-D handcrafted acoustic feature
+vector (not a learned neural embedding), but synthesis is not silently
+downgraded. Pass `"allow_tone_match": true` (CLI `--tone-match`, MCP
+`allow_tone_match`) to opt in explicitly to non-neural Tone Match: VoxForge
+extracts acoustic features and bends an Edge-TTS base voice to approximate the
+speaker's pitch, formants, jitter, shimmer, and timbre. Tone Match is **not
+neural cloning** and sends synthesis text to Microsoft's Edge-TTS cloud relay.
 
-**With a neural sidecar**: The raw reference audio and text are forwarded to a local
-neural model (F5-TTS, CosyVoice2, or Kokoro). The model performs true zero-shot speaker
-identity transfer via latent space conditioning. GPU recommended (CUDA/MPS), falls back to CPU.
+**With a neural sidecar**: a ready, cloning-capable local sidecar must be
+reachable. The raw reference audio and text are forwarded to a local neural
+model (for example OmniVoice, Chatterbox-Turbo, F5-TTS, CosyVoice, gated Pocket TTS, or optional isolated VoxCPM2).
+The model performs reference-conditioned speaker transfer. GPU recommended
+(CUDA/MPS), with CPU fallback where supported. Profiles previously created in
+explicit Tone Match mode keep their `cloning_mode=tone-match` metadata and can
+be refined/synthesized without a neural sidecar.
 
 ---
 
@@ -70,7 +80,9 @@ curl -X POST http://localhost:8080/v1/voices/clone \
   }'
 ```
 
-Response includes a `profile_id` (e.g. `qwen3-cloned-<uuid>`).
+Response includes a `profile_id` (e.g. `qwen3-cloned-<uuid>`). Without a ready
+neural sidecar this returns HTTP 503 unless you explicitly opt in to non-neural
+Tone Match by adding `"allow_tone_match": true`.
 
 ### 2. Synthesize with the cloned voice
 
@@ -119,7 +131,7 @@ Returns `clarity_rating`, SNR estimate, clipping detection, and improvement reco
 
 ## Multi-Sample Aggregation
 
-Pass up to **7 additional reference clips** to build a more robust speaker embedding:
+Pass up to **7 additional reference clips** to build a more robust handcrafted acoustic feature centroid:
 
 ```bash
 curl -X POST http://localhost:8080/v1/voices/clone \
@@ -139,12 +151,12 @@ curl -X POST http://localhost:8080/v1/voices/clone \
 
 **How aggregation works:**
 
-1. Each clip is independently embedded into a 512-D acoustic vector.
+1. Each clip is independently analyzed into a 512-D handcrafted acoustic feature vector (not a learned neural embedding).
 2. 48 kHz inputs are automatically decimated to 24 kHz before extraction.
-3. A preliminary L2 centroid is computed across all embeddings.
-4. Any embedding whose cosine distance from the centroid exceeds **2σ** is rejected
+3. A preliminary L2 centroid is computed across all feature vectors.
+4. Any feature vector whose cosine distance from the centroid exceeds **2σ** is rejected
    (outlier rejection — protects against background noise contaminating the profile).
-5. The final centroid of remaining embeddings is L2-normalized and stored.
+5. The final centroid of remaining feature vectors is L2-normalized and stored.
 
 The response includes:
 - `sample_count` — how many clips were used.
@@ -200,24 +212,44 @@ The table below lists the most common locales; it is a subset of the full table.
 | Turkish | `tr-TR` | profile tag | AhmetNeural | EmelNeural |
 | Urdu/Marathi/Other | varies | Devanagari/profile | — | — |
 
-> **Neural Sidecar note**: CosyVoice2 natively covers 100+ languages. F5-TTS covers
-> English, Chinese, and common European languages. When the sidecar is active, it handles
-> language routing internally.
+> **Neural Sidecar note**: coverage depends on the active backend — OmniVoice
+> advertises 646 languages, CosyVoice 3/2 and Chatterbox cover multilingual
+> subsets, F5-TTS covers English, Chinese, and common European languages, and
+> Pocket TTS is English-focused. When the sidecar is active, it handles language
+> routing internally.
 
 ---
 
-## Neural Sidecar — True Zero-Shot Cloning & 646 Languages
+## Neural Sidecar — Reference-Conditioned Cloning & 646 Languages
 
-The Neural Sidecar upgrades VoxForge to **studio-grade zero-shot neural cloning with 646 languages**:
+The optional Neural Sidecar provides **reference-conditioned neural cloning
+with up to 646 languages** when a local backend is installed and ready:
 
 ### Supported Neural Backends
 
 | Backend | Quality | GPU Required | Languages | Key Advantage |
 |---|---|---|---|---|
-| **OmniVoice** (`k2-fsa/OmniVoice`) | ⭐⭐⭐⭐⭐ | Recommended (CUDA/MPS) | **646 languages** (581k hrs) | Massive multilingual zero-shot cloning across 646 locales |
-| **CosyVoice 3** (`Fun-CosyVoice3-0.5B`) | ⭐⭐⭐⭐⭐ | Recommended (CUDA/MPS) | Multilingual | SOTA voice cloning and cross-lingual transfer |
-| **F5-TTS** | ⭐⭐⭐⭐⭐ | Recommended | EN, ZH, multilingual | Fast flow-matching with high audio fidelity |
-| **Kokoro-82M** | ⭐⭐⭐⭐ | No (CPU OK) | EN, FR, JA, KO, ZH, PT, ES, IT, HI | Lightweight, runs fully offline without dedicated GPU |
+| **OmniVoice** (`k2-fsa/OmniVoice`) | ⭐⭐⭐⭐⭐ | Recommended (CUDA/MPS) | **646 languages** (581k hrs) | Massive multilingual reference cloning — **CC-BY-NC weights**, explicit acknowledgment required |
+| **CosyVoice 3 / CosyVoice 2** (`Fun-CosyVoice3-0.5B`) | ⭐⭐⭐⭐⭐ | Recommended (CUDA/MPS) | Multilingual (varies by release) | Voice cloning and cross-lingual transfer |
+| **Chatterbox-Turbo / Chatterbox** | ⭐⭐⭐⭐ | Recommended (CUDA/MPS) | EN (Turbo); 23 languages (Chatterbox) | Expressive reference cloning with inline tags such as `[laugh]` and `[sigh]` |
+| **F5-TTS** | ⭐⭐⭐⭐⭐ | Recommended | EN, ZH, multilingual | Fast flow-matching with high audio fidelity — **CC-BY-NC-4.0 weights**, explicit acknowledgment required |
+| **Pocket TTS** (`pocket-tts==4.0.1`) | ⭐⭐⭐ | No (CPU-first) | English-focused | Non-gated weights provide preset voices only; reference cloning requires gated `kyutai/pocket-tts` weights and Hugging Face auth |
+| **VoxCPM2** (optional isolated env) | ⭐⭐⭐⭐⭐ | CUDA 12+ recommended | EN, ZH, multilingual | 44.1 kHz tokenizer-free synthesis — Apache-2.0; not part of default pins |
+| **IndicF5** | ⭐⭐⭐ | CPU/GPU | 11 Indic languages | Disabled by default (unverified `Aditya02/IndicF5` mirror executes remote code); requires acknowledgment and `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1`; never auto-selected |
+| **Kokoro-82M** | ⭐⭐⭐⭐ | No (CPU OK) | EN, FR, JA, KO, ZH, PT, ES, IT, HI | Synthesis-only sidecar backend with curated voicepacks; **not cloning-capable** in VoxForge |
+| **KittenTTS 2** | ⭐⭐⭐ | No (CPU OK) | EN-focused | Synthesis-only sidecar path in VoxForge; restricted Stellon Labs license, explicit acknowledgment required; **not reference cloning** |
+| **Canto-TTS Nano** | ⭐⭐⭐ | No (CPU OK) | HK Cantonese / mixed English | Synthesis-only sidecar path in VoxForge; Apache-2.0; **not reference cloning** |
+
+Restricted or unverified backends require explicit acknowledgment before
+starting (UI consent dialog, API `acknowledge_license=true`, or MCP
+`acknowledge_license`). VoxForge does not bundle these weights. Sidecar model
+downloads for OmniVoice, Kokoro-82M, KittenTTS, faster-whisper-base, and opt-in
+IndicF5 are pinned to upstream commit SHAs unless deliberately overridden via
+`OMNIVOICE_REVISION`, `KOKORO_REVISION`, `KITTEN_REVISION`,
+`VOXFORGE_WHISPER_REVISION`, or `INDICF5_REVISION`. Other backends
+(Chatterbox, CosyVoice, F5-TTS, Pocket TTS, VoxCPM2) rely on upstream package
+defaults or explicit local paths/env vars (`COSYVOICE_MODEL_DIR`,
+`F5TTS_MODEL`, `VOXCPM_MODEL`).
 
 ### Automatic Whisper ASR Reference Transcriber
 
@@ -234,7 +266,7 @@ The sidecar automatically invokes local Whisper (`faster-whisper` or PyTorch `wh
 ### Installation & Run
 
 ```bash
-# 1. Install dependencies for OmniVoice & Whisper:
+# 1. Install dependencies for OmniVoice & Whisper (weights are CC-BY-NC; see license terms):
 pip install omnivoice faster-whisper soundfile numpy
 
 # 2. Or for CosyVoice 3:
@@ -271,19 +303,19 @@ environment variable.
 sequenceDiagram
     participant UI as Client / Web UI
     participant API as VoxForge API
-    participant Engine as Qwen3TtsEngine
+    participant Engine as VoxForge Studio Engine (qwen3-tts)
     participant Sidecar as Neural Sidecar
-    participant Model as F5-TTS / CosyVoice2
+    participant Model as OmniVoice / F5-TTS / Chatterbox
 
     UI->>API: POST /v1/voices/clone { ref_audio }
     API->>Engine: clone_voice(request)
-    Engine->>Engine: Extract 512-D DSP embedding (stored in profile)
+    Engine->>Engine: Require ready cloning sidecar (or explicit Tone Match)
     Engine-->>API: VoiceProfile { id, embedding, metadata }
 
     UI->>API: POST /v1/audio/speech { voice: profile_id }
     API->>Engine: synthesize_cloned(request)
     Engine->>Sidecar: POST / { text, reference_audio, language, speed }
-    Sidecar->>Model: zero_shot_infer(text, ref_audio)
+    Sidecar->>Model: reference-conditioned synthesis
     Model-->>Sidecar: float32 audio
     Sidecar-->>Engine: audio/wav
     Engine-->>API: AudioChunk (24kHz PCM)
@@ -294,7 +326,7 @@ sequenceDiagram
 
 ```bash
 curl http://127.0.0.1:9000/health
-# { "status": "ok", "backend": "f5tts" }
+# { "status": "ok", "ready": true, "backend": "omnivoice", "cloning_capable": true, ... }
 ```
 
 ---
@@ -307,7 +339,7 @@ curl http://127.0.0.1:9000/health
 curl http://localhost:8080/v1/voices/profiles/<id>/export > my_voice.voxpersona
 ```
 
-The bundle includes the full 512-D embedding, all acoustic metadata, and the profile
+The bundle includes the full 512-D handcrafted acoustic feature vector, all acoustic metadata, and the profile
 version history. It can be imported on any VoxForge instance.
 
 ### Import a `.voxpersona` bundle
@@ -357,10 +389,9 @@ Returns `cosine_similarity`, `is_same_speaker` (threshold: 0.78), and `confidenc
 
 ---
 
-## DSP Quality Chain
+## DSP Tone Match Quality Chain
 
-The DSP path (used when no neural sidecar is active) applies a 14-step processing chain
-for broadcast-grade mastering:
+When a profile is created in explicit non-neural Tone Match mode (`allow_tone_match: true`), or synthesized with that explicit opt-in, the Edge-TTS + DSP path applies a 14-step processing chain for broadcast-grade mastering:
 
 | Step | Processor | Purpose |
 |---|---|---|
@@ -409,7 +440,7 @@ overrides a mismatched profile language instead of forcing English-style decodin
 Latin-script text, a confident different language detected in the text (for example German text
 with an English-cloned profile) also overrides the profile language, while matching regional
 variants (e.g. `en-GB` for English text) and short/ambiguous snippets keep the profile language.
-The DSP fallback extracts speaker-independent acoustic features (pitch, formants, timbre) that
+The DSP Tone Match path extracts speaker-independent acoustic features (pitch, formants, timbre) that
 transfer across languages. Identity is approximate across languages and languages absent from the
 OmniVoice/tokenizer catalog fall back to language-agnostic decoding with a warning.
 
@@ -434,7 +465,7 @@ returns a warning when `isolate_vocals` is requested. For best results, supply a
 without music.
 
 **Q: How many reference clips should I use?**  
-A: 3–5 clips of 10 seconds each from different recording sessions gives the best embedding
+A: 3–5 clips of 10 seconds each from different recording sessions gives the best feature centroid
 stability. The outlier rejection filter automatically handles inconsistent clips.
 
 **Q: What is `intra_sample_similarity` in the clone response?**  
@@ -447,4 +478,4 @@ re-recording.
 A: By default, the reference audio base64 is stored in the profile JSON in
 `$VOXFORGE_PROFILES_DIR` (default: `data/voice_profiles/`). Set the env var to a
 secure location, or delete the reference audio after cloning by calling the refine endpoint
-(the embedding is stored separately and is sufficient for synthesis).
+(the feature vector is stored separately and is sufficient for synthesis).

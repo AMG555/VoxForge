@@ -71,7 +71,7 @@ struct ServeArgs {
 
     /// Network address to bind (default: loopback only). Pass 0.0.0.0 to expose
     /// the API on the network — do that only together with --api-key.
-    #[arg(long, default_value = "127.0.0.1")]
+    #[arg(long, default_value = "127.0.0.1", env = "VOXFORGE_HOST")]
     host: String,
 
     /// Optional API key for authenticating incoming requests
@@ -230,6 +230,11 @@ struct CloneArgs {
     /// Output voice profile JSON file path
     #[arg(short, long, default_value = "voice_profile.json")]
     out: PathBuf,
+
+    /// Explicitly allow non-neural Tone Match (Edge-TTS + DSP) when no
+    /// cloning-capable neural sidecar is ready. Without this flag cloning fails closed.
+    #[arg(long, default_value_t = false)]
+    tone_match: bool,
 }
 
 #[derive(Args)]
@@ -906,6 +911,7 @@ async fn run_clone(args: CloneArgs) -> Result<()> {
         description: Some(format!("Cloned voice profile for {}", args.name)),
         gender: Some(gender),
         metadata,
+        allow_tone_match: args.tone_match,
     };
 
     let engine = Qwen3TtsEngine::default();

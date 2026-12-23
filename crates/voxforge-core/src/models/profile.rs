@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use crate::models::{AudioContainerFormat, Gender};
 
-/// Persistent voice profile with reference audio and optional acoustic embeddings
-/// used for zero-shot voice cloning across supported engines.
+/// Persistent voice profile with reference audio and optional handcrafted acoustic feature vectors
+/// used for reference-conditioned voice cloning across supported engines.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct VoiceProfile {
     pub id: String,
@@ -26,7 +26,7 @@ pub struct VoiceProfile {
     /// Exact text transcription of the reference audio clip (greatly improves cloning fidelity).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference_transcript: Option<String>,
-    /// Pre-extracted acoustic speaker embedding vector.
+    /// Pre-extracted handcrafted acoustic feature vector (field name kept as `embedding` for compatibility).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub embedding: Option<Vec<f32>>,
     /// Supported cloning capabilities for this profile (e.g. "cross-lingual", "emotion-transfer").
@@ -97,6 +97,10 @@ pub struct CloneVoiceRequest {
     pub gender: Option<Gender>,
     #[serde(default)]
     pub metadata: HashMap<String, String>,
+    /// Explicit opt-in to Tone Match (Edge-TTS + DSP) when no cloning-capable
+    /// neural sidecar is ready. Without this flag clone creation fails closed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_tone_match: bool,
 }
 
 /// Request payload to synthesize speech using a cloned voice profile.
@@ -143,6 +147,10 @@ pub struct ClonedSynthesisRequest {
     /// Neural mastering profile ("broadcast" or "intimate"). Empty selects broadcast.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mastering_profile: Option<String>,
+    /// Explicit opt-in to Tone Match (Edge-TTS + DSP) when no cloning-capable
+    /// neural sidecar is ready. Without this flag cloned synthesis fails closed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_tone_match: bool,
 }
 
 fn default_speed() -> f32 {

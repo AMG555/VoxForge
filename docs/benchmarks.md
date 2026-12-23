@@ -66,7 +66,7 @@ weights to be installed first; it does not download them.
   latency table as "piper sounds better than edge-tts".
 - **Cold start.** The numbers above are warm-process requests. First synthesis
   after startup includes model load and is slower.
-- **GPU paths.** Kokoro/CUDA and Qwen3 on GPU are not in this table.
+- **GPU paths.** Kokoro/CUDA and neural sidecar backends (OmniVoice, F5-TTS, etc.) are not in this table.
 - **Concurrency.** Single-request latency, not throughput under load.
 - **Memory.** Measure with `voxforge hardware` and the OS monitor for the
   engine you deploy.

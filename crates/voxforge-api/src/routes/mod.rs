@@ -9,6 +9,7 @@ pub mod dub;
 pub mod embedded_ui;
 pub mod health;
 pub mod jobs;
+pub mod license_gate;
 pub mod mcp_http;
 pub mod metrics;
 pub mod models;

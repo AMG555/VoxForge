@@ -250,8 +250,8 @@ pub fn build_max_setup_plan(
         hardware,
     );
 
-    // 4. Native Piper fallback for Tier 2+ so there is always a zero-Python
-    //    offline CPU voice available even if the neural sidecar is stopped.
+    // 4. Native Piper fallback for Tier 2+ so there is always an offline native
+    //    CPU voice available even if the neural sidecar is stopped (no Python required).
     if tier != HardwareTier::Tier1Minimal {
         let baseline = eligible
             .iter()
@@ -268,7 +268,7 @@ pub fn build_max_setup_plan(
             baseline,
             "baseline",
             |_| {
-                "Native Piper fallback: zero-Python offline CPU voice for low-latency synthesis."
+                "Native Piper fallback: offline CPU voice requiring no Python for low-latency synthesis."
                     .to_string()
             },
             hardware,

@@ -6,12 +6,16 @@ services:
       dockerfile: Dockerfile
     container_name: voxforge-daemon
     restart: unless-stopped
+    # Host port is bound to loopback only. Change to "8080:8080" only when you
+    # intentionally expose the API and have set VOXFORGE_API_KEY.
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       - VOXFORGE_PORT=8080
       - VOXFORGE_HOST=0.0.0.0
-      - VOXFORGE_API_KEY=${VOXFORGE_API_KEY:-}
+      # Required: compose refuses to start without an API key so the API is
+      # never exposed unauthenticated. Generate one with `openssl rand -hex 32`.
+      - VOXFORGE_API_KEY=${VOXFORGE_API_KEY:?Set VOXFORGE_API_KEY (e.g. openssl rand -hex 32)}
       - VOXFORGE_ALLOWED_HOSTS=${VOXFORGE_ALLOWED_HOSTS:-}
       - VOXFORGE_ALLOWED_ORIGINS=${VOXFORGE_ALLOWED_ORIGINS:-}
       - VOXFORGE_RATE_LIMIT_RPM=${VOXFORGE_RATE_LIMIT_RPM:-600}
@@ -33,14 +37,15 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-voxforge}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-voxforge_secret}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your environment or .env}
       POSTGRES_DB: ${POSTGRES_DB:-voxforge}
-    ports:
-      - "5432:5432"
+    # No host port published by default. Postgres is reachable only from other
+    # compose services on the internal network; add a "127.0.0.1:5432:5432"
+    # mapping explicitly if you need local access for development.
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U voxforge"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\""]
       interval: 10s
       timeout: 5s
       retries: 5

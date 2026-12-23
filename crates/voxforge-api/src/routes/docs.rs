@@ -401,7 +401,7 @@ pub(crate) fn curated_spec() -> serde_json::Value {
                 "post": {
                     "tags": ["Voice Cloning"],
                     "summary": "Clone voice from reference audio",
-                    "description": "Zero-shot neural voice cloning from reference audio sample (Base64 payload or validated file path). Extracts 512-D phase-invariant acoustic speaker embedding, vocal tract formants, and measured prosody. Reference audio is stored as-is (background music is not removed at clone time); enable isolate_vocals on synthesis for opt-in sidecar Demucs isolation. Cloning approximates timbre/prosody and does not extract an exact emotion label.",
+                    "description": "Reference-conditioned voice cloning from a reference audio sample (Base64 payload or validated file path). Extracts a 512-D handcrafted acoustic feature vector (F0, formants, HNR, shimmer, cepstra — not a learned neural embedding), vocal tract formants, and measured prosody. Requires a ready, cloning-capable neural sidecar; without one the request fails closed unless the caller explicitly opts in with allow_tone_match=true for non-neural Edge-TTS + DSP Tone Match. Reference audio is stored as-is (background music is not removed at clone time); enable isolate_vocals on synthesis for opt-in sidecar Demucs isolation. Cloning approximates timbre/prosody and does not extract an exact emotion label.",
                     "security": [{ "BearerAuth": [] }],
                     "requestBody": {
                         "required": true,
@@ -417,7 +417,8 @@ pub(crate) fn curated_spec() -> serde_json::Value {
                                         "reference_audio_path": { "type": "string", "description": "Local path to clean WAV reference audio" },
                                         "reference_transcript": { "type": "string", "description": "Optional exact text transcript of reference clip" },
                                         "language": { "type": "string", "default": "en-US" },
-                                        "gender": { "type": "string", "enum": ["female", "male", "neutral"] }
+                                        "gender": { "type": "string", "enum": ["female", "male", "neutral"] },
+                                        "allow_tone_match": { "type": "boolean", "default": false, "description": "Explicit opt-in to non-neural Tone Match (Edge-TTS cloud relay + DSP heuristics) when no cloning-capable neural sidecar is ready. Never selected automatically." }
                                     }
                                 }
                             }
@@ -429,7 +430,9 @@ pub(crate) fn curated_spec() -> serde_json::Value {
                             "content": { "application/json": { "schema": { "type": "object" } } }
                         },
                         "400": { "$ref": "#/components/responses/BadRequest" },
-                        "401": { "$ref": "#/components/responses/Unauthorized" }
+                        "401": { "$ref": "#/components/responses/Unauthorized" },
+                        "409": { "description": "License acknowledgment required for a restricted or unverified model, or host conflict" },
+                        "503": { "description": "No ready, cloning-capable neural sidecar (fail-closed) and allow_tone_match was not explicitly set" }
                     }
                 }
             },
@@ -437,7 +440,7 @@ pub(crate) fn curated_spec() -> serde_json::Value {
                 "post": {
                     "tags": ["Voice Cloning"],
                     "summary": "Verify speaker identity and consistency",
-                    "description": "Calculates cosine similarity between reference speaker embedding and test audio. Evaluates pitch alignment, vocal tract timbre match, and biometric consistency confidence rating.",
+                    "description": "Calculates cosine similarity between the reference profile's 512-D handcrafted acoustic feature vector and test audio. Evaluates pitch alignment, vocal tract timbre match, and biometric consistency confidence rating.",
                     "security": [{ "BearerAuth": [] }],
                     "requestBody": {
                         "required": true,
@@ -463,8 +466,8 @@ pub(crate) fn curated_spec() -> serde_json::Value {
                                     "schema": {
                                         "type": "object",
                                         "properties": {
-                                            "similarity_score": { "type": "number", "description": "Calibrated identity score (pitch + formant envelope + embedding agreement), 0-1", "example": 0.94 },
-                                            "embedding_similarity": { "type": "number", "description": "Raw cosine similarity of the 512-D acoustic embedding. Reported for inspection; not used as the identity verdict", "example": 0.97 },
+                                            "similarity_score": { "type": "number", "description": "Calibrated identity score (pitch + formant envelope + handcrafted feature agreement), 0-1", "example": 0.94 },
+                                            "embedding_similarity": { "type": "number", "description": "Raw cosine similarity of the 512-D handcrafted acoustic feature vector. Reported for inspection; not used as the identity verdict", "example": 0.97 },
                                             "is_match": { "type": "boolean", "example": true },
                                             "confidence_rating": { "type": "string", "example": "high" },
                                             "reference_f0_hz": { "type": "number", "example": 142.5 },
@@ -515,7 +518,7 @@ pub(crate) fn curated_spec() -> serde_json::Value {
             "/v1/voices/profiles": {
                 "get": {
                     "tags": ["Voice Cloning"],
-                    "summary": "List persisted zero-shot voice cloning profiles",
+                    "summary": "List persisted reference-conditioned voice cloning profiles",
                     "description": "Returns all cloned speaker profiles stored on disk.",
                     "responses": { "200": { "description": "Cloned voice profiles" } }
                 }

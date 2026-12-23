@@ -28,7 +28,7 @@ import { useAppDispatch } from '../../store';
 import { setWizardOpen } from '../../store/setupSlice';
 
 const RUNTIME_LABELS: Record<string, string> = {
-  native_piper_cli: 'Zero-Python Native C++',
+  native_piper_cli: 'Native C++ (No Python Required)',
   python_kokoro: 'Optional Kokoro Sidecar',
   python_sidecar: 'Optional Python Sidecar',
   isolated_python_sidecar: 'Optional Isolated Python Sidecar',
@@ -96,10 +96,49 @@ const licenseRiskDescription = (risk: LicenseRisk): string => {
   return 'Permissive';
 };
 
+type RuntimeLicensedPrompt =
+  | {
+      kind: 'runtime-install';
+      pkg: 'indicf5' | 'kitten';
+      name: string;
+      license: string;
+      licenseUrl: string;
+    }
+  | {
+      kind: 'runtime-start';
+      backend: 'omnivoice' | 'indicf5';
+      port: number;
+      name: string;
+      license: string;
+      licenseUrl: string;
+    };
+
+const RUNTIME_LICENSE_NOTICES: Record<
+  'omnivoice' | 'indicf5' | 'kitten',
+  { name: string; license: string; licenseUrl: string }
+> = {
+  omnivoice: {
+    name: 'OmniVoice (k2-fsa/OmniVoice)',
+    license: 'CC-BY-NC (weights) / Apache-2.0 (code); non-commercial',
+    licenseUrl: 'https://huggingface.co/k2-fsa/OmniVoice',
+  },
+  indicf5: {
+    name: 'IndicF5 (unverified Aditya02/IndicF5 mirror)',
+    license: 'Unverified community mirror; upstream AI4Bharat/IndicF5 is MIT and gated',
+    licenseUrl: 'https://huggingface.co/Aditya02/IndicF5',
+  },
+  kitten: {
+    name: 'KittenTTS 2 (KittenML)',
+    license: 'Stellon Labs Community License (weights)',
+    licenseUrl: 'https://huggingface.co/KittenML/kitten-tts-2',
+  },
+};
+
 type LicensePrompt =
   | { kind: 'model'; model: CatalogItem }
   | { kind: 'include-restricted'; ids: string[]; models: CatalogItem[] }
-  | { kind: 'max-setup-install'; models: CatalogItem[] };
+  | { kind: 'max-setup-install'; models: CatalogItem[] }
+  | RuntimeLicensedPrompt;
 
 export const ModelCatalog: React.FC = () => {
   const dispatch = useAppDispatch();
@@ -269,14 +308,17 @@ export const ModelCatalog: React.FC = () => {
     setSortBy('max_quality');
   };
 
-  const handleInstallRuntime = async (pkg: 'kokoro' | 'piper' | 'whisper' | 'chatterbox' | 'kitten' | 'canto' | 'indicf5' | 'demucs' | 'pocket') => {
+  const runInstallRuntime = async (
+    pkg: 'kokoro' | 'piper' | 'whisper' | 'chatterbox' | 'kitten' | 'canto' | 'indicf5' | 'demucs' | 'pocket',
+    acknowledgeLicense: boolean
+  ) => {
     setRuntimeBusy(`install-${pkg}`);
     setMessage(null);
     try {
       const res =
         pkg === 'piper'
           ? await api.installNativeRuntime('piper')
-          : await api.installRuntimePackage(pkg);
+          : await api.installRuntimePackage(pkg, { acknowledgeLicense });
       setMessage({ text: res.message, type: 'success' });
       await fetchRuntimes();
     } catch (err: any) {
@@ -286,14 +328,29 @@ export const ModelCatalog: React.FC = () => {
     }
   };
 
-  const handleStartSidecar = async (backend: 'auto' | 'omnivoice' | 'indicf5' | 'kokoro' | 'pocket', port: number) => {
+  const handleInstallRuntime = (
+    pkg: 'kokoro' | 'piper' | 'whisper' | 'chatterbox' | 'kitten' | 'canto' | 'indicf5' | 'demucs' | 'pocket'
+  ) => {
+    if (pkg === 'indicf5' || pkg === 'kitten') {
+      const notice = RUNTIME_LICENSE_NOTICES[pkg];
+      setLicensePrompt({ kind: 'runtime-install', pkg, ...notice });
+      return;
+    }
+    void runInstallRuntime(pkg, false);
+  };
+
+  const runStartSidecar = async (
+    backend: 'auto' | 'omnivoice' | 'indicf5' | 'kokoro' | 'pocket',
+    port: number,
+    acknowledgeLicense: boolean
+  ) => {
     setRuntimeBusy(`start-${backend}`);
     setMessage({
       text: `Starting neural sidecar (${backend}) on :${port} — initializing runtime…`,
       type: 'info',
     });
     try {
-      const res = await api.startSidecar(backend, port);
+      const res = await api.startSidecar(backend, port, { acknowledgeLicense });
       await fetchRuntimes();
       if (unmountedRef.current) return;
 
@@ -337,6 +394,18 @@ export const ModelCatalog: React.FC = () => {
         setRuntimeBusy(null);
       }
     }
+  };
+
+  const handleStartSidecar = (
+    backend: 'auto' | 'omnivoice' | 'indicf5' | 'kokoro' | 'pocket',
+    port: number
+  ) => {
+    if (backend === 'omnivoice' || backend === 'indicf5') {
+      const notice = RUNTIME_LICENSE_NOTICES[backend];
+      setLicensePrompt({ kind: 'runtime-start', backend, port, ...notice });
+      return;
+    }
+    void runStartSidecar(backend, port, false);
   };
 
   /**
@@ -543,6 +612,16 @@ export const ModelCatalog: React.FC = () => {
     if (prompt.kind === 'model') {
       setLicensePrompt(null);
       await runInstallModel(prompt.model.id, true);
+      return;
+    }
+    if (prompt.kind === 'runtime-install') {
+      setLicensePrompt(null);
+      await runInstallRuntime(prompt.pkg, true);
+      return;
+    }
+    if (prompt.kind === 'runtime-start') {
+      setLicensePrompt(null);
+      await runStartSidecar(prompt.backend, prompt.port, true);
       return;
     }
     if (prompt.kind === 'include-restricted') {
@@ -924,7 +1003,7 @@ export const ModelCatalog: React.FC = () => {
                       </span>
                     </div>
                     <p className="text-2xs text-content-muted mt-1.5 leading-relaxed">
-                      Zero-Python native ONNX runtime for local .onnx voices.
+                      Native ONNX runtime for local .onnx voices; no Python required.
                     </p>
                   </div>
                   {!runtimes.piper_cli_available ? (
@@ -961,8 +1040,8 @@ export const ModelCatalog: React.FC = () => {
             </div>
             <p className="text-2xs text-content-muted leading-snug">
               {hostHardware.gpus.some((g) => g.has_cuda || g.has_mps)
-                ? 'GPU acceleration detected: OmniVoice 600+ (FP16), IndicF5, and Kokoro-82M deliver maximum cloning realism.'
-                : 'CPU host: IndicF5 (Indic), Kokoro-82M (EN/CJK), Pocket TTS (fast English), and Piper Medium provide highest natural clarity.'}
+                ? 'GPU acceleration detected: OmniVoice 600+ (FP16, CC-BY-NC acknowledgment required), explicit opt-in IndicF5, and Kokoro-82M deliver strong cloning/synthesis options.'
+                : 'CPU host: Kokoro-82M (EN/CJK), Pocket TTS (fast English), and Piper Medium provide highest natural clarity; neural cloning needs a sidecar (OmniVoice etc.) or explicit non-neural Tone Match.'}
             </p>
           </section>
         )}
@@ -1609,17 +1688,25 @@ export const ModelCatalog: React.FC = () => {
         title={
           licensePrompt?.kind === 'model'
             ? `Install ${licensePrompt.model.name}?`
-            : licensePrompt?.kind === 'include-restricted'
-              ? 'Include restricted models?'
-              : 'Review restricted models before installing'
+            : licensePrompt?.kind === 'runtime-install'
+              ? `Install ${licensePrompt.name} runtime?`
+              : licensePrompt?.kind === 'runtime-start'
+                ? `Start ${licensePrompt.name} sidecar?`
+                : licensePrompt?.kind === 'include-restricted'
+                  ? 'Include restricted models?'
+                  : 'Review restricted models before installing'
         }
         icon={<AlertTriangle className="w-4 h-4" />}
         confirmLabel={
           licensePrompt?.kind === 'model'
             ? 'Acknowledge & install'
-            : licensePrompt?.kind === 'include-restricted'
-              ? 'Acknowledge & include'
-              : 'Acknowledge & install max setup'
+            : licensePrompt?.kind === 'runtime-install'
+              ? 'Acknowledge & install runtime'
+              : licensePrompt?.kind === 'runtime-start'
+                ? 'Acknowledge & start sidecar'
+                : licensePrompt?.kind === 'include-restricted'
+                  ? 'Acknowledge & include'
+                  : 'Acknowledge & install max setup'
         }
         checkboxLabel="I have reviewed the upstream license and terms for these models, and I understand restricted or unverified-license weights may be non-commercial or require separate permission."
         onClose={() => setLicensePrompt(null)}
@@ -1673,7 +1760,33 @@ export const ModelCatalog: React.FC = () => {
             )}
           </div>
         )}
-        {licensePrompt && licensePrompt.kind !== 'model' && (
+        {licensePrompt &&
+          (licensePrompt.kind === 'runtime-install' || licensePrompt.kind === 'runtime-start') && (
+            <div className="space-y-2.5">
+              <p>
+                <span className="font-semibold text-content">{licensePrompt.name}</span> is
+                classified as restricted or unverified: {licensePrompt.license}.
+              </p>
+              <p>
+                VoxForge does not bundle these artifacts. Continuing may download upstream
+                packages or weights that are non-commercial or governed by separate terms. If
+                commercial use matters, confirm the upstream license allows it before proceeding.
+              </p>
+              <a
+                href={licensePrompt.licenseUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-content underline underline-offset-2 hover:text-caution"
+              >
+                <ExternalLink className="w-3 h-3" />
+                <span>Read upstream license terms</span>
+              </a>
+            </div>
+          )}
+        {licensePrompt &&
+          licensePrompt.kind !== 'model' &&
+          licensePrompt.kind !== 'runtime-install' &&
+          licensePrompt.kind !== 'runtime-start' && (
           <div className="space-y-2.5">
             <p>
               These models are excluded from the default max setup plan because their

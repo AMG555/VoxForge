@@ -27,7 +27,7 @@ VoxForge supports two distinct MCP communication transports:
                ▼                            ▼
 ┌──────────────────────────────────────────────────────────┐
 │                   VoxForge Core Runtimes                  │
-│  - Engines: Edge, Kokoro, Piper, Qwen3-TTS, Pocket TTS,  │
+│  - Engines: Edge, Kokoro, Piper, VoxForge Studio, Pocket,  │
 │    optional VoxCPM2, OpenAI Router                       │
 │  - Whisper ASR & Video Demuxer                           │
 │  - Audio DSP: Watermarking, Time-Stretch, Equalizer      │
@@ -54,7 +54,7 @@ VoxForge supports two distinct MCP communication transports:
 VoxForge exposes 19 tools covering the full spectrum of speech engineering:
 
 ### 1. `synthesize_speech`
-Synthesizes speech using local neural TTS engines (Edge-TTS, Kokoro, Piper, Qwen3-TTS, Pocket TTS, optional VoxCPM2 sidecar), upstream routers, or cloned voices.
+Synthesizes speech using local TTS engines (Edge-TTS cloud relay, Kokoro, Piper, VoxForge Studio Engine / legacy `qwen3-tts`, Pocket TTS, optional VoxCPM2 sidecar), upstream routers, or cloned voices. Cloning requires a ready cloning-capable neural sidecar or explicit `allow_tone_match: true` opt-in.
 - **Inputs:**
   - `text` (*string, required*): Text content to speak (max 100,000 characters).
   - `voice` (*string, required*): Voice ID, persona name, or cloned profile ID.
@@ -69,15 +69,16 @@ Synthesizes speech using local neural TTS engines (Edge-TTS, Kokoro, Piper, Qwen
 - **Output:** Returns status, voice profile, duration in seconds, sample rate, and either `output_file` metadata or `audio_wav_hex`.
 
 ### 2. `clone_voice`
-Extracts high-dimensional speaker embeddings from reference audio to create a persistent cloned voice profile.
+Extracts a 512-D **handcrafted acoustic feature vector** (not a learned neural embedding) from reference audio to create a persistent cloned voice profile. Requires a ready cloning-capable neural sidecar, or explicit `allow_tone_match: true` for non-neural Tone Match; otherwise fails closed.
 - **Inputs:**
   - `name` (*string, required*): Display name for the new cloned voice profile.
   - `reference_audio_path` (*string, optional; one of `reference_audio_path`/`reference_audio_base64` required*): Local filesystem path to reference audio file (.wav, .mp3).
   - `reference_audio_base64` (*string, optional; the other of the required pair*): Base64 or hex encoded reference audio.
-  - `engine_id` (*string, optional, default: `"qwen3-tts"`*): Target cloning engine.
+  - `engine_id` (*string, optional, default: `"qwen3-tts"`*): Target cloning engine (legacy ID retained for compatibility).
   - `language` (*string, optional, default: `"en-US"`*): ISO language code.
   - `reference_transcript` (*string, optional*): Exact text spoken in reference audio to boost cloning fidelity.
-- **Output:** Returns `profile_id`, name, embedding dimension (e.g. 512), and language.
+  - `allow_tone_match` (*boolean, optional, default false*): Explicit opt-in to non-neural Tone Match (Edge-TTS + DSP) when no cloning-capable neural sidecar is ready.
+- **Output:** Returns `profile_id`, name, handcrafted acoustic feature dimension (e.g. 512), and language.
 
 ### 3. `transcribe_audio`
 Transcribes speech audio or video media into text or timed subtitles using Whisper ASR engines.
@@ -160,7 +161,7 @@ Browses the local open-weights neural model catalogue.
 Downloads and verifies neural model weight packages into the local cache.
 - **Inputs:**
   - `model_id` (*string, required*): Model package ID (e.g. `kokoro-v0_19`, `piper-en-lessac-medium`).
-  - `acknowledge_license` (*boolean, optional, default false*): Required to install restricted or unverified-licence models (for example `omnivoice-base`, `f5-tts-v1`, `supertonic-3`, `kitten-tts-2`, `indextts-2_5`). Without it, the tool returns an error naming the upstream terms.
+  - `acknowledge_license` (*boolean, optional, default false*): Required to install restricted or unverified-licence models (for example `omnivoice-base`, `f5-tts-v1`, `supertonic-3`, `kitten-tts-2`, `indextts-2_5`, `indicf5-indic`). Without it, the tool returns an error naming the upstream terms.
 - **Output:** Installation status, model ID, display name, and local cache path.
 
 ### 13. `benchmark_engine`
@@ -175,7 +176,7 @@ Inspects local compute accelerators and active distributed cluster worker nodes.
 - **Output:** Host OS, CPU architecture, total RAM, GPU device list, active worker count, worker metrics.
 
 ### 15. `refine_voice`
-Refines an existing cloned voice profile by incorporating an additional reference audio clip, updating the 512-D speaker embedding centroid and incrementing profile version.
+Refines an existing cloned voice profile by incorporating an additional reference audio clip, updating the 512-D handcrafted acoustic feature centroid and incrementing profile version. Neural refinement requires a ready sidecar; Tone Match profiles stay on the explicit non-neural path.
 - **Inputs:** `profile_id` (*string, required*), `audio_path` / `audio_base64`, `transcript` (*string, optional*).
 - **Output:** Updated profile ID, sample count, and version.
 
@@ -190,7 +191,7 @@ Parses raw markdown books or long-form articles into structured chapters with wo
 - **Output:** Chapter list with word counts, SHA-256 hashes, and total duration estimates.
 
 ### 18. `export_voice_profile`
-Exports a cloned voice profile as a self-contained `.voxpersona` persona bundle (profile metadata, 512-D embedding, prosody defaults, and Base64-inlined reference audio) suitable for import on any machine.
+Exports a cloned voice profile as a self-contained `.voxpersona` persona bundle (profile metadata, 512-D handcrafted acoustic feature vector, prosody defaults, and Base64-inlined reference audio) suitable for import on any machine.
 - **Inputs:**
   - `profile_id` (*string, required*): ID of the voice profile to export (see `list_voices`).
   - `output_file` (*string, optional*): Local path to write the bundle JSON (e.g. `voice.voxpersona`). When omitted the full bundle is returned inline.
@@ -201,7 +202,7 @@ Imports a `.voxpersona` persona bundle and registers it as a persistent cloned v
 - **Inputs:**
   - `bundle` (*object, optional; one of `bundle`/`bundle_path` required*): The persona bundle object as returned by `export_voice_profile`.
   - `bundle_path` (*string, optional; the other of the required pair*): Local path to a `.voxpersona`/`.json` bundle file.
-- **Output:** Status, profile ID, name, engine, language, embedding dimension, and whether reference audio was inlined.
+- **Output:** Status, profile ID, name, engine, language, handcrafted acoustic feature dimension, and whether reference audio was inlined.
 
 ---
 

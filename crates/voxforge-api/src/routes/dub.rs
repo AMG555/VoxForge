@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use voxforge_audio::WavEncoder;
 use voxforge_core::error::{ProblemDetails, VoxForgeError};
 use voxforge_core::models::AudioContainerFormat;
-use voxforge_engine::SynthesisRequest;
+use voxforge_engine::{ClonedSynthesisMeta, SynthesisRequest};
 
 use crate::state::AppState;
 
@@ -69,6 +69,10 @@ pub struct DubRequest {
     /// Optional studio mastering pass (EQ + 3:1 broadcast compressor + de-esser + peak safety).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mastering: Option<bool>,
+    /// Explicit opt-in to non-neural Tone Match (Edge-TTS + DSP) for legacy
+    /// cloned profiles when no cloning-capable neural sidecar is ready.
+    #[serde(default)]
+    pub allow_tone_match: bool,
 }
 
 /// Per-line synthesis result returned alongside the mixed audio.
@@ -77,6 +81,15 @@ pub struct DubLineResult {
     pub speaker: String,
     pub start_seconds: f64,
     pub duration_seconds: f64,
+    /// Backend actually used for this line (e.g. `omnivoice`, `local-dsp`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
+    /// Device used by the backend when reported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// User-facing warnings reported for this line.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub warnings: Vec<String>,
 }
 
 /// Response body for POST /v1/audio/dub.
@@ -234,6 +247,7 @@ pub async fn dub_script(
         start_sample: usize,
         pcm: Vec<i16>,
         speaker: String,
+        meta: ClonedSynthesisMeta,
     }
 
     let mut segments: Vec<Segment> = Vec::with_capacity(body.script.len());
@@ -243,7 +257,7 @@ pub async fn dub_script(
         let speed = line.speed.unwrap_or(1.0).clamp(0.25, 4.0);
         let pitch = line.pitch.unwrap_or(0.0).clamp(-50.0, 50.0);
 
-        let (pcm_raw, src_rate) = synthesize_script_line(
+        let (pcm_raw, src_rate, meta) = synthesize_script_line(
             &state,
             ScriptLineSynthesis {
                 speaker: &line.speaker,
@@ -255,6 +269,7 @@ pub async fn dub_script(
                 seed: line.seed,
                 precision: body.precision,
                 format,
+                allow_tone_match: body.allow_tone_match,
                 instance: "/v1/audio/dub",
             },
         )
@@ -277,6 +292,7 @@ pub async fn dub_script(
             start_sample,
             pcm,
             speaker: line.speaker.clone(),
+            meta,
         });
     }
 
@@ -354,6 +370,9 @@ pub async fn dub_script(
             speaker: s.speaker.clone(),
             start_seconds: s.start_sample as f64 / sample_rate as f64,
             duration_seconds: s.pcm.len() as f64 / sample_rate as f64,
+            backend: s.meta.backend.clone(),
+            device: s.meta.device.clone(),
+            warnings: s.meta.warnings.clone(),
         })
         .collect();
 
@@ -439,6 +458,7 @@ pub(crate) struct ScriptLineSynthesis<'a> {
     pub seed: Option<u64>,
     pub precision: Option<u16>,
     pub format: AudioContainerFormat,
+    pub allow_tone_match: bool,
     pub instance: &'a str,
 }
 
@@ -447,7 +467,8 @@ pub(crate) struct ScriptLineSynthesis<'a> {
 pub(crate) async fn synthesize_script_line(
     state: &AppState,
     line: ScriptLineSynthesis<'_>,
-) -> Result<(Vec<i16>, u32), (StatusCode, Json<ProblemDetails>)> {
+) -> Result<(Vec<i16>, u32, voxforge_engine::ClonedSynthesisMeta), (StatusCode, Json<ProblemDetails>)>
+{
     if let Some(profile) = state.voice_profiles.find(line.speaker).await {
         let target_engine = match state.engine_registry.get(&profile.engine_id).await {
             Some(e) if e.supports_cloning() => Some(e),
@@ -501,11 +522,12 @@ pub(crate) async fn synthesize_script_line(
                 isolate_vocals: None,
                 mastering: None,
                 mastering_profile: None,
+                allow_tone_match: line.allow_tone_match,
             };
             return eng
-                .synthesize_cloned_hq(&req)
+                .synthesize_cloned_hq_with_meta(&req)
                 .await
-                .map(|(c, _)| (c.pcm_data, c.sample_rate))
+                .map(|(c, _, meta)| (c.pcm_data, c.sample_rate, meta))
                 .map_err(|e| {
                     let status = match &e {
                         VoxForgeError::Config(_) => StatusCode::UNPROCESSABLE_ENTITY,
@@ -536,6 +558,7 @@ pub(crate) async fn synthesize_script_line(
         line.format,
     )
     .await
+    .map(|(pcm, rate)| (pcm, rate, ClonedSynthesisMeta::default()))
     .map_err(|(status, Json(mut problem))| {
         problem.instance = line.instance.to_string();
         problem.title = if status == StatusCode::NOT_FOUND {

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -80,6 +81,7 @@ export const FirstRunWizard: React.FC = () => {
     message: string;
   } | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
+  const [licenseAcknowledged, setLicenseAcknowledged] = useState(false);
   const [hasTrackedJob, setHasTrackedJob] = useState(false);
   const [progressDismissed, setProgressDismissed] = useState(false);
   const dismissRef = useRef<() => void>(() => {});
@@ -227,6 +229,12 @@ export const FirstRunWizard: React.FC = () => {
       await handleLaunchRustCore();
       return;
     }
+    if (selectedProfile === 'full_cloning' && !licenseAcknowledged) {
+      setInstallError(
+        'Acknowledge OmniVoice\u2019s CC-BY-NC (non-commercial) weight license terms before installing the Full PyTorch Sidecar profile.'
+      );
+      return;
+    }
     setInstallError(null);
     setHasTrackedJob(true);
     setProgressDismissed(false);
@@ -236,6 +244,7 @@ export const FirstRunWizard: React.FC = () => {
         runtime_dir: runtimeDirDraft || status?.default_runtime_dir || '',
         custom_python: customPythonDraft || undefined,
         telemetry_opt_in: telemetryOptIn,
+        acknowledge_license: selectedProfile === 'full_cloning' ? licenseAcknowledged : false,
       }).unwrap();
     } catch (err: any) {
       setInstallError(extractApiError(err?.data, err?.message || 'Failed starting runtime installer'));
@@ -377,7 +386,7 @@ export const FirstRunWizard: React.FC = () => {
                 <p className="text-xs text-content-secondary">
                 {showProgressScreen
                   ? 'Isolated Python 3.11 + PyTorch sidecar setup via uv.'
-                  : 'Core VoxForge runs 100% natively in Rust (zero Python). Add native Piper or optional PyTorch sidecars below.'}
+                  : 'No Python required for core synthesis. Add native Piper or optional Python sidecars below; voice cloning requires a neural sidecar or explicit non-neural Tone Match.'}
               </p>
             </div>
           </div>
@@ -432,16 +441,16 @@ export const FirstRunWizard: React.FC = () => {
                 </div>
               )}
 
-              {/* Standalone Zero-Python Piper Native Binary Banner (shown when native Piper is not installed yet) */}
+              {/* Standalone Native Piper Binary Banner (no Python required; shown when native Piper is not installed yet) */}
               {!status?.piper_native_installed && (
               <div className="bg-well border border-line rounded-md p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-0.5">
                   <div className="text-xs font-semibold text-content flex items-center space-x-1.5">
                     <Zap className="w-3.5 h-3.5 text-content-muted" />
-                    <span>Zero-Python Native Engine Ready</span>
+                    <span>Native Core Engine Ready</span>
                   </div>
                     <p className="text-2xs text-content-secondary">
-                    Edge-TTS (130+ langs incl. Cantonese), Broadcast DSP &amp; Acoustic Cloning run directly in Rust. Install native Piper C++ (~22 MB) for offline ONNX synthesis with zero Python.
+                    Edge-TTS (130+ langs incl. Cantonese), Broadcast DSP &amp; cross-lingual Tone Match run in Rust. Install native Piper C++ (~22 MB) for offline ONNX synthesis without Python. Neural cloning requires an optional Python sidecar.
                   </p>
                   {nativePiperMsg && (
                     <p className="text-2xs font-mono text-content-secondary pt-1">{nativePiperMsg}</p>
@@ -480,7 +489,7 @@ export const FirstRunWizard: React.FC = () => {
                     id: 'rust_core' as const,
                     title: 'Native Rust Core',
                     badge: '0 GB · Native',
-                    desc: 'Edge-TTS (130+ langs), native Piper ONNX, DSP mastering & acoustic voice cloning with zero Python.',
+                    desc: 'No Python required for core synthesis: Edge-TTS (130+ langs), native Piper ONNX & DSP mastering. Cloning needs a neural sidecar or explicit non-neural Tone Match.',
                     icon: Zap,
                     accent: 'text-content',
                   },
@@ -496,7 +505,7 @@ export const FirstRunWizard: React.FC = () => {
                     id: 'full_cloning' as const,
                     title: 'Full PyTorch Sidecar',
                     badge: '~4.5 GB · PyTorch',
-                    desc: 'Optional PyTorch stack for OmniVoice 600+ Lang, Demucs vocal isolation, and heavy GPU cloning.',
+                    desc: 'Optional PyTorch stack for OmniVoice 600+ Lang, Demucs vocal isolation, and heavy GPU cloning. OmniVoice weights are CC-BY-NC (non-commercial) and require acknowledgment.',
                     icon: Cpu,
                     accent: 'text-content-muted',
                   },
@@ -507,7 +516,10 @@ export const FirstRunWizard: React.FC = () => {
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => dispatch(setSelectedProfile(opt.id))}
+                      onClick={() => {
+                        dispatch(setSelectedProfile(opt.id));
+                        if (opt.id !== 'full_cloning') setLicenseAcknowledged(false);
+                      }}
                       className={`text-left p-3.5 rounded-lg border transition-all flex flex-col justify-between space-y-2 ${
                         active
                           ? 'bg-elevated border-brand/70'
@@ -528,6 +540,34 @@ export const FirstRunWizard: React.FC = () => {
                   );
                 })}
               </div>
+
+              {selectedProfile === 'full_cloning' && (
+                <div className="p-3.5 rounded-lg bg-caution/10 border border-caution/30 space-y-2 text-xs">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-caution shrink-0 mt-0.5" />
+                    <div className="space-y-1 min-w-0">
+                      <div className="font-semibold text-content">OmniVoice weight license</div>
+                      <p className="text-2xs text-content-secondary leading-relaxed">
+                        {status?.profiles.find((p) => p.id === 'full_cloning')?.license_notice ||
+                          'Full Cloning installs omnivoice==0.2.1. OmniVoice code is Apache-2.0 but its model weights are CC-BY-NC (non-commercial). VoxForge does not bundle the weights; downloading and using them is governed by the upstream terms at https://huggingface.co/k2-fsa/OmniVoice.'}
+                      </p>
+                    </div>
+                  </div>
+                  <label className="flex items-start gap-2 text-2xs text-content-secondary cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={licenseAcknowledged}
+                      onChange={(event) => setLicenseAcknowledged(event.target.checked)}
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                      style={{ accentColor: 'var(--vf-amber)' }}
+                      data-testid="full-cloning-license-ack"
+                    />
+                    <span>
+                      I have reviewed OmniVoice&apos;s CC-BY-NC weight license and understand the weights are non-commercial.
+                    </span>
+                  </label>
+                </div>
+              )}
 
               {/* App Environment & Hardware Summary Card */}
               <div className="bg-elevated border border-line rounded-lg p-4 space-y-2.5">
@@ -593,7 +633,13 @@ export const FirstRunWizard: React.FC = () => {
                       ? () => void handleFinishInstalled()
                       : handleStartInstall
                   }
-                  disabled={isSavingConfig || isStartingInstall}
+                  disabled={
+                    isSavingConfig ||
+                    isStartingInstall ||
+                    (selectedProfile === 'full_cloning' &&
+                      !licenseAcknowledged &&
+                      !(alreadyInstalled && selectedProfile === status?.config.runtime_profile))
+                  }
                   className="vf-btn vf-btn-primary h-9 px-4 text-xs disabled:opacity-50"
                 >
                   {(isSavingConfig || isStartingInstall) && (

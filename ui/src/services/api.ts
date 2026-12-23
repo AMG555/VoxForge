@@ -299,6 +299,8 @@ export const api = {
     isolate_vocals?: boolean;
     mastering?: boolean;
     mastering_profile?: 'broadcast' | 'intimate' | string;
+    /** Explicit opt-in to non-neural Tone Match (Edge-TTS + DSP) for cloned profiles. */
+    allow_tone_match?: boolean;
     signal?: AbortSignal;
   }): Promise<{ blob: Blob; metadata: SynthesisMetadata }> {
     const res = await longRequest(`${BASE_URL}/v1/audio/speech`, {
@@ -332,6 +334,7 @@ export const api = {
         isolate_vocals: options.isolate_vocals,
         mastering: options.mastering,
         mastering_profile: options.mastering_profile,
+        ...(options.allow_tone_match ? { allow_tone_match: true } : {}),
         response_format: 'wav',
       }),
     });
@@ -346,7 +349,7 @@ export const api = {
       device: res.headers.get('X-VoxForge-Device') || undefined,
       transcriptSource: res.headers.get('X-VoxForge-Transcript-Source') || undefined,
       warnings: rawWarnings
-        .split('|')
+        .split(' | ')
         .map((part) => part.trim())
         .filter((part) => part.length > 0),
     };
@@ -672,7 +675,7 @@ export const api = {
     };
   },
 
-  async speechToSpeech(payload: {
+  async speechToSpeechWithMeta(payload: {
     audio_base64: string;
     target_voice: string;
     speed?: number;
@@ -681,8 +684,9 @@ export const api = {
     instruct?: string;
     seed?: number;
     precision?: number;
+    allow_tone_match?: boolean;
     signal?: AbortSignal;
-  }): Promise<Blob> {
+  }): Promise<{ blob: Blob; metadata: SynthesisMetadata }> {
     const res = await longRequest(`${BASE_URL}/v1/audio/speech-to-speech`, {
       method: 'POST',
       signal: payload.signal,
@@ -696,13 +700,40 @@ export const api = {
         instruct: payload.instruct,
         seed: payload.seed,
         precision: payload.precision,
+        ...(payload.allow_tone_match ? { allow_tone_match: true } : {}),
         response_format: 'wav',
       }),
     });
     if (!res.ok) {
       throw new Error(await apiError(res, 'Speech-to-Speech conversion failed'));
     }
-    return res.blob();
+    const rawWarnings = res.headers.get('X-VoxForge-Warnings') || '';
+    const metadata: SynthesisMetadata = {
+      backend: res.headers.get('X-VoxForge-Backend') || undefined,
+      device: res.headers.get('X-VoxForge-Device') || undefined,
+      transcriptSource: res.headers.get('X-VoxForge-Transcript-Source') || undefined,
+      warnings: rawWarnings
+        .split(' | ')
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0),
+    };
+    return { blob: await res.blob(), metadata };
+  },
+
+  async speechToSpeech(payload: {
+    audio_base64: string;
+    target_voice: string;
+    speed?: number;
+    preserve_tempo?: boolean;
+    language?: string;
+    instruct?: string;
+    seed?: number;
+    precision?: number;
+    allow_tone_match?: boolean;
+    signal?: AbortSignal;
+  }): Promise<Blob> {
+    const { blob } = await api.speechToSpeechWithMeta(payload);
+    return blob;
   },
 
   async assessAudio(audio_base64: string): Promise<{
@@ -1048,12 +1079,17 @@ export const api = {
 
   async startSidecar(
     backend: 'auto' | 'omnivoice' | 'indicf5' | 'chatterbox' | 'cosyvoice' | 'f5tts' | 'kokoro' | 'kitten' | 'canto' | 'pocket' | 'voxcpm' = 'auto',
-    port?: number
+    port?: number,
+    options?: { acknowledgeLicense?: boolean }
   ): Promise<{ status: string; backend: string; port: number; url: string; message: string }> {
     const res = await longRequest(`${BASE_URL}/v1/system/sidecar/start`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ backend, port }),
+      body: JSON.stringify({
+        backend,
+        port,
+        acknowledge_license: options?.acknowledgeLicense === true,
+      }),
     });
     if (!res.ok) {
       throw new Error(await apiError(res, 'Failed starting neural sidecar'));
@@ -1076,12 +1112,16 @@ export const api = {
   },
 
   async installRuntimePackage(
-    pkg: 'kokoro' | 'piper' | 'whisper' | 'chatterbox' | 'kitten' | 'canto' | 'indicf5' | 'demucs' | 'pocket'
+    pkg: 'kokoro' | 'piper' | 'whisper' | 'chatterbox' | 'kitten' | 'canto' | 'indicf5' | 'demucs' | 'pocket',
+    options?: { acknowledgeLicense?: boolean }
   ): Promise<{ status: string; package: string; installed_specs: string[]; message: string }> {
     const res = await longRequest(`${BASE_URL}/v1/system/runtimes/install`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ package: pkg }),
+      body: JSON.stringify({
+        package: pkg,
+        acknowledge_license: options?.acknowledgeLicense === true,
+      }),
     });
     if (!res.ok) {
       throw new Error(await apiError(res, `Failed installing ${pkg} runtime`));

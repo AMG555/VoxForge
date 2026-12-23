@@ -10,6 +10,10 @@ use sha2::{Digest, Sha256};
 use tokio::sync::RwLock;
 use voxforge_core::error::ProblemDetails;
 
+use crate::routes::license_gate::{
+    runtime_install_target_license, runtime_license_acknowledgment_problem, sidecar_backend_license,
+};
+
 const DEFAULT_RELEASE_API_URL: &str =
     "https://api.github.com/repos/AMG555/VoxForge/releases/latest";
 const UPDATE_CACHE_TTL: Duration = Duration::from_secs(900);
@@ -1334,11 +1338,15 @@ pub struct RuntimeStatusResponse {
 pub struct StartSidecarRequest {
     pub backend: Option<String>,
     pub port: Option<u16>,
+    #[serde(default, alias = "acknowledgeLicense")]
+    pub acknowledge_license: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct InstallRuntimePackageRequest {
     pub package: String,
+    #[serde(default, alias = "acknowledgeLicense")]
+    pub acknowledge_license: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1976,6 +1984,12 @@ pub async fn maybe_autostart_sidecar() {
     {
         return;
     }
+    if !cfg.omnivoice_license_acknowledged {
+        tracing::info!(
+            "Skipping sidecar auto-start: full_cloning was configured without an explicit OmniVoice CC-BY-NC acknowledgment"
+        );
+        return;
+    }
     let url = std::env::var("VOXFORGE_SIDECAR_URL")
         .unwrap_or_else(|_| "http://127.0.0.1:9000".to_string());
     let probe = probe_http_health(&url).await;
@@ -2000,7 +2014,12 @@ pub async fn maybe_autostart_sidecar() {
         );
         return;
     }
-    match start_sidecar_handler(axum::body::Bytes::new()).await {
+    let autostart_payload = serde_json::json!({
+        "backend": "omnivoice",
+        "acknowledge_license": true
+    })
+    .to_string();
+    match start_sidecar_handler(axum::body::Bytes::from(autostart_payload)).await {
         Ok(Json(v)) => tracing::info!(result = %v, "Auto-start requested for neural sidecar"),
         Err((_, Json(err))) => {
             tracing::warn!(detail = %err.detail, "Neural sidecar auto-start failed")
@@ -2044,6 +2063,16 @@ pub async fn start_sidecar_handler(
                 }),
             )
         })?;
+
+    if let Some(notice) = sidecar_backend_license(&backend) {
+        if !req.acknowledge_license.unwrap_or(false) {
+            return Err(runtime_license_acknowledgment_problem(
+                &format!("Sidecar backend '{backend}'"),
+                &notice,
+                "/v1/system/sidecar/start",
+            ));
+        }
+    }
 
     let target_url = format!("http://127.0.0.1:{port}");
     let existing = probe_http_health(&target_url).await;
@@ -2306,6 +2335,16 @@ pub async fn install_runtime_package_handler(
         )
     })?;
 
+    if let Some(notice) = runtime_install_target_license(&payload.package) {
+        if !payload.acknowledge_license.unwrap_or(false) {
+            return Err(runtime_license_acknowledgment_problem(
+                &format!("Runtime package '{}'", payload.package),
+                &notice,
+                "/v1/system/runtimes/install",
+            ));
+        }
+    }
+
     let python_exe = probe_python_executable().await.ok_or_else(|| {
         (
             StatusCode::FAILED_DEPENDENCY,
@@ -2390,7 +2429,7 @@ pub async fn install_runtime_package_handler(
     })))
 }
 
-/// POST /v1/system/runtimes/install-native — install zero-Python native runtime binary (e.g. Piper C++ engine).
+/// POST /v1/system/runtimes/install-native — install standalone native runtime binary (e.g. Piper C++ engine; no Python required).
 pub async fn install_native_runtime_handler(
     Json(payload): Json<InstallNativeRuntimeRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<ProblemDetails>)> {
@@ -2698,7 +2737,7 @@ pub async fn install_native_runtime_handler(
         "target": "piper",
         "python_required": false,
         "binary_path": resolved.to_string_lossy(),
-        "message": format!("Installed standalone native Piper binary (Zero Python) at {}", resolved.display())
+        "message": format!("Installed standalone native Piper binary (no Python required) at {}", resolved.display())
     })))
 }
 

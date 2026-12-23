@@ -31,7 +31,7 @@ pub(crate) const TAG_DESCRIPTIONS: &[(&str, &str)] = &[
     ("Voices", "Available voice profiles and acoustic properties"),
     (
         "Voice Cloning",
-        "Zero-shot cloning, persisted profiles, and speaker verification",
+        "Reference-conditioned cloning, persisted profiles, and speaker verification",
     ),
     (
         "Voice Identity",

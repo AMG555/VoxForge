@@ -12,7 +12,7 @@ VoxForge supports multiple TTS and voice-cloning engines so you can trade off la
 | `kokoro` / `kokoro-v0_19` | Local Neural / ONNX + optional sidecar | No (curated voices) | High-quality local English/multilingual synthesis | Optional (sidecar) |
 | `piper-tts` / `piper-en-lessac-medium` | Local ONNX (native Piper C++ or Python) | No (preset voices) | Ultra-fast, lightweight offline CPU synthesis | No (optional for Python path) |
 | `pocket-tts` | CPU-first neural sidecar | Preset only with non-gated weights; **yes** with gated weights + HF auth | Fast CPU-only synthesis on low-RAM laptops | Yes (`pocket-tts==4.0.1`) |
-| `qwen3-tts` | Local Hybrid / Sidecar | **Yes** | Zero-shot cloning, cross-lingual DSP chain, expressive instruct | No (optional sidecar for higher fidelity) |
+| `qwen3-tts` | VoxForge Studio Engine (local Rust + optional neural sidecar) | **Yes**, only with a ready cloning-capable neural sidecar; explicit non-neural Tone Match opt-in otherwise | Reference-conditioned neural cloning via sidecar, cross-lingual DSP Tone Match (opt-in), expressive instruct | No Python for core synthesis; optional sidecar required for neural cloning |
 | `voxcpm2` | Optional isolated neural sidecar | **Yes** | High-fidelity 44.1 kHz multilingual cloning on 8 GB+ CUDA GPUs | Yes (isolated Python 3.10–3.12 + CUDA) |
 | `auto` | Router | Auto | SLA policy routing via `VoiceRouter` | Depends on target |
 

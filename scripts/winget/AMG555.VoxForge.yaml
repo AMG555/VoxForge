@@ -22,8 +22,9 @@ LicenseUrl: https://github.com/AMG555/VoxForge/blob/main/LICENSE
 ShortDescription: High-performance Neural Speech Synthesis & Voice Cloning Studio.
 Description: |
   VoxForge is a local neural speech workstation supporting OmniVoice, CosyVoice,
-  Piper, Kokoro, and Whisper with zero-shot 646-language voice cloning, broadcast
-  DSP mastering, built-in 19-tool MCP server, and SHA-256 verified auto-updates.
+  Piper, Kokoro, and Whisper with reference-conditioned voice cloning (neural
+  sidecar required, or explicit non-neural Tone Match opt-in), broadcast DSP
+  mastering, built-in 19-tool MCP server, and SHA-256 verified auto-updates.
 Tags:
   - tts
   - speech-synthesis

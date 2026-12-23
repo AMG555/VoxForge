@@ -300,6 +300,8 @@ export interface CloneVoicePayload {
   gender?: 'male' | 'female' | 'neutral';
   description?: string;
   metadata?: Record<string, string>;
+  /** Explicit opt-in to non-neural Tone Match (Edge-TTS + DSP) when no neural sidecar is ready. */
+  allow_tone_match?: boolean;
 }
 
 export interface RefineVoicePayload {
@@ -485,6 +487,8 @@ export interface RuntimeProfileSpec {
   requires_python: boolean;
   packages: string[];
   recommended: boolean;
+  requires_license_acknowledgment?: boolean;
+  license_notice?: string | null;
 }
 
 export interface HardwareAccelerator {
