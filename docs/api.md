@@ -73,6 +73,44 @@ Authorization: Bearer <api_key>
 
 ---
 
+### `POST /v1/audio/batch`
+
+Renders an ordered script (1–200 lines) into a downloadable stored ZIP. Each
+line uses the same engine/cloned-profile path as `/v1/audio/dub` and becomes a
+24 kHz, 16-bit, mono WAV at `audio/NNN-<slug>.wav`. The archive also contains
+`captions.srt` (unless `include_srt: false`) and `manifest.json` with per-line
+SHA-256, duration, and timing.
+
+#### Request Body
+```json
+{
+  "default_voice": "en-US-AriaNeural",
+  "gap_ms": 150,
+  "include_srt": true,
+  "zip_name": "scene-batch",
+  "lines": [
+    {"id": "scene-01", "text": "The harbor fog lifted before dawn."},
+    {"id": "scene-02", "voice": "en-US-GuyNeural", "text": "By noon, the bells were ringing."}
+  ]
+}
+```
+Line fields: `text` (required), optional `id`, `voice`, `speaker`,
+`speed`, `pitch`, `language` (BCP-47 or `AUTO`), `instruct`, `seed`. Limits:
+10,000 characters per line, 200,000 total characters (Unicode code points),
+and 20 minutes of rendered audio.
+
+#### Response
+- **Status:** `200 OK`
+- **Content-Type:** `application/zip`
+- **Headers:** `content-disposition: attachment; filename="<sanitized>.zip"`,
+  `x-voxforge-zip-sha256`, `x-voxforge-batch-lines`
+- **Validation errors:** `400` RFC 7807 (`empty-script`, `script-too-long`,
+  `empty-line`, `line-too-long`, `batch-too-large`, `missing-speaker`,
+  `invalid-parameter`); over-length rendered audio returns `413`
+  (`batch-too-long`).
+
+---
+
 ### `POST /v1/audio/speech/stream`
 
 Streams audio chunks in real-time using HTTP Chunked Transfer Encoding. Cuts time-to-first-byte (TTFB) down to `< 50ms`.
@@ -872,6 +910,40 @@ Any persistent profile ID or name can be passed directly to `POST /v1/audio/spee
 }
 ```
 
+
+### `POST /v1/voices/clean`
+
+Previews a cleaned reference clip for cloning without mutating the caller's
+audio or any stored profile. Stages: 80 Hz high-pass rumble filter, silence
+trim with padding, bounded peak normalization (max `+14 dB` boost), and 16-bit
+mono WAV encoding.
+
+#### Request Body
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `audio_base64` | string | required | Base64 or data-URI WAV/PCM, max 35 MB payload. |
+| `high_pass_hz` | number | `80` | `0`–`200` Hz; `0` disables. |
+| `trim_threshold_dbfs` | number | `-45` | `-70` to `-20` dBFS. |
+| `padding_ms` | integer | `50` | Capped at `500` ms. |
+| `target_peak_dbfs` | number | `-1.0` | `-12.0` to `-0.1` dBFS. |
+
+#### Response (`200 OK`)
+```json
+{
+  "audio_base64": "<cleaned 16-bit mono WAV>",
+  "sample_rate": 24000,
+  "original_metrics": { "duration_seconds": 2.5, "peak_dbfs": -13.1, "rms_dbfs": -23.4, "snr_estimate_db": 28.0, "clipping_detected": false, "is_silent": false },
+  "cleaned_metrics": { "duration_seconds": 1.24, "peak_dbfs": -1.0, "rms_dbfs": -11.3, "snr_estimate_db": 28.5, "clipping_detected": false, "is_silent": false },
+  "changes": ["Applied 80 Hz high-pass rumble filter", "Trimmed 1.26s of leading/trailing silence", "Peak normalized to -1.0 dBFS (+12.1 dB)"],
+  "trimmed_seconds": 1.26,
+  "gain_db": 12.07,
+  "original_preserved": true
+}
+```
+Silent clips return `400` (`silent-audio`); bad options return `400`
+(`invalid-parameter`); malformed audio returns `400` (`invalid-audio`). In the
+Voice Lab clone dialog, apply swaps the active reference to the cleaned WAV and
+**Restore original** recovers the byte-identical original clip.
 
 ---
 

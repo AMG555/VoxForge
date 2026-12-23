@@ -11,6 +11,12 @@ Clone any authorized voice from a short reference audio clip using VoxForge's ze
 - **Format**: WAV, MP3, OGG, FLAC, or M4A.
 - **Quality**: Clean speech, minimal background noise, 10–30 seconds recommended.
 - Check signal quality before cloning via `POST /v1/audio/check` or `POST /v1/voices/assess`.
+- Optional **Auto-Clean** (`POST /v1/voices/clean`, or the Auto-Clean button after
+  uploading a clip in the Voice Lab clone dialog) applies an 80 Hz high-pass
+  filter, trims head/tail silence with padding, and normalizes the peak with a
+  bounded boost. It is preview-only and non-destructive: **Apply** swaps the
+  reference to the cleaned WAV, and **Restore original** brings back the
+  byte-identical original clip. The original file is never overwritten.
 
 ---
 

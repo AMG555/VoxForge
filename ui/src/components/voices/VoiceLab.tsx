@@ -33,6 +33,8 @@ import {
   Globe,
   Radio,
   RotateCcw,
+  Eraser,
+  FileArchive,
 } from 'lucide-react';
 import { HardwareInfo, RuntimeEndpointStatus, RuntimeStatusResponse, Voice } from '../../types';
 import { isTauriRuntime, openExternalUrl } from '../../services/desktopBridge';
@@ -56,6 +58,7 @@ import {
 import { PronunciationModal } from './PronunciationModal';
 import { VoiceTipsModal } from './VoiceTipsModal';
 import { ManuscriptModal } from './ManuscriptModal';
+import { BatchRenderModal } from './BatchRenderModal';
 import { LanguageDialectBar } from './LanguageDialectBar';
 import { VoiceRoster, VoiceSortMode } from './VoiceRoster';
 import { VoiceDesignModal } from './VoiceDesignModal';
@@ -437,6 +440,39 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     recommendations: string[];
   } | null>(null);
   const [isAssessingQuality, setIsAssessingQuality] = useState<boolean>(false);
+  const [showBatchModal, setShowBatchModal] = useState<boolean>(false);
+
+  // Non-destructive reference auto-clean preview state
+  const [cleanPreview, setCleanPreview] = useState<{
+    audio_base64: string;
+    sample_rate: number;
+    original_metrics: {
+      duration_seconds: number; sample_rate: number; channels: number;
+      peak_dbfs: number; rms_dbfs: number; snr_estimate_db: number;
+      clipping_detected: boolean; is_silent: boolean;
+    };
+    cleaned_metrics: {
+      duration_seconds: number; sample_rate: number; channels: number;
+      peak_dbfs: number; rms_dbfs: number; snr_estimate_db: number;
+      clipping_detected: boolean; is_silent: boolean;
+    };
+    changes: string[];
+    trimmed_seconds: number;
+    gain_db: number;
+    original_preserved: boolean;
+  } | null>(null);
+  const [cleanPreviewUrl, setCleanPreviewUrl] = useState<string | null>(null);
+  const cleanPreviewUrlRef = useRef<string | null>(null);
+  const cleanPreviewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [isCleanPreviewPlaying, setIsCleanPreviewPlaying] = useState<boolean>(false);
+  const [isCleaningReference, setIsCleaningReference] = useState<boolean>(false);
+  const [cleanAppliedResult, setCleanAppliedResult] = useState<typeof cleanPreview>(null);
+  const [preCleanSnapshot, setPreCleanSnapshot] = useState<{
+    audioBase64: string;
+    cloneFileName: string;
+    assessment: typeof cloneAssessment;
+    audioQuality: AudioQualityAssessment | null;
+  } | null>(null);
 
   // Voice Design Studio State
   const [showDesignModal, setShowDesignModal] = useState<boolean>(false);
@@ -1954,6 +1990,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         }
 
         try {
+          clearCleanState();
           // Preprocess: 80Hz rumble cut, silence gating, -1.0 dBFS normalization, 24kHz 16-bit WAV
           const result = await AudioProcessor.preprocessForCloning(rawBlob);
           if (recordedAudioUrl) {
@@ -2040,7 +2077,130 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     }
   }, [isRecording, recordingSeconds]);
 
+  const wavBase64ToObjectUrl = (b64: string): string => {
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+  };
+
+  const releaseCleanPreviewUrl = () => {
+    if (cleanPreviewUrlRef.current) {
+      URL.revokeObjectURL(cleanPreviewUrlRef.current);
+      cleanPreviewUrlRef.current = null;
+    }
+    setCleanPreviewUrl(null);
+    setIsCleanPreviewPlaying(false);
+  };
+
+  const clearCleanPreview = () => {
+    releaseCleanPreviewUrl();
+    setCleanPreview(null);
+  };
+
+  const clearCleanState = () => {
+    clearCleanPreview();
+    setCleanAppliedResult(null);
+    setPreCleanSnapshot(null);
+  };
+
+  const handleCleanReference = async () => {
+    if (!cloneAudioBase64 || isCleaningReference) return;
+    setIsCleaningReference(true);
+    setCloneError(null);
+    setIsCleanPreviewPlaying(false);
+    try {
+      const res = await api.cleanReferenceAudio({ audio_base64: cloneAudioBase64 });
+      releaseCleanPreviewUrl();
+      const url = wavBase64ToObjectUrl(res.audio_base64);
+      cleanPreviewUrlRef.current = url;
+      setCleanPreviewUrl(url);
+      setCleanPreview(res);
+    } catch (err: any) {
+      setCloneError(err?.message || 'Auto-clean failed. Try again or keep the original clip.');
+    } finally {
+      setIsCleaningReference(false);
+    }
+  };
+
+  const handleApplyCleanReference = () => {
+    if (!cleanPreview || !cleanPreviewUrlRef.current) return;
+    const cleanedUrl = cleanPreviewUrlRef.current;
+    // Transfer ownership of the preview URL to the active reference; the
+    // original clip is snapshotted first so Restore is always lossless.
+    cleanPreviewUrlRef.current = null;
+    setCleanPreviewUrl(null);
+    setIsCleanPreviewPlaying(false);
+    setPreCleanSnapshot({
+      audioBase64: cloneAudioBase64,
+      cloneFileName,
+      assessment: cloneAssessment,
+      audioQuality,
+    });
+    if (recordedAudioUrl) URL.revokeObjectURL(recordedAudioUrl);
+    const cleaned = cleanPreview;
+    const m = cleaned.cleaned_metrics;
+    const rating: 'excellent' | 'good' | 'fair' | 'noisy' = m.clipping_detected
+      ? 'fair'
+      : m.snr_estimate_db >= 25
+        ? 'excellent'
+        : m.snr_estimate_db >= 15
+          ? 'good'
+          : 'fair';
+    setRecordedAudioUrl(cleanedUrl);
+    setCloneAudioBase64(cleaned.audio_base64);
+    autoDetectionAttemptRef.current = cleaned.audio_base64;
+    setCloneFileName(`${cloneFileName ? cloneFileName.replace(/ \(Auto-cleaned\)$/, '') : 'Reference clip'} (Auto-cleaned)`);
+    setCleanAppliedResult(cleaned);
+    setCleanPreview(null);
+    setCloneAssessment({
+      duration_seconds: m.duration_seconds,
+      sample_rate: m.sample_rate,
+      channels: m.channels,
+      peak_dbfs: m.peak_dbfs,
+      rms_dbfs: m.rms_dbfs,
+      snr_estimate_db: m.snr_estimate_db,
+      clipping_detected: m.clipping_detected,
+      is_silent: m.is_silent,
+      clarity_rating: rating,
+      recommendations: cleaned.changes,
+    });
+    setAudioQuality({
+      durationSeconds: m.duration_seconds,
+      durationQuality: m.duration_seconds < 5 ? 'short' : m.duration_seconds > 20 ? 'long' : 'optimal',
+      durationMessage: `${m.duration_seconds.toFixed(1)}s cleaned reference`,
+      peakDbfs: m.peak_dbfs,
+      rmsDbfs: m.rms_dbfs,
+      snrEstimateDb: m.snr_estimate_db,
+      clarityRating: rating,
+      clarityMessage: 'Auto-cleaned reference clip',
+      clippingDetected: m.clipping_detected,
+      isSilent: m.is_silent,
+      sampleRate: m.sample_rate,
+      channelCount: m.channels,
+    });
+  };
+
+  const handleRestoreCleanReference = () => {
+    if (!preCleanSnapshot) return;
+    const snap = preCleanSnapshot;
+    if (recordedAudioUrl) URL.revokeObjectURL(recordedAudioUrl);
+    // Blob URLs are revoked on apply, so rebuild a fresh object URL from the
+    // snapshotted original WAV bytes instead of resurrecting a dead URL.
+    setRecordedAudioUrl(wavBase64ToObjectUrl(snap.audioBase64));
+    setCloneAudioBase64(snap.audioBase64);
+    autoDetectionAttemptRef.current = snap.audioBase64;
+    setCloneFileName(snap.cloneFileName);
+    setCloneAssessment(snap.assessment);
+    setAudioQuality(snap.audioQuality);
+    setPreCleanSnapshot(null);
+    setCleanAppliedResult(null);
+    setCleanPreview(null);
+    setIsCleanPreviewPlaying(false);
+  };
+
   const resetRecording = () => {
+    clearCleanState();
     cleanupMicMonitoring();
     if (recordedAudioUrl) {
       URL.revokeObjectURL(recordedAudioUrl);
@@ -2135,6 +2295,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         return;
       }
 
+      clearCleanState();
       setCloneFileName(file.name);
       setCloneError(null);
       setPreviewError(null);
@@ -2190,6 +2351,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         bytes[i] = byteString.charCodeAt(i);
       }
       const rawBlob = new Blob([bytes], { type: fetched.content_type || 'audio/wav' });
+      clearCleanState();
       try {
         const result = await AudioProcessor.preprocessForCloning(rawBlob);
         if (recordedAudioUrl) URL.revokeObjectURL(recordedAudioUrl);
@@ -2462,6 +2624,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     try {
       setCloneError(null);
       setPreviewError(null);
+      clearCleanState();
       const demo = await AudioProcessor.createDemoReferenceSample(type);
       if (recordedAudioUrl) URL.revokeObjectURL(recordedAudioUrl);
       setRecordedAudioUrl(URL.createObjectURL(demo.wavBlob));
@@ -2692,6 +2855,17 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   >
                     <BookOpen className="w-3.5 h-3.5 text-content-muted" />
                     <span>Audiobook Manuscript</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowBatchModal(true);
+                      setShowToolsMenu(false);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-content-secondary hover:text-content hover:bg-elevated text-left"
+                  >
+                    <FileArchive className="w-3.5 h-3.5 text-content-muted" />
+                    <span>Batch Render (ZIP + SRT)</span>
                   </button>
                   <button
                     type="button"
@@ -5439,6 +5613,134 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       )}
                     </div>
                   )}
+
+                  {/* Non-destructive server-side Auto-Clean preview/apply */}
+                  {cloneAudioBase64 && (
+                    <div
+                      data-testid="auto-clean-panel"
+                      className="bg-well border border-line rounded-lg px-3 py-2.5 text-2xs font-mono space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-content-secondary">
+                          <Eraser className="w-3.5 h-3.5 text-content" />
+                          <span className="text-content font-semibold">Auto-clean reference</span>
+                          <span className="text-content-muted hidden sm:inline">· rumble cut, silence trim, peak normalize</span>
+                        </div>
+                        {!cleanPreview && !preCleanSnapshot && (
+                          <button
+                            type="button"
+                            data-testid="auto-clean-reference"
+                            onClick={() => void handleCleanReference()}
+                            disabled={isCleaningReference}
+                            className="vf-btn h-7 px-2.5 text-2xs disabled:opacity-50"
+                          >
+                            {isCleaningReference ? (
+                              <>
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                                <span>Cleaning…</span>
+                              </>
+                            ) : (
+                              <>
+                                <Eraser className="w-3 h-3" />
+                                <span>Preview clean</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+
+                      {cleanPreview && cleanPreviewUrl && (
+                        <div
+                          data-testid="auto-clean-preview"
+                          className="rounded-md border border-line bg-surface p-2.5 space-y-2"
+                        >
+                          <div className="text-content-secondary">
+                            Preview only — original clip stays untouched until you apply.
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-0.5 text-content-muted">
+                            <span>
+                              Before: {cleanPreview.original_metrics.duration_seconds.toFixed(2)}s · peak{' '}
+                              {cleanPreview.original_metrics.peak_dbfs.toFixed(1)} dBFS · SNR{' '}
+                              {cleanPreview.original_metrics.snr_estimate_db.toFixed(1)} dB
+                            </span>
+                            <span className="text-content-secondary">
+                              After: {cleanPreview.cleaned_metrics.duration_seconds.toFixed(2)}s · peak{' '}
+                              {cleanPreview.cleaned_metrics.peak_dbfs.toFixed(1)} dBFS · SNR{' '}
+                              {cleanPreview.cleaned_metrics.snr_estimate_db.toFixed(1)} dB
+                            </span>
+                          </div>
+                          {cleanPreview.changes.length > 0 && (
+                            <ul className="space-y-0.5 text-content-secondary">
+                              {cleanPreview.changes.map((change, idx) => (
+                                <li key={idx}>· {change}</li>
+                              ))}
+                            </ul>
+                          )}
+                          <audio
+                            ref={cleanPreviewAudioRef}
+                            src={cleanPreviewUrl}
+                            preload="metadata"
+                            onPlay={() => setIsCleanPreviewPlaying(true)}
+                            onPause={() => setIsCleanPreviewPlaying(false)}
+                            onEnded={() => setIsCleanPreviewPlaying(false)}
+                            onError={() => setIsCleanPreviewPlaying(false)}
+                            className="hidden"
+                          />
+                          <StudioAudioDeck
+                            audioElement={cleanPreviewAudioRef.current}
+                            src={cleanPreviewUrl}
+                            isPlaying={isCleanPreviewPlaying}
+                            compact
+                          />
+                          <div className="flex flex-wrap items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={clearCleanPreview}
+                              className="vf-btn h-7 px-2.5 text-2xs"
+                            >
+                              Discard preview
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="auto-clean-apply"
+                              onClick={handleApplyCleanReference}
+                              className="vf-btn vf-btn-primary h-7 px-2.5 text-2xs"
+                            >
+                              <Check className="w-3 h-3" />
+                              <span>Use cleaned reference</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {preCleanSnapshot && cleanAppliedResult && (
+                        <div
+                          data-testid="auto-clean-applied"
+                          className="rounded-md border border-success/25 bg-success/5 p-2.5 space-y-1.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-success">
+                              Cleaned clip is active. Original clip is kept in memory until you restore or load a new reference.
+                            </span>
+                            <button
+                              type="button"
+                              data-testid="auto-clean-restore"
+                              onClick={handleRestoreCleanReference}
+                              className="vf-btn h-7 px-2.5 text-2xs shrink-0"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Restore original</span>
+                            </button>
+                          </div>
+                          {cleanAppliedResult.changes.length > 0 && (
+                            <div className="text-content-muted">
+                              {cleanAppliedResult.changes.join(' · ')}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Step 3: Transcript Sync (Collapsed 1-liner when auto-matched to Guided Script) */}
@@ -5820,6 +6122,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           setText(chapterText);
           setSpokenPrompt(chapterText);
         }}
+      />
+
+      {/* Batch script/CSV renderer */}
+      <BatchRenderModal
+        isOpen={showBatchModal}
+        onClose={() => setShowBatchModal(false)}
+        voices={localVoices}
+        defaultVoiceId={selectedVoiceId}
       />
 
       {/* Voice Optimization & Realism Tips Modal */}

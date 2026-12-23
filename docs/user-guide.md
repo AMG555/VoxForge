@@ -291,6 +291,11 @@ Clicking **"Clone New Voice"** launches the studio voice cloning interface:
 4. **Persistent Profile Storage**:
    - Cloned voices are synchronized immediately with browser local storage (`voxforge_custom_voices`) and the backend SQLite/Postgres database.
    - Cloned profiles appear instantly in the Voice Lab directory and in DAG Canvas `VoiceAssigner` dropdown menus.
+5. **Auto-Clean Preview (Non-Destructive)**: After loading a reference clip, use **Auto-Clean reference** to preview an 80 Hz high-pass, silence-trimmed, peak-normalized copy with before/after metrics. **Apply** swaps the active reference to the cleaned WAV; **Restore original** brings back the byte-identical original clip. The source file is never overwritten.
+
+#### Batch Render & Timeline Tags
+- **Tools → Batch Render (ZIP + SRT)**: Paste plain text, CSV/TSV (e.g. `id,voice,text`), or upload a script file; preview the parsed lines, render a ZIP of 24 kHz WAVs plus `captions.srt` and `manifest.json`, download it, and verify the displayed SHA-256. Edge-TTS lines require accepting the cloud-relay disclosure first.
+- **Timeline Insert Line**: Typing `[` opens paralinguistic tag suggestions (`[laugh]`, `[sigh]`, `[gasp]`, `[whisper]`, `[/whisper]`, `[pause:350ms]`). **Tab** or click inserts the highlighted tag; **Escape** dismisses the menu.
 
 ---
 

@@ -5,6 +5,7 @@
 //! | GET    | `/v1/voices/profiles`        | List all persistent voice profiles      |
 //! | POST   | `/v1/voices/clone`           | Clone a voice from reference audio      |
 //! | POST   | `/v1/voices/profiles/{id}/refine` | Refine an existing voice profile   |
+//! | POST   | `/v1/voices/clean`           | Preview a non-destructive cleaned reference clip |
 //! | GET    | `/v1/voices/profiles/{id}`   | Retrieve a specific voice profile       |
 //! | DELETE | `/v1/voices/profiles/{id}`   | Delete a voice profile                  |
 
@@ -1335,6 +1336,298 @@ pub async fn assess_reference_audio(
     }))
 }
 
+/// Maximum reference payload accepted by the cleaner (same cap as `/v1/voices/assess`).
+const MAX_REFERENCE_PAYLOAD_BYTES: usize = 35 * 1024 * 1024;
+/// Soft ceiling on boost gain so room tone is never amplified into hiss.
+const MAX_CLEAN_BOOST_DB: f32 = 14.0;
+
+#[derive(Debug, Deserialize)]
+pub struct CleanReferenceRequest {
+    /// Base64 (or data-URI) WAV/PCM reference clip. The original bytes are never mutated.
+    pub audio_base64: String,
+    /// High-pass rumble cutoff in Hz. Defaults to 80 Hz; `0` disables the filter.
+    #[serde(default)]
+    pub high_pass_hz: Option<f32>,
+    /// Silence-trim threshold in dBFS. Defaults to -45 dBFS.
+    #[serde(default)]
+    pub trim_threshold_dbfs: Option<f32>,
+    /// Padding retained around detected speech when trimming (ms). Defaults to 50 ms.
+    #[serde(default)]
+    pub padding_ms: Option<u32>,
+    /// Target peak in dBFS after normalization. Defaults to -1.0 dBFS.
+    #[serde(default)]
+    pub target_peak_dbfs: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ReferenceClipMetrics {
+    pub duration_seconds: f64,
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub peak_dbfs: f32,
+    pub rms_dbfs: f32,
+    pub snr_estimate_db: f32,
+    pub clipping_detected: bool,
+    pub is_silent: bool,
+}
+
+impl ReferenceClipMetrics {
+    fn from_pcm(samples: &[i16], sample_rate: u32) -> Self {
+        let m = AudioAnalyzer::analyze_pcm16(samples, sample_rate, 1);
+        Self {
+            duration_seconds: m.duration_seconds,
+            sample_rate: m.sample_rate,
+            channels: 1,
+            peak_dbfs: m.peak_dbfs,
+            rms_dbfs: m.rms_dbfs,
+            snr_estimate_db: m.snr_estimate_db,
+            clipping_detected: m.clipping_samples_count > 0,
+            is_silent: m.is_silent,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct CleanReferenceResponse {
+    /// Base64-encoded 24 kHz-or-source-rate 16-bit mono WAV of the cleaned clip.
+    pub audio_base64: String,
+    pub sample_rate: u32,
+    pub original_metrics: ReferenceClipMetrics,
+    pub cleaned_metrics: ReferenceClipMetrics,
+    /// Human-readable summary of the applied stages.
+    pub changes: Vec<String>,
+    /// Seconds removed from head/tail silence.
+    pub trimmed_seconds: f64,
+    /// Net peak-normalization gain applied (dB).
+    pub gain_db: f32,
+    /// True: cleaning is preview-only and the caller decides whether to use it.
+    pub original_preserved: bool,
+}
+
+/// Apply peak normalization with a bounded upward gain so near-silent room
+/// tone is not boosted into audible hiss. Attenuation is always allowed.
+fn normalize_peak_limited(samples: &mut [i16], target_peak_dbfs: f32) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let peak_abs = samples.iter().map(|&s| (s as i32).abs()).max().unwrap_or(0);
+    if peak_abs < 16 {
+        return 0.0;
+    }
+    let target_linear = 10f32.powf(target_peak_dbfs.clamp(-12.0, -0.1) / 20.0);
+    let current_linear = peak_abs as f32 / 32768.0;
+    let mut gain = target_linear / current_linear.max(1e-6);
+    let max_boost = 10f32.powf(MAX_CLEAN_BOOST_DB / 20.0);
+    if gain > max_boost {
+        gain = max_boost;
+    }
+    // Never clip: attenuation is fine, but a boosted sample is clamped.
+    let gain_db = 20.0 * gain.log10();
+    if (gain - 1.0).abs() < 0.001 {
+        return 0.0;
+    }
+    for sample in samples.iter_mut() {
+        let scaled = (*sample as f32 * gain).round();
+        if scaled.is_finite() {
+            *sample = scaled.clamp(-32768.0, 32767.0) as i16;
+        }
+    }
+    gain_db
+}
+
+/// `POST /v1/voices/clean` — preview a cleaned reference clip for cloning.
+///
+/// Stages: 80 Hz high-pass rumble cut, silence trim with VAD padding, bounded
+/// peak normalization and 16-bit mono WAV encoding. This endpoint is
+/// non-destructive: it never writes a profile or mutates the submitted clip.
+/// The UI keeps the original bytes in memory so the user can A/B preview and
+/// restore the original before cloning.
+pub async fn clean_reference_audio(
+    Json(body): Json<CleanReferenceRequest>,
+) -> Result<Json<CleanReferenceResponse>, (StatusCode, Json<ProblemDetails>)> {
+    let instance = "/v1/voices/clean";
+    if body.audio_base64.trim().is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/empty-payload".to_string(),
+                title: "Missing Audio Payload".to_string(),
+                status: 400,
+                detail: "The 'audio_base64' field must not be empty".to_string(),
+                instance: instance.to_string(),
+            }),
+        ));
+    }
+    if body.audio_base64.len() > MAX_REFERENCE_PAYLOAD_BYTES {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/payload-too-large".to_string(),
+                title: "Audio Payload Too Large".to_string(),
+                status: 400,
+                detail: "Reference audio payload exceeds maximum permitted size (35MB)".to_string(),
+                instance: instance.to_string(),
+            }),
+        ));
+    }
+
+    let (mut samples, sample_rate, _channels) =
+        decode_b64_to_pcm(&body.audio_base64).map_err(|detail| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/invalid-audio".to_string(),
+                    title: "Invalid Audio Input".to_string(),
+                    status: 400,
+                    detail,
+                    instance: instance.to_string(),
+                }),
+            )
+        })?;
+
+    if sample_rate == 0 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/invalid-audio".to_string(),
+                title: "Invalid Audio Input".to_string(),
+                status: 400,
+                detail: "Audio sample rate cannot be zero".to_string(),
+                instance: instance.to_string(),
+            }),
+        ));
+    }
+
+    let original_metrics = ReferenceClipMetrics::from_pcm(&samples, sample_rate);
+    if original_metrics.is_silent || samples.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/silent-audio".to_string(),
+                title: "Silent Reference Clip".to_string(),
+                status: 400,
+                detail: "The clip is silent or muted — there is no speech to clean.".to_string(),
+                instance: instance.to_string(),
+            }),
+        ));
+    }
+
+    let high_pass_hz = body.high_pass_hz.unwrap_or(80.0);
+    if !high_pass_hz.is_finite() || !(0.0..=200.0).contains(&high_pass_hz) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                title: "Invalid High-Pass Cutoff".to_string(),
+                status: 400,
+                detail: "'high_pass_hz' must be between 0 and 200 Hz".to_string(),
+                instance: instance.to_string(),
+            }),
+        ));
+    }
+    let trim_threshold_dbfs = body.trim_threshold_dbfs.unwrap_or(-45.0);
+    if !trim_threshold_dbfs.is_finite() || !(-70.0..=-20.0).contains(&trim_threshold_dbfs) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                title: "Invalid Trim Threshold".to_string(),
+                status: 400,
+                detail: "'trim_threshold_dbfs' must be between -70 and -20 dBFS".to_string(),
+                instance: instance.to_string(),
+            }),
+        ));
+    }
+    let padding_ms = body.padding_ms.unwrap_or(50).min(500);
+    let target_peak_dbfs = body.target_peak_dbfs.unwrap_or(-1.0);
+    if !target_peak_dbfs.is_finite() || !(-12.0..=-0.1).contains(&target_peak_dbfs) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                title: "Invalid Target Peak".to_string(),
+                status: 400,
+                detail: "'target_peak_dbfs' must be between -12.0 and -0.1 dBFS".to_string(),
+                instance: instance.to_string(),
+            }),
+        ));
+    }
+
+    let mut changes: Vec<String> = Vec::new();
+
+    if high_pass_hz > 0.0 {
+        voxforge_audio::ParametricEq::high_pass(&mut samples, sample_rate, high_pass_hz);
+        changes.push(format!(
+            "Applied {high_pass_hz:.0} Hz high-pass rumble filter"
+        ));
+    }
+
+    let before_trim = samples.len();
+    let trimmed = voxforge_audio::SilenceTrimmer::trim(
+        &samples,
+        sample_rate,
+        trim_threshold_dbfs,
+        padding_ms,
+    );
+    let trimmed_seconds;
+    if trimmed.is_empty() {
+        // Silence truncation would consume the whole clip; keep the unfiltered
+        // speech and let normalization proceed rather than returning nothing.
+        trimmed_seconds = 0.0;
+        changes.push("Skipped silence trim (no voiced window crossed the threshold)".to_string());
+    } else {
+        let removed = before_trim.saturating_sub(trimmed.len());
+        trimmed_seconds = removed as f64 / sample_rate as f64;
+        if removed > 0 {
+            changes.push(format!(
+                "Trimmed {:.2}s of leading/trailing silence",
+                trimmed_seconds
+            ));
+        }
+        samples = trimmed;
+    }
+
+    let gain_db = normalize_peak_limited(&mut samples, target_peak_dbfs);
+    if gain_db.abs() >= 0.05 {
+        changes.push(format!(
+            "Peak normalized to {:.1} dBFS ({:+.1} dB)",
+            target_peak_dbfs, gain_db
+        ));
+    }
+
+    let wav_bytes =
+        voxforge_audio::WavEncoder::encode_pcm_to_wav_with_precision(&samples, sample_rate, 1, 16)
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(ProblemDetails {
+                        problem_type: "https://voxforge.org/errors/encoding-failure".to_string(),
+                        title: "Audio Encoding Error".to_string(),
+                        status: 500,
+                        detail: e.to_string(),
+                        instance: instance.to_string(),
+                    }),
+                )
+            })?;
+
+    let cleaned_metrics = ReferenceClipMetrics::from_pcm(&samples, sample_rate);
+    if changes.is_empty() {
+        changes
+            .push("Clip was already clean — encoded as standardized 16-bit mono WAV".to_string());
+    }
+
+    Ok(Json(CleanReferenceResponse {
+        audio_base64: base64_encode(&wav_bytes),
+        sample_rate,
+        original_metrics,
+        cleaned_metrics,
+        changes,
+        trimmed_seconds,
+        gain_db,
+        original_preserved: true,
+    }))
+}
+
 #[derive(Debug, Deserialize)]
 pub struct VerifyVoiceRequest {
     /// Base64-encoded reference audio clip (or original sample).
@@ -2538,6 +2831,89 @@ mod tests {
         assert!(!unknown.is_same_speaker);
         assert_eq!(unknown.basis, "profile_metadata_missing");
         assert!(unknown.pitch_match_percent.is_none());
+    }
+
+    fn reference_clip_with_silence_and_quiet_tone() -> String {
+        let sr = 24_000u32;
+        let mut pcm: Vec<i16> = vec![0; sr as usize];
+        // 1s mid-level 440Hz + 880Hz tone so VAD detects voiced content.
+        for i in 0..sr {
+            let t = i as f32 / sr as f32;
+            let s = (2.0 * std::f32::consts::PI * 440.0 * t).sin() * 0.24
+                + (2.0 * std::f32::consts::PI * 880.0 * t).sin() * 0.08;
+            // Small energy modulation so quality heuristics see "speech-like" frames.
+            let env = 0.65 + 0.35 * (2.0 * std::f32::consts::PI * 4.0 * t).sin().abs();
+            pcm.push((s * env * 32767.0) as i16);
+        }
+        pcm.extend(std::iter::repeat_n(0i16, sr as usize));
+        let wav = voxforge_audio::WavEncoder::encode_pcm16_to_wav(&pcm, sr, 1).unwrap();
+        base64_encode(&wav)
+    }
+
+    #[tokio::test]
+    async fn test_clean_reference_trims_normalizes_and_preserves_original() {
+        let original = reference_clip_with_silence_and_quiet_tone();
+        let original_bytes = decode_b64_bytes(&original).unwrap();
+
+        let res = clean_reference_audio(Json(CleanReferenceRequest {
+            audio_base64: original.clone(),
+            high_pass_hz: None,
+            trim_threshold_dbfs: None,
+            padding_ms: Some(10),
+            target_peak_dbfs: None,
+        }))
+        .await
+        .expect("clean must succeed")
+        .0;
+
+        assert!(res.original_preserved);
+        assert!(
+            res.trimmed_seconds > 1.0,
+            "expected trailing/leading silence trimmed, got {}",
+            res.trimmed_seconds
+        );
+        assert!(res.cleaned_metrics.duration_seconds < res.original_metrics.duration_seconds);
+        assert!(
+            (res.cleaned_metrics.peak_dbfs - (-1.0)).abs() < 0.5,
+            "peak was {}",
+            res.cleaned_metrics.peak_dbfs
+        );
+        assert!(res.gain_db > 0.0);
+        assert!(!res.changes.is_empty());
+        assert_eq!(&decode_b64_bytes(&res.audio_base64).unwrap()[0..4], b"RIFF");
+
+        // The submitted clip bytes and the original profile inputs stay untouched.
+        assert_eq!(decode_b64_bytes(&original).unwrap(), original_bytes);
+    }
+
+    #[tokio::test]
+    async fn test_clean_reference_rejects_silent_and_bad_options() {
+        let silent_wav =
+            voxforge_audio::WavEncoder::encode_pcm16_to_wav(&vec![0i16; 24_000], 24_000, 1)
+                .unwrap();
+        let silent = base64_encode(&silent_wav);
+        let err = clean_reference_audio(Json(CleanReferenceRequest {
+            audio_base64: silent,
+            high_pass_hz: None,
+            trim_threshold_dbfs: None,
+            padding_ms: None,
+            target_peak_dbfs: None,
+        }))
+        .await
+        .expect_err("silent clip must be rejected");
+        assert_eq!(err.0, StatusCode::BAD_REQUEST);
+
+        let clip = reference_clip_with_silence_and_quiet_tone();
+        let bad = clean_reference_audio(Json(CleanReferenceRequest {
+            audio_base64: clip,
+            high_pass_hz: Some(900.0),
+            trim_threshold_dbfs: None,
+            padding_ms: None,
+            target_peak_dbfs: None,
+        }))
+        .await
+        .expect_err("invalid high-pass must be rejected");
+        assert_eq!(bad.0, StatusCode::BAD_REQUEST);
     }
 
     #[test]

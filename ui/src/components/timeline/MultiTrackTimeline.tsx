@@ -53,6 +53,7 @@ interface MultiTrackTimelineProps {
 }
 
 const DEFAULT_TRACK_COLORS = ['#F5A524', '#A1A1AA', '#8B8B93', '#B0B0B8', '#7A7A82'];
+const TIMELINE_TAG_SUGGESTIONS = ['[laugh]', '[sigh]', '[gasp]', '[cough]', '[whisper]', '[/whisper]', '[pause:350ms]'];
 
 function audioBufferToWav(buffer: AudioBuffer): Blob {
   const numOfChan = buffer.numberOfChannels;
@@ -202,6 +203,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   const [timelineStatus, setTimelineStatus] = useState<{ text: string; isError?: boolean } | null>(null);
   const [playingClipId, setPlayingClipId] = useState<string | null>(null);
   const [newClipText, setNewClipText] = useState<string>('');
+  const [tagMenuDismissed, setTagMenuDismissed] = useState<boolean>(false);
   const [activeTrackIdForAdd, setActiveTrackIdForAdd] = useState<string>(tracks[0]?.id || '');
   const [clipWaveforms, setClipWaveforms] = useState<Record<string, number[]>>({});
   const [editingClip, setEditingClip] = useState<{
@@ -691,6 +693,23 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     return pan < 0 ? `L${Math.round(Math.abs(pan) * 100)}` : `R${Math.round(pan * 100)}`;
   };
 
+  const openTagMatch = !tagMenuDismissed ? /(?:^|\s)(\[[^\]]*)$/.exec(newClipText) : null;
+  const timelineTagQuery = openTagMatch ? openTagMatch[1].toLowerCase() : null;
+  const timelineTagSuggestions =
+    timelineTagQuery !== null
+      ? TIMELINE_TAG_SUGGESTIONS.filter((tag) => tag.toLowerCase().startsWith(timelineTagQuery))
+      : [];
+
+  const applyTimelineTagSuggestion = (tag: string) => {
+    setNewClipText((prev) => {
+      const match = /(?:^|\s)(\[[^\]]*)$/.exec(prev);
+      if (!match) return prev.trimEnd() ? `${prev.trimEnd()} ${tag} ` : `${tag} `;
+      const tokenStart = match.index + (match[0].length - match[1].length);
+      return `${prev.slice(0, tokenStart)}${tag} `;
+    });
+    setTagMenuDismissed(true);
+  };
+
   return (
     <div className="flex-1 flex flex-col h-full bg-app text-content select-none overflow-hidden">
       {/* Master Transport Toolbar */}
@@ -807,17 +826,68 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
           size="sm"
           className="w-40 sm:w-44"
         />
-        <input
-          type="text"
-          aria-label="Dialogue line to add"
-          value={newClipText}
-          onChange={(e) => setNewClipText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') handleAddClip(activeTrackIdForAdd);
-          }}
-          placeholder="Type dialogue line to place at playhead or track end…"
-          className="vf-input flex-1 min-w-[160px] h-8 px-3 text-xs select-text"
-        />
+        <div className="relative flex-1 min-w-[160px]">
+          <input
+            type="text"
+            aria-label="Dialogue line to add"
+            aria-autocomplete="list"
+            aria-expanded={timelineTagSuggestions.length > 0}
+            aria-controls="timeline-tag-suggestions"
+            data-testid="timeline-clip-input"
+            value={newClipText}
+            onChange={(e) => {
+              setNewClipText(e.target.value);
+              setTagMenuDismissed(false);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && timelineTagSuggestions.length > 0) {
+                e.preventDefault();
+                setTagMenuDismissed(true);
+                return;
+              }
+              if (e.key === 'Tab' && !e.shiftKey && timelineTagSuggestions.length > 0) {
+                e.preventDefault();
+                applyTimelineTagSuggestion(timelineTagSuggestions[0]);
+                return;
+              }
+              if (e.key === 'Enter') handleAddClip(activeTrackIdForAdd);
+            }}
+            placeholder="Type dialogue line… type [ for tags like [laugh] or [pause:350ms]"
+            className="vf-input w-full min-w-[160px] h-8 px-3 text-xs select-text"
+          />
+          {timelineTagSuggestions.length > 0 && (
+            <div
+              id="timeline-tag-suggestions"
+              role="listbox"
+              aria-label="Paralinguistic tag suggestions"
+              data-testid="timeline-tag-suggestions"
+              className="absolute left-0 top-full mt-1 w-56 rounded-md bg-surface border border-line-strong shadow-elev2 p-1 z-40 space-y-0.5"
+            >
+              <div className="px-2 py-1 text-2xs font-mono text-content-muted">
+                Insert tag · Tab or click
+              </div>
+              {timelineTagSuggestions.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  role="option"
+                  aria-selected={false}
+                  data-testid={`timeline-tag-${tag.replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase()}`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => applyTimelineTagSuggestion(tag)}
+                  className="w-full text-left px-2 py-1.5 rounded text-2xs font-mono text-content-secondary hover:text-content hover:bg-elevated"
+                >
+                  {tag}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <datalist id="timeline-paralinguistic-tags">
+          {TIMELINE_TAG_SUGGESTIONS.map((tag) => (
+            <option key={tag} value={tag} />
+          ))}
+        </datalist>
         <button
           type="button"
           onClick={() => handleAddClip(activeTrackIdForAdd)}
@@ -847,6 +917,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
           <input
             type="text"
             aria-label="Edit clip dialogue"
+            list="timeline-paralinguistic-tags"
             value={editingClip.text}
             onChange={(e) => setEditingClip({ ...editingClip, text: e.target.value })}
             onKeyDown={(e) => {

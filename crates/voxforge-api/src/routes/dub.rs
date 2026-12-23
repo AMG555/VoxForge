@@ -243,112 +243,22 @@ pub async fn dub_script(
         let speed = line.speed.unwrap_or(1.0).clamp(0.25, 4.0);
         let pitch = line.pitch.unwrap_or(0.0).clamp(-50.0, 50.0);
 
-        // Try cloned profile first, then fall back to standard engine resolution.
-        let (pcm_raw, src_rate) =
-            if let Some(profile) = state.voice_profiles.find(&line.speaker).await {
-                // Prefer the profile's own engine when it supports cloning, else
-                // fall back to qwen3-tts. Falling through to registry lookup with
-                // the profile id as speaker produced a confusing 404.
-                let target_engine = match state.engine_registry.get(&profile.engine_id).await {
-                    Some(e) if e.supports_cloning() => Some(e),
-                    Some(_) | None => {
-                        tracing::warn!(
-                            profile_id = %profile.id,
-                            engine_id = %profile.engine_id,
-                            "Profile engine cannot clone; falling back to qwen3-tts for dubbing"
-                        );
-                        state
-                            .engine_registry
-                            .get("qwen3-tts")
-                            .await
-                            .filter(|e| e.supports_cloning())
-                    }
-                };
-
-                if let Some(eng) = target_engine {
-                    let eff_lang = line
-                        .language
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("AUTO"))
-                        .map(voxforge_engine::qwen3::normalize_cloned_target_language);
-                    let profile_lang = profile.language.trim();
-                    let profile_lang_opt = (!profile_lang.is_empty()
-                        && !profile_lang.eq_ignore_ascii_case("AUTO"))
-                    .then_some(profile_lang);
-                    let pron_lang = eff_lang
-                        .as_deref()
-                        .or(profile_lang_opt)
-                        .map(str::to_string)
-                        .or_else(|| {
-                            voxforge_engine::qwen3::resolve_pronunciation_language(None, &line.text)
-                        });
-                    let req = voxforge_core::models::ClonedSynthesisRequest {
-                        text: state
-                            .pronunciation
-                            .process_with_language(&line.text, pron_lang.as_deref()),
-                        profile: profile.clone(),
-                        speed,
-                        pitch,
-                        format,
-                        language: eff_lang,
-                        instruct: line.instruct.clone(),
-                        num_step: None,
-                        seed: line.seed,
-                        precision: body.precision,
-                        preprocess_prompt: None,
-                        split_sentences: None,
-                        sentence_pause_ms: None,
-                        isolate_vocals: None,
-                        mastering: None,
-                        mastering_profile: None,
-                    };
-                    eng.synthesize_cloned_hq(&req)
-                        .await
-                        .map(|(c, _)| (c.pcm_data, c.sample_rate))
-                        .map_err(|e| {
-                            // A failed line must fail the whole request, not
-                            // vanish into an empty segment.
-                            let status = match &e {
-                                VoxForgeError::Config(_) => StatusCode::UNPROCESSABLE_ENTITY,
-                                _ => StatusCode::INTERNAL_SERVER_ERROR,
-                            };
-                            (
-                                status,
-                                Json(ProblemDetails {
-                                    problem_type: "https://voxforge.org/errors/synthesis-failure"
-                                        .to_string(),
-                                    title: "Dubbing Synthesis Failed".to_string(),
-                                    status: status.as_u16(),
-                                    detail: e.to_string(),
-                                    instance: "/v1/audio/dub".to_string(),
-                                }),
-                            )
-                        })?
-                } else {
-                    synthesize_via_registry(
-                        &state,
-                        &line.speaker,
-                        &line.text,
-                        line.language.as_deref(),
-                        speed,
-                        pitch,
-                        format,
-                    )
-                    .await?
-                }
-            } else {
-                synthesize_via_registry(
-                    &state,
-                    &line.speaker,
-                    &line.text,
-                    line.language.as_deref(),
-                    speed,
-                    pitch,
-                    format,
-                )
-                .await?
-            };
+        let (pcm_raw, src_rate) = synthesize_script_line(
+            &state,
+            ScriptLineSynthesis {
+                speaker: &line.speaker,
+                text: &line.text,
+                language: line.language.as_deref(),
+                instruct: line.instruct.as_deref(),
+                speed,
+                pitch,
+                seed: line.seed,
+                precision: body.precision,
+                format,
+                instance: "/v1/audio/dub",
+            },
+        )
+        .await?;
 
         // Engines do not share one sample rate (Piper renders 22.05 kHz), and a dub
         // can mix speakers from different engines into a single buffer. Resample each
@@ -518,6 +428,125 @@ pub async fn dub_script(
     }))
 }
 
+/// Parameters for synthesizing one script line, shared by dubbing and batch renders.
+pub(crate) struct ScriptLineSynthesis<'a> {
+    pub speaker: &'a str,
+    pub text: &'a str,
+    pub language: Option<&'a str>,
+    pub instruct: Option<&'a str>,
+    pub speed: f32,
+    pub pitch: f32,
+    pub seed: Option<u64>,
+    pub precision: Option<u16>,
+    pub format: AudioContainerFormat,
+    pub instance: &'a str,
+}
+
+/// Synthesize one line, preferring a cloned profile when the speaker matches one.
+/// Extracted so the batch renderer produces exactly the same audio path as dubbing.
+pub(crate) async fn synthesize_script_line(
+    state: &AppState,
+    line: ScriptLineSynthesis<'_>,
+) -> Result<(Vec<i16>, u32), (StatusCode, Json<ProblemDetails>)> {
+    if let Some(profile) = state.voice_profiles.find(line.speaker).await {
+        let target_engine = match state.engine_registry.get(&profile.engine_id).await {
+            Some(e) if e.supports_cloning() => Some(e),
+            Some(_) | None => {
+                tracing::warn!(
+                    profile_id = %profile.id,
+                    engine_id = %profile.engine_id,
+                    "Profile engine cannot clone; falling back to qwen3-tts"
+                );
+                state
+                    .engine_registry
+                    .get("qwen3-tts")
+                    .await
+                    .filter(|e| e.supports_cloning())
+            }
+        };
+
+        if let Some(eng) = target_engine {
+            let eff_lang = line
+                .language
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("AUTO"))
+                .map(voxforge_engine::qwen3::normalize_cloned_target_language);
+            let profile_lang = profile.language.trim();
+            let profile_lang_opt = (!profile_lang.is_empty()
+                && !profile_lang.eq_ignore_ascii_case("AUTO"))
+            .then_some(profile_lang);
+            let pron_lang = eff_lang
+                .as_deref()
+                .or(profile_lang_opt)
+                .map(str::to_string)
+                .or_else(|| {
+                    voxforge_engine::qwen3::resolve_pronunciation_language(None, line.text)
+                });
+            let req = voxforge_core::models::ClonedSynthesisRequest {
+                text: state
+                    .pronunciation
+                    .process_with_language(line.text, pron_lang.as_deref()),
+                profile: profile.clone(),
+                speed: line.speed,
+                pitch: line.pitch,
+                format: line.format,
+                language: eff_lang,
+                instruct: line.instruct.map(str::to_string),
+                num_step: None,
+                seed: line.seed,
+                precision: line.precision,
+                preprocess_prompt: None,
+                split_sentences: None,
+                sentence_pause_ms: None,
+                isolate_vocals: None,
+                mastering: None,
+                mastering_profile: None,
+            };
+            return eng
+                .synthesize_cloned_hq(&req)
+                .await
+                .map(|(c, _)| (c.pcm_data, c.sample_rate))
+                .map_err(|e| {
+                    let status = match &e {
+                        VoxForgeError::Config(_) => StatusCode::UNPROCESSABLE_ENTITY,
+                        _ => StatusCode::INTERNAL_SERVER_ERROR,
+                    };
+                    (
+                        status,
+                        Json(ProblemDetails {
+                            problem_type: "https://voxforge.org/errors/synthesis-failure"
+                                .to_string(),
+                            title: "Synthesis Failed".to_string(),
+                            status: status.as_u16(),
+                            detail: e.to_string(),
+                            instance: line.instance.to_string(),
+                        }),
+                    )
+                });
+        }
+    }
+
+    synthesize_via_registry(
+        state,
+        line.speaker,
+        line.text,
+        line.language,
+        line.speed,
+        line.pitch,
+        line.format,
+    )
+    .await
+    .map_err(|(status, Json(mut problem))| {
+        problem.instance = line.instance.to_string();
+        problem.title = if status == StatusCode::NOT_FOUND {
+            "Speaker Not Found".to_string()
+        } else {
+            "Synthesis Error".to_string()
+        };
+        (status, Json(problem))
+    })
+}
+
 /// Resample a synthesized line from its engine rate to the canonical mix rate.
 ///
 /// Engines do not share one sample rate (Piper renders 22.05 kHz). Placing a line
@@ -525,7 +554,7 @@ pub async fn dub_script(
 /// it at the wrong speed and pitch and reports a duration that does not match the
 /// audio, so each line is resampled first. A zero source rate is treated as
 /// already-canonical rather than crashing the resampler.
-fn resample_line(pcm: Vec<i16>, src_rate: u32, mix_rate: u32) -> Vec<i16> {
+pub(crate) fn resample_line(pcm: Vec<i16>, src_rate: u32, mix_rate: u32) -> Vec<i16> {
     if src_rate == mix_rate || src_rate == 0 {
         pcm
     } else {

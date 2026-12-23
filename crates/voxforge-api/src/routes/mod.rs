@@ -1,4 +1,5 @@
 pub mod asr;
+pub mod batch;
 pub mod benchmark;
 pub mod catalog;
 pub mod cloning;
@@ -117,6 +118,7 @@ pub fn build_api_router() -> Router<AppState> {
         .route("/v1/voices/clone", post(cloning::clone_voice))
         .route("/v1/voices/fetch-url", post(cloning::fetch_reference_url))
         .route("/v1/voices/assess", post(cloning::assess_reference_audio))
+        .route("/v1/voices/clean", post(cloning::clean_reference_audio))
         .route("/v1/audio/check", post(cloning::check_audio_signal))
         .route("/v1/voices/verify", post(cloning::verify_voice))
         .route(
@@ -186,6 +188,8 @@ pub fn build_api_router() -> Router<AppState> {
         .route("/v1/audio/refine", post(refine::refine_text))
         // Multi-speaker script dubbing
         .route("/v1/audio/dub", post(dub::dub_script))
+        // Batch script/CSV rendering into a named WAV ZIP + SRT
+        .route("/v1/audio/batch", post(batch::render_batch))
         // Speech-to-Speech (Neural Voice Conversion)
         .route(
             "/v1/audio/speech-to-speech",

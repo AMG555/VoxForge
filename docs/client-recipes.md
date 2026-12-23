@@ -141,6 +141,71 @@ Sample rate and channel count come from the voice (`sample_rate_hz` on
 audio frames followed by a JSON completion frame. See
 [API Reference § WebSocket](api.md#get-v1audiospeechws) for the frame contract.
 
+## Auto-clean a reference clip (non-destructive)
+
+`POST /v1/voices/clean` returns a cleaned copy (80 Hz high-pass, silence trim,
+bounded peak normalization) and metrics; the original is untouched.
+
+```python
+import base64
+import pathlib
+
+import requests
+
+raw = base64.b64encode(pathlib.Path("reference.wav").read_bytes()).decode()
+res = requests.post(
+    "http://localhost:8080/v1/voices/clean",
+    json={"audio_base64": raw, "high_pass_hz": 80, "target_peak_dbfs": -1.0},
+    timeout=120,
+)
+res.raise_for_status()
+clean = res.json()  # original_preserved, changes, trimmed_seconds, gain_db, ...
+assert clean["original_preserved"] is True
+import json
+print(json.dumps({k: clean[k] for k in ("changes", "trimmed_seconds", "gain_db")}, indent=2))
+pathlib.Path("reference-clean.wav").write_bytes(base64.b64decode(clean["audio_base64"]))
+```
+
+In the Voice Lab clone dialog, Auto-Clean shows a preview with before/after
+audio and metrics. **Apply** switches the reference to the cleaned clip; the
+original bytes stay in memory so **Restore original** rewinds byte-for-byte.
+
+## Batch render a script to ZIP + SRT
+
+`POST /v1/audio/batch` turns lines (plain text, or JSON/CSV parsed by your
+client) into `audio/NNN-<slug>.wav` files, `captions.srt`, and a
+`manifest.json` with SHA-256 digests.
+
+```python
+import requests
+
+res = requests.post(
+    "http://localhost:8080/v1/audio/batch",
+    json={
+        "default_voice": "en-US-AriaNeural",
+        "gap_ms": 150,
+        "zip_name": "scene-batch",
+        "lines": [
+            {"id": "scene-01", "text": "The harbor fog lifted before dawn."},
+            {"id": "scene-02", "voice": "en-US-GuyNeural", "text": "By noon, the bells were ringing."},
+        ],
+    },
+    timeout=300,
+)
+res.raise_for_status()
+print("zip sha256:", res.headers.get("x-voxforge-zip-sha256"))
+print("lines:", res.headers.get("x-voxforge-batch-lines"))
+open("scene-batch.zip", "wb").write(res.content)
+```
+
+In the Voice Lab, **Tools → Batch Render (ZIP + SRT)** accepts plain text,
+CSV/TSV (columns like `id,voice,text`), or an uploaded script file, previews
+the parsed lines, downloads the ZIP, and displays the SHA-256. Edge-TTS lines
+require acknowledging the cloud-relay disclosure first. The Timeline
+**Insert Line** field autocompletes paralinguistic tags such as `[laugh]`,
+`[sigh]`, `[pause:350ms]`, and `[whisper]…[/whisper]` when you type `[`
+(Tab or click inserts, Escape dismisses).
+
 ## MCP (for agents)
 
 The same server exposes the 19-tool MCP surface. stdio for a local agent:

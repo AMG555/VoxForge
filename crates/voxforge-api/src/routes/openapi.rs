@@ -176,6 +176,12 @@ pub(crate) const ROUTE_OPERATIONS: &[RouteOperation] = &[
         "Assess reference audio before cloning",
     ),
     op(
+        "/v1/voices/clean",
+        POST,
+        "Voice Cloning",
+        "Preview a non-destructive cleaned reference clip",
+    ),
+    op(
         "/v1/voices/verify",
         POST,
         "Voice Cloning",
@@ -286,6 +292,12 @@ pub(crate) const ROUTE_OPERATIONS: &[RouteOperation] = &[
         POST,
         "Speech",
         "Dub a multi-speaker script",
+    ),
+    op(
+        "/v1/audio/batch",
+        POST,
+        "Speech",
+        "Render a line batch into a named WAV ZIP with SRT and manifest",
     ),
     op(
         "/v1/audio/speech-to-speech",

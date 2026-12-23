@@ -23,6 +23,55 @@ import {
   VoiceProfile,
 } from '../types';
 
+export interface ReferenceClipMetrics {
+  duration_seconds: number;
+  sample_rate: number;
+  channels: number;
+  peak_dbfs: number;
+  rms_dbfs: number;
+  snr_estimate_db: number;
+  clipping_detected: boolean;
+  is_silent: boolean;
+}
+
+export interface CleanReferenceResponse {
+  audio_base64: string;
+  sample_rate: number;
+  original_metrics: ReferenceClipMetrics;
+  cleaned_metrics: ReferenceClipMetrics;
+  changes: string[];
+  trimmed_seconds: number;
+  gain_db: number;
+  original_preserved: boolean;
+}
+
+export interface BatchRenderLinePayload {
+  id?: string;
+  voice?: string;
+  speaker?: string;
+  text: string;
+  speed?: number;
+  pitch?: number;
+  language?: string;
+  instruct?: string;
+  seed?: number;
+}
+
+export interface BatchRenderPayload {
+  lines: BatchRenderLinePayload[];
+  default_voice?: string;
+  gap_ms?: number;
+  include_srt?: boolean;
+  zip_name?: string;
+}
+
+export interface BatchRenderDownload {
+  blob: Blob;
+  filename: string;
+  sha256: string;
+  lineCount: number;
+}
+
 let BASE_URL = '';
 
 export const getApiBaseUrl = (): string => BASE_URL;
@@ -677,6 +726,44 @@ export const api = {
       throw new Error(await apiError(res, 'Audio assessment failed'));
     }
     return parseJson(res);
+  },
+
+  async cleanReferenceAudio(payload: {
+    audio_base64: string;
+    high_pass_hz?: number;
+    trim_threshold_dbfs?: number;
+    padding_ms?: number;
+    target_peak_dbfs?: number;
+  }): Promise<CleanReferenceResponse> {
+    const res = await longRequest(`${BASE_URL}/v1/voices/clean`, {
+      method: 'POST',
+      headers: getHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(await apiError(res, 'Reference clean failed'));
+    }
+    return parseJson(res);
+  },
+
+  async renderBatch(payload: BatchRenderPayload): Promise<BatchRenderDownload> {
+    const res = await longRequest(`${BASE_URL}/v1/audio/batch`, {
+      method: 'POST',
+      headers: getHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(await apiError(res, 'Batch render failed'));
+    }
+    const blob = await res.blob();
+    const disposition = res.headers.get('content-disposition') || '';
+    const nameMatch = /filename="([^"]+)"/i.exec(disposition);
+    return {
+      blob,
+      filename: nameMatch?.[1] || 'voxforge-batch.zip',
+      sha256: res.headers.get('x-voxforge-zip-sha256') || '',
+      lineCount: Number(res.headers.get('x-voxforge-batch-lines') || '0'),
+    };
   },
 
   async designVoice(payload: {
