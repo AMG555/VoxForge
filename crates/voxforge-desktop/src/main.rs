@@ -203,7 +203,7 @@ fn main() {
                 TrayIconBuilder::new()
                     .icon(icon)
                     .menu(&menu)
-                    .tooltip("VoxForge — Neural Speech Studio")
+                    .tooltip("VoxForge Studio")
                     .on_menu_event(|app, event| match event.id.as_ref() {
                         "show" => {
                             if let Some(win) = app.get_webview_window("main") {

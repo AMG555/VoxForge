@@ -1,8 +1,8 @@
 {
   "name": "voxforge-ui",
   "private": true,
-  "version": "0.14.0",
-  "description": "Production zero-shot voice cloning studio, visual DAG audio pipeline canvas, and neural speech synthesizer for VoxForge",
+  "version": "0.14.1",
+  "description": "Voice cloning studio (neural sidecar or explicit Tone Match), visual DAG audio pipeline canvas, and speech synthesizer for VoxForge",
   "homepage": "https://github.com/AMG555/VoxForge",
   "license": "AGPL-3.0-only",
   "keywords": [

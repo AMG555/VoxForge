@@ -74,14 +74,16 @@ If VoxForge is already installed on PATH:
     "voxforge": {
       "type": "http",
       "url": "http://localhost:8080/mcp",
-      "headers": { "Authorization": "Bearer dev-key-123" }
+      "headers": { "Authorization": "Bearer <your-voxforge-api-key>" }
     }
   }
 }
 ```
 
-Set `VOXFORGE_API_KEY` on the server to the same token. An unauthenticated
-public bind exposes speech synthesis and file-writing tools to the network.
+Omit the `headers` block when `VOXFORGE_API_KEY` is unset on loopback. Set
+`VOXFORGE_API_KEY` on the server to the same token when authentication is
+enabled. An unauthenticated public bind exposes speech synthesis and
+file-writing tools to the network.
 
 ## 4. Smoke-test the tool surface
 

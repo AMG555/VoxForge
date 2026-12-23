@@ -1,5 +1,5 @@
 @echo off
-title Installing VoxForge Neural Speech Studio
+title Installing VoxForge CLI + Browser Studio
 echo ======================================================================
 echo   Installing VoxForge to system and creating Desktop & Start Menu icons...
 echo ======================================================================

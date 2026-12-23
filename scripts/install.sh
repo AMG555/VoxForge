@@ -19,7 +19,7 @@ cat << 'EOF'
                                  |___/    
 EOF
 printf "\033[0m"
-printf "\033[1;37mVoxForge Standalone Workstation Installer\033[0m\n\n"
+printf "\033[1;37mVoxForge CLI + Browser Studio Installer (Linux & macOS)\033[0m\n\n"
 
 # 1. Detect OS and Architecture
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
@@ -58,14 +58,32 @@ fi
 
 printf "Detected Platform: \033[1;32m%s\033[0m (%s)\n" "$PLATFORM" "$TARGET_ARCH"
 
+if [ "$PLATFORM" = "linux" ] && [ "$TARGET_ARCH" != "x86_64" ]; then
+    printf "\033[1;31mError: Prebuilt Linux releases support x86_64 only (detected %s). Build from source with Rust: cargo install --git https://github.com/%s.git voxforge-cli\033[0m\n" "$TARGET_ARCH" "$REPO"
+    exit 1
+fi
+
 # 2. Determine target install directory
 mkdir -p "$INSTALL_DIR"
 TARGET_FILE="$INSTALL_DIR/voxforge"
 
-# 3. Fetch latest release version
-LATEST_TAG=$(curl -s "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/' || true)
-if [ -z "$LATEST_TAG" ]; then
-    LATEST_TAG="v0.14.0"
+# 3. Resolve release download base URL (env override, latest API, or latest alias)
+RELEASE_BASE_URL="https://github.com/${REPO}/releases/latest/download"
+RELEASE_LABEL="latest"
+if [ -n "${VOXFORGE_VERSION:-}" ]; then
+    REQUESTED_TAG="$(printf '%s' "$VOXFORGE_VERSION" | tr -d '[:space:]')"
+    case "$REQUESTED_TAG" in
+        v*) ;;
+        *) REQUESTED_TAG="v${REQUESTED_TAG}" ;;
+    esac
+    RELEASE_BASE_URL="https://github.com/${REPO}/releases/download/${REQUESTED_TAG}"
+    RELEASE_LABEL="$REQUESTED_TAG"
+else
+    LATEST_TAG=$(curl -s "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/' || true)
+    if [ -n "$LATEST_TAG" ]; then
+        RELEASE_BASE_URL="https://github.com/${REPO}/releases/download/${LATEST_TAG}"
+        RELEASE_LABEL="$LATEST_TAG"
+    fi
 fi
 
 # 4. Resolve candidate asset filenames for platform
@@ -76,10 +94,10 @@ else
     CANDIDATES="voxforge-linux-${TARGET_ARCH}"
 fi
 
-printf "Fetching release \033[1;36m%s\033[0m from GitHub...\n" "$LATEST_TAG"
+printf "Fetching release \033[1;36m%s\033[0m from GitHub...\n" "$RELEASE_LABEL"
 
 CHECKSUMS_FILE="$(mktemp 2>/dev/null || echo "/tmp/voxforge-checksums-$$.txt")"
-CHECKSUMS_URL="https://github.com/${REPO}/releases/download/${LATEST_TAG}/checksums.txt"
+CHECKSUMS_URL="${RELEASE_BASE_URL}/checksums.txt"
 if ! curl -fsSL "$CHECKSUMS_URL" -o "$CHECKSUMS_FILE" 2>/dev/null; then
     rm -f "$CHECKSUMS_FILE"
     CHECKSUMS_FILE=""
@@ -109,7 +127,7 @@ verify_sha256() {
 TMP_FILE="${TARGET_FILE}.tmp.$$"
 DOWNLOAD_SUCCESS=0
 for CANDIDATE in $CANDIDATES; do
-    DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${LATEST_TAG}/${CANDIDATE}"
+    DOWNLOAD_URL="${RELEASE_BASE_URL}/${CANDIDATE}"
     printf "Attempting download: \033[1;34m%s\033[0m\n" "$CANDIDATE"
     if curl -fL --progress-bar "$DOWNLOAD_URL" -o "$TMP_FILE" 2>/dev/null; then
         if verify_sha256 "$TMP_FILE" "$CANDIDATE"; then
@@ -147,7 +165,7 @@ if [ -f "$0" ]; then
 fi
 if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/../LICENSE" ]; then
     cp "$SCRIPT_DIR/../LICENSE" "$INSTALL_DIR/LICENSE"
-elif curl -fsSL "https://github.com/${REPO}/releases/download/${LATEST_TAG}/LICENSE" -o "$INSTALL_DIR/LICENSE" 2>/dev/null; then
+elif curl -fsSL "${RELEASE_BASE_URL}/LICENSE" -o "$INSTALL_DIR/LICENSE" 2>/dev/null; then
     :
 elif curl -fsSL "https://raw.githubusercontent.com/${REPO}/main/LICENSE" -o "$INSTALL_DIR/LICENSE" 2>/dev/null; then
     :
@@ -159,7 +177,7 @@ fi
 NOTICES_TARGET="$INSTALL_DIR/THIRD_PARTY_LICENSES.md"
 if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/../THIRD_PARTY_LICENSES.md" ]; then
     cp "$SCRIPT_DIR/../THIRD_PARTY_LICENSES.md" "$NOTICES_TARGET"
-elif curl -fsSL "https://github.com/${REPO}/releases/download/${LATEST_TAG}/THIRD_PARTY_LICENSES.md" -o "$NOTICES_TARGET" 2>/dev/null; then
+elif curl -fsSL "${RELEASE_BASE_URL}/THIRD_PARTY_LICENSES.md" -o "$NOTICES_TARGET" 2>/dev/null; then
     :
 elif curl -fsSL "https://raw.githubusercontent.com/${REPO}/main/THIRD_PARTY_LICENSES.md" -o "$NOTICES_TARGET" 2>/dev/null; then
     :
@@ -203,7 +221,7 @@ if [ "$PLATFORM" = "linux" ]; then
     cat <<EOF > "$DESKTOP_ENTRY"
 [Desktop Entry]
 Name=VoxForge Studio
-Comment=Neural Speech Synthesis & Voice Workstation
+Comment=Speech Synthesis & Voice Workstation (browser mode)
 Exec=$TARGET_FILE serve --open
 Icon=audio-card
 Terminal=false
@@ -218,7 +236,7 @@ fi
 printf "\nValidating installation...\n"
 "$TARGET_FILE" hardware || true
 
-printf "\n\033[1;32m=== VoxForge installation ready! ===\033[0m\n"
+printf "\n\033[1;32m=== VoxForge CLI + browser studio ready! ===\033[0m\n"
 printf "Run visual workstation:  \033[1;37mvoxforge serve --open\033[0m\n"
 printf "Start MCP server:        \033[1;37mvoxforge mcp\033[0m\n"
 printf "Self-update anytime:     \033[1;37mvoxforge update --yes\033[0m\n"

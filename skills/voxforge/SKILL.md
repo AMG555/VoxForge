@@ -61,12 +61,16 @@ Streamable HTTP (already running server):
   "mcpServers": {
     "voxforge": {
       "type": "http",
-      "url": "http://localhost:8080/mcp",
-      "headers": { "Authorization": "Bearer dev-key-123" }
+      "url": "http://localhost:8080/mcp"
     }
   }
 }
 ```
+
+Omit the `headers` block when `VOXFORGE_API_KEY` is unset on loopback. When
+authentication is enabled, add
+`"headers": { "Authorization": "Bearer <your-voxforge-api-key>" }` using the same
+token configured on the server.
 
 The HTTP transport is gated by the same `VOXFORGE_API_KEY` bearer token as
 `/v1/*`. Never expose it without a key.
@@ -116,16 +120,14 @@ Full parameter tables: `docs/mcp.md`.
 ## HTTP equivalents
 
 ```bash
-# Synthesis
+# Synthesis (add -H "Authorization: Bearer $VOXFORGE_API_KEY" if auth is enabled)
 curl -fsS http://localhost:8080/v1/audio/speech \
-  -H "Authorization: Bearer dev-key-123" \
   -H "Content-Type: application/json" \
   -d '{"model":"piper","voice":"piper-en-lessac-medium","input":"Hello from VoxForge."}' \
   --output hello.wav
 
 # Transcription
 curl -fsS http://localhost:8080/v1/audio/transcriptions \
-  -H "Authorization: Bearer dev-key-123" \
   -F file=@hello.wav -F model=whisper-base
 ```
 

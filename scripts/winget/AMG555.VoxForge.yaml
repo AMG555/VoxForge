@@ -2,7 +2,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.6.0.schema.json
 
 PackageIdentifier: AMG555.VoxForge
-PackageVersion: 0.14.0
+PackageVersion: 0.14.1
 DefaultLocale: en-US
 ManifestType: version
 ManifestVersion: 1.6.0
@@ -10,7 +10,7 @@ ManifestVersion: 1.6.0
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
 
 PackageIdentifier: AMG555.VoxForge
-PackageVersion: 0.14.0
+PackageVersion: 0.14.1
 PackageLocale: en-US
 Publisher: AMG555
 PublisherUrl: https://github.com/AMG555
@@ -19,12 +19,13 @@ PackageName: VoxForge
 PackageUrl: https://github.com/AMG555/VoxForge
 License: AGPL-3.0-only
 LicenseUrl: https://github.com/AMG555/VoxForge/blob/main/LICENSE
-ShortDescription: High-performance Neural Speech Synthesis & Voice Cloning Studio.
+ShortDescription: Local Rust speech synthesis, reference-conditioned voice cloning (neural sidecar or explicit Tone Match), and MCP server.
 Description: |
-  VoxForge is a local neural speech workstation supporting OmniVoice, CosyVoice,
-  Piper, Kokoro, and Whisper with reference-conditioned voice cloning (neural
-  sidecar required, or explicit non-neural Tone Match opt-in), broadcast DSP
-  mastering, built-in 19-tool MCP server, and SHA-256 verified auto-updates.
+  VoxForge is a local speech workstation with a Tauri desktop app and
+  OpenAI-compatible API supporting Piper, Kokoro, Edge-TTS, OmniVoice,
+  CosyVoice, and Whisper. Voice cloning requires a ready neural sidecar or
+  explicit opt-in non-neural Tone Match, with broadcast DSP mastering, a
+  built-in 19-tool MCP server, and SHA-256 verified auto-updates.
 Tags:
   - tts
   - speech-synthesis
@@ -38,7 +39,7 @@ ManifestVersion: 1.6.0
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 
 PackageIdentifier: AMG555.VoxForge
-PackageVersion: 0.14.0
+PackageVersion: 0.14.1
 Platform:
   - Windows.Desktop
 InstallModes:
@@ -48,8 +49,9 @@ InstallModes:
 Installers:
   - Architecture: x64
     InstallerType: inno
-    InstallerUrl: https://github.com/AMG555/VoxForge/releases/download/v0.14.0/VoxForge_Setup_x64.exe
-    InstallerSha256: c65617fe9d48fe4b1120f1a83c3d35c6ecb2bfa48a48609659600551a0bada97
+    InstallerUrl: https://github.com/AMG555/VoxForge/releases/download/v0.14.1/VoxForge_Setup_x64.exe
+    # Stamped with the real SHA-256 by .github/workflows/release.yml on release.
+    InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000
     Scope: user
 ManifestType: installer
 ManifestVersion: 1.6.0

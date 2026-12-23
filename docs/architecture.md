@@ -1,6 +1,6 @@
 # VoxForge Architecture Specification
 
-**Version:** 0.14.0  
+**Version:** 0.14.1  
 **Status:** Stable / Active  
 **Author:** VoxForge Core Engineering  
 

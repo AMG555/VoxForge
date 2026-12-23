@@ -6,9 +6,13 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [Unreleased]
+## [0.14.1] — 2026-12-23
 
 ### Changed
+- **Release packaging**: Windows binaries are Authenticode-signed before the portable ZIP and Inno Setup installer are built, and the installer itself is signed afterward; a configured certificate now fails the release if `signtool` is missing or signing fails. Release uploads use explicit per-platform asset lists, and the checksum job verifies every expected asset before hashing only those files.
+- **Installer and launcher honesty**: Windows/Unix one-line installers clearly install the CLI + browser studio (not the native desktop app), reject unsupported Linux arm64 prebuilt downloads, resolve releases through `VOXFORGE_VERSION` / the GitHub latest API / the `releases/latest/download` alias instead of a hardcoded version, and the npm launcher rejects Linux arm64 with build-from-source guidance. Added `VOXFORGE_VERSION` tag normalization in the npm launcher.
+- **Launch docs and copy**: removed `dev-key-123` placeholder auth examples, added required env vars to the `docker run` example, pinned manual sidecar install commands in `docs/voice-cloning.md`, pinned the neural Compose sidecar package install, and replaced remaining "Neural Speech Studio" / marketing wording with accurate product descriptions.
+- Version `0.14.1` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
 - **README truthfulness**: removed unsupported Chatterbox 23-language, SQLite-default storage, Supertonic, and IndexTTS runtime claims plus marketing "Enterprise" labels from the README. The README now states the actual in-memory `MemoryStore` plus JSON voice-profile persistence and notes that the optional Compose Postgres container is not wired to VoxForge storage.
 - **Voice conversion backend header**: `POST /v1/audio/speech-to-speech` and `/v1/audio/voice-conversion` now return `x-voxforge-backend` for standard target voices as well as cloned profiles (with sidecar device/warning headers when reported).
 - **Fail-closed voice cloning**: `POST /v1/voices/clone`, profile refinement, and cloned synthesis now require a ready, cloning-capable neural sidecar. Requests without one return HTTP `503` (`cloning-failed`) unless the caller explicitly opts in with `allow_tone_match=true` for non-neural Edge-TTS + DSP Tone Match. Opt-in profiles record `cloning_mode=tone-match`, `cloning_backend=local-dsp`, `zero_shot=false`, and a non-neural warning; default routing, DSP quality chain, ASR defaults, and profile format are unchanged.

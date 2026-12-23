@@ -330,7 +330,7 @@ client = OpenAI(
 response = client.audio.speech.create(
     model="edge-tts",
     voice="en-US-AriaNeural",
-    input="VoxForge provides zero-latency neural speech generation."
+    input="VoxForge returns audio through the OpenAI-compatible endpoint."
 )
 
 response.stream_to_file("output.wav")
@@ -350,7 +350,7 @@ async function main() {
   const response = await openai.audio.speech.create({
     model: "openai-router",
     voice: "alloy",
-    input: "Hello from VoxForge enterprise audio platform!",
+    input: "Hello from the VoxForge speech synthesis pipeline!",
   });
 
   const buffer = Buffer.from(await response.arrayBuffer());

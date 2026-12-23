@@ -1,5 +1,5 @@
 {
-  "name": "VoxForge — Neural Speech Studio",
+  "name": "VoxForge Studio",
   "short_name": "VoxForge",
   "description": "Reference-conditioned voice cloning (neural sidecar or explicit Tone Match), studio TTS server, and visual audio workstation.",
   "start_url": "/",

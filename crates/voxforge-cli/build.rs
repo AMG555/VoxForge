@@ -41,7 +41,7 @@ fn main() {
         // Use absolute path so rc.exe can find the file from any working dir
         res.set_icon(&ico_path.to_string_lossy());
         res.set("ProductName", "VoxForge");
-        res.set("FileDescription", "VoxForge Neural Speech Studio");
+        res.set("FileDescription", "VoxForge Studio");
         res.set("CompanyName", "VoxForge Team");
         res.set("LegalCopyright", "Copyright (c) 2026 VoxForge Contributors");
         res.set("OriginalFilename", "voxforge.exe");

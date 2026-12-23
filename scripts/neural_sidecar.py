@@ -3036,10 +3036,10 @@ def load_backend(preferred: Optional[str] = None) -> bool:
     elif not _LOAD_ERROR:
         _LOAD_ERROR = "No neural TTS backend loaded"
     log.warning("NO local neural TTS backend loaded: %s", _LOAD_ERROR)
-    log.info("Install one of the following optional sidecar backends if desired:")
-    log.info("  1. pip install omnivoice")
-    log.info("  2. pip install chatterbox-tts")
-    log.info("  3. pip install kittenml | pip install canto-tts | pip install pocket-tts==4.0.1")
+    log.info("Install one of the following optional sidecar backends if desired (or use Runtime Setup):")
+    log.info('  1. pip install "omnivoice==0.2.1" "torch==2.6.0" "torchaudio==2.6.0" "transformers==5.3.0"')
+    log.info('  2. pip install "chatterbox-tts==0.1.7"')
+    log.info('  3. pip install "kittenml==0.9.9" | pip install "canto-tts==0.1.4" | pip install "pocket-tts==4.0.1"')
     return False
 
 

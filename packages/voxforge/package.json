@@ -1,8 +1,8 @@
 {
   "name": "voxforge",
   "mcpName": "io.github.amg555/voxforge",
-  "version": "0.14.0",
-  "description": "Unified standalone Tauri desktop app, Rust neural speech workstation & pipeline engine",
+  "version": "0.14.1",
+  "description": "Rust speech workstation: Tauri desktop app, OpenAI-compatible TTS and cloning API, pipeline engine, and MCP server",
   "bin": {
     "voxforge": "bin/voxforge.js"
   },

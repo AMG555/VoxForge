@@ -16,7 +16,7 @@ const { spawn } = require('child_process');
 
 const REPO = 'AMG555/VoxForge';
 const EXPLICIT_VERSION = process.env.VOXFORGE_VERSION || '';
-let PKG_VERSION = '0.14.0';
+let PKG_VERSION = '0.14.1';
 try {
   PKG_VERSION = require('../package.json').version || PKG_VERSION;
 } catch {
@@ -60,6 +60,11 @@ function getTargetInfo() {
   }
 
   const binaryName = `voxforge-${osName}-${archName}${ext}`;
+  if (platform === 'linux' && arch === 'arm64') {
+    throw new Error(
+      'No prebuilt Linux arm64 binary is published. Build from source: cargo install --git https://github.com/AMG555/VoxForge.git voxforge-cli'
+    );
+  }
   return { binaryName, osName, archName, ext };
 }
 
@@ -179,7 +184,8 @@ async function main() {
   const cacheDir = path.join(os.homedir(), '.voxforge', 'bin');
   const binaryPath = path.join(cacheDir, `voxforge${ext}`);
   const versionStampPath = path.join(cacheDir, '.version');
-  const desiredTag = EXPLICIT_VERSION || `v${PKG_VERSION}`;
+  const rawTag = EXPLICIT_VERSION || `v${PKG_VERSION}`;
+  const desiredTag = rawTag.startsWith('v') ? rawTag : `v${rawTag}`;
 
   const localCandidates = [
     path.resolve(__dirname, '../../../target/release-small', `voxforge${ext}`),
@@ -221,7 +227,7 @@ async function main() {
     }
 
     const baseReleaseUrl = EXPLICIT_VERSION
-      ? `https://github.com/${REPO}/releases/download/${EXPLICIT_VERSION}`
+      ? `https://github.com/${REPO}/releases/download/${desiredTag}`
       : `https://github.com/${REPO}/releases/latest/download`;
 
     let checksums = new Map();

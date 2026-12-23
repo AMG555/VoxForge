@@ -265,15 +265,17 @@ The sidecar automatically invokes local Whisper (`faster-whisper` or PyTorch `wh
 
 ### Installation & Run
 
+The recommended path is VoxForge Runtime Setup (UI, or `POST /v1/system/setup/install`), which applies the exact pinned package versions and license gates. For a manual environment, use the same pinned versions:
+
 ```bash
-# 1. Install dependencies for OmniVoice & Whisper (weights are CC-BY-NC; see license terms):
-pip install omnivoice faster-whisper soundfile numpy
+# 1. OmniVoice + Whisper (weights are CC-BY-NC; requires explicit acknowledgment):
+pip install "omnivoice==0.2.1" "torch==2.6.0" "torchaudio==2.6.0" "transformers==5.3.0" "faster-whisper==1.2.1" "soundfile==0.14.0"
 
-# 2. Or for CosyVoice 3:
-pip install git+https://github.com/FunAudioLLM/CosyVoice.git
+# 2. F5-TTS (CC-BY-NC-4.0 weights; requires explicit acknowledgment):
+pip install "f5-tts==1.2.0" "faster-whisper==1.2.1" "soundfile==0.14.0"
 
-# 3. Or for F5-TTS:
-pip install f5-tts faster-whisper
+# 3. CosyVoice 3 is not managed by the pinned runtime installer; install it
+#    from upstream per its own instructions and point COSYVOICE_MODEL_DIR at the model.
 
 # 4. Start the sidecar (listens on port 9000):
 python scripts/neural_sidecar.py

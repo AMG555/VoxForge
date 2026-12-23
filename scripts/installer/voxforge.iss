@@ -3,12 +3,12 @@
 ; Requires Inno Setup 6.x: https://jrsoftware.org/isinfo.php
 
 #define MyAppName "VoxForge"
-#define MyAppVersion "0.14.0"
+#define MyAppVersion "0.14.1"
 #define MyAppPublisher "VoxForge Contributors"
 #define MyAppURL "https://github.com/AMG555/VoxForge"
 #define MyAppExeName "voxforge-desktop.exe"
 #define MyCliExeName "voxforge.exe"
-#define MyAppDescription "Neural Speech Studio"
+#define MyAppDescription "Local Speech Synthesis & Voice Cloning Studio"
 
 [Setup]
 AppId={{F7A3B2C1-4D5E-4F6A-B7C8-D9E0A1B2C3D4}
@@ -59,12 +59,12 @@ Source: "..\..\scripts\neural_sidecar.py"; DestDir: "{app}\scripts"; Flags: igno
 
 [Icons]
 ; Start Menu
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\voxforge.ico"; Comment: "Launch VoxForge Neural Speech Studio"
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\voxforge.ico"; Comment: "Launch VoxForge Studio"
 Name: "{group}\{#MyAppName} (Web Browser Mode)"; Filename: "{app}\{#MyCliExeName}"; Parameters: "serve --open"; IconFilename: "{app}\voxforge.ico"
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 
 ; Desktop
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\voxforge.ico"; Comment: "Launch VoxForge Neural Speech Studio"; Tasks: desktopicon
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\voxforge.ico"; Comment: "Launch VoxForge Studio"; Tasks: desktopicon
 
 [Run]
 ; Open the native desktop studio right after install

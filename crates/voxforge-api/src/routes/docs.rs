@@ -28,7 +28,7 @@ pub async fn scalar_docs_html() -> impl IntoResponse {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>VoxForge API Reference | Neural Speech & Voice Cloning</title>
+    <title>VoxForge API Reference | Speech Synthesis & Voice Cloning</title>
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <style>
       :root { color-scheme: dark; }

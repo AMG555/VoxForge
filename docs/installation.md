@@ -31,8 +31,8 @@ npx github:AMG555/VoxForge
 ```
 
 What this does:
-1. Automatically queries system OS (`linux`, `darwin`, `win32`) and CPU architecture (`x64`, `arm64`).
-2. Downloads the native pre-compiled binary with embedded UI assets into `~/.voxforge/bin/`.
+1. Automatically queries system OS (`linux`, `darwin`, `win32`) and CPU architecture (`x64`, `arm64`). Prebuilt binaries cover Windows x64, Linux x64, and macOS universal; Linux arm64 is rejected with build-from-source guidance.
+2. Downloads the native pre-compiled CLI binary with embedded UI assets into `~/.voxforge/bin/` (SHA-256 verified against `checksums.txt` when present).
 3. Clears macOS Gatekeeper quarantine flags automatically.
 4. Starts the local daemon on `http://localhost:8080`.
 5. Automatically opens your default web browser to the visual workstation.
@@ -41,7 +41,7 @@ What this does:
 
 ### 1.3 One-Line Terminal Installers
 
-Install the standalone `voxforge` executable permanently into your system `PATH`:
+Install the `voxforge` CLI and browser-studio launcher permanently into your system `PATH`:
 
 #### Linux & macOS (POSIX Shell)
 ```bash
@@ -57,6 +57,8 @@ Once installed, start the visual workstation anytime with:
 ```bash
 voxforge serve --open
 ```
+
+> These one-line installers install the `voxforge` CLI plus `LICENSE` and `THIRD_PARTY_LICENSES.md`. They do not install the native desktop binary. Use `VoxForge_Setup_x64.exe` / `VoxForge-Windows-x64.zip` on Windows or the macOS/Linux release tarballs for the Tauri desktop app. Linux arm64 has no prebuilt release binary; build from source with `cargo install --git https://github.com/AMG555/VoxForge.git voxforge-cli`.
 
 ---
 

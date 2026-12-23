@@ -6,10 +6,10 @@
 
 **Rust-first Tauri studio for local speech synthesis, optional neural sidecar cloning & 130+ Edge-TTS locales**
 
-[![Download VoxForge](https://img.shields.io/badge/⬇️_Download-VoxForge_v0.14.0-20bf6b?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyem0tMiAxNWwtNS01IDEuNDEtMS40MUwxMCAxNC4xN2w3LjU5LTcuNTlMMTkgOGwtOSA5eiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/AMG555/VoxForge/releases/latest)
-[![Release](https://img.shields.io/badge/Release-v0.14.0-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
+[![Download VoxForge](https://img.shields.io/badge/⬇️_Download-VoxForge_v0.14.1-20bf6b?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyem0tMiAxNWwtNS01IDEuNDEtMS40MUwxMCAxNC4xN2w3LjU5LTcuNTlMMTkgOGwtOSA5eiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/AMG555/VoxForge/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.14.1-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
 
-[![Status](https://img.shields.io/badge/Status-Public_Beta_v0.14.0-orange.svg)](docs/architecture.md)
+[![Status](https://img.shields.io/badge/Status-Public_Beta_v0.14.1-orange.svg)](docs/architecture.md)
 [![License](https://img.shields.io/badge/License-AGPL_3.0-blue.svg)](#license)
 [![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange.svg)](https://www.rust-lang.org)
 [![Desktop](https://img.shields.io/badge/Desktop-Tauri_v2_%2B_React_19-61dafb.svg)](https://v2.tauri.app)
@@ -25,7 +25,7 @@
 ---
 
 > [!NOTE]
-> **Project Status: Public Beta — Desktop + API v0.14.0**  
+> **Project Status: Public Beta — Desktop + API v0.14.1**  
 > Built as a 15-crate Rust workspace with a native **Tauri v2 Desktop App** (`voxforge-desktop`) + CLI/API daemon (`voxforge`): no Python required for core synthesis (`Native Rust Core` + 1-click standalone native Piper C++ runtime) plus optional PyTorch sidecar engines (Chatterbox-Turbo, KittenTTS 2, F5-TTS, Canto-TTS, OmniVoice, CosyVoice, Kokoro, Pocket TTS, and optional isolated VoxCPM2). The legacy `qwen3-tts` engine ID now displays as **VoxForge Studio Engine**: cloning extracts a 512-D handcrafted acoustic feature vector and requires a ready, cloning-capable sidecar (otherwise requests fail closed); explicit `allow_tone_match: true` opts into non-neural Edge-TTS + DSP Tone Match. Pocket TTS is the CPU-first option (~219 MB preset-voice weights); reference cloning with Pocket requires gated upstream weights and Hugging Face auth. Also includes voice blend studio, Whisper ASR, visual DAG pipeline builder, 19-tool MCP server, SHA-256 verified auto-updater, and OpenAI-compatible API.
 
 > [!TIP]
@@ -88,7 +88,7 @@ latency and the reproduction commands: [docs/benchmarks.md](docs/benchmarks.md).
 
 ## 📦 System Install & 🗑️ Clean Uninstall
 
-Install standalone binary into system PATH or cleanly remove it with 1 command:
+Install the `voxforge` CLI and browser studio into system PATH or cleanly remove it with 1 command:
 
 | Platform | 1-Line Terminal Install | 1-Line Clean Uninstall |
 | :--- | :--- | :--- |
@@ -97,6 +97,8 @@ Install standalone binary into system PATH or cleanly remove it with 1 command:
 | **Cloned Repo** | Run `./run.bat` (Win) or `./run.sh` (Unix) | Run `./uninstall.bat` (Win) or `./uninstall.sh` (Unix) |
 
 > [!TIP]
+> **What the 1-line terminal installers install:** the `voxforge` CLI with license/third-party notices, plus PATH and browser-studio shortcuts. Launch the browser studio with `voxforge serve --open`. Native desktop binaries ship in the Windows Setup/ZIP and the macOS/Linux release tarballs.
+>
 > **Need to delete models and voice profiles too?** Pass `-PurgeData` (Windows PowerShell: `.\scripts\uninstall.ps1 -PurgeData`) or `--purge-data` (Linux/macOS: `./scripts/uninstall.sh --purge-data`).
 
 ---
@@ -129,7 +131,7 @@ Pre-compiled, standalone release binaries with the embedded React 19 UI:
 | **Integrity Checksums** | [**checksums.txt**](https://github.com/AMG555/VoxForge/releases/latest/download/checksums.txt) | SHA-256 Signatures | Verify asset integrity across all releases |
 
 > **ℹ️ Note on Windows SmartScreen / Browser Warnings:**
-> VoxForge is a 100% open-source utility built transparently on GitHub Actions. Because it does not carry an expensive ($400/yr) proprietary corporate Authenticode certificate, Windows Defender SmartScreen or Chromium browsers may show an "Unrecognized app" notice on new releases:
+> VoxForge binaries are built transparently on GitHub Actions. Releases are unsigned unless an Authenticode certificate is configured in the release pipeline; SmartScreen is very likely to show an "Unrecognized app" notice for unsigned releases, and Windows Defender SmartScreen or Chromium browsers may also show download warnings on new releases:
 > * **Browser Download Notice**: Click `...` next to download -> **Keep** -> **Keep anyway**.
 > * **SmartScreen Popup**: Click **More info** -> **Run anyway**.
 > * **Instant Unblock via PowerShell**: Run `Unblock-File .\voxforge.exe` or use the [1-line installer](#-system-install--clean-uninstall) above.
@@ -196,7 +198,7 @@ For complete technical specifications, sequence diagrams, and lifecycle document
 
 Connect Claude Desktop, Cursor, Google Antigravity, Windsurf, or Roo Code directly to VoxForge with zero manual compilation:
 
-**Zero-Install via NPX (works out of the box on Windows, macOS & Linux):**
+**Zero-Install via NPX (Windows x64, Linux x64, and macOS universal prebuilt binaries):**
 ```json
 {
   "mcpServers": {
@@ -228,10 +230,12 @@ Connect Claude Desktop, Cursor, Google Antigravity, Windsurf, or Roo Code direct
 Pull the release image (backend + embedded visual UI):
 
 ```bash
-docker run -d --name voxforge -p 8080:8080 \
+docker run -d --name voxforge -p 127.0.0.1:8080:8080 \
+  -e VOXFORGE_HOST=0.0.0.0 -e VOXFORGE_API_KEY=<your-key> \
   -v voxforge-data:/app/data -v voxforge-models:/app/models \
   ghcr.io/amg555/voxforge:latest
 ```
+The image binds loopback inside the container by default; the example publishes the port on host loopback only and requires `VOXFORGE_HOST=0.0.0.0` plus an API key inside the container.
 
 Or build from a cloned repository:
 
@@ -272,13 +276,14 @@ VoxForge provides a drop-in replacement for the OpenAI Audio Speech API (`/v1/au
 
 Using `curl`:
 
+Loopback requests need no `Authorization` header unless `VOXFORGE_API_KEY` is configured; when it is set, add `-H "Authorization: Bearer $VOXFORGE_API_KEY"`.
+
 ```bash
 curl http://localhost:8080/v1/audio/speech \
-  -H "Authorization: Bearer dev-key-123" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "edge-tts",
-    "input": "VoxForge is now operational with hardware-accelerated speech synthesis.",
+    "input": "VoxForge is now operational.",
     "voice": "en-US-ChristopherNeural",
     "response_format": "wav",
     "speed": 1.0
@@ -286,20 +291,21 @@ curl http://localhost:8080/v1/audio/speech \
   --output test.wav
 ```
 
-Using the official OpenAI Python SDK:
+Using the official OpenAI Python SDK (the SDK requires a non-empty `api_key`; use your `VOXFORGE_API_KEY` if configured, otherwise any placeholder works on loopback):
 
 ```python
+import os
 from openai import OpenAI
 
 client = OpenAI(
     base_url="http://localhost:8080/v1",
-    api_key="dev-key-123"
+    api_key=os.environ.get("VOXFORGE_API_KEY", "not-needed-on-loopback")
 )
 
 response = client.audio.speech.create(
     model="edge-tts",
     voice="en-US-AriaNeural",
-    input="Streaming low-latency audio via VoxForge engine."
+    input="VoxForge returns audio through the OpenAI-compatible endpoint."
 )
 
 response.stream_to_file("speech.wav")

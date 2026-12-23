@@ -19,13 +19,13 @@ Write-Host @"
                                  |___/    
 "@ -ForegroundColor Yellow
 
-Write-Host "VoxForge Standalone Workstation Installer for Windows" -ForegroundColor White
+Write-Host "VoxForge CLI + Browser Studio Installer for Windows" -ForegroundColor White
 Write-Host ""
 
-# 1. Architecture check
+# 1. Architecture check (prebuilt Windows release ships x64 binaries only)
 $Arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
-if ($Arch -ne "X64" -and $Arch -ne "Arm64") {
-    Write-Error "Unsupported CPU architecture: $Arch. VoxForge requires x64 or Arm64 Windows."
+if ($Arch -ne "X64") {
+    Write-Error "Prebuilt Windows releases support x64 only (detected $Arch). Build from source with Rust: cargo install --git https://github.com/$Repo.git voxforge-cli"
     exit 1
 }
 
@@ -37,15 +37,24 @@ if (-not (Test-Path $BinDir)) {
     New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 }
 
-# 3. Retrieve latest release tag
-$LatestTag = "v0.14.0"
-try {
-    $ReleaseInfo = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{"User-Agent"="VoxForge-Installer"} -ErrorAction SilentlyContinue
-    if ($ReleaseInfo -and $ReleaseInfo.tag_name) {
-        $LatestTag = $ReleaseInfo.tag_name
+# 3. Resolve release download base URL (env override, latest API, or latest alias)
+$ReleaseBaseUrl = "https://github.com/$Repo/releases/latest/download"
+$ReleaseLabel = "latest"
+if ($env:VOXFORGE_VERSION) {
+    $RequestedTag = ($env:VOXFORGE_VERSION).Trim()
+    if ($RequestedTag -notmatch '^v') { $RequestedTag = "v$RequestedTag" }
+    $ReleaseBaseUrl = "https://github.com/$Repo/releases/download/$RequestedTag"
+    $ReleaseLabel = $RequestedTag
+} else {
+    try {
+        $ReleaseInfo = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{"User-Agent"="VoxForge-Installer"} -ErrorAction SilentlyContinue
+        if ($ReleaseInfo -and $ReleaseInfo.tag_name) {
+            $ReleaseBaseUrl = "https://github.com/$Repo/releases/download/$($ReleaseInfo.tag_name)"
+            $ReleaseLabel = $ReleaseInfo.tag_name
+        }
+    } catch {
+        # Fall back to GitHub's /releases/latest/download alias
     }
-} catch {
-    # Keep fallback tag
 }
 
 $LocalCandidates = @(
@@ -74,10 +83,10 @@ foreach ($Cand in $LocalCandidates) {
 }
 
 if (-not $FoundLocal) {
-    $DownloadUrl = "https://github.com/$Repo/releases/download/$LatestTag/$BinaryName"
-    $ChecksumsUrl = "https://github.com/$Repo/releases/download/$LatestTag/checksums.txt"
+    $DownloadUrl = "$ReleaseBaseUrl/$BinaryName"
+    $ChecksumsUrl = "$ReleaseBaseUrl/checksums.txt"
     $TempExe = "$TargetExe.tmp"
-    Write-Host "Downloading VoxForge $LatestTag..." -ForegroundColor Cyan
+    Write-Host "Downloading VoxForge $ReleaseLabel..." -ForegroundColor Cyan
 
     try {
         Invoke-WebRequest -Uri $DownloadUrl -OutFile $TempExe -UseBasicParsing
@@ -94,6 +103,8 @@ if (-not $FoundLocal) {
                     throw "SHA-256 checksum mismatch for $BinaryName (expected $ExpectedHash, got $ActualHash)"
                 }
                 Write-Host "SHA-256 checksum verified: $ActualHash" -ForegroundColor Green
+            } else {
+                Write-Warning "No checksum entry for $BinaryName in checksums.txt; proceeding with HTTPS release artifact."
             }
         } catch {
             if ($_.Exception.Message -like "*SHA-256 checksum mismatch*") { throw }
@@ -131,7 +142,7 @@ foreach ($IcoCand in $LocalIcoCandidates) {
 # Fallback: fetch from GitHub release if not found locally
 if (-not (Test-Path $IcoTarget)) {
     try {
-        Invoke-WebRequest -Uri "https://github.com/$Repo/releases/download/$LatestTag/voxforge.ico" -OutFile $IcoTarget -UseBasicParsing -ErrorAction SilentlyContinue
+        Invoke-WebRequest -Uri "$ReleaseBaseUrl/voxforge.ico" -OutFile $IcoTarget -UseBasicParsing -ErrorAction SilentlyContinue
     } catch { }
 }
 
@@ -156,7 +167,7 @@ if ($LicenseSource) {
     Copy-Item -Path $LicenseSource -Destination $LicenseTarget -Force
 } else {
     try {
-        Invoke-WebRequest -Uri "https://github.com/$Repo/releases/download/$LatestTag/LICENSE" -OutFile $LicenseTarget -UseBasicParsing -ErrorAction Stop
+        Invoke-WebRequest -Uri "$ReleaseBaseUrl/LICENSE" -OutFile $LicenseTarget -UseBasicParsing -ErrorAction Stop
     } catch {
         Write-Warning "Could not install LICENSE text alongside the binary: $($_.Exception.Message)"
     }
@@ -181,7 +192,7 @@ if ($NoticesSource) {
     Copy-Item -Path $NoticesSource -Destination $NoticesTarget -Force
 } else {
     try {
-        Invoke-WebRequest -Uri "https://github.com/$Repo/releases/download/$LatestTag/THIRD_PARTY_LICENSES.md" -OutFile $NoticesTarget -UseBasicParsing -ErrorAction Stop
+        Invoke-WebRequest -Uri "$ReleaseBaseUrl/THIRD_PARTY_LICENSES.md" -OutFile $NoticesTarget -UseBasicParsing -ErrorAction Stop
     } catch {
         Write-Warning "Could not install THIRD_PARTY_LICENSES.md alongside the binary: $($_.Exception.Message)"
     }
@@ -212,7 +223,7 @@ try {
     $DesktopShortcut.TargetPath = "wscript.exe"
     $DesktopShortcut.Arguments = "`"$VbsLauncher`""
     $DesktopShortcut.WorkingDirectory = "$InstallBase"
-    $DesktopShortcut.Description = "VoxForge Neural Speech Studio"
+    $DesktopShortcut.Description = "VoxForge Studio (browser mode)"
     $DesktopShortcut.IconLocation = $IconSource
     $DesktopShortcut.Save()
 
@@ -221,7 +232,7 @@ try {
     $StartShortcut.TargetPath = "wscript.exe"
     $StartShortcut.Arguments = "`"$VbsLauncher`""
     $StartShortcut.WorkingDirectory = "$InstallBase"
-    $StartShortcut.Description = "VoxForge Neural Speech Studio"
+    $StartShortcut.Description = "VoxForge Studio (browser mode)"
     $StartShortcut.IconLocation = $IconSource
     $StartShortcut.Save()
 
@@ -237,14 +248,15 @@ Write-Host "`nProbing system hardware..." -ForegroundColor Cyan
 Write-Host @"
 
 ==================================================
-  VoxForge Standalone Workstation Ready!
+  VoxForge CLI + Browser Studio Ready!
 ==================================================
 
-Desktop App:          Double-click 'VoxForge' on your Desktop
-Run via Terminal:     voxforge serve --open
-MCP Server (stdio):   voxforge mcp
-Self-Update CLI:      voxforge update --yes
-Direct synthesis:     voxforge synth "Hello from VoxForge"
-Documentation & API:  http://localhost:8080/docs
+Studio (browser mode): Double-click 'VoxForge' on your Desktop
+Start in terminal:     voxforge serve --open
+Native Desktop App:    Use VoxForge_Setup_x64.exe or VoxForge-Windows-x64.zip
+MCP Server (stdio):    voxforge mcp
+Self-Update CLI:       voxforge update --yes
+Direct synthesis:      voxforge synth "Hello from VoxForge"
+Documentation & API:   http://localhost:8080/docs
 
 "@ -ForegroundColor Green
