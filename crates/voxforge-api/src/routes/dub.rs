@@ -531,6 +531,7 @@ pub(crate) async fn synthesize_script_line(
                 .map_err(|e| {
                     let status = match &e {
                         VoxForgeError::Config(_) => StatusCode::UNPROCESSABLE_ENTITY,
+                        VoxForgeError::Engine(_) => StatusCode::SERVICE_UNAVAILABLE,
                         _ => StatusCode::INTERNAL_SERVER_ERROR,
                     };
                     (
@@ -538,7 +539,12 @@ pub(crate) async fn synthesize_script_line(
                         Json(ProblemDetails {
                             problem_type: "https://voxforge.org/errors/synthesis-failure"
                                 .to_string(),
-                            title: "Synthesis Failed".to_string(),
+                            title: match status {
+                                StatusCode::UNPROCESSABLE_ENTITY => "Dubbing Rejected",
+                                StatusCode::SERVICE_UNAVAILABLE => "Neural Sidecar Unavailable",
+                                _ => "Synthesis Failed",
+                            }
+                            .to_string(),
                             status: status.as_u16(),
                             detail: e.to_string(),
                             instance: line.instance.to_string(),

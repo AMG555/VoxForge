@@ -249,7 +249,7 @@ Launch VoxForge as a self-contained non-root container (binds only to `127.0.0.1
 VOXFORGE_API_KEY="$(openssl rand -hex 32)" docker compose up -d
 ```
 
-To also launch an accompanying PostgreSQL service (requires `POSTGRES_PASSWORD`; no host port is published):
+To also launch an accompanying standalone PostgreSQL 16 service (requires `POSTGRES_PASSWORD`; no host port is published; not wired to VoxForge storage yet — current storage is in-memory `MemoryStore` plus JSON voice profiles under the data directory):
 
 ```bash
 VOXFORGE_API_KEY="$(openssl rand -hex 32)" POSTGRES_PASSWORD="$(openssl rand -hex 16)" docker compose --profile db up -d

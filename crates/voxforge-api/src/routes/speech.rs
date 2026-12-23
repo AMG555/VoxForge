@@ -20,7 +20,7 @@ use voxforge_audio::{
     has_paralinguistic_tags, parse_paralinguistic_text, AudioMerger, ParalinguisticSegment,
     ParalinguisticSynthesizer, WavEncoder,
 };
-use voxforge_core::error::{ProblemDetails, Result as CoreResult};
+use voxforge_core::error::{ProblemDetails, Result as CoreResult, VoxForgeError};
 use voxforge_core::models::{AudioChunk, AudioContainerFormat, Voice};
 use voxforge_engine::{ClonedSynthesisMeta, SynthesisRequest, TtsEngine};
 use voxforge_router::SynthesisPolicy;
@@ -768,16 +768,30 @@ pub async fn synthesize_speech(
                         .synthesize_cloned_hq_with_meta(&cloned_req)
                         .await
                         .map_err(|e| {
+                            let status = match &e {
+                                VoxForgeError::Config(_) => StatusCode::UNPROCESSABLE_ENTITY,
+                                VoxForgeError::Engine(_) => StatusCode::SERVICE_UNAVAILABLE,
+                                _ => StatusCode::INTERNAL_SERVER_ERROR,
+                            };
                             let err = ProblemDetails {
-                                problem_type:
-                                    "https://voxforge.org/errors/cloned-synthesis-failure"
-                                        .to_string(),
-                                title: "Cloned Synthesis Error".to_string(),
-                                status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+                                problem_type: match status {
+                                    StatusCode::SERVICE_UNAVAILABLE => {
+                                        "https://voxforge.org/errors/cloning-failed"
+                                    }
+                                    _ => "https://voxforge.org/errors/cloned-synthesis-failure",
+                                }
+                                .to_string(),
+                                title: match status {
+                                    StatusCode::UNPROCESSABLE_ENTITY => "Cloned Synthesis Rejected",
+                                    StatusCode::SERVICE_UNAVAILABLE => "Neural Sidecar Unavailable",
+                                    _ => "Cloned Synthesis Error",
+                                }
+                                .to_string(),
+                                status: status.as_u16(),
                                 detail: e.to_string(),
                                 instance: "/v1/audio/speech".to_string(),
                             };
-                            (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
+                            (status, Json(err))
                         })?;
                     merge_synthesis_meta(&mut synthesis_meta, &chunk_meta);
                     sample_rate = chunk.sample_rate;

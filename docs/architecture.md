@@ -9,8 +9,8 @@
 ## 1. System Overview
 
 VoxForge is an open-source, modular, hardware-adaptive speech synthesis server and visual workflow orchestration platform. The system operates in three deployment topologies:
-1. **Single Binary Embedded**: Single executable with integrated SQLite database and embedded static UI bundle.
-2. **Containerized Cluster**: Multi-container Docker / Kubernetes deployment with PostgreSQL persistence and Redis task queue.
+1. **Single Binary Embedded**: Single executable with in-memory pipeline state, JSON voice-profile files under the data directory, and embedded static UI bundle.
+2. **Containerized Cluster**: Multi-container Docker deployment (the optional Compose Postgres container is standalone and not wired to VoxForge storage yet; Redis task queue is not implemented).
 3. **Native Desktop**: Cross-platform desktop runtime powered by Tauri v2 with OS native file system access and system audio sink.
 
 ---
@@ -30,13 +30,11 @@ C4Context
 
     System_Ext(edge_tts, "Microsoft Edge TTS", "Upstream cloud relay for free high-fidelity speech synthesis.")
     System_Ext(huggingface, "Model Registries (HF / Local)", "Stores ONNX and safetensors weights for Piper, Kokoro, Whisper, and optional sidecar models.")
-    System_Ext(postgres, "PostgreSQL / Supabase", "External relational persistence for pipelines, voices, and audio metadata.")
 
     Rel(developer, voxforge, "Designs audio DAG pipelines & manages models", "HTTPS / WebSocket")
     Rel(api_consumer, voxforge, "Calls /v1/audio/speech", "HTTPS / gRPC")
     Rel(voxforge, edge_tts, "Streams audio tokens via WSS", "TLS WSS")
     Rel(voxforge, huggingface, "Downloads model checkpoints", "HTTPS")
-    Rel(voxforge, postgres, "Reads/writes pipelines & tenant data", "SQL / Pool")
 ```
 
 ---
@@ -55,11 +53,10 @@ C4Container
         Container(engine_dispatcher, "Engine Scheduler", "Rust async trait", "Routes audio requests to appropriate TTS engine based on hardware tier.")
         Container(audio_processor, "Audio Engine", "Symphonia, Rubato, Hound", "Performs resample, normalization, stereo panning, and format encoding (WAV/MP3/Opus).")
         Container(hardware_probe, "Hardware Probe", "Sysinfo, Windows API / sysfs", "Detects CPU features (AVX2, NEON), RAM, and GPU accelerators (CUDA/MPS).")
-        Container(data_layer, "Persistence Abstraction", "SQLx / Rusqlite", "Tri-tier storage layer implementing the DataStore trait.")
+        Container(data_layer, "Persistence Abstraction", "DataStore trait (MemoryStore)", "In-memory pipeline/voice store; voice profiles persist as JSON files under the data directory.")
     Container_Boundary_End()
 
-    ContainerDb(sqlite_db, "SQLite Database", "Embedded disk storage", "Stores user settings, pipeline graphs, and voice presets in single-binary mode.")
-    ContainerDb(pg_db, "PostgreSQL Database", "External server", "Stores cluster state and multi-tenant audio job queues.")
+    ContainerDb(profile_files, "JSON Profile Store", "Data directory files", "Persists cloned voice profiles and desktop configuration as JSON.")
 
     Rel(web_ui, api_server, "Interacts via REST & WS", "JSON / Binary stream")
     Rel(api_server, pipeline_runner, "Dispatches execution job", "In-memory channel")
@@ -67,8 +64,7 @@ C4Container
     Rel(engine_dispatcher, hardware_probe, "Queries available hardware tier", "Atomic read")
     Rel(pipeline_runner, audio_processor, "Pipes raw audio buffers", "Ring buffer")
     Rel(api_server, data_layer, "Reads/writes entities", "DataStore trait")
-    Rel(data_layer, sqlite_db, "Queries / Migrations", "WAL SQLite connection")
-    Rel(data_layer, pg_db, "Queries / Migrations", "SQLx connection pool")
+    Rel(data_layer, profile_files, "Reads/writes voice profiles", "JSON files")
 ```
 
 ---
@@ -81,7 +77,7 @@ The daemon is structured into clean, decoupled Rust crates inside a virtual work
 crates/
 ├── voxforge-core
 │   ├── src/models/        # Domain entities: Voice, Engine, Pipeline, Node, Edge, VoiceProfile
-│   ├── src/store/         # DataStore trait, SqliteStore, PostgresStore
+│   ├── src/store/         # DataStore trait, MemoryStore
 │   ├── src/error/         # Unified VoxForgeError with RFC 7807 problem details
 │   └── src/auth/          # API key validation, token bucket rate limiter
 ├── voxforge-hardware
@@ -241,42 +237,27 @@ flowchart LR
 
 ## 5. Storage Abstraction Layer
 
-VoxForge implements a clean storage boundary via the `DataStore` trait to support single-binary, self-hosted, and cloud deployments without code divergence:
+VoxForge currently implements `MemoryStore` behind the `DataStore` trait; cloned voice profiles are persisted as JSON files under the data directory. SQLite, PostgreSQL, and Supabase backends are not implemented yet.
 
 ```mermaid
 classDiagram
     class DataStore {
         <<interface>>
-        +get_pipeline(id: Uuid) Result~Pipeline~
-        +save_pipeline(pipeline: &Pipeline) Result~()~
-        +list_pipelines(filter: PipelineFilter) Result~Vec~Pipeline~~
-        +delete_pipeline(id: Uuid) Result~()~
-        +get_voice_preset(id: String) Result~VoicePreset~
-        +save_voice_preset(preset: &VoicePreset) Result~()~
-        +record_audit_log(entry: &AuditEntry) Result~()~
+        +get_pipeline(id: Uuid) Result~Option~PipelineDefinition~~
+        +save_pipeline(pipeline: &PipelineDefinition) Result~()~
+        +list_pipelines() Result~Vec~PipelineDefinition~~
+        +delete_pipeline(id: Uuid) Result~bool~
+        +get_voice(id: &str) Result~Option~Voice~~
+        +save_voice(voice: &Voice) Result~()~
+        +list_voices(language: Option~&str~, engine: Option~&str~) Result~Vec~Voice~~
     }
 
-    class SqliteStore {
-        -pool: SqlitePool
-        -path: PathBuf
-        +migrate() Result~()~
+    class MemoryStore {
+        -pipelines: Arc~RwLock~HashMap~Uuid, PipelineDefinition~~~
+        -voices: Arc~RwLock~HashMap~String, Voice~~~
     }
 
-    class PostgresStore {
-        -pool: PgPool
-        -schema: String
-        +migrate() Result~()~
-    }
-
-    class SupabaseStore {
-        -client: SupabaseClient
-        -jwt_secret: String
-        +validate_rls(token: &str) Result~Claims~
-    }
-
-    DataStore <|.. SqliteStore : implements (Single Binary / Desktop)
-    DataStore <|.. PostgresStore : implements (Docker Self-Hosted)
-    DataStore <|.. SupabaseStore : implements (Cloud Multi-Tenant)
+    DataStore <|.. MemoryStore : implements (current runtime)
 ```
 
 ---

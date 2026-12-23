@@ -289,7 +289,7 @@ Clicking **"Clone New Voice"** launches the studio voice cloning interface:
    - **Sample Rate Transcoding**: Resamples to linear 16-bit 24,000 Hz mono PCM WAV for neural conditioning.
 3. **512-D Handcrafted Acoustic Features**: Conditioning extractors calculate a handcrafted acoustic feature vector (not a learned neural embedding) capturing pitch contours, formant distribution, and vocal timbre. Neural synthesis requires a ready, cloning-capable sidecar, or explicit non-neural Tone Match opt-in.
 4. **Persistent Profile Storage**:
-   - Cloned voices are synchronized immediately with browser local storage (`voxforge_custom_voices`) and the backend SQLite/Postgres database.
+   - Cloned voices are synchronized immediately with browser local storage (`voxforge_custom_voices`) and persisted as JSON profile files under the backend data directory (there is no SQL database backend).
    - Cloned profiles appear instantly in the Voice Lab directory and in DAG Canvas `VoiceAssigner` dropdown menus.
 5. **Auto-Clean Preview (Non-Destructive)**: After loading a reference clip, use **Auto-Clean reference** to preview an 80 Hz high-pass, silence-trimmed, peak-normalized copy with before/after metrics. **Apply** swaps the active reference to the cleaned WAV; **Restore original** brings back the byte-identical original clip. The source file is never overwritten.
 

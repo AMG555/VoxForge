@@ -1,5 +1,7 @@
 # Model Provenance, Checksums & Licences
 
+> Note: `supertonic-3`, `indextts-2_5`, and `chatterbox-multilingual` are catalog/provenance entries only; no VoxForge sidecar runtime supports them yet. See [tts-engines.md](./tts-engines.md).
+
 VoxForge ships a small curated catalogue of open-weight speech models
 (`crates/voxforge-catalog/src/store.rs`). This page is the human-readable
 counterpart of that table: where each weight file comes from, which licence the

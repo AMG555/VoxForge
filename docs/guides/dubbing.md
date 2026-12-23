@@ -18,6 +18,8 @@ Transform an existing recording into a different target voice while preserving t
 - `POST /v1/audio/voice-conversion` (alias)
 - MCP tool: `speech_to_speech`
 
+Responses include `x-voxforge-backend` for both standard target voices and cloned profiles, plus `x-voxforge-target-voice`, `x-voxforge-language`, `x-voxforge-source-duration-sec`, and sidecar `x-voxforge-device` / `x-voxforge-warnings` headers when reported.
+
 ---
 
 ## 3. Refine Text Before Synthesis

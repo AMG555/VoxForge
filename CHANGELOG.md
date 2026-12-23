@@ -9,6 +9,8 @@ Versioning: [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
+- **README truthfulness**: removed unsupported Chatterbox 23-language, SQLite-default storage, Supertonic, and IndexTTS runtime claims plus marketing "Enterprise" labels from the README. The README now states the actual in-memory `MemoryStore` plus JSON voice-profile persistence and notes that the optional Compose Postgres container is not wired to VoxForge storage.
+- **Voice conversion backend header**: `POST /v1/audio/speech-to-speech` and `/v1/audio/voice-conversion` now return `x-voxforge-backend` for standard target voices as well as cloned profiles (with sidecar device/warning headers when reported).
 - **Fail-closed voice cloning**: `POST /v1/voices/clone`, profile refinement, and cloned synthesis now require a ready, cloning-capable neural sidecar. Requests without one return HTTP `503` (`cloning-failed`) unless the caller explicitly opts in with `allow_tone_match=true` for non-neural Edge-TTS + DSP Tone Match. Opt-in profiles record `cloning_mode=tone-match`, `cloning_backend=local-dsp`, `zero_shot=false`, and a non-neural warning; default routing, DSP quality chain, ASR defaults, and profile format are unchanged.
 - **Honest engine display name**: the legacy `qwen3-tts` engine ID displays as **VoxForge Studio Engine** (with Studio voices `VoxForge Conversational Female` / `VoxForge Studio Narrator`). IDs remain unchanged for API, profile, and alias compatibility.
 - **Runtime license acknowledgment**: restricted/unknown model installs and sidecar starts require explicit acknowledgment across REST (`409 license-acknowledgment-required`), UI, MCP, and CLI; default max setup excludes restricted models and reports `skipped_restricted_ids`.

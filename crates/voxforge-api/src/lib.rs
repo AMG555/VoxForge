@@ -2331,6 +2331,13 @@ mod tests {
                 .and_then(|v| v.to_str().ok()),
             Some("cloned-sts-target")
         );
+        assert_eq!(
+            sts_res
+                .headers()
+                .get("x-voxforge-backend")
+                .and_then(|v| v.to_str().ok()),
+            Some("mock-tts")
+        );
 
         // 3. An unknown explicit ASR engine is a 404, not a silent default.
         let bad_asr = Request::builder()

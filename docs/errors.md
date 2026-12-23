@@ -13,8 +13,8 @@ Common HTTP status codes, runtime diagnostics, and platform-specific gotchas.
 | `404 Not Found` | Resource missing | Unknown voice profile ID, model ID, checkpoint ID, or worker ID. |
 | `405 Method Not Allowed` | Wrong HTTP method | Sending `GET /mcp` when server has no SSE stream (use `POST /mcp`). |
 | `409 Conflict` | License acknowledgment required | Installing or starting restricted/unknown-license models (`omnivoice`, `f5tts`, `kitten`, unverified `indicf5`, `full_cloning`) without explicit `acknowledge_license=true`; code `license-acknowledgment-required`. |
-| `500 / 502` | Engine / sidecar error | Neural sidecar unreachable, missing local model weights, or synthesis failure. |
-| `503 Service Unavailable` | Fail-closed cloning unavailable | `POST /v1/voices/clone` or profile refine without a ready, cloning-capable neural sidecar and without explicit `allow_tone_match=true`; code `cloning-failed` / `refinement-failed`. |
+| `500 / 502` | Engine / sidecar error | Non-cloning synthesis failure, missing local model weights, or internal server fault. |
+| `503 Service Unavailable` | Fail-closed cloning unavailable | `POST /v1/voices/clone`, profile refine, or cloned-profile synthesis without a ready, cloning-capable neural sidecar and without explicit `allow_tone_match=true`; code `cloning-failed` / `refinement-failed`. |
 
 ---
 

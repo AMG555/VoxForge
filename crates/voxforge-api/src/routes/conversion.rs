@@ -16,7 +16,7 @@ use serde::Deserialize;
 use tracing::warn;
 use voxforge_asr::TranscriptionOptions;
 use voxforge_audio::WavEncoder;
-use voxforge_core::error::ProblemDetails;
+use voxforge_core::error::{ProblemDetails, VoxForgeError};
 use voxforge_core::models::{AudioContainerFormat, ClonedSynthesisRequest};
 use voxforge_engine::{ClonedSynthesisMeta, SynthesisRequest};
 
@@ -328,8 +328,7 @@ pub async fn speech_to_speech(
     let prec = payload.precision.unwrap_or(16);
 
     // 3. Target cloned profile path OR standard registry voice
-    let mut synthesis_meta: Option<ClonedSynthesisMeta> = None;
-    let (target_voice_id, wav_bytes) = if let Some(profile) =
+    let (target_voice_id, wav_bytes, synthesis_meta) = if let Some(profile) =
         state.voice_profiles.find(&payload.target_voice).await
     {
         let engine = match state.engine_registry.get(&profile.engine_id).await {
@@ -374,20 +373,38 @@ pub async fn speech_to_speech(
                 mastering_profile: payload.mastering_profile.clone(),
                 allow_tone_match: payload.allow_tone_match,
             };
-            let (chunk, opt_f32, chunk_meta) = eng
+            let (chunk, opt_f32, mut chunk_meta) = eng
                 .synthesize_cloned_hq_with_meta(&cloned_req)
                 .await
                 .map_err(|e| {
+                    let status = match &e {
+                        VoxForgeError::Config(_) => StatusCode::UNPROCESSABLE_ENTITY,
+                        VoxForgeError::Engine(_) => StatusCode::SERVICE_UNAVAILABLE,
+                        _ => StatusCode::INTERNAL_SERVER_ERROR,
+                    };
                     let err = ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
-                        title: "Voice Conversion Synthesis Failed".to_string(),
-                        status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+                        problem_type: match status {
+                            StatusCode::SERVICE_UNAVAILABLE => {
+                                "https://voxforge.org/errors/cloning-failed"
+                            }
+                            _ => "https://voxforge.org/errors/synthesis-failure",
+                        }
+                        .to_string(),
+                        title: match status {
+                            StatusCode::UNPROCESSABLE_ENTITY => "Voice Conversion Rejected",
+                            StatusCode::SERVICE_UNAVAILABLE => "Neural Sidecar Unavailable",
+                            _ => "Voice Conversion Synthesis Failed",
+                        }
+                        .to_string(),
+                        status: status.as_u16(),
                         detail: e.to_string(),
                         instance: "/v1/audio/speech-to-speech".to_string(),
                     };
-                    (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
+                    (status, Json(err))
                 })?;
-            synthesis_meta = Some(chunk_meta);
+            if chunk_meta.backend.is_none() {
+                chunk_meta.backend = Some(eng.id().to_string());
+            }
             let bytes = if let (Some(f32_buf), true) = (opt_f32.as_ref(), prec > 16) {
                 WavEncoder::encode_f32_to_wav_with_precision(
                     f32_buf,
@@ -413,9 +430,9 @@ pub async fn speech_to_speech(
                 };
                 (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
             })?;
-            (profile.id, bytes)
+            (profile.id, bytes, chunk_meta)
         } else {
-            synthesize_standard_sts(
+            let (voice_id, bytes, meta) = synthesize_standard_sts(
                 &state,
                 &payload,
                 text,
@@ -423,10 +440,11 @@ pub async fn speech_to_speech(
                 eff_lang_opt.as_deref(),
                 prec,
             )
-            .await?
+            .await?;
+            (voice_id, bytes, meta)
         }
     } else {
-        synthesize_standard_sts(
+        let (voice_id, bytes, meta) = synthesize_standard_sts(
             &state,
             &payload,
             text,
@@ -434,7 +452,8 @@ pub async fn speech_to_speech(
             eff_lang_opt.as_deref(),
             prec,
         )
-        .await?
+        .await?;
+        (voice_id, bytes, meta)
     };
 
     let mut response = Response::builder()
@@ -479,9 +498,7 @@ pub async fn speech_to_speech(
         }
     }
 
-    if let Some(ref meta) = synthesis_meta {
-        apply_synthesis_meta_headers(&mut response, meta);
-    }
+    apply_synthesis_meta_headers(&mut response, &synthesis_meta);
 
     Ok(response)
 }
@@ -523,7 +540,7 @@ async fn synthesize_standard_sts(
     target_speed: f32,
     eff_lang: Option<&str>,
     prec: u16,
-) -> Result<(String, Vec<u8>), (StatusCode, Json<ProblemDetails>)> {
+) -> Result<(String, Vec<u8>, ClonedSynthesisMeta), (StatusCode, Json<ProblemDetails>)> {
     let (engine, voice) = state
         .engine_registry
         .resolve_voice(&payload.target_voice)
@@ -538,6 +555,7 @@ async fn synthesize_standard_sts(
             };
             (StatusCode::NOT_FOUND, Json(err))
         })?;
+    let backend = engine.id().to_string();
 
     let synth_req = SynthesisRequest {
         text: state
@@ -581,7 +599,14 @@ async fn synthesize_standard_sts(
         (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
     })?;
 
-    Ok((voice.id, wav_bytes))
+    Ok((
+        voice.id,
+        wav_bytes,
+        ClonedSynthesisMeta {
+            backend: Some(backend),
+            ..Default::default()
+        },
+    ))
 }
 
 #[cfg(test)]

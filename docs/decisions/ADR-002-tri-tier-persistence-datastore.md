@@ -1,7 +1,7 @@
 # ADR-002: Tri-Tier Persistence Architecture via DataStore Trait
 
 ## Status
-Accepted
+Proposed (not implemented). Current implementation provides `MemoryStore` for pipelines and voice presets plus JSON voice-profile persistence under the data directory; no SQLite, PostgreSQL, or Supabase store exists yet.
 
 ## Date
 2026-09-05

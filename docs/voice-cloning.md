@@ -231,7 +231,7 @@ with up to 646 languages** when a local backend is installed and ready:
 |---|---|---|---|---|
 | **OmniVoice** (`k2-fsa/OmniVoice`) | ⭐⭐⭐⭐⭐ | Recommended (CUDA/MPS) | **646 languages** (581k hrs) | Massive multilingual reference cloning — **CC-BY-NC weights**, explicit acknowledgment required |
 | **CosyVoice 3 / CosyVoice 2** (`Fun-CosyVoice3-0.5B`) | ⭐⭐⭐⭐⭐ | Recommended (CUDA/MPS) | Multilingual (varies by release) | Voice cloning and cross-lingual transfer |
-| **Chatterbox-Turbo / Chatterbox** | ⭐⭐⭐⭐ | Recommended (CUDA/MPS) | EN (Turbo); 23 languages (Chatterbox) | Expressive reference cloning with inline tags such as `[laugh]` and `[sigh]` |
+| **Chatterbox-Turbo / Chatterbox** | ⭐⭐⭐⭐ | Recommended (CUDA/MPS) | EN-focused (Turbo / `ChatterboxTTS`; no 23-language multilingual loader) | Expressive reference cloning with inline tags such as `[laugh]` and `[sigh]` |
 | **F5-TTS** | ⭐⭐⭐⭐⭐ | Recommended | EN, ZH, multilingual | Fast flow-matching with high audio fidelity — **CC-BY-NC-4.0 weights**, explicit acknowledgment required |
 | **Pocket TTS** (`pocket-tts==4.0.1`) | ⭐⭐⭐ | No (CPU-first) | English-focused | Non-gated weights provide preset voices only; reference cloning requires gated `kyutai/pocket-tts` weights and Hugging Face auth |
 | **VoxCPM2** (optional isolated env) | ⭐⭐⭐⭐⭐ | CUDA 12+ recommended | EN, ZH, multilingual | 44.1 kHz tokenizer-free synthesis — Apache-2.0; not part of default pins |

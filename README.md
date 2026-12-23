@@ -26,11 +26,11 @@
 
 > [!NOTE]
 > **Project Status: Public Beta — Desktop + API v0.14.0**  
-> Built as a 15-crate Rust workspace with a native **Tauri v2 Desktop App** (`voxforge-desktop`) + CLI/API daemon (`voxforge`): no Python required for core synthesis (`Native Rust Core` + 1-click standalone native Piper C++ runtime) plus optional PyTorch sidecar engines (Chatterbox-Turbo, Chatterbox-23Lang, KittenTTS 2, F5-TTS, Canto-TTS, OmniVoice, CosyVoice, Kokoro, Pocket TTS, and optional isolated VoxCPM2). The legacy `qwen3-tts` engine ID now displays as **VoxForge Studio Engine**: cloning extracts a 512-D handcrafted acoustic feature vector and requires a ready, cloning-capable sidecar (otherwise requests fail closed); explicit `allow_tone_match: true` opts into non-neural Edge-TTS + DSP Tone Match. Pocket TTS is the CPU-first option (~219 MB preset-voice weights); reference cloning with Pocket requires gated upstream weights and Hugging Face auth. Also includes voice blend studio, Whisper ASR, visual DAG pipeline builder, 19-tool MCP server, SHA-256 verified auto-updater, and OpenAI-compatible API.
+> Built as a 15-crate Rust workspace with a native **Tauri v2 Desktop App** (`voxforge-desktop`) + CLI/API daemon (`voxforge`): no Python required for core synthesis (`Native Rust Core` + 1-click standalone native Piper C++ runtime) plus optional PyTorch sidecar engines (Chatterbox-Turbo, KittenTTS 2, F5-TTS, Canto-TTS, OmniVoice, CosyVoice, Kokoro, Pocket TTS, and optional isolated VoxCPM2). The legacy `qwen3-tts` engine ID now displays as **VoxForge Studio Engine**: cloning extracts a 512-D handcrafted acoustic feature vector and requires a ready, cloning-capable sidecar (otherwise requests fail closed); explicit `allow_tone_match: true` opts into non-neural Edge-TTS + DSP Tone Match. Pocket TTS is the CPU-first option (~219 MB preset-voice weights); reference cloning with Pocket requires gated upstream weights and Hugging Face auth. Also includes voice blend studio, Whisper ASR, visual DAG pipeline builder, 19-tool MCP server, SHA-256 verified auto-updater, and OpenAI-compatible API.
 
 > [!TIP]
 > **Local-first by default — know which engine leaves the machine**  
-> Piper, Kokoro, Pocket TTS and Whisper run on your hardware. Edge-TTS is a Microsoft cloud relay and streams the requested text for synthesis; the UI shows a first-use disclosure before the first Edge-TTS request or Tone Match opt-in, and you can select a local engine for air-gapped work. Restricted or non-commercial model weights and sidecars (OmniVoice, F5-TTS, KittenTTS 2, Supertonic, IndexTTS-2, unverified IndicF5 mirror) are never bundled and require explicit license acknowledgment before download or start; `full_cloning` setup, restricted runtime installs, and gated sidecar starts enforce the same gate. Optional Python sidecar dependencies are pinned to exact versions, and sidecar model downloads for OmniVoice, Kokoro-82M, KittenTTS, faster-whisper-base, and opt-in IndicF5 default to pinned Hugging Face commit SHAs. IndicF5 remote code is disabled unless `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1`. VoxCPM2 is an optional isolated backend, not part of default pins. The auto-updater checks GitHub Releases at startup unless `VOXFORGE_DISABLE_UPDATE_CHECK=1` is set. No telemetry, no voice recordings uploaded, no tracking.
+> Piper, Kokoro, Pocket TTS and Whisper run on your hardware. Edge-TTS is a Microsoft cloud relay and streams the requested text for synthesis; the UI shows a first-use disclosure before the first Edge-TTS request or Tone Match opt-in, and you can select a local engine for air-gapped work. Restricted or non-commercial model weights and sidecars (OmniVoice, F5-TTS, KittenTTS 2, unverified IndicF5 mirror) are never bundled and require explicit license acknowledgment before download or start; `full_cloning` setup, restricted runtime installs, and gated sidecar starts enforce the same gate. Optional Python sidecar dependencies are pinned to exact versions, and sidecar model downloads for OmniVoice, Kokoro-82M, KittenTTS, faster-whisper-base, and opt-in IndicF5 default to pinned Hugging Face commit SHAs. IndicF5 remote code is disabled unless `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1`. VoxCPM2 is an optional isolated backend, not part of default pins. The auto-updater checks GitHub Releases at startup unless `VOXFORGE_DISABLE_UPDATE_CHECK=1` is set. No telemetry, no voice recordings uploaded, no tracking.
 
 ---
 
@@ -55,11 +55,11 @@ Clone https://github.com/AMG555/VoxForge.git, navigate into VoxForge, launch the
 | **Windows 1-Click** | Double-click `run.bat` | Auto-detects MSVC compiler, builds & opens workstation |
 | **Linux / macOS 1-Click** | `./run.sh` | Shell launcher for workstation daemon |
 | **Docker (prebuilt, local-only)** | `docker run -p 127.0.0.1:8080:8080 -e VOXFORGE_HOST=0.0.0.0 -e VOXFORGE_API_KEY=<your-key> -v voxforge-data:/app/data ghcr.io/amg555/voxforge:latest` | Pulls the release image (backend + embedded UI). The image binds loopback inside the container by default; exposing it requires `VOXFORGE_HOST=0.0.0.0` and an API key. |
-| **Docker Compose (source)** | `VOXFORGE_API_KEY=$(openssl rand -hex 32) docker compose up -d` | Builds locally, binds only to `127.0.0.1:8080`, and requires `VOXFORGE_API_KEY`; add `--profile db` for the optional Postgres sidecar (requires `POSTGRES_PASSWORD`, no host port published) |
+| **Docker Compose (source)** | `VOXFORGE_API_KEY=$(openssl rand -hex 32) docker compose up -d` | Builds locally, binds only to `127.0.0.1:8080`, and requires `VOXFORGE_API_KEY`; add `--profile db` for an optional standalone Postgres 16 service container (requires `POSTGRES_PASSWORD`, no host port published; not wired to VoxForge storage yet) |
 
 ---
 
-## 📚 Enterprise Documentation & Guides
+## 📚 Documentation & Guides
 
 Full documentation mirroring every workflow, engine, and API route is available in [`docs/`](docs/README.md) (and live at `http://localhost:8080/docs` when running locally):
 
@@ -78,7 +78,7 @@ Full documentation mirroring every workflow, engine, and API route is available 
 | :---: | :---: |
 | ![Voice Lab with studio controls, auto-detect language selector, and voice roster](assets/screenshots/voice-lab.png) | ![Model Catalog showing local runtimes, hardware fit filters, and Verified badges](assets/screenshots/catalog.png) |
 
-Both screenshots were captured from the `0.13.1` enterprise UI build on Windows 11.
+Both screenshots were captured from the `0.13.1` UI build on Windows 11.
 The left panel shows Voice Lab with the searchable voice roster, auto-detect language
 bar, and single primary action; the right panel shows Model Catalog with local runtime
 telemetry, quality/hardware filters, and digest-backed `Verified` badges. Measured
@@ -109,9 +109,9 @@ Install standalone binary into system PATH or cleanly remove it with 1 command:
 - **🔀 Voice Blend Studio & Biometric Verification**: Interpolate continuous acoustic feature vectors between two voice profiles with spherical linear interpolation (`POST /v1/voices/profiles/blend`), and verify speaker identity similarity across 5 acoustic dimensions (`POST /v1/voices/verify`).
 - **🎛️ Visual DAG Pipeline Studio**: Infinite node canvas with focal zoom (`0.25x` to `2.5x`), Kahn's topological execution, magnetic snapping, multi-node clipboard copying (`Ctrl+C`), video dubbing time-stretching (WSOLA), and audiobook resumption checkpointing (`resume.json`).
 - **🤖 Model Context Protocol (MCP) Server**: Built-in JSON-RPC 2.0 server over `stdio` and Streamable HTTP (`POST /mcp`) providing 19 speech tools, 4 resource streams, and 2 prompts with 1-click config export in the Studio navbar (`MCP Bridge`) for Claude Desktop, Cursor, Google Antigravity, and Windsurf.
-- **🔄 Enterprise Release & Auto-Update Manager**: Built-in GitHub Releases checker (`GET /v1/system/update`) and SHA-256 verified atomic binary self-updater (`voxforge update --yes` and in-app Release Manager modal).
+- **🔄 Release & Auto-Update Manager**: Built-in GitHub Releases checker (`GET /v1/system/update`) and SHA-256 verified atomic binary self-updater (`voxforge update --yes` and in-app Release Manager modal).
 - **🎧 Studio Broadcast DSP Mastering**: Two-pass EBU R128 LUFS loudness normalization (-16 LUFS voice target), true 5ms look-ahead brickwall limiter, slow phrase leveler with speech gate, and room-tone gap filling.
-- **🛡️ Enterprise Hardware Profiler**: Automated hardware detection for AVX2/AVX-512, NVIDIA CUDA, and Apple MPS; SLA policy routing; real-time Acoustic Echo Cancellation (NLMS); and spread-spectrum acoustic watermarking (`0x5658`).
+- **🛡️ Hardware Profiler**: Automated hardware detection for AVX2/AVX-512, NVIDIA CUDA, and Apple MPS; SLA policy routing; real-time Acoustic Echo Cancellation (NLMS); and spread-spectrum acoustic watermarking (`0x5658`).
 
 ---
 
@@ -170,7 +170,7 @@ VoxForge is built as a high-performance modular workspace in Rust:
 │              ▼                                                         │
 │  ┌──────────────────────────────────────────────────────────────────┐  │
 │  │                           voxforge-core                           │  │
-│  │       (DataStore Trait: SQLite / PostgreSQL / Supabase)          │  │
+│  │      (DataStore: MemoryStore + JSON voice profiles)              │  │
 │  └──────────────────────────────────────────────────────────────────┘  │
 └────────────────────────────────────────────────────────────────────────┘
 ```
@@ -238,7 +238,7 @@ Or build from a cloned repository:
 ```bash
 docker compose up -d
 ```
-Postgres is optional and opt-in; start it with `docker compose --profile db up -d`. The neural stack compose file is a source-build path:
+The compose file also includes an optional standalone Postgres 16 service behind `--profile db`; it is not wired to VoxForge storage yet (pipelines are in-memory and voice profiles are persisted as JSON files under the data directory). The neural stack compose file is a source-build path:
 ```bash
 docker compose -f docker-compose.neural.yml up -d
 ```
@@ -331,12 +331,10 @@ VRAM values are minimum/recommended targets; "speed" is qualitative because real
 | `pocket-tts` | CPU-first Python sidecar (`pocket-tts==4.0.1`) | 1 GB / 0 | Very fast on CPU | Preset only with non-gated weights; yes with gated `kyutai/pocket-tts` + HF auth | CC-BY-4.0 weights / MIT code; ~219 MB English weights |
 | `voxcpm2` | Optional isolated Python 3.10–3.12 + CUDA 12+ | 8 GB / 8 GB | Heavy; GPU recommended | Yes (reference-conditioned) | Apache-2.0; ~4.6 GB + ~377 MB AudioVAE; not in default pins |
 | `chatterbox-turbo` | PyTorch sidecar | 4 GB / 4 GB | Very fast (GPU) | Yes | MIT; English-focused |
-| `chatterbox-multilingual` | PyTorch sidecar | 4 GB / 4 GB | Medium (GPU) | Yes | MIT; 23 languages |
 | `omnivoice-base` | PyTorch sidecar | 4 GB / 4 GB | Slow on CPU; medium GPU | Yes (600+ languages) | Apache-2.0 code / CC-BY-NC weights — restricted, explicit acknowledgment |
 | `f5-tts-v1` | PyTorch sidecar | 4 GB / 4 GB | Medium (GPU) | Yes | CC-BY-NC-4.0 weights — restricted, explicit acknowledgment |
 | `kitten-tts-2` | Python sidecar | 1 GB / 0 | Fast on CPU | No (synthesis-only sidecar path) | Stellon Labs Community License — restricted, explicit acknowledgment |
 | `canto-tts-nano` | Python sidecar | 1 GB / 0 | Fast on CPU | No | Apache-2.0; Cantonese/English |
-| `indextts-2_5` | PyTorch sidecar | 4 GB / 6 GB | Medium (GPU) | Yes | No license declared upstream — gated as unknown |
 
 ---
 
@@ -357,7 +355,7 @@ Tier assignment (`HardwareProbe::determine_tier`):
 | **Tier 1: Minimal** | No CUDA/MPS GPU, no AVX2/NEON, RAM < 6 GB | `piper-tts`, `edge-tts` |
 | **Tier 2: Standard** | AVX2 or NEON, or RAM >= 6 GB (below Tier 3) | `piper-tts`, `pocket-tts`, `kokoro`, `edge-tts` |
 | **Tier 3: Pro** | CUDA/MPS GPU with >= 4 GB VRAM, or RAM >= 12 GB (below Tier 4) | `kokoro`, `piper-tts`, `pocket-tts`, `edge-tts` |
-| **Tier 4: Enterprise** | CUDA/MPS GPU with >= 8 GB VRAM **and** RAM >= 16 GB | `qwen3-tts`, `kokoro`, `piper-tts`, `edge-tts` |
+| **Tier 4: Workstation (`TIER_4_ENTERPRISE`)** | CUDA/MPS GPU with >= 8 GB VRAM **and** RAM >= 16 GB | `qwen3-tts`, `kokoro`, `piper-tts`, `edge-tts` |
 
 To inspect system capability:
 
@@ -434,7 +432,7 @@ voxforge/
 
 - Rust 1.80+ (`cargo`, `rustc`)
 - Node.js 20+ & npm (for Web UI development)
-- SQLite3 / PostgreSQL (optional; SQLite is the default store)
+- No external database is required (pipelines are in-memory; voice profiles are JSON files). Python 3.10+ is optional and only needed for neural sidecar runtimes.
 
 ### Running Rust Workspace Tests
 
@@ -457,7 +455,7 @@ cargo clippy --workspace -- -D warnings
 
 ## Security Policy
 
-VoxForge treats audio generation security with enterprise rigor:
+VoxForge treats audio generation security with rigor:
 - **No Client Secrets**: API keys, storage bucket credentials, and master configurations are strictly server-side.
 - **Input Sanitization**: Text and SSML input is validated against injection attacks and buffer overrun limits.
 - **Path Traversal Protection**: Export directories, custom audio models, and voice assets are strictly scoped to designated storage roots.
