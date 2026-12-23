@@ -1558,7 +1558,8 @@ pub(crate) async fn probe_python_packages(python_exe: Option<&str>) -> PythonPac
         "import importlib.util, json; ",
         "res = {p: importlib.util.find_spec(p) is not None for p in ",
         "('torch','whisper','faster_whisper','omnivoice','kokoro','piper','edge_tts',",
-        "'chatterbox','kittenml','canto_tts','transformers','f5_tts','demucs','pocket_tts')}; ",
+        "'chatterbox','kittenml','canto_tts','transformers','f5_tts','demucs','pocket_tts',",
+        "'numpy','torchaudio','soundfile','scipy','pydub','safetensors','huggingface_hub')}; ",
         "print(json.dumps(res))"
     );
     let Some(parsed) =
@@ -1579,8 +1580,21 @@ pub(crate) async fn probe_python_packages(python_exe: Option<&str>) -> PythonPac
     status.demucs = parsed["demucs"].as_bool().unwrap_or(false);
     status.pocket = parsed["pocket_tts"].as_bool().unwrap_or(false);
     status.f5_tts = parsed["f5_tts"].as_bool().unwrap_or(false);
-    status.indicf5 =
-        status.torch && status.f5_tts && parsed["transformers"].as_bool().unwrap_or(false);
+    // IndicF5 runs the sidecar-owned inline F5/Vocos runtime over pinned data
+    // files: it needs the lightweight inference stack, not transformers remote
+    // code or the optional f5_tts package (which stays for legacy f5tts).
+    status.indicf5 = status.torch
+        && [
+            "numpy",
+            "torchaudio",
+            "soundfile",
+            "scipy",
+            "pydub",
+            "safetensors",
+            "huggingface_hub",
+        ]
+        .iter()
+        .all(|name| parsed[*name].as_bool().unwrap_or(false));
 
     // Stage 2: CUDA availability needs `import torch`, which takes seconds on
     // Windows. Give it its own generous timeout; a failure here leaves package
@@ -1741,11 +1755,13 @@ pub fn resolve_runtime_install_packages(target: &str) -> Result<Vec<&'static str
         "kitten" => Ok(vec!["kittenml==0.9.9"]),
         "canto" => Ok(vec!["canto-tts==0.1.4"]),
         "indicf5" => Ok(vec![
-            "transformers==5.3.0",
-            "accelerate==1.16.0",
+            "torch==2.6.0",
+            "torchaudio==2.6.0",
             "soundfile==0.14.0",
             "scipy==1.15.3",
-            "f5-tts==1.2.0",
+            "pydub==0.25.1",
+            "safetensors==0.8.0",
+            "huggingface-hub==2.7.0",
         ]),
         "demucs" => Ok(vec!["demucs==4.1.0"]),
         "pocket" => Ok(vec![
@@ -3504,11 +3520,13 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
         assert_eq!(
             resolve_runtime_install_packages("indicf5").unwrap(),
             vec![
-                "transformers==5.3.0",
-                "accelerate==1.16.0",
+                "torch==2.6.0",
+                "torchaudio==2.6.0",
                 "soundfile==0.14.0",
                 "scipy==1.15.3",
-                "f5-tts==1.2.0"
+                "pydub==0.25.1",
+                "safetensors==0.8.0",
+                "huggingface-hub==2.7.0"
             ]
         );
         assert_eq!(

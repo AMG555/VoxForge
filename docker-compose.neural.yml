@@ -60,8 +60,9 @@ services:
     restart: unless-stopped
     # Reachable only from the compose network at neural-cloning:9000.
     # Note: OmniVoice weights are CC-BY-NC (non-commercial). Starting this
-    # service downloads them from upstream under those terms. IndicF5 remote
-    # code stays disabled unless VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1 is set.
+    # service downloads them from upstream under those terms. IndicF5 runs the
+    # sidecar-owned inline F5/Vocos runtime and stays disabled unless
+    # VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1 is set.
     expose:
       - "9000"
     working_dir: /app
@@ -71,7 +72,7 @@ services:
     environment:
       - VOXFORGE_SIDECAR_PORT=9000
     command: >
-      bash -c "pip install --no-cache-dir 'torch==2.6.0' 'torchaudio==2.6.0' 'transformers==5.3.0' 'omnivoice==0.2.1' 'f5-tts==1.2.0' 'faster-whisper==1.2.1' 'soundfile==0.14.0' &&
+      bash -c "pip install --no-cache-dir 'torch==2.6.0' 'torchaudio==2.6.0' 'transformers==5.3.0' 'omnivoice==0.2.1' 'faster-whisper==1.2.1' 'soundfile==0.14.0' 'scipy==1.15.3' 'pydub==0.25.1' 'safetensors==0.8.0' 'huggingface-hub==2.7.0' &&
                python scripts/neural_sidecar.py"
 
 volumes:

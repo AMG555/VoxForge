@@ -238,7 +238,7 @@ To launch VoxForge with dedicated offline neural containers:
 - **VoxForge Daemon**: HTTP API, WebSocket streaming, and embedded Webstation UI on loopback `127.0.0.1:8080` (requires `VOXFORGE_API_KEY`).
 - **Faster-Whisper Container**: Local OpenAI-compatible ASR engine exposed only on the internal Docker network (`expose`, no host port).
 - **Kokoro-FastAPI Container**: Ultra-fast local neural TTS engine exposed only on the internal Docker network (`expose`, no host port).
-- **Neural cloning container** (optional profile): OmniVoice (`omnivoice==0.2.1`) with CC-BY-NC weights; requires explicit license acknowledgment and `acknowledge_license` handling. IndicF5 is opt-in only.
+- **Neural cloning container** (optional profile): OmniVoice (`omnivoice==0.2.1`) with CC-BY-NC weights; requires explicit license acknowledgment and `acknowledge_license` handling. IndicF5 is opt-in only and runs a sidecar-owned inline runtime over pinned data files (no mirror Python code).
 
 ```bash
 VOXFORGE_API_KEY="$(openssl rand -hex 32)" docker compose -f docker-compose.neural.yml up -d

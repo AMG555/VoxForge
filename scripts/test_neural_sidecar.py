@@ -1,6 +1,8 @@
 ﻿"""Unit tests for VoxForge neural sidecar DSP, cloning prep, caching, and routing."""
 
 import base64
+import contextlib
+import hashlib
 import io
 import json
 import os
@@ -2935,3 +2937,308 @@ def test_pocket_non_gated_weights_reject_reference_audio_clearly(monkeypatch):
     assert kind == "json"
     assert code == 400
     assert "gated" in payload["error"].lower()
+
+
+def test_indicf5_availability_uses_lightweight_runtime_and_explicit_opt_in(monkeypatch):
+    monkeypatch.delenv("VOXFORGE_ALLOW_INDICF5_REMOTE_CODE", raising=False)
+    monkeypatch.setattr(
+        sidecar,
+        "_module_available",
+        lambda name: name in sidecar._INDICF5_RUNTIME_MODULES,
+    )
+    available = sidecar._available_backends()
+    assert available["indicf5"] is False
+    assert available["f5tts"] is False
+
+    monkeypatch.setenv("VOXFORGE_ALLOW_INDICF5_REMOTE_CODE", "1")
+    available = sidecar._available_backends()
+    assert available["indicf5"] is True
+    # Legacy f5tts still requires the optional f5_tts package.
+    assert available["f5tts"] is False
+
+
+def test_indicf5_env_gate_sets_load_error_without_resolving_or_loading(monkeypatch):
+    monkeypatch.delenv("VOXFORGE_ALLOW_INDICF5_REMOTE_CODE", raising=False)
+    monkeypatch.setattr(sidecar, "_LOAD_ERROR", None)
+    monkeypatch.setattr(
+        sidecar,
+        "_resolve_indicf5_files",
+        lambda _repo: (_ for _ in ()).throw(AssertionError("must not resolve files")),
+    )
+    monkeypatch.setattr(
+        sidecar,
+        "_get_indicf5_runtime_defs",
+        lambda: (_ for _ in ()).throw(AssertionError("must not import torch runtime")),
+    )
+    assert sidecar._load_indicf5("cpu") is False
+    assert "disabled by default" in (sidecar._LOAD_ERROR or "")
+    assert "VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1" in (sidecar._LOAD_ERROR or "")
+
+
+def test_indicf5_refuses_unpinned_nondefault_repo_before_any_hf_resolution(monkeypatch):
+    monkeypatch.delenv("INDICF5_REVISION", raising=False)
+    monkeypatch.setenv("VOXFORGE_ALLOW_INDICF5_REMOTE_CODE", "1")
+    monkeypatch.setattr(sidecar, "_module_available", lambda _name: True)
+    monkeypatch.setattr(
+        sidecar,
+        "_resolve_pinned_hf_file",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("no HF lookup")),
+    )
+    monkeypatch.setattr(
+        sidecar,
+        "_resolve_indicf5_vocos_files",
+        lambda: (_ for _ in ()).throw(AssertionError("no Vocos lookup")),
+    )
+    monkeypatch.setattr(
+        sidecar,
+        "_get_indicf5_runtime_defs",
+        lambda: (_ for _ in ()).throw(AssertionError("no runtime import")),
+    )
+    monkeypatch.setenv("INDICF5_MODEL", "unverified/Other-IndicF5")
+    monkeypatch.setattr(sidecar, "_LOAD_ERROR", None)
+    monkeypatch.setattr(sidecar, "_tts_model", None)
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", None)
+    monkeypatch.setattr(sidecar, "ACTIVE_DEVICE", None)
+
+    with pytest.raises(RuntimeError, match="Refusing to load unpinned IndicF5 repo"):
+        sidecar._resolve_indicf5_files("unverified/Other-IndicF5")
+
+    assert sidecar._load_indicf5("cpu") is False
+    assert "Refusing to load unpinned IndicF5 repo" in (sidecar._LOAD_ERROR or "")
+
+
+def test_indicf5_local_model_validates_data_files_before_vocos_resolution(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        sidecar,
+        "_resolve_indicf5_vocos_files",
+        lambda: (_ for _ in ()).throw(AssertionError("must not resolve Vocos")),
+    )
+    with pytest.raises(FileNotFoundError, match="missing config.json"):
+        sidecar._resolve_indicf5_files(str(tmp_path))
+
+
+def test_indicf5_default_repo_pins_revision_and_verifies_digests(monkeypatch, tmp_path):
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({"vocab_path": "checkpoints/vocab.txt"}), encoding="utf-8")
+    vocab_path = tmp_path / "vocab.txt"
+    vocab_path.write_text(" ", encoding="utf-8")
+    weights_path = tmp_path / "model.safetensors"
+    weights_path.write_bytes(b"weights")
+    monkeypatch.delenv("INDICF5_REVISION", raising=False)
+    monkeypatch.setattr(sidecar, "_resolve_indicf5_vocos_files", lambda: ("vocos.yaml", "vocos.bin"))
+
+    calls = []
+
+    def fake_resolve(repo_id, filename, revision, expected_sha256=None):
+        calls.append((repo_id, filename, revision, expected_sha256))
+        return {
+            "config.json": str(config_path),
+            "checkpoints/vocab.txt": str(vocab_path),
+            "model.safetensors": str(weights_path),
+        }[filename]
+
+    monkeypatch.setattr(sidecar, "_resolve_pinned_hf_file", fake_resolve)
+    cfg, config, vocab, weights, vocos_config, vocos_weights = sidecar._resolve_indicf5_files(
+        sidecar.DEFAULT_INDICF5_MODEL
+    )
+    assert cfg["vocab_path"] == "checkpoints/vocab.txt"
+    assert (config, vocab, weights, vocos_config, vocos_weights) == (
+        str(config_path),
+        str(vocab_path),
+        str(weights_path),
+        "vocos.yaml",
+        "vocos.bin",
+    )
+    assert calls == [
+        (
+            sidecar.DEFAULT_INDICF5_MODEL,
+            "config.json",
+            sidecar.PINNED_INDICF5_REVISION,
+            sidecar.INDICF5_CONFIG_SHA256,
+        ),
+        (
+            sidecar.DEFAULT_INDICF5_MODEL,
+            "checkpoints/vocab.txt",
+            sidecar.PINNED_INDICF5_REVISION,
+            sidecar.INDICF5_VOCAB_SHA256,
+        ),
+        (
+            sidecar.DEFAULT_INDICF5_MODEL,
+            "model.safetensors",
+            sidecar.PINNED_INDICF5_REVISION,
+            sidecar.INDICF5_WEIGHTS_SHA256,
+        ),
+    ]
+
+
+def test_indicf5_pinned_cache_requires_digest_and_download_uses_explicit_revision(
+    monkeypatch, tmp_path
+):
+    cache_root = tmp_path / "hub"
+    monkeypatch.setattr(sidecar, "_hf_cache_roots", lambda: [cache_root])
+    payload = b"pinned-file-bytes"
+    digest = hashlib.sha256(payload).hexdigest()
+    repo_dir = cache_root / "models--org--repo"
+    exact = repo_dir / "snapshots" / "rev123" / "weights.bin"
+    exact.parent.mkdir(parents=True)
+    exact.write_bytes(payload)
+    assert sidecar._find_cached_pinned_hf_file("org/repo", "weights.bin", "rev123", digest) == str(exact)
+
+    wrong = repo_dir / "snapshots" / "rev999" / "weights.bin"
+    wrong.parent.mkdir(parents=True)
+    wrong.write_bytes(b"tampered")
+    with pytest.raises(RuntimeError, match="SHA-256 mismatch for cached org/repo/weights.bin"):
+        sidecar._find_cached_pinned_hf_file("org/repo", "weights.bin", "rev999", digest)
+
+    main = repo_dir / "snapshots" / "main" / "weights.bin"
+    main.parent.mkdir(parents=True)
+    main.write_bytes(payload)
+    assert sidecar._find_cached_pinned_hf_file("org/repo", "weights.bin", "otherrev", digest) == str(main)
+
+    other_cache = tmp_path / "other"
+    monkeypatch.setattr(sidecar, "_hf_cache_roots", lambda: [other_cache])
+    download_calls = []
+    downloaded = tmp_path / "downloaded.bin"
+
+    download_payload = {"bytes": payload}
+
+    def fake_download(**kwargs):
+        download_calls.append(kwargs)
+        downloaded.write_bytes(download_payload["bytes"])
+        return str(downloaded)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "huggingface_hub",
+        types.SimpleNamespace(hf_hub_download=fake_download),
+    )
+    resolved = sidecar._resolve_pinned_hf_file("org/repo", "weights.bin", "rev123", digest)
+    assert resolved == str(downloaded)
+    assert download_calls == [
+        {"repo_id": "org/repo", "filename": "weights.bin", "revision": "rev123"}
+    ]
+
+    download_payload["bytes"] = b"wrong"
+    with pytest.raises(RuntimeError, match="SHA-256 mismatch for downloaded org/repo/weights.bin"):
+        sidecar._resolve_pinned_hf_file("org/repo", "weights.bin", "rev123", digest)
+
+
+def test_indicf5_text_tokenizer_matches_upstream_ascii_spacing_and_quotes():
+    assert "".join(sidecar._f5_text_to_char_list("Hello,world")) == "Hello, world"
+    assert "".join(sidecar._f5_text_to_char_list("Dr.Smith")) == "Dr. Smith"
+    assert "".join(sidecar._f5_text_to_char_list("can't")) == "can't"
+    assert "".join(sidecar._f5_text_to_char_list("a;b")) == "a,b"
+    assert "".join(sidecar._f5_text_to_char_list("“ok”")) == '"ok"'
+    malayalam = "ഇന്ന് രാവിലെ മഴ പെയ്യുന്നുണ്ട്."
+    assert sidecar._f5_text_to_char_list(malayalam) == list(malayalam)
+
+
+def test_indicf5_runtime_call_normalizes_float32_and_auto_transcribes(monkeypatch, tmp_path):
+    ref_wav = tmp_path / "ref.wav"
+    ref_wav.write_bytes(_wav_bytes_from_f32(_make_tone(220.0, 0.5, 24000, amp=0.2)))
+    asr_calls = []
+    infer_calls = []
+
+    def fake_auto_transcribe(path, language, duration):
+        asr_calls.append((path, language, duration))
+        return ("നമസ്കാരം", None)
+
+    def fake_infer(ref_audio, ref_text, gen_text, model_obj, vocoder, speed, device):
+        infer_calls.append((ref_audio, ref_text, gen_text, speed, device))
+        return np.array([0.0, 0.02, -0.02, 0.01], dtype=np.float32), 24000, None
+
+    runtime = sidecar._IndicF5Runtime(
+        cfg={"remove_sil": False, "speed": 1.0},
+        ema_model="ema",
+        vocoder="vocoder",
+        device="cpu",
+        defs={"infer_process": fake_infer},
+    )
+    monkeypatch.setattr(sidecar, "auto_transcribe_reference", fake_auto_transcribe)
+    monkeypatch.setitem(
+        sys.modules,
+        "torch",
+        types.SimpleNamespace(inference_mode=lambda: contextlib.nullcontext()),
+    )
+    out = runtime("ഹലോ ലോകം", ref_audio_path=str(ref_wav), ref_text=None, speed=0.9)
+    assert out.dtype == np.float32
+    assert out.flags["C_CONTIGUOUS"]
+    assert np.all(np.isfinite(out))
+    assert float(np.max(np.abs(out))) <= 0.999
+    assert abs(float(np.sqrt(np.mean(out.astype(np.float64) ** 2))) - sidecar.REF_TARGET_RMS) < 1e-4
+    assert len(asr_calls) == 1 and asr_calls[0][0] == str(ref_wav)
+    assert infer_calls == [(str(ref_wav), "നമസ്കാരം. ", "ഹലോ ലോകം", 0.9, "cpu")]
+
+    with pytest.raises(ValueError, match="requires reference_audio"):
+        runtime("text", ref_audio_path=None)
+    with pytest.raises(FileNotFoundError, match="reference audio file not found"):
+        runtime("text", ref_audio_path=str(tmp_path / "missing.wav"))
+
+
+def test_indicf5_load_wires_inline_runtime_without_remote_code_or_f5_package(monkeypatch):
+    monkeypatch.setenv("VOXFORGE_ALLOW_INDICF5_REMOTE_CODE", "1")
+    monkeypatch.delenv("INDICF5_MODEL", raising=False)
+    monkeypatch.setattr(sidecar, "_module_available", lambda _name: True)
+    monkeypatch.setattr(sidecar, "_LOAD_ERROR", "old")
+    monkeypatch.setattr(sidecar, "_tts_model", None)
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", None)
+    monkeypatch.setattr(sidecar, "ACTIVE_DEVICE", None)
+    cfg = {"vocab_path": "checkpoints/vocab.txt"}
+    monkeypatch.setattr(
+        sidecar,
+        "_resolve_indicf5_files",
+        lambda repo: (cfg, "config.json", "vocab.txt", "model.safetensors", "vocos.yaml", "vocos.bin"),
+    )
+    built = {}
+
+    def fake_build(cfg_arg, vocab_path, weights_path, vocos_weights_path, device):
+        built.update(
+            cfg=cfg_arg,
+            vocab=vocab_path,
+            weights=weights_path,
+            vocos_weights=vocos_weights_path,
+            device=device,
+        )
+        return types.SimpleNamespace(device="cpu")
+
+    monkeypatch.setattr(
+        sidecar,
+        "_get_indicf5_runtime_defs",
+        lambda: {"build_runtime": fake_build},
+    )
+    assert sidecar._load_indicf5("cuda") is True
+    assert sidecar.ACTIVE_BACKEND == "indicf5"
+    assert sidecar.ACTIVE_DEVICE == "cpu"
+    assert sidecar._LOAD_ERROR is None
+    assert sidecar._tts_model is not None
+    assert built == {
+        "cfg": cfg,
+        "vocab": "vocab.txt",
+        "weights": "model.safetensors",
+        "vocos_weights": "vocos.bin",
+        "device": "cuda",
+    }
+
+
+def test_reference_window_limits_are_backend_specific(monkeypatch):
+    sr = 24000
+    clip = _make_tone(280.0, 18.0, sr, amp=0.3)
+    assert sidecar._reference_window_limits("indicf5") == (15.0, 15.0)
+    assert sidecar._reference_window_limits("f5tts") == (15.0, 15.0)
+    assert sidecar._reference_window_limits("omnivoice") == (20.0, 15.0)
+
+    windowed, text = sidecar.prepare_reference_window(clip, sr, "full transcript", backend="indicf5")
+    assert text is None
+    assert windowed.size < clip.size
+    assert windowed.size <= int(16.5 * sr)
+
+    unchanged, kept_text = sidecar.prepare_reference_window(
+        clip, sr, "full transcript", backend="omnivoice"
+    )
+    assert kept_text == "full transcript"
+    assert unchanged.size == clip.size
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "indicf5")
+    global_windowed, global_text = sidecar.prepare_reference_window(clip, sr, "full transcript")
+    assert global_text is None
+    assert global_windowed.size <= int(16.5 * sr)

@@ -884,7 +884,7 @@ export const ModelCatalog: React.FC = () => {
                         disabled={runtimeBusy !== null}
                         onClick={() => handleInstallRuntime('indicf5')}
                         className="vf-btn h-7 text-2xs"
-                        title="Install transformers/accelerate for Aditya02/IndicF5 Indic cloning"
+                        title="Install PyTorch audio deps for the inline Aditya02/IndicF5 runtime (no mirror code)"
                       >
                         {runtimeBusy === 'install-indicf5' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
                         <span>IndicF5</span>

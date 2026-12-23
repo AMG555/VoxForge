@@ -235,7 +235,7 @@ with up to 646 languages** when a local backend is installed and ready:
 | **F5-TTS** | ⭐⭐⭐⭐⭐ | Recommended | EN, ZH, multilingual | Fast flow-matching with high audio fidelity — **CC-BY-NC-4.0 weights**, explicit acknowledgment required |
 | **Pocket TTS** (`pocket-tts==4.0.1`) | ⭐⭐⭐ | No (CPU-first) | English-focused | Non-gated weights provide preset voices only; reference cloning requires gated `kyutai/pocket-tts` weights and Hugging Face auth |
 | **VoxCPM2** (optional isolated env) | ⭐⭐⭐⭐⭐ | CUDA 12+ recommended | EN, ZH, multilingual | 44.1 kHz tokenizer-free synthesis — Apache-2.0; not part of default pins |
-| **IndicF5** | ⭐⭐⭐ | CPU/GPU | 11 Indic languages | Disabled by default (unverified `Aditya02/IndicF5` mirror executes remote code); requires acknowledgment and `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1`; never auto-selected |
+| **IndicF5** | ⭐⭐⭐ | CPU/GPU | 11 Indic languages | Disabled by default (unverified `Aditya02/IndicF5` mirror); runs sidecar-owned inline F5/Vocos runtime over pinned data files (no mirror Python code); requires acknowledgment and `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1`; never auto-selected |
 | **Kokoro-82M** | ⭐⭐⭐⭐ | No (CPU OK) | EN, FR, JA, KO, ZH, PT, ES, IT, HI | Synthesis-only sidecar backend with curated voicepacks; **not cloning-capable** in VoxForge |
 | **KittenTTS 2** | ⭐⭐⭐ | No (CPU OK) | EN-focused | Synthesis-only sidecar path in VoxForge; restricted Stellon Labs license, explicit acknowledgment required; **not reference cloning** |
 | **Canto-TTS Nano** | ⭐⭐⭐ | No (CPU OK) | HK Cantonese / mixed English | Synthesis-only sidecar path in VoxForge; Apache-2.0; **not reference cloning** |
@@ -246,14 +246,16 @@ starting (UI consent dialog, API `acknowledge_license=true`, or MCP
 downloads for OmniVoice, Kokoro-82M, KittenTTS, faster-whisper-base, and opt-in
 IndicF5 are pinned to upstream commit SHAs unless deliberately overridden via
 `OMNIVOICE_REVISION`, `KOKORO_REVISION`, `KITTEN_REVISION`,
-`VOXFORGE_WHISPER_REVISION`, or `INDICF5_REVISION`. Other backends
+`VOXFORGE_WHISPER_REVISION`, or `INDICF5_REVISION`. IndicF5 also pins its Vocos
+decoder to `charactr/vocos-mel-24khz@0feb3fdd929bcd6649e0e7c5a688cf7dd012ef21`
+and verifies SHA-256 digests before loading. Other backends
 (Chatterbox, CosyVoice, F5-TTS, Pocket TTS, VoxCPM2) rely on upstream package
 defaults or explicit local paths/env vars (`COSYVOICE_MODEL_DIR`,
 `F5TTS_MODEL`, `VOXCPM_MODEL`).
 
 ### Automatic Whisper ASR Reference Transcriber
 
-Diffusion models (OmniVoice, CosyVoice, F5-TTS) require aligned transcript text from the reference clip to condition speaker timbre without slurring or hallucinating.
+Diffusion models (OmniVoice, CosyVoice, F5-TTS, IndicF5) require aligned transcript text from the reference clip to condition speaker timbre without slurring or hallucinating.
 The sidecar automatically invokes local Whisper (`faster-whisper` or PyTorch `whisper`) to transcribe reference audio if the user does not provide text.
 
 ### Broadcast Mastering & Export Precision
@@ -271,13 +273,17 @@ The recommended path is VoxForge Runtime Setup (UI, or `POST /v1/system/setup/in
 # 1. OmniVoice + Whisper (weights are CC-BY-NC; requires explicit acknowledgment):
 pip install "omnivoice==0.2.1" "torch==2.6.0" "torchaudio==2.6.0" "transformers==5.3.0" "faster-whisper==1.2.1" "soundfile==0.14.0"
 
-# 2. F5-TTS (CC-BY-NC-4.0 weights; requires explicit acknowledgment):
+# 2. IndicF5 inline runtime (unverified Aditya02/IndicF5 mirror; requires
+#    explicit acknowledgment and VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1):
+pip install "torch==2.6.0" "torchaudio==2.6.0" "soundfile==0.14.0" "scipy==1.15.3" "pydub==0.25.1" "safetensors==0.8.0" "huggingface-hub==2.7.0"
+
+# 3. Legacy F5-TTS backend (optional; CC-BY-NC-4.0 weights; requires explicit acknowledgment):
 pip install "f5-tts==1.2.0" "faster-whisper==1.2.1" "soundfile==0.14.0"
 
-# 3. CosyVoice 3 is not managed by the pinned runtime installer; install it
+# 4. CosyVoice 3 is not managed by the pinned runtime installer; install it
 #    from upstream per its own instructions and point COSYVOICE_MODEL_DIR at the model.
 
-# 4. Start the sidecar (listens on port 9000):
+# 5. Start the sidecar (listens on port 9000):
 python scripts/neural_sidecar.py
 
 # Force specific engine:

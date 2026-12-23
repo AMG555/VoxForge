@@ -6,10 +6,10 @@
 
 **Rust-first Tauri studio for local speech synthesis, optional neural sidecar cloning & 130+ Edge-TTS locales**
 
-[![Download VoxForge](https://img.shields.io/badge/⬇️_Download-VoxForge_v0.14.1-20bf6b?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyem0tMiAxNWwtNS01IDEuNDEtMS40MUwxMCAxNC4xN2w3LjU5LTcuNTlMMTkgOGwtOSA5eiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/AMG555/VoxForge/releases/latest)
-[![Release](https://img.shields.io/badge/Release-v0.14.1-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
+[![Download VoxForge](https://img.shields.io/badge/⬇️_Download-VoxForge_v0.14.2-20bf6b?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyem0tMiAxNWwtNS01IDEuNDEtMS40MUwxMCAxNC4xN2w3LjU5LTcuNTlMMTkgOGwtOSA5eiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/AMG555/VoxForge/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.14.2-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
 
-[![Status](https://img.shields.io/badge/Status-Public_Beta_v0.14.1-orange.svg)](docs/architecture.md)
+[![Status](https://img.shields.io/badge/Status-Public_Beta_v0.14.2-orange.svg)](docs/architecture.md)
 [![License](https://img.shields.io/badge/License-AGPL_3.0-blue.svg)](#license)
 [![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange.svg)](https://www.rust-lang.org)
 [![Desktop](https://img.shields.io/badge/Desktop-Tauri_v2_%2B_React_19-61dafb.svg)](https://v2.tauri.app)
@@ -25,12 +25,12 @@
 ---
 
 > [!NOTE]
-> **Project Status: Public Beta — Desktop + API v0.14.1**  
+> **Project Status: Public Beta — Desktop + API v0.14.2**  
 > Built as a 15-crate Rust workspace with a native **Tauri v2 Desktop App** (`voxforge-desktop`) + CLI/API daemon (`voxforge`): no Python required for core synthesis (`Native Rust Core` + 1-click standalone native Piper C++ runtime) plus optional PyTorch sidecar engines (Chatterbox-Turbo, KittenTTS 2, F5-TTS, Canto-TTS, OmniVoice, CosyVoice, Kokoro, Pocket TTS, and optional isolated VoxCPM2). The legacy `qwen3-tts` engine ID now displays as **VoxForge Studio Engine**: cloning extracts a 512-D handcrafted acoustic feature vector and requires a ready, cloning-capable sidecar (otherwise requests fail closed); explicit `allow_tone_match: true` opts into non-neural Edge-TTS + DSP Tone Match. Pocket TTS is the CPU-first option (~219 MB preset-voice weights); reference cloning with Pocket requires gated upstream weights and Hugging Face auth. Also includes voice blend studio, Whisper ASR, visual DAG pipeline builder, 19-tool MCP server, SHA-256 verified auto-updater, and OpenAI-compatible API.
 
 > [!TIP]
 > **Local-first by default — know which engine leaves the machine**  
-> Piper, Kokoro, Pocket TTS and Whisper run on your hardware. Edge-TTS is a Microsoft cloud relay and streams the requested text for synthesis; the UI shows a first-use disclosure before the first Edge-TTS request or Tone Match opt-in, and you can select a local engine for air-gapped work. Restricted or non-commercial model weights and sidecars (OmniVoice, F5-TTS, KittenTTS 2, unverified IndicF5 mirror) are never bundled and require explicit license acknowledgment before download or start; `full_cloning` setup, restricted runtime installs, and gated sidecar starts enforce the same gate. Optional Python sidecar dependencies are pinned to exact versions, and sidecar model downloads for OmniVoice, Kokoro-82M, KittenTTS, faster-whisper-base, and opt-in IndicF5 default to pinned Hugging Face commit SHAs. IndicF5 remote code is disabled unless `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1`. VoxCPM2 is an optional isolated backend, not part of default pins. The auto-updater checks GitHub Releases at startup unless `VOXFORGE_DISABLE_UPDATE_CHECK=1` is set. No telemetry, no voice recordings uploaded, no tracking.
+> Piper, Kokoro, Pocket TTS and Whisper run on your hardware. Edge-TTS is a Microsoft cloud relay and streams the requested text for synthesis; the UI shows a first-use disclosure before the first Edge-TTS request or Tone Match opt-in, and you can select a local engine for air-gapped work. Restricted or non-commercial model weights and sidecars (OmniVoice, F5-TTS, KittenTTS 2, unverified IndicF5 mirror) are never bundled and require explicit license acknowledgment before download or start; `full_cloning` setup, restricted runtime installs, and gated sidecar starts enforce the same gate. Optional Python sidecar dependencies are pinned to exact versions, and sidecar model downloads for OmniVoice, Kokoro-82M, KittenTTS, faster-whisper-base, and opt-in IndicF5 default to pinned Hugging Face commit SHAs. IndicF5 runs a sidecar-owned inline F5/Vocos runtime over pinned data files and is disabled unless `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1` (mirror Python code is never executed). VoxCPM2 is an optional isolated backend, not part of default pins. The auto-updater checks GitHub Releases at startup unless `VOXFORGE_DISABLE_UPDATE_CHECK=1` is set. No telemetry, no voice recordings uploaded, no tracking.
 
 ---
 

@@ -6,6 +6,17 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.2] — 2026-12-23
+
+### Fixed
+- **IndicF5 runtime isolation**: the `indicf5` sidecar now runs a sidecar-owned inline F5-TTS 0.6.2 + Vocos 0.1.0 inference runtime over pinned data files instead of `transformers` `trust_remote_code` / mirror Python code. It verifies SHA-256 digests for the pinned `Aditya02/IndicF5` commit `2e5d2a01831de19cad0255fb4ce89e0fcd2c377e` and `charactr/vocos-mel-24khz` commit `0feb3fdd929bcd6649e0e7c5a688cf7dd012ef21`, refuses unpinned non-default repositories before any Hugging Face lookup, keeps the explicit `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1` opt-in, and never executes the mirror's bundled `f5_tts` overlay.
+- **Lightweight IndicF5 install**: the `indicf5` runtime profile no longer installs `transformers`, `accelerate`, or `f5-tts`; it pins `torch==2.6.0`, `torchaudio==2.6.0`, `soundfile==0.14.0`, `scipy==1.15.3`, `pydub==0.25.1`, `safetensors==0.8.0`, and `huggingface-hub==2.7.0`. Runtime detection and Model Catalog copy match the lightweight opt-in runtime; the optional legacy `f5tts` backend still requires `f5-tts`.
+- **Reference window parity**: IndicF5 and legacy F5-TTS slice overlong reference clips at 15s while OmniVoice keeps its 20s limit, dropping the full-length transcript consistently when a window is selected.
+
+### Changed
+- Third-party licenses now include MIT attribution and license text for the inlined F5-TTS, x-transformers, torchdiffeq, and Vocos inference portions.
+- Version `0.14.2` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
 ## [0.14.1] — 2026-12-23
 
 ### Changed

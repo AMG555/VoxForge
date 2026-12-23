@@ -11,9 +11,10 @@ Supported Neural Backends (tried in priority order):
      - Diffusion flow-matching with configurable refinement steps (8-64, default 24).
      - Automatic reference transcription via faster-whisper / openai-whisper.
      - Prompt caching + automatic best-window slicing for long references.
-  2. IndicF5 (13 languages; disabled by default — requires explicit remote-code opt-in)
+  2. IndicF5 (11 Indic languages; disabled by default — requires explicit mirror opt-in)
      - 11 Indic languages (Malayalam, Hindi, Tamil, Telugu, Kannada, Bengali, Marathi, Gujarati, Punjabi, Odia, Assamese)
      - Default Aditya02/IndicF5 is an unverified community mirror; set VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1 to enable
+     - Runs a sidecar-owned inline F5/Vocos runtime over pinned data files; never executes mirror Python code
   3. Chatterbox / Chatterbox-Turbo (ResembleAI)
   4. CosyVoice 3 / 2 (FunAudioLLM/Fun-CosyVoice3-0.5B)
   5. F5-TTS (SWivid/F5-TTS)
@@ -39,7 +40,7 @@ Environment variables:
   OMNIVOICE_REVISION       Pinned commit SHA override for OmniVoice downloads
   INDICF5_MODEL            HuggingFace ID or local path (default: Aditya02/IndicF5)
   INDICF5_REVISION         Pinned commit SHA override for IndicF5 downloads
-  VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1  Opt in to IndicF5 trust_remote_code loading (off by default)
+  VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1  Opt in to the unverified IndicF5 mirror runtime (off by default)
   KOKORO_REVISION          Pinned commit SHA override for hexgrad/Kokoro-82M
   KITTEN_REVISION          Pinned commit SHA override for KittenTTS model download
   VOXFORGE_WHISPER_REVISION Pinned commit SHA override for faster-whisper-base fetches
@@ -117,10 +118,34 @@ DEFAULT_OMNIVOICE_SEED = 0
 # environment variable when intentionally upgrading.
 PINNED_OMNIVOICE_REVISION = "3fc979d1cd72492cd679c5ac2611e0d7ac047ba1"
 PINNED_INDICF5_REVISION = "2e5d2a01831de19cad0255fb4ce89e0fcd2c377e"
+PINNED_VOCOS_REPO = "charactr/vocos-mel-24khz"
+PINNED_VOCOS_REVISION = "0feb3fdd929bcd6649e0e7c5a688cf7dd012ef21"
 PINNED_KOKORO_REVISION = "f3ff3571791e39611d31c381e3a41a3af07b4987"
 PINNED_KITTEN_REVISION = "c02725660cea441db4c383af69f1f26f5cd00947"
 PINNED_WHISPER_BASE_REVISION = "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66"
 DEFAULT_INDICF5_MODEL = "Aditya02/IndicF5"
+# SHA-256 digests for the pinned IndicF5 mirror files and the pinned Vocos
+# decoder. The sidecar-owned runtime loads these files directly and never runs
+# repository Python code (no trust_remote_code, no bundled f5_tts overlay).
+INDICF5_CONFIG_SHA256 = "9d2bc0d96078b6914e9d77d3b7236c473fa11220a12b7ac0e3fdd148d0533591"
+INDICF5_VOCAB_SHA256 = "d3a5ff6aac12ea4fb50628a66a97b20c1e83b9e5ca356e5afae17b511cda96df"
+INDICF5_WEIGHTS_SHA256 = "ba7f3671180fb7784e24bd1dafc96e729a38ce02e7f6d3877cdef32525a1865c"
+VOCOS_CONFIG_SHA256 = "da9033922f969a47f0c160010226919e59f27761fd5066f3828d46de6650b0fc"
+VOCOS_WEIGHTS_SHA256 = "97ec976ad1fd67a33ab2682d29c0ac7df85234fae875aefcc5fb215681a91b2a"
+# Lightweight dependencies imported by the sidecar-owned IndicF5 runtime. The
+# optional f5-tts and transformers packages are not required.
+_INDICF5_RUNTIME_MODULES = (
+    "numpy",
+    "torch",
+    "torchaudio",
+    "soundfile",
+    "scipy",
+    "pydub",
+    "safetensors",
+    "huggingface_hub",
+)
+INDICF5_REF_TEXT_MAX_SECONDS = 15.0
+INDICF5_TARGET_WINDOW_SECONDS = 15.0
 # If the deterministic default seed yields an empty/silent waveform (observed
 # with some language/text combinations), retry a short deterministic list before
 # failing so default-seed requests stay reproducible yet don't 500.
@@ -1145,9 +1170,11 @@ def _pass_supported_kwargs(fn: Any, kwargs: Dict[str, Any], label: str) -> Dict[
 
 
 def _indicf5_remote_code_allowed() -> bool:
-    """IndicF5's mirrored repo executes custom remote code on load.
+    """Explicit opt-in for the unverified IndicF5 mirror runtime.
 
-    Loading remote Python from an unverified community mirror is opt-in only.
+    VoxForge no longer executes repository remote code, but the mirror weights
+    remain unverified and opt-in only. The historical environment variable name
+    is kept for compatibility with existing installations and documentation.
     """
     raw = os.environ.get("VOXFORGE_ALLOW_INDICF5_REMOTE_CODE", "").strip().lower()
     return raw in ("1", "true", "yes", "on")
@@ -1184,11 +1211,11 @@ def _available_backends() -> Dict[str, bool]:
             ("demucs", "demucs"),
         )
     }
-    # IndicF5 remote code requires both transformers and the F5-TTS package, and
-    # is advertised only when the opt-in remote-code flag is explicit.
+    # IndicF5 uses the sidecar-owned inline runtime over pinned data files, so
+    # it needs only the lightweight offline inference dependencies (no
+    # transformers remote code or f5_tts package) and remains opt-in.
     available["indicf5"] = (
-        _module_available("transformers")
-        and _module_available("f5_tts")
+        all(_module_available(mod) for mod in _INDICF5_RUNTIME_MODULES)
         and _indicf5_remote_code_allowed()
     )
     return available
@@ -2853,61 +2880,1654 @@ def _load_kitten(device: str) -> bool:
         return False
 
 
+# ---------------------------------------------------------------------------
+# IndicF5 sidecar-owned runtime (no trust_remote_code, no f5_tts dependency)
+# ---------------------------------------------------------------------------
+# Inlined inference-only code, attributed under the MIT License:
+#   F5-TTS 0.6.2 (https://github.com/SWivid/F5-TTS) — model/modules.py,
+#     model/backbones/dit.py, model/cfm.py, model/utils.py, infer/utils_infer.py
+#     Copyright (c) 2024 SWivid.
+#   x-transformers rotary embedding helpers (https://github.com/lucidrains/x-transformers)
+#     Copyright (c) 2021 Phil Wang.
+#   torchdiffeq fixed-grid Euler semantics (https://github.com/rtqichen/torchdiffeq)
+#     Copyright (c) 2018 Ricky T. Q. Chen.
+#   Vocos 0.1.0 (https://github.com/gemelo-ai/vocos) — models.py, modules.py,
+#     heads.py, spectral_ops.py. Copyright (c) 2024 Charactr Inc.
+# The sidecar constructs its own modules and loads only pinned data files; it
+# never imports repository Python modules or the mirror's bundled f5_tts overlay.
+
+_INDICF5_RUNTIME_DEFS: Optional[Dict[str, Any]] = None
+
+
+def _sha256_file(path: Any, chunk_size: int = 8 * 1024 * 1024) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while True:
+            chunk = handle.read(chunk_size)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _hf_cache_roots() -> List[Path]:
+    roots: List[Path] = []
+    for env_name in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"):
+        value = os.environ.get(env_name, "").strip()
+        if value:
+            roots.append(Path(value).expanduser())
+    hf_home = os.environ.get("HF_HOME", "").strip()
+    if hf_home:
+        roots.append(Path(hf_home).expanduser() / "hub")
+    roots.append(Path.home() / ".cache" / "huggingface" / "hub")
+    unique: List[Path] = []
+    seen = set()
+    for root in roots:
+        try:
+            key = os.path.normcase(os.path.abspath(str(root)))
+        except Exception:
+            key = str(root)
+        if key not in seen:
+            seen.add(key)
+            unique.append(root)
+    return unique
+
+
+def _find_cached_pinned_hf_file(
+    repo_id: str,
+    filename: str,
+    revision: str,
+    expected_sha256: Optional[str] = None,
+) -> Optional[str]:
+    """Resolve a verified local HF cache snapshot file without touching the network.
+
+    Exact revision snapshots are checked first. A cached ``snapshots/main`` file is accepted
+    only when its SHA-256 matches the expected pinned digest, since HF stores branches as
+    mutable snapshot directories even when the requested revision is a fixed commit SHA.
+    """
+    repo_dir_name = "models--" + repo_id.replace("/", "--")
+    exact_hits: List[Path] = []
+    fallback_hits: List[Path] = []
+    for root in _hf_cache_roots():
+        snapshots = root / repo_dir_name / "snapshots"
+        if not snapshots.is_dir():
+            continue
+        exact = snapshots / revision / filename
+        if exact.is_file():
+            exact_hits.append(exact)
+        fallback = snapshots / "main" / filename
+        if fallback.is_file():
+            fallback_hits.append(fallback)
+
+    for hit in exact_hits:
+        if expected_sha256:
+            actual = _sha256_file(hit)
+            if actual.lower() != expected_sha256.lower():
+                raise RuntimeError(
+                    f"SHA-256 mismatch for cached {repo_id}/{filename} at {hit}: "
+                    f"expected {expected_sha256}, got {actual}"
+                )
+        log.info("Using cached pinned file %s/%s (%s)", repo_id, filename, hit)
+        return str(hit)
+
+    for hit in fallback_hits:
+        if not expected_sha256:
+            continue
+        actual = _sha256_file(hit)
+        if actual.lower() == expected_sha256.lower():
+            log.info(
+                "Using offline-cached %s/%s from %s (verified against pinned SHA-256)",
+                repo_id,
+                filename,
+                hit,
+            )
+            return str(hit)
+        log.warning(
+            "Ignoring cached %s/%s at %s: SHA-256 %s does not match pinned %s",
+            repo_id,
+            filename,
+            hit,
+            actual,
+            expected_sha256,
+        )
+    return None
+
+
+def _resolve_pinned_hf_file(
+    repo_id: str,
+    filename: str,
+    revision: str,
+    expected_sha256: Optional[str] = None,
+) -> str:
+    cached = _find_cached_pinned_hf_file(repo_id, filename, revision, expected_sha256)
+    if cached:
+        return cached
+    try:
+        from huggingface_hub import hf_hub_download
+    except Exception as exc:
+        raise RuntimeError(
+            f"huggingface_hub is required to download pinned {repo_id}/{filename}"
+        ) from exc
+    try:
+        downloaded = hf_hub_download(
+            repo_id=repo_id,
+            filename=filename,
+            revision=revision,
+        )
+    except Exception as exc:
+        raise RuntimeError(
+            f"Unable to download pinned {repo_id}/{filename} at revision {revision}: {exc}"
+        ) from exc
+    if expected_sha256:
+        actual = _sha256_file(downloaded)
+        if actual.lower() != expected_sha256.lower():
+            raise RuntimeError(
+                f"SHA-256 mismatch for downloaded {repo_id}/{filename}: "
+                f"expected {expected_sha256}, got {actual}"
+            )
+    return str(downloaded)
+
+
+def _resolve_indicf5_vocos_files() -> Tuple[str, str]:
+    """Resolve the pinned Vocos decoder data files (config + weights) only."""
+    vocos_config = _resolve_pinned_hf_file(
+        PINNED_VOCOS_REPO,
+        "config.yaml",
+        PINNED_VOCOS_REVISION,
+        VOCOS_CONFIG_SHA256,
+    )
+    vocos_weights = _resolve_pinned_hf_file(
+        PINNED_VOCOS_REPO,
+        "pytorch_model.bin",
+        PINNED_VOCOS_REVISION,
+        VOCOS_WEIGHTS_SHA256,
+    )
+    try:
+        vocos_cfg_text = Path(vocos_config).read_text(encoding="utf-8")
+    except Exception as exc:
+        raise RuntimeError(f"Unable to read pinned Vocos config at {vocos_config}: {exc}") from exc
+    if (
+        "class_path: vocos.heads.ISTFTHead" not in vocos_cfg_text
+        or "padding: center" not in vocos_cfg_text
+        or "num_layers: 8" not in vocos_cfg_text
+    ):
+        raise RuntimeError(
+            "Pinned Vocos config does not describe the expected ISTFTHead(center) decoder"
+        )
+    return vocos_config, vocos_weights
+
+
+def _resolve_indicf5_files(repo: str) -> Tuple[Dict[str, Any], str, str, str, str, str]:
+    """Resolve IndicF5 + Vocos data files; never resolves or executes repository Python.
+
+    Refusal checks for unpinned non-default repos run before any Hugging Face
+    resolution so a refused repo never triggers a network request.
+    """
+    if _is_local_model_path(repo):
+        base = Path(repo)
+        config_path = base / "config.json"
+        if not config_path.is_file():
+            raise FileNotFoundError(f"IndicF5 local model is missing config.json: {base}")
+        try:
+            cfg = json.loads(config_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            raise RuntimeError(f"Invalid IndicF5 config.json at {config_path}: {exc}") from exc
+        vocab_rel = str(cfg.get("vocab_path") or "checkpoints/vocab.txt")
+        vocab_path = base / vocab_rel
+        if not vocab_path.is_file():
+            raise FileNotFoundError(f"IndicF5 local model is missing vocab file: {vocab_path}")
+        weights_path = base / "model.safetensors"
+        if not weights_path.is_file():
+            raise FileNotFoundError(
+                f"IndicF5 local model is missing model.safetensors: {weights_path}"
+            )
+        vocos_config, vocos_weights = _resolve_indicf5_vocos_files()
+        log.info("IndicF5 local model directory: %s", base)
+        return cfg, str(config_path), str(vocab_path), str(weights_path), vocos_config, vocos_weights
+
+    default_repo = DEFAULT_INDICF5_MODEL
+    env_revision = os.environ.get("INDICF5_REVISION", "").strip()
+    if repo == default_repo:
+        revision = env_revision or PINNED_INDICF5_REVISION
+        pinned_default = revision == PINNED_INDICF5_REVISION
+    elif env_revision:
+        revision = env_revision
+        pinned_default = False
+    else:
+        raise RuntimeError(
+            f"Refusing to load unpinned IndicF5 repo '{repo}'; set INDICF5_REVISION "
+            "to an explicit commit SHA or use a local model path"
+        )
+    log.info("Resolving IndicF5 repo=%s revision=%s", repo, revision)
+    config_path = _resolve_pinned_hf_file(
+        repo,
+        "config.json",
+        revision,
+        INDICF5_CONFIG_SHA256 if pinned_default else None,
+    )
+    try:
+        cfg = json.loads(Path(config_path).read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise RuntimeError(f"Invalid IndicF5 config.json at {config_path}: {exc}") from exc
+    vocab_rel = str(cfg.get("vocab_path") or "checkpoints/vocab.txt")
+    vocab_path = _resolve_pinned_hf_file(
+        repo,
+        vocab_rel,
+        revision,
+        INDICF5_VOCAB_SHA256 if pinned_default else None,
+    )
+    weights_path = _resolve_pinned_hf_file(
+        repo,
+        "model.safetensors",
+        revision,
+        INDICF5_WEIGHTS_SHA256 if pinned_default else None,
+    )
+    vocos_config, vocos_weights = _resolve_indicf5_vocos_files()
+    return cfg, config_path, vocab_path, weights_path, vocos_config, vocos_weights
+
+
+# F5-TTS preprocessing/tokenizer helpers (no jieba/pypinyin required for Indic scripts).
+
+
+def _f5_chunk_text(text: str, max_chars: int = 135) -> List[str]:
+    chunks: List[str] = []
+    current_chunk = ""
+    sentences = re.split(r"(?<=[;:,.!?])\s+|(?<=[；：，。！？])", text)
+    for sentence in sentences:
+        if len(current_chunk.encode("utf-8")) + len(sentence.encode("utf-8")) <= max_chars:
+            current_chunk += (
+                sentence + " "
+                if sentence and len(sentence[-1].encode("utf-8")) == 1
+                else sentence
+            )
+        else:
+            if current_chunk:
+                chunks.append(current_chunk.strip())
+            current_chunk = (
+                sentence + " "
+                if sentence and len(sentence[-1].encode("utf-8")) == 1
+                else sentence
+            )
+    if current_chunk:
+        chunks.append(current_chunk.strip())
+    return chunks
+
+
+def _f5_text_to_char_list(text: str) -> List[str]:
+    """Tokenize into F5 char units, matching upstream ASCII word spacing without jieba.
+
+    Upstream F5-TTS inserts a space before multi-character ASCII word segments
+    when the previous emitted token is not a space or one of ``:'"``. Indic
+    scripts (and other non-ASCII, non-Chinese text) stay one character per token.
+    """
+    custom_trans = str.maketrans({";": ",", "“": '"', "”": '"', "‘": "'", "’": "'"})
+    translated = str(text).translate(custom_trans)
+    char_list: List[str] = []
+    for match in re.finditer(r"[A-Za-z0-9]+|.", translated, flags=re.DOTALL):
+        token = match.group(0)
+        if (
+            len(token) > 1
+            and token.isascii()
+            and token.isalnum()
+            and char_list
+            and char_list[-1] not in " :'\""
+        ):
+            char_list.append(" ")
+        char_list.extend(token)
+    return char_list
+
+
+def _f5_finalize_ref_text(ref_text: str) -> str:
+    text = str(ref_text or "").strip()
+    if not text:
+        return text
+    if not text.endswith(". ") and not text.endswith("。"):
+        if text.endswith("."):
+            text += " "
+        else:
+            text += ". "
+    return text
+
+
+def _f5_get_tokenizer(vocab_file: str) -> Tuple[Dict[str, int], int]:
+    vocab_char_map: Dict[str, int] = {}
+    with open(vocab_file, "r", encoding="utf-8") as handle:
+        for index, char in enumerate(handle):
+            vocab_char_map[char[:-1]] = index
+    vocab_size = len(vocab_char_map)
+    if vocab_char_map.get(" ") != 0:
+        raise RuntimeError(
+            f"IndicF5 vocab file {vocab_file} must map space to token 0 (found {vocab_char_map.get(' ')!r})"
+        )
+    return vocab_char_map, vocab_size
+
+
+def _get_indicf5_runtime_defs() -> Dict[str, Any]:
+    """Build and cache the torch-dependent inline F5/Vocos module definitions."""
+    global _INDICF5_RUNTIME_DEFS
+    if _INDICF5_RUNTIME_DEFS is not None:
+        return _INDICF5_RUNTIME_DEFS
+
+    import torch
+    import torch.nn as nn
+    import torch.nn.functional as F
+
+    def _disable_autocast(fn: Any) -> Any:
+        @functools.wraps(fn)
+        def inner(*args: Any, **kwargs: Any) -> Any:
+            tensor_arg = next(
+                arg for arg in (*args, *kwargs.values()) if torch.is_tensor(arg)
+            )
+            with torch.autocast(device_type=tensor_arg.device.type, enabled=False):
+                return fn(*args, **kwargs)
+
+        return inner
+
+    def _rotate_half(x: torch.Tensor) -> torch.Tensor:
+        x = x.reshape(*x.shape[:-1], -1, 2)
+        x1 = x[..., 0]
+        x2 = x[..., 1]
+        x = torch.stack((-x2, x1), dim=-1)
+        return x.reshape(*x.shape[:-2], -1)
+
+    @_disable_autocast
+    def _apply_rotary_pos_emb(
+        t: torch.Tensor,
+        freqs: torch.Tensor,
+        scale: Any = 1,
+        inverse: bool = False,
+    ) -> torch.Tensor:
+        rot_dim, seq_len, orig_dtype = freqs.shape[-1], t.shape[-2], t.dtype
+        freqs = freqs[:, -seq_len:, :]
+        if torch.is_tensor(scale):
+            scale = scale[:, -seq_len:, :]
+        if t.ndim == 4 and freqs.ndim == 3:
+            freqs = freqs.unsqueeze(1)
+            if torch.is_tensor(scale):
+                scale = scale.unsqueeze(1)
+        t_rot, t_unrotated = t[..., :rot_dim], t[..., rot_dim:]
+        cos = freqs.cos() * scale
+        sin = freqs.sin() * scale
+        if inverse:
+            sin = -sin
+        t_rot = (t_rot * cos) + (_rotate_half(t_rot) * sin)
+        out = torch.cat((t_rot, t_unrotated), dim=-1)
+        return out.type(orig_dtype)
+
+    def _precompute_freqs_cis(
+        dim: int,
+        end: int,
+        theta: float = 10000.0,
+        theta_rescale_factor: float = 1.0,
+    ) -> torch.Tensor:
+        theta *= theta_rescale_factor ** (dim / (dim - 2))
+        freqs = 1.0 / (theta ** (torch.arange(0, dim, 2)[: (dim // 2)].float() / dim))
+        t = torch.arange(end, device=freqs.device)
+        freqs = torch.outer(t, freqs).float()
+        freqs_cos = torch.cos(freqs)
+        freqs_sin = torch.sin(freqs)
+        return torch.cat([freqs_cos, freqs_sin], dim=-1)
+
+    def _get_pos_embed_indices(
+        start: torch.Tensor,
+        length: int,
+        max_pos: int,
+        scale: float = 1.0,
+    ) -> torch.Tensor:
+        scale_tensor = scale * torch.ones_like(start, dtype=torch.float32)
+        pos = start.unsqueeze(1) + (
+            torch.arange(length, device=start.device, dtype=torch.float32).unsqueeze(0)
+            * scale_tensor.unsqueeze(1)
+        ).long()
+        pos = torch.where(pos < max_pos, pos, max_pos - 1)
+        return pos
+
+    def _lens_to_mask(t: torch.Tensor, length: Optional[int] = None) -> torch.Tensor:
+        if length is None:
+            length = int(t.amax().item())
+        seq = torch.arange(length, device=t.device)
+        return seq[None, :] < t[:, None]
+
+    def _list_str_to_idx(
+        text: List[Any],
+        vocab_char_map: Dict[str, int],
+        padding_value: int = -1,
+    ) -> torch.Tensor:
+        list_idx_tensors = [
+            torch.tensor([vocab_char_map.get(c, 0) for c in item]) for item in text
+        ]
+        return torch.nn.utils.rnn.pad_sequence(
+            list_idx_tensors,
+            padding_value=padding_value,
+            batch_first=True,
+        )
+
+    def _vocos_mel_spectrogram(
+        waveform: torch.Tensor,
+        n_fft: int = 1024,
+        n_mel_channels: int = 100,
+        target_sample_rate: int = 24000,
+        hop_length: int = 256,
+        win_length: int = 1024,
+    ) -> torch.Tensor:
+        import torchaudio
+
+        mel_stft = torchaudio.transforms.MelSpectrogram(
+            sample_rate=target_sample_rate,
+            n_fft=n_fft,
+            win_length=win_length,
+            hop_length=hop_length,
+            n_mels=n_mel_channels,
+            power=1,
+            center=True,
+            normalized=False,
+            norm=None,
+        ).to(waveform.device)
+        if len(waveform.shape) == 3:
+            waveform = waveform.squeeze(1)
+        assert len(waveform.shape) == 2
+        mel = mel_stft(waveform)
+        mel = mel.clamp(min=1e-5).log()
+        return mel
+
+    class _F5MelSpec(nn.Module):
+        def __init__(
+            self,
+            n_fft: int = 1024,
+            hop_length: int = 256,
+            win_length: int = 1024,
+            n_mel_channels: int = 100,
+            target_sample_rate: int = 24000,
+            mel_spec_type: str = "vocos",
+        ) -> None:
+            super().__init__()
+            if mel_spec_type != "vocos":
+                raise ValueError("IndicF5 inline runtime supports only the vocos mel backend")
+            self.n_fft = n_fft
+            self.hop_length = hop_length
+            self.win_length = win_length
+            self.n_mel_channels = n_mel_channels
+            self.target_sample_rate = target_sample_rate
+            self.register_buffer("dummy", torch.tensor(0), persistent=False)
+
+        def forward(self, wav: torch.Tensor) -> torch.Tensor:
+            if self.dummy.device != wav.device:
+                self.to(wav.device)
+            return _vocos_mel_spectrogram(
+                waveform=wav,
+                n_fft=self.n_fft,
+                n_mel_channels=self.n_mel_channels,
+                target_sample_rate=self.target_sample_rate,
+                hop_length=self.hop_length,
+                win_length=self.win_length,
+            )
+
+    class _F5SinusPositionEmbedding(nn.Module):
+        def __init__(self, dim: int) -> None:
+            super().__init__()
+            self.dim = dim
+
+        def forward(self, x: torch.Tensor, scale: float = 1000) -> torch.Tensor:
+            device = x.device
+            half_dim = self.dim // 2
+            emb = math.log(10000) / (half_dim - 1)
+            emb = torch.exp(torch.arange(half_dim, device=device).float() * -emb)
+            emb = scale * x.unsqueeze(1) * emb.unsqueeze(0)
+            emb = torch.cat((emb.sin(), emb.cos()), dim=-1)
+            return emb
+
+    class _F5ConvPositionEmbedding(nn.Module):
+        def __init__(self, dim: int, kernel_size: int = 31, groups: int = 16) -> None:
+            super().__init__()
+            assert kernel_size % 2 != 0
+            self.conv1d = nn.Sequential(
+                nn.Conv1d(dim, dim, kernel_size, groups=groups, padding=kernel_size // 2),
+                nn.Mish(),
+                nn.Conv1d(dim, dim, kernel_size, groups=groups, padding=kernel_size // 2),
+                nn.Mish(),
+            )
+
+        def forward(
+            self,
+            x: torch.Tensor,
+            mask: Optional[torch.Tensor] = None,
+        ) -> torch.Tensor:
+            if mask is not None:
+                mask = mask[..., None]
+                x = x.masked_fill(~mask, 0.0)
+            x = x.permute(0, 2, 1)
+            x = self.conv1d(x)
+            out = x.permute(0, 2, 1)
+            if mask is not None:
+                out = out.masked_fill(~mask, 0.0)
+            return out
+
+    class _F5GRN(nn.Module):
+        def __init__(self, dim: int) -> None:
+            super().__init__()
+            self.gamma = nn.Parameter(torch.zeros(1, 1, dim))
+            self.beta = nn.Parameter(torch.zeros(1, 1, dim))
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            gx = torch.norm(x, p=2, dim=1, keepdim=True)
+            nx = gx / (gx.mean(dim=-1, keepdim=True) + 1e-6)
+            return self.gamma * (x * nx) + self.beta + x
+
+    class _F5ConvNeXtV2Block(nn.Module):
+        def __init__(
+            self,
+            dim: int,
+            intermediate_dim: int,
+            dilation: int = 1,
+        ) -> None:
+            super().__init__()
+            padding = (dilation * (7 - 1)) // 2
+            self.dwconv = nn.Conv1d(
+                dim,
+                dim,
+                kernel_size=7,
+                padding=padding,
+                groups=dim,
+                dilation=dilation,
+            )
+            self.norm = nn.LayerNorm(dim, eps=1e-6)
+            self.pwconv1 = nn.Linear(dim, intermediate_dim)
+            self.act = nn.GELU()
+            self.grn = _F5GRN(intermediate_dim)
+            self.pwconv2 = nn.Linear(intermediate_dim, dim)
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            residual = x
+            x = x.transpose(1, 2)
+            x = self.dwconv(x)
+            x = x.transpose(1, 2)
+            x = self.norm(x)
+            x = self.pwconv1(x)
+            x = self.act(x)
+            x = self.grn(x)
+            x = self.pwconv2(x)
+            return residual + x
+
+    class _F5AdaLayerNormZero(nn.Module):
+        def __init__(self, dim: int) -> None:
+            super().__init__()
+            self.silu = nn.SiLU()
+            self.linear = nn.Linear(dim, dim * 6)
+            self.norm = nn.LayerNorm(dim, elementwise_affine=False, eps=1e-6)
+
+        def forward(
+            self,
+            x: torch.Tensor,
+            emb: Optional[torch.Tensor] = None,
+        ) -> Tuple[torch.Tensor, ...]:
+            emb = self.linear(self.silu(emb))
+            shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = torch.chunk(
+                emb, 6, dim=1
+            )
+            x = self.norm(x) * (1 + scale_msa[:, None]) + shift_msa[:, None]
+            return x, gate_msa, shift_mlp, scale_mlp, gate_mlp
+
+    class _F5AdaLayerNormZeroFinal(nn.Module):
+        def __init__(self, dim: int) -> None:
+            super().__init__()
+            self.silu = nn.SiLU()
+            self.linear = nn.Linear(dim, dim * 2)
+            self.norm = nn.LayerNorm(dim, elementwise_affine=False, eps=1e-6)
+
+        def forward(self, x: torch.Tensor, emb: torch.Tensor) -> torch.Tensor:
+            emb = self.linear(self.silu(emb))
+            scale, shift = torch.chunk(emb, 2, dim=1)
+            x = self.norm(x) * (1 + scale)[:, None, :] + shift[:, None, :]
+            return x
+
+    class _F5FeedForward(nn.Module):
+        def __init__(
+            self,
+            dim: int,
+            dim_out: Optional[int] = None,
+            mult: int = 4,
+            dropout: float = 0.0,
+            approximate: str = "none",
+        ) -> None:
+            super().__init__()
+            inner_dim = int(dim * mult)
+            dim_out = dim_out if dim_out is not None else dim
+            activation = nn.GELU(approximate=approximate)
+            project_in = nn.Sequential(nn.Linear(dim, inner_dim), activation)
+            self.ff = nn.Sequential(project_in, nn.Dropout(dropout), nn.Linear(inner_dim, dim_out))
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            return self.ff(x)
+
+    class _F5Attention(nn.Module):
+        def __init__(
+            self,
+            dim: int,
+            heads: int = 8,
+            dim_head: int = 64,
+            dropout: float = 0.0,
+        ) -> None:
+            super().__init__()
+            self.dim = dim
+            self.heads = heads
+            self.inner_dim = dim_head * heads
+            self.dropout = dropout
+            self.to_q = nn.Linear(dim, self.inner_dim)
+            self.to_k = nn.Linear(dim, self.inner_dim)
+            self.to_v = nn.Linear(dim, self.inner_dim)
+            self.to_out = nn.ModuleList([])
+            self.to_out.append(nn.Linear(self.inner_dim, dim))
+            self.to_out.append(nn.Dropout(dropout))
+
+        def forward(
+            self,
+            x: torch.Tensor,
+            mask: Optional[torch.Tensor] = None,
+            rope: Any = None,
+        ) -> torch.Tensor:
+            batch_size = x.shape[0]
+            query = self.to_q(x)
+            key = self.to_k(x)
+            value = self.to_v(x)
+            if rope is not None:
+                freqs, xpos_scale = rope
+                q_xpos_scale, k_xpos_scale = (
+                    (xpos_scale, xpos_scale**-1.0) if xpos_scale is not None else (1.0, 1.0)
+                )
+                query = _apply_rotary_pos_emb(query, freqs, q_xpos_scale)
+                key = _apply_rotary_pos_emb(key, freqs, k_xpos_scale)
+            inner_dim = key.shape[-1]
+            head_dim = inner_dim // self.heads
+            query = query.view(batch_size, -1, self.heads, head_dim).transpose(1, 2)
+            key = key.view(batch_size, -1, self.heads, head_dim).transpose(1, 2)
+            value = value.view(batch_size, -1, self.heads, head_dim).transpose(1, 2)
+            if mask is not None:
+                attn_mask = mask
+                attn_mask = attn_mask.unsqueeze(1).unsqueeze(1)
+                attn_mask = attn_mask.expand(
+                    batch_size, self.heads, query.shape[-2], key.shape[-2]
+                )
+            else:
+                attn_mask = None
+            x = F.scaled_dot_product_attention(
+                query,
+                key,
+                value,
+                attn_mask=attn_mask,
+                dropout_p=0.0,
+                is_causal=False,
+            )
+            x = x.transpose(1, 2).reshape(batch_size, -1, self.heads * head_dim)
+            x = x.to(query.dtype)
+            x = self.to_out[0](x)
+            x = self.to_out[1](x)
+            if mask is not None:
+                mask = mask.unsqueeze(-1)
+                x = x.masked_fill(~mask, 0.0)
+            return x
+
+    class _F5DiTBlock(nn.Module):
+        def __init__(
+            self,
+            dim: int,
+            heads: int,
+            dim_head: int,
+            ff_mult: int = 4,
+            dropout: float = 0.1,
+        ) -> None:
+            super().__init__()
+            self.attn_norm = _F5AdaLayerNormZero(dim)
+            self.attn = _F5Attention(
+                dim=dim,
+                heads=heads,
+                dim_head=dim_head,
+                dropout=dropout,
+            )
+            self.ff_norm = nn.LayerNorm(dim, elementwise_affine=False, eps=1e-6)
+            self.ff = _F5FeedForward(
+                dim=dim,
+                mult=ff_mult,
+                dropout=dropout,
+                approximate="tanh",
+            )
+
+        def forward(
+            self,
+            x: torch.Tensor,
+            t: torch.Tensor,
+            mask: Optional[torch.Tensor] = None,
+            rope: Any = None,
+        ) -> torch.Tensor:
+            norm, gate_msa, shift_mlp, scale_mlp, gate_mlp = self.attn_norm(x, emb=t)
+            attn_output = self.attn(x=norm, mask=mask, rope=rope)
+            x = x + gate_msa.unsqueeze(1) * attn_output
+            norm = self.ff_norm(x) * (1 + scale_mlp[:, None]) + shift_mlp[:, None]
+            ff_output = self.ff(norm)
+            x = x + gate_mlp.unsqueeze(1) * ff_output
+            return x
+
+    class _F5TimestepEmbedding(nn.Module):
+        def __init__(self, dim: int, freq_embed_dim: int = 256) -> None:
+            super().__init__()
+            self.time_embed = _F5SinusPositionEmbedding(freq_embed_dim)
+            self.time_mlp = nn.Sequential(
+                nn.Linear(freq_embed_dim, dim),
+                nn.SiLU(),
+                nn.Linear(dim, dim),
+            )
+
+        def forward(self, timestep: torch.Tensor) -> torch.Tensor:
+            time_hidden = self.time_embed(timestep)
+            time_hidden = time_hidden.to(timestep.dtype)
+            return self.time_mlp(time_hidden)
+
+    class _F5TextEmbedding(nn.Module):
+        def __init__(
+            self,
+            text_num_embeds: int,
+            text_dim: int,
+            conv_layers: int = 0,
+            conv_mult: int = 2,
+        ) -> None:
+            super().__init__()
+            self.text_embed = nn.Embedding(text_num_embeds + 1, text_dim)
+            if conv_layers > 0:
+                self.extra_modeling = True
+                self.precompute_max_pos = 4096
+                self.register_buffer(
+                    "freqs_cis",
+                    _precompute_freqs_cis(text_dim, self.precompute_max_pos),
+                    persistent=False,
+                )
+                self.text_blocks = nn.Sequential(
+                    *[
+                        _F5ConvNeXtV2Block(text_dim, text_dim * conv_mult)
+                        for _ in range(conv_layers)
+                    ]
+                )
+            else:
+                self.extra_modeling = False
+
+        def forward(
+            self,
+            text: torch.Tensor,
+            seq_len: int,
+            drop_text: bool = False,
+        ) -> torch.Tensor:
+            text = text + 1
+            text = text[:, :seq_len]
+            batch, text_len = text.shape[0], text.shape[1]
+            text = F.pad(text, (0, seq_len - text_len), value=0)
+            if drop_text:
+                text = torch.zeros_like(text)
+            text = self.text_embed(text)
+            if self.extra_modeling:
+                batch_start = torch.zeros((batch,), dtype=torch.long, device=text.device)
+                pos_idx = _get_pos_embed_indices(
+                    batch_start, seq_len, max_pos=self.precompute_max_pos
+                )
+                text_pos_embed = self.freqs_cis[pos_idx]
+                text = text + text_pos_embed
+                text = self.text_blocks(text)
+            return text
+
+    class _F5InputEmbedding(nn.Module):
+        def __init__(self, mel_dim: int, text_dim: int, out_dim: int) -> None:
+            super().__init__()
+            self.proj = nn.Linear(mel_dim * 2 + text_dim, out_dim)
+            self.conv_pos_embed = _F5ConvPositionEmbedding(dim=out_dim)
+
+        def forward(
+            self,
+            x: torch.Tensor,
+            cond: torch.Tensor,
+            text_embed: torch.Tensor,
+            drop_audio_cond: bool = False,
+        ) -> torch.Tensor:
+            if drop_audio_cond:
+                cond = torch.zeros_like(cond)
+            x = self.proj(torch.cat((x, cond, text_embed), dim=-1))
+            x = self.conv_pos_embed(x) + x
+            return x
+
+    class _F5RotaryEmbedding(nn.Module):
+        def __init__(
+            self,
+            dim: int,
+            interpolation_factor: float = 1.0,
+            base: float = 10000,
+            base_rescale_factor: float = 1.0,
+        ) -> None:
+            super().__init__()
+            base *= base_rescale_factor ** (dim / (dim - 2))
+            inv_freq = 1.0 / (base ** (torch.arange(0, dim, 2).float() / dim))
+            self.register_buffer("inv_freq", inv_freq)
+            if interpolation_factor < 1.0:
+                raise ValueError("interpolation_factor must be >= 1")
+            self.interpolation_factor = interpolation_factor
+            self.register_buffer("scale", None)
+
+        def forward_from_seq_len(self, seq_len: int) -> Any:
+            device = self.inv_freq.device
+            t = torch.arange(seq_len, device=device)
+            return self.forward(t)
+
+        @_disable_autocast
+        def forward(self, t: torch.Tensor, offset: int = 0) -> Tuple[torch.Tensor, float]:
+            if t.ndim == 1:
+                t = t.unsqueeze(0)
+            freqs = (
+                torch.einsum("b i , j -> b i j", t.type_as(self.inv_freq), self.inv_freq)
+                / self.interpolation_factor
+            )
+            freqs = torch.stack((freqs, freqs), dim=-1)
+            freqs = freqs.reshape(*freqs.shape[:-2], -1)
+            if self.scale is None:
+                return freqs, 1.0
+            raise RuntimeError("IndicF5 inline runtime expects non-xpos rotary embeddings")
+
+    class _F5DiT(nn.Module):
+        def __init__(
+            self,
+            *,
+            dim: int,
+            depth: int = 8,
+            heads: int = 8,
+            dim_head: int = 64,
+            dropout: float = 0.1,
+            ff_mult: int = 4,
+            mel_dim: int = 100,
+            text_num_embeds: int = 256,
+            text_dim: Optional[int] = None,
+            conv_layers: int = 0,
+            long_skip_connection: bool = False,
+            checkpoint_activations: bool = False,
+        ) -> None:
+            super().__init__()
+            self.time_embed = _F5TimestepEmbedding(dim)
+            if text_dim is None:
+                text_dim = mel_dim
+            self.text_embed = _F5TextEmbedding(
+                text_num_embeds, text_dim, conv_layers=conv_layers
+            )
+            self.input_embed = _F5InputEmbedding(mel_dim, text_dim, dim)
+            self.rotary_embed = _F5RotaryEmbedding(dim_head)
+            self.dim = dim
+            self.depth = depth
+            self.transformer_blocks = nn.ModuleList(
+                [
+                    _F5DiTBlock(
+                        dim=dim,
+                        heads=heads,
+                        dim_head=dim_head,
+                        ff_mult=ff_mult,
+                        dropout=dropout,
+                    )
+                    for _ in range(depth)
+                ]
+            )
+            self.long_skip_connection = (
+                nn.Linear(dim * 2, dim, bias=False) if long_skip_connection else None
+            )
+            self.norm_out = _F5AdaLayerNormZeroFinal(dim)
+            self.proj_out = nn.Linear(dim, mel_dim)
+            self.checkpoint_activations = checkpoint_activations
+
+        def forward(
+            self,
+            x: torch.Tensor,
+            cond: torch.Tensor,
+            text: torch.Tensor,
+            time: torch.Tensor,
+            drop_audio_cond: bool,
+            drop_text: bool,
+            mask: Optional[torch.Tensor] = None,
+        ) -> torch.Tensor:
+            batch, seq_len = x.shape[0], x.shape[1]
+            if time.ndim == 0:
+                time = time.repeat(batch)
+            t = self.time_embed(time)
+            text_embed = self.text_embed(text, seq_len, drop_text=drop_text)
+            x = self.input_embed(
+                x, cond, text_embed, drop_audio_cond=drop_audio_cond
+            )
+            rope = self.rotary_embed.forward_from_seq_len(seq_len)
+            residual = x if self.long_skip_connection is not None else None
+            for block in self.transformer_blocks:
+                x = block(x, t, mask=mask, rope=rope)
+            if self.long_skip_connection is not None:
+                x = self.long_skip_connection(torch.cat((x, residual), dim=-1))
+            x = self.norm_out(x, t)
+            return self.proj_out(x)
+
+    def _euler_odeint(
+        fn: Any,
+        y0: torch.Tensor,
+        t: torch.Tensor,
+    ) -> torch.Tensor:
+        solution = [y0]
+        y = y0
+        for idx in range(t.shape[0] - 1):
+            t0 = t[idx]
+            t1 = t[idx + 1]
+            dt = t1 - t0
+            f0 = fn(t0, y)
+            y = y + dt * f0
+            solution.append(y)
+        return torch.stack(solution, dim=0)
+
+    class _F5CFM(nn.Module):
+        def __init__(
+            self,
+            transformer: nn.Module,
+            sigma: float = 0.0,
+            mel_spec_kwargs: Optional[Dict[str, Any]] = None,
+            vocab_char_map: Optional[Dict[str, int]] = None,
+        ) -> None:
+            super().__init__()
+            self.mel_spec = _F5MelSpec(**(mel_spec_kwargs or {}))
+            self.num_channels = self.mel_spec.n_mel_channels
+            self.audio_drop_prob = 0.3
+            self.cond_drop_prob = 0.2
+            self.transformer = transformer
+            self.dim = transformer.dim
+            self.sigma = sigma
+            self.vocab_char_map = vocab_char_map
+
+        @property
+        def device(self) -> torch.device:
+            return next(self.parameters()).device
+
+        @torch.no_grad()
+        def sample(
+            self,
+            cond: torch.Tensor,
+            text: Any,
+            duration: Any,
+            *,
+            lens: Optional[torch.Tensor] = None,
+            steps: int = 32,
+            cfg_strength: float = 1.0,
+            sway_sampling_coef: Optional[float] = None,
+            seed: Optional[int] = None,
+            max_duration: int = 4096,
+            no_ref_audio: bool = False,
+            duplicate_test: bool = False,
+            t_inter: float = 0.1,
+            edit_mask: Optional[torch.Tensor] = None,
+        ) -> Tuple[torch.Tensor, torch.Tensor]:
+            self.eval()
+            if cond.ndim == 2:
+                cond = self.mel_spec(cond)
+                cond = cond.permute(0, 2, 1)
+                assert cond.shape[-1] == self.num_channels
+            cond = cond.to(next(self.parameters()).dtype)
+            batch, cond_seq_len, device = *cond.shape[:2], cond.device
+            if lens is None:
+                lens = torch.full((batch,), cond_seq_len, device=device, dtype=torch.long)
+            if isinstance(text, list):
+                assert self.vocab_char_map is not None
+                text = _list_str_to_idx(text, self.vocab_char_map).to(device)
+                assert text.shape[0] == batch
+            cond_mask = _lens_to_mask(lens)
+            if edit_mask is not None:
+                cond_mask = cond_mask & edit_mask
+            if isinstance(duration, int):
+                duration = torch.full((batch,), duration, device=device, dtype=torch.long)
+            duration = torch.maximum(
+                torch.maximum((text != -1).sum(dim=-1), lens) + 1,
+                duration,
+            )
+            duration = duration.clamp(max=max_duration)
+            max_duration_i = int(duration.amax().item())
+            if duplicate_test:
+                test_cond = F.pad(
+                    cond,
+                    (0, 0, cond_seq_len, max_duration_i - 2 * cond_seq_len),
+                    value=0.0,
+                )
+            cond = F.pad(cond, (0, 0, 0, max_duration_i - cond_seq_len), value=0.0)
+            if no_ref_audio:
+                cond = torch.zeros_like(cond)
+            cond_mask = F.pad(
+                cond_mask, (0, max_duration_i - cond_mask.shape[-1]), value=False
+            )
+            cond_mask = cond_mask.unsqueeze(-1)
+            step_cond = torch.where(cond_mask, cond, torch.zeros_like(cond))
+            mask = _lens_to_mask(duration) if batch > 1 else None
+
+            def fn(t: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+                pred = self.transformer(
+                    x=x,
+                    cond=step_cond,
+                    text=text,
+                    time=t,
+                    mask=mask,
+                    drop_audio_cond=False,
+                    drop_text=False,
+                )
+                if cfg_strength < 1e-5:
+                    return pred
+                null_pred = self.transformer(
+                    x=x,
+                    cond=step_cond,
+                    text=text,
+                    time=t,
+                    mask=mask,
+                    drop_audio_cond=True,
+                    drop_text=True,
+                )
+                return pred + (pred - null_pred) * cfg_strength
+
+            y0_list = []
+            for dur in duration:
+                if seed is not None:
+                    torch.manual_seed(seed)
+                y0_list.append(
+                    torch.randn(
+                        int(dur.item()),
+                        self.num_channels,
+                        device=self.device,
+                        dtype=step_cond.dtype,
+                    )
+                )
+            y0 = torch.nn.utils.rnn.pad_sequence(
+                y0_list, padding_value=0, batch_first=True
+            )
+            t_start = 0.0
+            if duplicate_test:
+                t_start = t_inter
+                y0 = (1 - t_start) * y0 + t_start * test_cond
+                steps = int(steps * (1 - t_start))
+            t = torch.linspace(
+                t_start, 1, steps + 1, device=self.device, dtype=step_cond.dtype
+            )
+            if sway_sampling_coef is not None:
+                t = t + sway_sampling_coef * (torch.cos(torch.pi / 2 * t) - 1 + t)
+            trajectory = _euler_odeint(fn, y0, t)
+            sampled = trajectory[-1]
+            out = torch.where(cond_mask, cond, sampled)
+            return out, trajectory
+
+    # ---- Minimal Vocos decoder (pin: charactr/vocos-mel-24khz) ----
+
+    class _VocosConvNeXtBlock(nn.Module):
+        def __init__(
+            self,
+            dim: int,
+            intermediate_dim: int,
+            layer_scale_init_value: float,
+        ) -> None:
+            super().__init__()
+            self.dwconv = nn.Conv1d(dim, dim, kernel_size=7, padding=3, groups=dim)
+            self.norm = nn.LayerNorm(dim, eps=1e-6)
+            self.pwconv1 = nn.Linear(dim, intermediate_dim)
+            self.act = nn.GELU()
+            self.pwconv2 = nn.Linear(intermediate_dim, dim)
+            self.gamma = (
+                nn.Parameter(layer_scale_init_value * torch.ones(dim), requires_grad=True)
+                if layer_scale_init_value > 0
+                else None
+            )
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            residual = x
+            x = self.dwconv(x)
+            x = x.transpose(1, 2)
+            x = self.norm(x)
+            x = self.pwconv1(x)
+            x = self.act(x)
+            x = self.pwconv2(x)
+            if self.gamma is not None:
+                x = self.gamma * x
+            x = x.transpose(1, 2)
+            return residual + x
+
+    class _VocosBackbone(nn.Module):
+        def __init__(
+            self,
+            input_channels: int,
+            dim: int,
+            intermediate_dim: int,
+            num_layers: int,
+        ) -> None:
+            super().__init__()
+            self.embed = nn.Conv1d(input_channels, dim, kernel_size=7, padding=3)
+            self.norm = nn.LayerNorm(dim, eps=1e-6)
+            layer_scale_init_value = 1 / num_layers
+            self.convnext = nn.ModuleList(
+                [
+                    _VocosConvNeXtBlock(
+                        dim=dim,
+                        intermediate_dim=intermediate_dim,
+                        layer_scale_init_value=layer_scale_init_value,
+                    )
+                    for _ in range(num_layers)
+                ]
+            )
+            self.final_layer_norm = nn.LayerNorm(dim, eps=1e-6)
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            x = self.embed(x)
+            x = self.norm(x.transpose(1, 2))
+            x = x.transpose(1, 2)
+            for conv_block in self.convnext:
+                x = conv_block(x)
+            x = self.final_layer_norm(x.transpose(1, 2))
+            return x
+
+    class _VocosISTFT(nn.Module):
+        def __init__(
+            self,
+            n_fft: int,
+            hop_length: int,
+            win_length: int,
+            padding: str = "center",
+        ) -> None:
+            super().__init__()
+            if padding not in ("center", "same"):
+                raise ValueError("Padding must be 'center' or 'same'.")
+            self.padding = padding
+            self.n_fft = n_fft
+            self.hop_length = hop_length
+            self.win_length = win_length
+            window = torch.hann_window(win_length)
+            self.register_buffer("window", window)
+
+        def forward(self, spec: torch.Tensor) -> torch.Tensor:
+            if self.padding == "center":
+                return torch.istft(
+                    spec,
+                    self.n_fft,
+                    self.hop_length,
+                    self.win_length,
+                    self.window,
+                    center=True,
+                )
+            raise RuntimeError("Pinned Vocos config must use center-padded ISTFT")
+
+    class _VocosISTFTHead(nn.Module):
+        def __init__(
+            self,
+            dim: int,
+            n_fft: int,
+            hop_length: int,
+            padding: str = "center",
+        ) -> None:
+            super().__init__()
+            self.out = nn.Linear(dim, n_fft + 2)
+            self.istft = _VocosISTFT(
+                n_fft=n_fft,
+                hop_length=hop_length,
+                win_length=n_fft,
+                padding=padding,
+            )
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            x = self.out(x).transpose(1, 2)
+            mag, phase = x.chunk(2, dim=1)
+            mag = torch.exp(mag)
+            mag = torch.clip(mag, max=1e2)
+            cos_p = torch.cos(phase)
+            sin_p = torch.sin(phase)
+            spec = mag * (cos_p + 1j * sin_p)
+            return self.istft(spec)
+
+    class _VocosDecoder(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.backbone = _VocosBackbone(
+                input_channels=100,
+                dim=512,
+                intermediate_dim=1536,
+                num_layers=8,
+            )
+            self.head = _VocosISTFTHead(
+                dim=512,
+                n_fft=1024,
+                hop_length=256,
+                padding="center",
+            )
+
+        @torch.inference_mode()
+        def decode(self, features: torch.Tensor) -> torch.Tensor:
+            return self.head(self.backbone(features))
+
+    def _build_runtime(
+        cfg: Dict[str, Any],
+        vocab_path: str,
+        weights_path: str,
+        vocos_weights_path: str,
+        device: str,
+    ) -> Any:
+        from safetensors.torch import load_file
+
+        vocab_char_map, vocab_size = _f5_get_tokenizer(vocab_path)
+        log.info("IndicF5 runtime: vocab=%d tokens", vocab_size)
+        t0 = time.time()
+        ema_model = _F5CFM(
+            transformer=_F5DiT(
+                dim=1024,
+                depth=22,
+                heads=16,
+                ff_mult=2,
+                text_dim=512,
+                conv_layers=4,
+                text_num_embeds=vocab_size,
+                mel_dim=100,
+            ),
+            mel_spec_kwargs=dict(
+                n_fft=1024,
+                hop_length=256,
+                win_length=1024,
+                n_mel_channels=100,
+                target_sample_rate=24000,
+            ),
+            vocab_char_map=vocab_char_map,
+        )
+        state_dict = load_file(weights_path, device="cpu")
+        ema_state: Dict[str, torch.Tensor] = {}
+        vocoder_state: Dict[str, torch.Tensor] = {}
+        for key, value in state_dict.items():
+            if key.startswith("ema_model._orig_mod."):
+                ema_state[key[len("ema_model._orig_mod.") :]] = value
+            elif key.startswith("ema_model."):
+                ema_state[key[len("ema_model.") :]] = value
+            elif key.startswith("vocoder._orig_mod."):
+                vocoder_state[key[len("vocoder._orig_mod.") :]] = value
+            elif key.startswith("vocoder."):
+                vocoder_state[key[len("vocoder.") :]] = value
+        del state_dict
+        for legacy_key in (
+            "mel_spec.mel_stft.mel_scale.fb",
+            "mel_spec.mel_stft.spectrogram.window",
+        ):
+            ema_state.pop(legacy_key, None)
+        for key in list(ema_state):
+            if key.startswith("mel_spec."):
+                ema_state.pop(key, None)
+        ema_model.load_state_dict(ema_state, strict=True)
+        del ema_state
+
+        vocoder = _VocosDecoder()
+        base_vocoder_state = torch.load(
+            vocos_weights_path, map_location="cpu", weights_only=True
+        )
+        merged_vocoder_state: Dict[str, torch.Tensor] = {}
+        for key, value in base_vocoder_state.items():
+            if key.startswith("backbone.") or key.startswith("head."):
+                merged_vocoder_state[key] = value
+        for key, value in vocoder_state.items():
+            if key.startswith("feature_extractor."):
+                continue
+            if key.startswith("backbone.") or key.startswith("head."):
+                merged_vocoder_state[key] = value
+        vocoder.load_state_dict(merged_vocoder_state, strict=True)
+        del base_vocoder_state, merged_vocoder_state, vocoder_state
+
+        actual_device = "cpu"
+        if device == "cuda" and torch.cuda.is_available():
+            try:
+                ema_model = ema_model.to("cuda")
+                vocoder = vocoder.to("cuda")
+                actual_device = "cuda"
+            except Exception as move_exc:
+                log.warning(
+                    "IndicF5 CUDA placement failed (%s); keeping on CPU float32",
+                    move_exc,
+                )
+                ema_model = ema_model.to("cpu")
+                vocoder = vocoder.to("cpu")
+                actual_device = "cpu"
+        else:
+            ema_model = ema_model.to("cpu")
+            vocoder = vocoder.to("cpu")
+        ema_model.eval()
+        vocoder.eval()
+        gc.collect()
+        if torch.cuda.is_available() and actual_device == "cuda":
+            torch.cuda.empty_cache()
+        log.info(
+            "IndicF5 inline runtime weights loaded in %.1fs (device=%s)",
+            time.time() - t0,
+            actual_device,
+        )
+        return _IndicF5Runtime(
+            cfg=cfg,
+            ema_model=ema_model,
+            vocoder=vocoder,
+            device=actual_device,
+            defs=_INDICF5_RUNTIME_DEFS_LOCAL,
+        )
+
+    def _infer_batch_process(
+        ref_audio: Tuple[torch.Tensor, int],
+        ref_text: str,
+        gen_text_batches: List[str],
+        model_obj: Any,
+        vocoder: Any,
+        speed: float,
+        device: str,
+    ) -> Tuple[Optional[np.ndarray], Optional[int], Optional[np.ndarray]]:
+        target_sample_rate = 24000
+        target_rms = 0.1
+        cross_fade_duration = 0.15
+        hop_length = 256
+        nfe_step = 32
+        cfg_strength = 2.0
+        sway_sampling_coef = -1.0
+        audio, sr = ref_audio
+        if audio.shape[0] > 1:
+            audio = torch.mean(audio, dim=0, keepdim=True)
+        rms = torch.sqrt(torch.mean(torch.square(audio)))
+        if rms < 1e-12:
+            raise ValueError("IndicF5 reference audio is silent")
+        if rms < target_rms:
+            audio = audio * target_rms / rms
+        if sr != target_sample_rate:
+            import torchaudio
+
+            resampler = torchaudio.transforms.Resample(sr, target_sample_rate)
+            audio = resampler(audio)
+        audio = audio.to(device)
+        generated_waves: List[np.ndarray] = []
+        spectrograms: List[np.ndarray] = []
+        if len(ref_text[-1].encode("utf-8")) == 1:
+            ref_text = ref_text + " "
+
+        for gen_text in gen_text_batches:
+            local_speed = speed
+            if len(gen_text.encode("utf-8")) < 10:
+                local_speed = 0.3
+            text_list = [ref_text + gen_text]
+            final_text_list = [_f5_text_to_char_list(t) for t in text_list]
+            ref_audio_len = audio.shape[-1] // hop_length
+            ref_text_len = len(ref_text.encode("utf-8"))
+            gen_text_len = len(gen_text.encode("utf-8"))
+            if ref_text_len <= 0:
+                raise ValueError("IndicF5 reference transcript is empty")
+            duration = ref_audio_len + int(
+                ref_audio_len / ref_text_len * gen_text_len / local_speed
+            )
+            with torch.inference_mode():
+                generated, _ = model_obj.sample(
+                    cond=audio,
+                    text=final_text_list,
+                    duration=duration,
+                    steps=nfe_step,
+                    cfg_strength=cfg_strength,
+                    sway_sampling_coef=sway_sampling_coef,
+                )
+                generated = generated.to(torch.float32)
+                generated = generated[:, ref_audio_len:, :]
+                generated_mel_spec = generated.permute(0, 2, 1)
+                generated_wave = vocoder.decode(generated_mel_spec)
+                if rms < target_rms:
+                    generated_wave = generated_wave * rms.to(generated_wave.device) / target_rms
+                generated_wave = generated_wave.squeeze().cpu().numpy()
+                spectrograms.append(generated_mel_spec[0].cpu().numpy())
+                generated_waves.append(generated_wave)
+
+        if not generated_waves:
+            return None, target_sample_rate, None
+        if cross_fade_duration <= 0:
+            final_wave = np.concatenate(generated_waves)
+        else:
+            final_wave = generated_waves[0]
+            for next_wave in generated_waves[1:]:
+                prev_wave = final_wave
+                cross_fade_samples = int(cross_fade_duration * target_sample_rate)
+                cross_fade_samples = min(cross_fade_samples, len(prev_wave), len(next_wave))
+                if cross_fade_samples <= 0:
+                    final_wave = np.concatenate([prev_wave, next_wave])
+                    continue
+                prev_overlap = prev_wave[-cross_fade_samples:]
+                next_overlap = next_wave[:cross_fade_samples]
+                fade_out = np.linspace(1, 0, cross_fade_samples)
+                fade_in = np.linspace(0, 1, cross_fade_samples)
+                cross_faded_overlap = prev_overlap * fade_out + next_overlap * fade_in
+                final_wave = np.concatenate(
+                    [
+                        prev_wave[:-cross_fade_samples],
+                        cross_faded_overlap,
+                        next_wave[cross_fade_samples:],
+                    ]
+                )
+        combined_spectrogram = np.concatenate(spectrograms, axis=1)
+        return final_wave, target_sample_rate, combined_spectrogram
+
+    def _infer_process(
+        ref_audio: str,
+        ref_text: str,
+        gen_text: str,
+        model_obj: Any,
+        vocoder: Any,
+        speed: float,
+        device: str,
+    ) -> Tuple[Optional[np.ndarray], int, Optional[np.ndarray]]:
+        import torchaudio
+
+        audio, sr = torchaudio.load(ref_audio)
+        audio_seconds = audio.shape[-1] / sr
+        ref_text_bytes = len(ref_text.encode("utf-8"))
+        if audio_seconds <= 0:
+            raise ValueError("IndicF5 reference audio has zero duration")
+        max_chars = int(ref_text_bytes / audio_seconds * (25 - audio_seconds))
+        if max_chars <= 0:
+            max_chars = 20
+        gen_text_batches = _f5_chunk_text(gen_text, max_chars=max_chars)
+        return _infer_batch_process(
+            (audio, sr),
+            ref_text,
+            gen_text_batches,
+            model_obj,
+            vocoder,
+            speed=speed,
+            device=device,
+        )
+
+    _INDICF5_RUNTIME_DEFS_LOCAL = {
+        "DiT": _F5DiT,
+        "CFM": _F5CFM,
+        "VocosDecoder": _VocosDecoder,
+        "build_runtime": _build_runtime,
+        "infer_process": _infer_process,
+        "infer_batch_process": _infer_batch_process,
+        "apply_rotary_pos_emb": _apply_rotary_pos_emb,
+        "precompute_freqs_cis": _precompute_freqs_cis,
+    }
+    _INDICF5_RUNTIME_DEFS = _INDICF5_RUNTIME_DEFS_LOCAL
+    return _INDICF5_RUNTIME_DEFS
+
+
+class _IndicF5Runtime:
+    """Callable IndicF5 synthesizer backed by the sidecar-owned inline runtime."""
+
+    sampling_rate = 24000
+
+    def __init__(
+        self,
+        cfg: Dict[str, Any],
+        ema_model: Any,
+        vocoder: Any,
+        device: str,
+        defs: Dict[str, Any],
+    ) -> None:
+        self.config = cfg
+        self.ema_model = ema_model
+        self.vocoder = vocoder
+        self.device = device
+        self._defs = defs
+        self.remove_sil = bool(cfg.get("remove_sil", True))
+        raw_speed = os.environ.get("INDICF5_SPEED", "").strip()
+        if raw_speed:
+            try:
+                self.speed = float(raw_speed)
+            except ValueError:
+                log.warning("Ignoring invalid INDICF5_SPEED=%r", raw_speed)
+                self.speed = float(cfg.get("speed", 1.0) or 1.0)
+        else:
+            self.speed = float(cfg.get("speed", 1.0) or 1.0)
+        if self.speed <= 0:
+            self.speed = 1.0
+        self.model_revision = PINNED_INDICF5_REVISION
+
+    def _remove_silence(self, arr: np.ndarray) -> np.ndarray:
+        try:
+            from pydub import AudioSegment, silence
+        except Exception as exc:
+            log.warning(
+                "IndicF5 silence trimming unavailable (%s); keeping generated audio",
+                exc,
+            )
+            return arr
+        try:
+            pcm16 = np.round(np.clip(arr, -1.0, 1.0) * 32767.0).astype(np.int16)
+            seg = AudioSegment(
+                pcm16.tobytes(),
+                sample_width=2,
+                frame_rate=self.sampling_rate,
+                channels=1,
+            )
+            non_silent_segs = silence.split_on_silence(
+                seg,
+                min_silence_len=1000,
+                silence_thresh=-50,
+                keep_silence=500,
+                seek_step=10,
+            )
+            if not non_silent_segs:
+                return arr
+            combined = AudioSegment.silent(duration=0)
+            for part in non_silent_segs:
+                combined += part
+            trimmed = (
+                np.array(combined.get_array_of_samples(), dtype=np.int16).astype(np.float32)
+                / 32768.0
+            )
+            return trimmed if trimmed.size else arr
+        except Exception as exc:
+            log.warning(
+                "IndicF5 silence trimming failed (%s); keeping generated audio",
+                exc,
+            )
+            return arr
+
+    def __call__(
+        self,
+        text: str,
+        ref_audio_path: Optional[str] = None,
+        ref_text: Optional[str] = None,
+        speed: Optional[float] = None,
+    ) -> np.ndarray:
+        if not ref_audio_path:
+            raise ValueError(
+                "IndicF5 is a voice-cloning backend and requires reference_audio"
+            )
+        if not os.path.exists(str(ref_audio_path)):
+            raise FileNotFoundError(
+                f"IndicF5 reference audio file not found: {ref_audio_path}"
+            )
+        ref_text_clean = str(ref_text or "").strip()
+        if not ref_text_clean:
+            duration: Optional[float] = None
+            try:
+                import torchaudio
+
+                info = torchaudio.info(str(ref_audio_path))
+                if getattr(info, "sample_rate", 0):
+                    duration = float(info.num_frames) / float(info.sample_rate)
+            except Exception:
+                duration = None
+            validated, reason = auto_transcribe_reference(
+                str(ref_audio_path), None, duration
+            )
+            if not validated:
+                raise ValueError(
+                    "IndicF5 requires reference_transcript; automatic transcription "
+                    f"was unavailable or rejected ({reason})"
+                )
+            ref_text_clean = validated
+            _LAST_SYNTH_META["reference_transcript_source"] = "auto"
+        final_ref_text = _f5_finalize_ref_text(ref_text_clean)
+        effective_speed = float(speed) if speed is not None else self.speed
+        if effective_speed <= 0:
+            effective_speed = 1.0
+        import torch
+
+        with torch.inference_mode():
+            final_wave, sr, _ = self._defs["infer_process"](
+                str(ref_audio_path),
+                final_ref_text,
+                str(text),
+                self.ema_model,
+                self.vocoder,
+                speed=effective_speed,
+                device=self.device,
+            )
+        if final_wave is None or np.asarray(final_wave).size == 0:
+            raise RuntimeError("IndicF5 produced no audio")
+        arr = np.asarray(final_wave, dtype=np.float32).reshape(-1)
+        arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+        if self.remove_sil:
+            arr = self._remove_silence(arr)
+        rms = float(np.sqrt(np.mean(arr.astype(np.float64) ** 2))) if arr.size else 0.0
+        if rms > 1e-7:
+            arr = (arr * np.float32(REF_TARGET_RMS / rms)).astype(np.float32)
+        arr = np.clip(arr, -0.999, 0.999).astype(np.float32)
+        return np.ascontiguousarray(arr)
+
+
 def _load_indicf5(device: str) -> bool:
-    """Load an IndicF5 checkpoint for 11 Indic languages.
+    """Load IndicF5 with the sidecar-owned inline F5/Vocos runtime.
 
     The default `Aditya02/IndicF5` mirror is an unverified community copy of
-    AI4Bharat/IndicF5 that requires `trust_remote_code=True`. Loading custom
-    remote code is opt-in via `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1`, and the
-    default repo is pinned to a reviewed commit SHA.
+    AI4Bharat/IndicF5. VoxForge never executes repository Python code or the
+    mirror's bundled f5_tts overlay: weights, vocab, and the pinned Vocos decoder
+    are read as data files after SHA-256 verification. Loading remains opt-in via
+    `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1` and the default repo stays pinned.
     """
     global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE, _LOAD_ERROR
     if not _indicf5_remote_code_allowed():
         _LOAD_ERROR = (
-            "IndicF5 is disabled because its mirror requires trust_remote_code; "
-            "set VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1 to opt in explicitly"
+            "IndicF5 is disabled by default; set VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1 "
+            "to enable the sidecar-owned inline IndicF5 runtime"
         )
         log.warning("%s", _LOAD_ERROR)
         return False
     try:
-        from transformers import AutoModel
-        import torch
-
-        default_repo = DEFAULT_INDICF5_MODEL
-        repo = (os.environ.get("INDICF5_MODEL", "").strip() or default_repo)
+        missing = [name for name in _INDICF5_RUNTIME_MODULES if not _module_available(name)]
+        if missing:
+            _LOAD_ERROR = (
+                "IndicF5 runtime dependencies are missing: "
+                + ", ".join(missing)
+                + ". Install the pinned IndicF5 runtime packages."
+            )
+            log.warning("%s", _LOAD_ERROR)
+            return False
+        repo = (os.environ.get("INDICF5_MODEL", "").strip() or DEFAULT_INDICF5_MODEL)
         log.info("Loading IndicF5 (%s) on %s...", repo, device)
-        load_kw: Dict[str, Any] = {"trust_remote_code": True}
-        if not _is_local_model_path(repo):
-            env_revision = os.environ.get("INDICF5_REVISION", "").strip()
-            if repo == default_repo:
-                load_kw["revision"] = env_revision or PINNED_INDICF5_REVISION
-            elif env_revision:
-                load_kw["revision"] = env_revision
-            else:
-                _LOAD_ERROR = (
-                    f"Refusing to load unpinned IndicF5 repo '{repo}'; set INDICF5_REVISION "
-                    "to an explicit commit SHA or use a local model path"
-                )
-                log.warning("%s", _LOAD_ERROR)
-                return False
-        model = AutoModel.from_pretrained(repo, **load_kw)
-        model.eval()
-        actual_device = "cpu" if device == "cpu" else device
-        if device == "cuda" and torch.cuda.is_available():
-            try:
-                model = model.to("cuda")
-                actual_device = "cuda"
-            except Exception as move_exc:
-                actual_device = "cpu"
-                log.warning("IndicF5 CUDA placement failed (%s); keeping on CPU float32", move_exc)
-        _tts_model = model
+        cfg, _config_path, vocab_path, weights_path, vocos_config, vocos_weights = (
+            _resolve_indicf5_files(repo)
+        )
+        defs = _get_indicf5_runtime_defs()
+        runtime = defs["build_runtime"](
+            cfg,
+            vocab_path,
+            weights_path,
+            vocos_weights,
+            device,
+        )
+        _tts_model = runtime
         ACTIVE_BACKEND = "indicf5"
-        ACTIVE_DEVICE = actual_device
+        ACTIVE_DEVICE = str(runtime.device)
         _LOAD_ERROR = None
-        log.info("IndicF5 loaded (%s)", actual_device)
+        log.info("IndicF5 loaded (%s)", ACTIVE_DEVICE)
         return True
     except Exception as exc:
-        log.debug("IndicF5 unavailable: %s", exc)
+        _LOAD_ERROR = f"IndicF5 failed to load: {exc}"
+        log.warning("IndicF5 unavailable: %s", exc)
+        log.debug("IndicF5 load failure detail", exc_info=True)
         return False
 
 
@@ -3189,23 +4809,37 @@ def trim_passage_to_pauses(
     return s, e
 
 
+def _reference_window_limits(backend: Optional[str] = None) -> Tuple[float, float]:
+    """Return (max_aligned_seconds, best_window_seconds) for a sidecar backend."""
+    effective = str(backend if backend is not None else (ACTIVE_BACKEND or "")).strip().lower()
+    if effective in ("indicf5", "f5tts"):
+        return INDICF5_REF_TEXT_MAX_SECONDS, INDICF5_TARGET_WINDOW_SECONDS
+    return CLONE_REF_TEXT_MAX_SECONDS, TARGET_BEST_WINDOW_SECONDS
+
+
 def prepare_reference_window(
     samples: np.ndarray,
     sample_rate: int,
     ref_transcript: Optional[str],
+    backend: Optional[str] = None,
 ) -> Tuple[np.ndarray, Optional[str]]:
-    """Select clean <=15s reference window on >20s clips and prevent misaligned transcripts."""
+    """Select a clean aligned reference window and prevent transcript misalignment.
+
+    OmniVoice slices clips over 20s; IndicF5 and legacy F5-TTS slice over 15s.
+    Both pick the cleanest ~15s passage and drop the full-length transcript.
+    """
+    max_seconds, target_seconds = _reference_window_limits(backend)
     cleaned_text = strip_script_markup(ref_transcript)
     x = remove_silence_safe(samples, sample_rate=sample_rate)
     if x.size == 0 or sample_rate <= 0:
         return x, cleaned_text
 
     duration_s = float(x.shape[0]) / float(sample_rate)
-    if duration_s <= CLONE_REF_TEXT_MAX_SECONDS:
+    if duration_s <= max_seconds:
         return x, cleaned_text
 
     # Clip exceeds max aligned transcript length: select best ~15s passage via adaptive voiced gate
-    target_len = min(x.shape[0], int(round(TARGET_BEST_WINDOW_SECONDS * sample_rate)))
+    target_len = min(x.shape[0], int(round(target_seconds * sample_rate)))
     hop = max(1, int(round(2.0 * sample_rate)))
     frame_step = max(1, int(round(0.04 * sample_rate)))
     peak_amp = float(np.max(np.abs(x))) if x.size > 0 else 0.0
@@ -4555,14 +6189,21 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
             if isolate_vocals:
                 ref_samples = isolate_vocals_demucs(ref_samples, ref_sr)
             had_transcript = cleaned_transcript is not None
+            window_max_seconds, window_target_seconds = _reference_window_limits(
+                ACTIVE_BACKEND
+            )
             win_samples, adjusted_transcript = prepare_reference_window(
                 ref_samples, ref_sr, cleaned_transcript
             )
+            _LAST_SYNTH_META["reference_window_max_seconds"] = window_max_seconds
+            _LAST_SYNTH_META["reference_window_target_seconds"] = window_target_seconds
             window_transcript_dropped = had_transcript and adjusted_transcript is None
             if window_transcript_dropped:
                 _LAST_SYNTH_META["reference_transcript_source"] = "none"
+                _LAST_SYNTH_META["reference_window_transcript_dropped"] = True
                 _meta_warn(
-                    "Reference audio exceeded 20s; selected the cleanest ~15s passage and "
+                    f"Reference audio exceeded {window_max_seconds:.0f}s; selected the "
+                    f"cleanest ~{window_target_seconds:.0f}s passage and "
                     "dropped the full-length transcript."
                 )
             if win_samples.size < int(ref_sr * MIN_REFERENCE_SECONDS):
@@ -4575,7 +6216,7 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
             Path(tmp_path).write_bytes(cleaned_wav_bytes)
             cleaned_transcript = adjusted_transcript
 
-            # Auto-transcribe if transcript missing or invalidated after slicing (>20s clips)
+            # Auto-transcribe if transcript missing or invalidated after window slicing
             reference_duration_s = float(win_samples.size) / float(max(ref_sr, 1))
             if (
                 not cleaned_transcript

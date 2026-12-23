@@ -148,7 +148,10 @@ launch scripts.
 | `chatterbox-tts==0.1.7` | MIT | Chatterbox TTS |
 | `kittenml==0.9.9` | Apache-2.0 | KittenTTS 2 |
 | `canto-tts==0.1.4` | Apache-2.0 | Canto-TTS Nano |
-| `f5-tts==1.2.0` | MIT | F5-TTS package code (weights are CC-BY-NC-4.0) |
+| `pydub==0.25.1` | MIT | Audio segment silence trimming |
+| `safetensors==0.8.0` | Apache-2.0 | Safe tensor loading |
+| `huggingface-hub==2.7.0` | Apache-2.0 | Pinned Hugging Face file resolution |
+| `f5-tts==1.2.0` | MIT | Optional legacy `f5tts` backend code only (weights are CC-BY-NC-4.0; not used by IndicF5) |
 | `transformers==5.3.0` | Apache-2.0 | HF model loading |
 | `accelerate==1.16.0` | Apache-2.0 | HF device/loading helpers |
 | `omnivoice==0.2.1` | Apache-2.0 (code) | OmniVoice code (weights are CC-BY-NC) |
@@ -165,6 +168,41 @@ Apache-2.0, and audio codec libraries). The installed environment's
 `voxcpm==2.0.3` is intentionally not part of default runtime profiles because
 its Python/CUDA constraints and heavy dependencies conflict with the pinned
 default stack; install it in an isolated environment if you choose to use it.
+
+IndicF5 inference code is inlined into `scripts/neural_sidecar.py` under MIT
+attribution from F5-TTS 0.6.2 (Copyright (c) 2024 SWivid), x-transformers
+rotary helpers (Copyright (c) 2021 Phil Wang), torchdiffeq fixed-grid Euler
+semantics (Copyright (c) 2018 Ricky T. Q. Chen), and Vocos 0.1.0
+(Copyright (c) 2024 Charactr Inc.). The sidecar neither installs nor executes
+the `f5-tts` package or mirror-bundled Python code for IndicF5; `f5-tts==1.2.0`
+remains only for the optional legacy `f5tts` backend.
+
+The inlined portions are distributed under the MIT License:
+
+```text
+Copyright (c) 2024 SWivid
+Copyright (c) 2021 Phil Wang
+Copyright (c) 2018 Ricky T. Q. Chen
+Copyright (c) 2024 Charactr Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ---
 
@@ -202,7 +240,7 @@ Hugging Face authentication, and acceptance of the upstream model terms.
 | `kitten-tts-2` (and `kitten` sidecar/runtime package) | `KittenML/kitten-tts-2` | Stellon Labs Community License; review upstream terms |
 | `supertonic-3` | `Supertone/supertonic` | OpenRAIL-M (weights) / MIT (sample code); use restrictions apply |
 | `indextts-2_5` | `IndexTeam/IndexTTS-2` | No license declared upstream; treated as all-rights-reserved/unknown |
-| `indicf5-indic` (and `indicf5` sidecar/runtime package) | `Aditya02/IndicF5` mirror | Mirror license **unverified**; upstream `AI4Bharat/IndicF5` is MIT and gated; remote code disabled unless `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1` |
+| `indicf5-indic` (and `indicf5` sidecar/runtime package) | `Aditya02/IndicF5` mirror + `charactr/vocos-mel-24khz` | Mirror license **unverified**; upstream `AI4Bharat/IndicF5` is MIT and gated; sidecar-owned inline F5/Vocos runtime loads pinned data files only (never mirror Python code); disabled unless `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1` |
 
 Restricted/unknown models, sidecar backends, runtime packages, and the
 `full_cloning` runtime profile (which installs `omnivoice==0.2.1`) are excluded

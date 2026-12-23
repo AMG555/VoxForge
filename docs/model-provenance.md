@@ -20,7 +20,7 @@ upstream model card declares, and the exact SHA-256 digest VoxForge pins.
   is checked before any transfer, so a tampered catalogue entry cannot redirect
   an install to an arbitrary origin.
 - Set `VOXFORGE_REQUIRE_MODEL_CHECKSUMS=1` to fail closed on any entry without a
-  pinned digest. All curated entries are pinned as of `v0.14.1`.
+  pinned digest. All curated entries are pinned as of `v0.14.2`.
 - A digest pins **bytes, not intent**. If an upstream repository re-uploads a
   file, the install fails loudly instead of accepting the new bytes; update the
   pin deliberately and re-run the catalogue tests.
@@ -53,10 +53,15 @@ Restricted and unknown entries require an explicit acknowledgment everywhere:
   `POST /v1/system/sidecar/start` requires it for `auto`, `omnivoice`,
   `indicf5`, `f5tts`, and `kitten`. Unacknowledged calls return the same HTTP
   409 `license-acknowledgment-required` ProblemDetails.
-- **IndicF5 remote code:** the default `Aditya02/IndicF5` mirror is pinned to a
-  reviewed commit SHA and is disabled unless
+- **IndicF5 runtime and mirror pin:** the default `Aditya02/IndicF5` mirror is
+  pinned to a reviewed commit SHA and is disabled unless
   `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1` is set explicitly; it is never selected
-  by sidecar `auto` backend order.
+  by sidecar `auto` backend order. The sidecar runs its own inline F5-TTS 0.6.2
+  and Vocos decoder code and reads only pinned data files (weights, vocab, and
+  Vocos config/weights) after SHA-256 verification; it never executes repository
+  Python code, `trust_remote_code`, or the mirror's bundled `f5_tts` overlay.
+  The Vocos decoder is pinned to `charactr/vocos-mel-24khz` commit
+  `0feb3fdd929bcd6649e0e7c5a688cf7dd012ef21`.
 - **UI:** the Model Catalog marks restricted entries, shows a confirmation
   dialog before installation or inclusion in max setup, and only sends the
   acknowledgment after the user ticks the explicit consent checkbox. The setup
@@ -102,7 +107,7 @@ are the labels the upstream model cards declare; they are not a legal review.
 | `whisper-small` | `onnx-community/whisper-small` | MIT (upstream Whisper) | ONNX encoder conversion. |
 | `silero-vad` | `snakers4/silero-vad` | MIT | Pinned to commit `446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4`. |
 | `omnivoice-base` | `k2-fsa/OmniVoice` | CC-BY-NC (weights) / Apache-2.0 (code) | **Non-commercial weights.** |
-| `indicf5-indic` | `Aditya02/IndicF5` | **Unknown** (unverified community mirror) | Upstream `AI4Bharat/IndicF5` is MIT and gated. Sidecar remote code disabled unless `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1`; default repo pinned to commit `2e5d2a01831de19cad0255fb4ce89e0fcd2c377e`. |
+| `indicf5-indic` | `Aditya02/IndicF5` | **Unknown** (unverified community mirror) | Upstream `AI4Bharat/IndicF5` is MIT and gated. Sidecar-owned inline F5/Vocos runtime loads pinned data files only (never mirror Python code); opt-in via `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1`; default repo pinned to commit `2e5d2a01831de19cad0255fb4ce89e0fcd2c377e` and Vocos to `charactr/vocos-mel-24khz@0feb3fdd929bcd6649e0e7c5a688cf7dd012ef21`. |
 | `pocket-tts` | `kyutai/pocket-tts-without-voice-cloning` | CC-BY-4.0 (weights) / MIT (code) | Non-gated English weights; preset voices only. Reference cloning needs gated `kyutai/pocket-tts` weights + Hugging Face auth. |
 | `voxcpm2` | `openbmb/VoxCPM2` | Apache-2.0 | Optional isolated Python 3.10–3.12 + CUDA 12+ backend; main `model.safetensors` pinned here, upstream runtime also fetches `audiovae.pth` and tokenizer files. |
 | `supertonic-3` | `Supertone/supertonic` | OpenRAIL-M (weights) / MIT (sample code) | OpenRAIL use restrictions apply. |
@@ -114,7 +119,7 @@ are the labels the upstream model cards declare; they are not a legal review.
 | `canto-tts-nano` | `typangaa/canto-tts-nano` | Apache-2.0 | Compact Cantonese ONNX weights. |
 | `f5-tts-v1` | `SWivid/F5-TTS` | CC-BY-NC-4.0 | **Non-commercial weights.** |
 
-## Pinned checksums (`v0.14.1`)
+## Pinned checksums (`v0.14.2`)
 
 ```text
 piper-en-lessac-medium  5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f
@@ -130,6 +135,10 @@ whisper-small           b37cd6625dc36f9178ec7539a1876b9680ea26a910097e092be39dc7
 silero-vad              f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31
 omnivoice-base          730839316de585f4c8298ec0e1712efc10fb19c6fa4e36eb741cb8d51ebcf6aa
 indicf5-indic           ba7f3671180fb7784e24bd1dafc96e729a38ce02e7f6d3877cdef32525a1865c
+indicf5-config          9d2bc0d96078b6914e9d77d3b7236c473fa11220a12b7ac0e3fdd148d0533591
+indicf5-vocab           d3a5ff6aac12ea4fb50628a66a97b20c1e83b9e5ca356e5afae17b511cda96df
+vocos-mel-24khz-config  da9033922f969a47f0c160010226919e59f27761fd5066f3828d46de6650b0fc
+vocos-mel-24khz-weights 97ec976ad1fd67a33ab2682d29c0ac7df85234fae875aefcc5fb215681a91b2a
 pocket-tts              4c56cbd171c63e8a26ea61f5d48b8a0cd8f3c51f4652c0ab9a19bfcced8c931d
 voxcpm2                 f7f964cfa9da23653baec6e6f7750719977ad944ed9f95fe52fe3a620506891d
 supertonic-3            b861580c56a0cba2a2b82aa697ecb3c5a163c3240c60a0ddfac369d21d054092
