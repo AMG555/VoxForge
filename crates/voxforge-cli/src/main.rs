@@ -14,7 +14,10 @@ use voxforge_api::server::{
 };
 use voxforge_audio::WavEncoder;
 use voxforge_core::models::AudioContainerFormat;
-use voxforge_engine::{AbTestRunner, AbTestScenario, Qwen3TtsEngine, SynthesisRequest, TtsEngine};
+use voxforge_engine::{
+    AbTestRunner, AbTestScenario, EngineRegistry, MockTtsEngine, Qwen3TtsEngine, SynthesisRequest,
+    TtsEngine,
+};
 use voxforge_hardware::HardwareProbe;
 
 #[derive(Parser)]
@@ -425,9 +428,23 @@ async fn shutdown_signal() {
     }
 }
 
+/// Build the CLI engine registry, including the deterministic mock engine used
+/// by `bench`, the default `ab-test` voices, and offline `synth` examples.
+async fn initialize_cli_registry(
+    router_url: Option<String>,
+    router_api_key: Option<String>,
+    router_model: Option<String>,
+) -> std::sync::Arc<EngineRegistry> {
+    let registry = initialize_registry(router_url, router_api_key, router_model).await;
+    registry
+        .register(std::sync::Arc::new(MockTtsEngine::new(24000)))
+        .await;
+    registry
+}
+
 async fn run_synth(args: SynthArgs) -> Result<()> {
     let registry =
-        initialize_registry(args.router_url, args.router_api_key, args.router_model).await;
+        initialize_cli_registry(args.router_url, args.router_api_key, args.router_model).await;
     let (engine, voice) = registry.resolve_voice(&args.voice).await?;
 
     info!(
@@ -494,7 +511,7 @@ fn run_hardware() -> Result<()> {
 }
 
 async fn run_engines() -> Result<()> {
-    let registry = initialize_registry(None, None, None).await;
+    let registry = initialize_cli_registry(None, None, None).await;
     let voices = registry.list_all_voices().await?;
 
     println!("=== Registered Speech Engines ===");
@@ -518,7 +535,7 @@ async fn run_engines() -> Result<()> {
 }
 
 async fn run_bench(args: BenchArgs) -> Result<()> {
-    let registry = initialize_registry(None, None, None).await;
+    let registry = initialize_cli_registry(None, None, None).await;
     let (engine, voice) = registry.resolve_voice("mock-en-female").await?;
 
     println!(
@@ -562,7 +579,7 @@ async fn run_bench(args: BenchArgs) -> Result<()> {
 }
 
 async fn run_ab_test(args: AbTestArgs) -> Result<()> {
-    let registry = initialize_registry(None, None, None).await;
+    let registry = initialize_cli_registry(None, None, None).await;
     let runner = AbTestRunner::new(registry);
 
     let scenario = AbTestScenario {
@@ -940,6 +957,22 @@ async fn run_clone(args: CloneArgs) -> Result<()> {
     Ok(())
 }
 
+fn parse_model_type_filter(filter: Option<&str>) -> Result<Option<voxforge_catalog::ModelType>> {
+    let Some(raw) = filter else {
+        return Ok(None);
+    };
+    let model_type = match raw.trim().to_ascii_lowercase().as_str() {
+        "tts" => voxforge_catalog::ModelType::Tts,
+        "asr" => voxforge_catalog::ModelType::Asr,
+        "vad" => voxforge_catalog::ModelType::Vad,
+        "diarizer" | "diar" => voxforge_catalog::ModelType::Diarizer,
+        other => anyhow::bail!(
+            "Unknown model type filter '{other}'. Valid values: tts, asr, vad, diarizer"
+        ),
+    };
+    Ok(Some(model_type))
+}
+
 async fn run_models(args: ModelsArgs) -> Result<()> {
     let catalog = voxforge_catalog::ModelCatalogStore::with_curated_models();
     let hardware = HardwareProbe::probe();
@@ -949,13 +982,7 @@ async fn run_models(args: ModelsArgs) -> Result<()> {
             filter,
             installed_only,
         } => {
-            let filter_type = filter.and_then(|f| match f.to_lowercase().as_str() {
-                "tts" => Some(voxforge_catalog::ModelType::Tts),
-                "asr" => Some(voxforge_catalog::ModelType::Asr),
-                "vad" => Some(voxforge_catalog::ModelType::Vad),
-                "diarizer" => Some(voxforge_catalog::ModelType::Diarizer),
-                _ => None,
-            });
+            let filter_type = parse_model_type_filter(filter.as_deref())?;
 
             let items = catalog.list(filter_type, installed_only).await;
             println!(
@@ -1222,6 +1249,34 @@ mod tests {
     fn test_cli_parse_invalid_flag_fails() {
         let res = Cli::try_parse_from(["voxforge", "--non-existent-flag"]);
         assert!(res.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_cli_registry_resolves_documented_mock_voice() {
+        let registry = initialize_cli_registry(None, None, None).await;
+        let (engine, voice) = registry
+            .resolve_voice("mock-en-female")
+            .await
+            .expect("mock voice must resolve in CLI registry");
+        assert_eq!(engine.id(), "mock-tts");
+        assert_eq!(voice.id, "mock-en-female");
+    }
+
+    #[test]
+    fn test_model_type_filter_accepts_valid_and_rejects_unknown() {
+        assert!(matches!(
+            parse_model_type_filter(Some("TTS")).unwrap(),
+            Some(voxforge_catalog::ModelType::Tts)
+        ));
+        assert!(matches!(
+            parse_model_type_filter(Some("asr")).unwrap(),
+            Some(voxforge_catalog::ModelType::Asr)
+        ));
+        assert!(parse_model_type_filter(None).unwrap().is_none());
+        let err = parse_model_type_filter(Some("bogus")).unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("Unknown model type filter 'bogus'"));
     }
 
     #[test]
