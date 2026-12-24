@@ -150,14 +150,21 @@ pub async fn clone_voice(
             })
             .unwrap_or(false);
 
-        if has_traversal || !is_audio {
+        let hits_system_dir = crate::routes::asr::path_hits_forbidden_system_dir(trimmed)
+            || std::fs::canonicalize(p)
+                .map(|canon| {
+                    crate::routes::asr::path_hits_forbidden_system_dir(&canon.to_string_lossy())
+                })
+                .unwrap_or(false);
+
+        if has_traversal || !is_audio || hits_system_dir {
             return Err((
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
                     problem_type: "https://voxforge.org/errors/invalid-path".to_string(),
                     title: "Invalid Reference Audio Path".to_string(),
                     status: 400,
-                    detail: "Path traversal, UNC network paths, and non-audio extensions are strictly prohibited".to_string(),
+                    detail: "Path traversal, UNC network paths, system directories, and non-audio extensions are strictly prohibited".to_string(),
                     instance: "/v1/voices/clone".to_string(),
                 }),
             ));
@@ -231,7 +238,7 @@ pub async fn clone_voice(
         if let Some(ref path) = body.reference_audio_path {
             const MAX_REFERENCE_FILE_BYTES: u64 = 25 * 1024 * 1024;
             let p = std::path::Path::new(path.trim());
-            let meta = std::fs::metadata(p).map_err(|e| {
+            let meta = tokio::fs::metadata(p).await.map_err(|e| {
                 (
                     StatusCode::BAD_REQUEST,
                     Json(ProblemDetails {
@@ -261,7 +268,7 @@ pub async fn clone_voice(
                     }),
                 ));
             }
-            let bytes = std::fs::read(p).map_err(|e| {
+            let bytes = tokio::fs::read(p).await.map_err(|e| {
                 (
                     StatusCode::BAD_REQUEST,
                     Json(ProblemDetails {

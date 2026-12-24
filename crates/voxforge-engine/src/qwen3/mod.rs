@@ -150,7 +150,10 @@ impl Qwen3TtsEngine {
             client: reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(sidecar_timeout_secs))
                 .build()
-                .unwrap_or_default(),
+                .unwrap_or_else(|e| {
+                    tracing::warn!(error = %e, "Failed building timed Studio Engine HTTP client; using default");
+                    reqwest::Client::default()
+                }),
             cloned_profiles: Arc::new(RwLock::new(profiles_map)),
             sidecar_cache,
         }
@@ -1370,9 +1373,7 @@ impl TtsEngine for Qwen3TtsEngine {
         // Persist to data/voice_profiles so it survives restarts. The write is
         // reported, not swallowed: a profile that exists only in memory would
         // disappear on the next restart with no trace of why.
-        let profiles_dir = std::env::var("VOXFORGE_PROFILES_DIR")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| std::path::PathBuf::from("data/voice_profiles"));
+        let profiles_dir = crate::profile_store::resolve_default_profiles_dir();
         if let Err(e) = crate::profile_store::persist_profile_json(&profiles_dir, &profile) {
             tracing::warn!(
                 profile_id = %profile_id,
@@ -1536,9 +1537,7 @@ impl TtsEngine for Qwen3TtsEngine {
         // sanitizes the id: joining a stored id raw used to allow `..` or a path
         // separator to write an arbitrary `*.json` outside the profiles directory.
         // The in-memory map is authoritative for this session either way.
-        let profiles_dir = std::env::var("VOXFORGE_PROFILES_DIR")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| std::path::PathBuf::from("data/voice_profiles"));
+        let profiles_dir = crate::profile_store::resolve_default_profiles_dir();
         if let Err(e) = crate::profile_store::persist_profile_json(&profiles_dir, &updated) {
             tracing::warn!(
                 profile_id = %updated.id,

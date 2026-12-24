@@ -457,6 +457,32 @@ pub async fn transcribe_audio(
     Ok(with_asr_source_header(response, &source))
 }
 
+pub(crate) fn path_hits_forbidden_system_dir(path: &str) -> bool {
+    let normalized = path
+        .trim()
+        .trim_start_matches(r"\\?\")
+        .to_lowercase()
+        .replace('\\', "/");
+    const FORBIDDEN_DIR_PREFIXES: &[&str] = &[
+        "c:/windows",
+        "c:/program files",
+        "c:/program files (x86)",
+        "c:/system volume information",
+        "/etc",
+        "/proc",
+        "/sys",
+        "/bin",
+        "/sbin",
+        "/usr/bin",
+        "/dev",
+        "/root",
+        "/boot",
+    ];
+    FORBIDDEN_DIR_PREFIXES
+        .iter()
+        .any(|prefix| normalized == *prefix || normalized.starts_with(&format!("{prefix}/")))
+}
+
 fn is_safe_audio_path(path: &str) -> bool {
     let trimmed = path.trim();
     if trimmed.is_empty() || trimmed.contains('\0') {
@@ -491,30 +517,16 @@ fn is_safe_audio_path(path: &str) -> bool {
         return false;
     }
 
-    // Reject absolute paths into known-sensitive system directories. Documented in
-    // SECURITY.md but previously only relative traversal (`..`) was blocked, so an
-    // absolute `/etc/...` or `C:\Windows\...` path would still be opened and its
-    // contents leaked back as a transcript. Normalise separators so the check works
-    // for both POSIX and Windows paths.
-    let normalized = trimmed.to_lowercase().replace('\\', "/");
-    const FORBIDDEN_DIR_PREFIXES: &[&str] = &[
-        "c:/windows",
-        "c:/program files",
-        "c:/program files (x86)",
-        "c:/system volume information",
-        "/etc",
-        "/proc",
-        "/sys",
-        "/bin",
-        "/sbin",
-        "/usr/bin",
-        "/dev",
-        "/root",
-        "/boot",
-    ];
-    !FORBIDDEN_DIR_PREFIXES
-        .iter()
-        .any(|prefix| normalized.starts_with(prefix))
+    // Reject absolute paths and symlink targets inside known-sensitive system directories.
+    if path_hits_forbidden_system_dir(trimmed) {
+        return false;
+    }
+    if let Ok(canon) = std::fs::canonicalize(p) {
+        if path_hits_forbidden_system_dir(&canon.to_string_lossy()) {
+            return false;
+        }
+    }
+    true
 }
 
 fn decode_base64_str(input: &str) -> Option<Vec<u8>> {
@@ -628,6 +640,17 @@ async fn decode_audio_input(
             return Err("Invalid audio file path: directory traversal is strictly forbidden and file must be a .wav".to_string());
         }
 
+        const MAX_AUDIO_FILE_BYTES: u64 = 35 * 1024 * 1024;
+        let meta = tokio::fs::metadata(path)
+            .await
+            .map_err(|e| format!("Could not stat audio file '{path}': {e}"))?;
+        if meta.len() > MAX_AUDIO_FILE_BYTES {
+            return Err(format!(
+                "Audio file '{path}' exceeds the 35MB limit ({} bytes)",
+                meta.len()
+            ));
+        }
+
         let bytes = tokio::fs::read(path)
             .await
             .map_err(|e| format!("Could not read audio file '{path}': {e}"))?;
@@ -698,6 +721,10 @@ mod tests {
         assert!(!is_safe_audio_path(r"C:\Program Files\app\audio.wav"));
         // Absolute paths outside those directories are still allowed (local-first API).
         assert!(is_safe_audio_path(r"C:\Users\me\voice.wav"));
+        assert!(path_hits_forbidden_system_dir(
+            r"\\?\C:\Windows\System32\secret.wav"
+        ));
+        assert!(!path_hits_forbidden_system_dir("/etcetera/voice.wav"));
     }
 
     fn payload_with_base64(b64: &str) -> TranscriptionRequestPayload {

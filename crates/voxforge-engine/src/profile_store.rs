@@ -11,6 +11,24 @@ use voxforge_core::models::{Gender, VoiceProfile};
 /// concurrent writes of the same profile id cannot clobber each other's temp file.
 static NEXT_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// Resolve the default voice-profiles directory consistently across engines.
+/// Prefers `VOXFORGE_PROFILES_DIR`, then legacy `data/voice_profiles` when it
+/// already exists, else `data/profiles` (matching `server.rs`).
+pub fn resolve_default_profiles_dir() -> PathBuf {
+    if let Ok(dir_str) = std::env::var("VOXFORGE_PROFILES_DIR") {
+        let path = PathBuf::from(dir_str.trim());
+        if !path.as_os_str().is_empty() {
+            return path;
+        }
+    }
+    let legacy_dir = PathBuf::from("data/voice_profiles");
+    if legacy_dir.exists() {
+        legacy_dir
+    } else {
+        PathBuf::from("data/profiles")
+    }
+}
+
 /// In-memory and disk-backed thread-safe store for cloned and persistent voice profiles.
 #[derive(Clone)]
 pub struct VoiceProfileStore {
@@ -35,14 +53,7 @@ impl VoiceProfileStore {
 
     /// Construct store populated with default base profiles, checking environment or standard path for persistent folder.
     pub fn with_defaults() -> Self {
-        if let Ok(dir_str) = std::env::var("VOXFORGE_PROFILES_DIR") {
-            let path = PathBuf::from(dir_str.trim());
-            if !path.as_os_str().is_empty() {
-                return Self::with_storage_dir(path);
-            }
-        }
-        let default_dir = PathBuf::from("data/voice_profiles");
-        Self::with_storage_dir(default_dir)
+        Self::with_storage_dir(resolve_default_profiles_dir())
     }
 
     /// Construct in-memory store populated with base profiles without disk writing.

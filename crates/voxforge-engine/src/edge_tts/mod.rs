@@ -22,7 +22,10 @@ impl EdgeTtsEngine {
             _client: reqwest::Client::builder()
                 .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0")
                 .build()
-                .unwrap_or_default(),
+                .unwrap_or_else(|e| {
+                    tracing::warn!(error = %e, "Failed building Edge-TTS HTTP client; using default");
+                    reqwest::Client::default()
+                }),
         }
     }
 

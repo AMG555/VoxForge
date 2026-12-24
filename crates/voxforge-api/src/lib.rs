@@ -120,7 +120,8 @@ pub fn create_app(state: AppState) -> Router {
             state.clone(),
             middleware::request_id_and_metrics,
         ))
-        .layer(DefaultBodyLimit::max(32 * 1024 * 1024))
+        // Allow 36 MB so base64-encoded 25 MB audio (~33.3 MB) reaches handler validation.
+        .layer(DefaultBodyLimit::max(36 * 1024 * 1024))
         .layer(from_fn(middleware::problem_details_for_rejections))
         .layer(cors)
         .layer(CompressionLayer::new())

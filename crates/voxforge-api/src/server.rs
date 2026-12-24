@@ -217,7 +217,18 @@ pub async fn start_embedded_server(config: EmbeddedServerConfig) -> Result<Start
         config.router_model,
     )
     .await;
-    let store = Arc::new(MemoryStore::new());
+    let store_path = data_dir.join("store.json");
+    let store = match MemoryStore::with_persistence(store_path.clone()) {
+        Ok(s) => Arc::new(s),
+        Err(err) => {
+            warn!(
+                path = %store_path.display(),
+                error = %err,
+                "Failed loading persisted store snapshot; continuing with empty in-memory store"
+            );
+            Arc::new(MemoryStore::new())
+        }
+    };
     let state = AppState::new(registry, store, hardware, config.api_key.clone());
     let app = create_app(state);
 

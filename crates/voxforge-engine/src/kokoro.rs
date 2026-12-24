@@ -176,7 +176,10 @@ impl KokoroTtsEngine {
             http_client: reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(45))
                 .build()
-                .unwrap_or_default(),
+                .unwrap_or_else(|e| {
+                    tracing::warn!(error = %e, "Failed building timed Kokoro HTTP client; using default");
+                    reqwest::Client::default()
+                }),
         }
     }
 

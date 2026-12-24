@@ -112,7 +112,10 @@ impl OpenAiRouterEngine {
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(25))
             .build()
-            .unwrap_or_default();
+            .unwrap_or_else(|e| {
+                tracing::warn!(error = %e, "Failed building timed router HTTP client; using default");
+                reqwest::Client::default()
+            });
 
         Self {
             base_url: base,

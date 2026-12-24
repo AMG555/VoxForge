@@ -81,9 +81,9 @@ struct ServeArgs {
     #[arg(long, env = "VOXFORGE_API_KEY")]
     api_key: Option<String>,
 
-    /// Data directory for pipeline graphs and models
-    #[arg(long, default_value = "./data")]
-    data_dir: PathBuf,
+    /// Data directory for pipeline graphs, profiles, and models
+    #[arg(long, env = "VOXFORGE_DATA_DIR")]
+    data_dir: Option<PathBuf>,
 
     /// Optional upstream model router endpoint URL (e.g. https://api.openai.com/v1 or http://localhost:8000/v1)
     #[arg(long, env = "VOXFORGE_ROUTER_URL")]
@@ -304,7 +304,7 @@ async fn main() -> Result<()> {
             port: 8080,
             host: "127.0.0.1".to_string(),
             api_key: None,
-            data_dir: default_data_dir.clone(),
+            data_dir: Some(default_data_dir.clone()),
             router_url: None,
             router_api_key: None,
             router_model: None,
@@ -317,8 +317,11 @@ async fn main() -> Result<()> {
     // jobs/runtime; configuring twice latched profiles/models to the default
     // location because the second call honoured the env the first call set.
     let effective_data_dir = match &command {
-        Commands::Serve(args) => args.data_dir.clone(),
-        _ => default_data_dir,
+        Commands::Serve(args) => args
+            .data_dir
+            .clone()
+            .unwrap_or_else(|| default_data_dir.clone()),
+        _ => default_data_dir.clone(),
     };
     let _ = configure_data_directories(&effective_data_dir);
 
@@ -361,7 +364,7 @@ async fn run_serve(args: ServeArgs) -> Result<()> {
         port: args.port,
         allow_port_fallback: true,
         api_key: args.api_key,
-        data_dir: Some(args.data_dir),
+        data_dir: args.data_dir,
         router_url: args.router_url,
         router_api_key: args.router_api_key,
         router_model: args.router_model,
@@ -1136,6 +1139,19 @@ mod tests {
                 // no API key exposed every endpoint to the network.
                 assert_eq!(args.host, "127.0.0.1");
                 assert!(!args.open);
+                assert!(args.data_dir.is_none());
+            }
+            _ => panic!("Expected Serve command"),
+        }
+    }
+
+    #[test]
+    fn test_cli_parse_serve_data_dir_flag() {
+        let cli = Cli::try_parse_from(["voxforge", "serve", "--data-dir", "/tmp/vf-custom"])
+            .expect("Failed to parse serve --data-dir");
+        match cli.command {
+            Some(Commands::Serve(args)) => {
+                assert_eq!(args.data_dir, Some(PathBuf::from("/tmp/vf-custom")));
             }
             _ => panic!("Expected Serve command"),
         }
