@@ -16,21 +16,23 @@
 [![API](https://img.shields.io/badge/API-OpenAI_TTS_Compatible-green.svg)](docs/api.md)
 [![Platform](https://img.shields.io/badge/Platform-Linux_%7C_macOS_%7C_Windows-lightgrey.svg)](docs/architecture.md)
 
-*Rust-first Tauri studio. No Python required for core synthesis — Python is optional and used only when you choose a neural sidecar model; Pocket TTS runs CPU-only via the optional sidecar. Cloning requires a ready, cloning-capable neural sidecar (OmniVoice, Chatterbox-Turbo, CosyVoice, F5-TTS, gated Pocket TTS, optional isolated VoxCPM2) or explicit non-neural Tone Match opt-in (`allow_tone_match`), with 130+ Edge-TTS locales and native-script routing, optional PyTorch extensions (Chatterbox-Turbo, KittenTTS 2, F5-TTS, Canto-TTS, Kokoro, isolated VoxCPM2), broadcast DSP mastering, and a 19-tool MCP server.*
+*Local-first speech studio in Rust + Tauri v2: native offline Piper ONNX (0.97 s median / RTF 0.151 on laptop CPU, zero Python), optional neural sidecar cloning, 130+ Edge-TTS locales, broadcast DSP mastering, and a 19-tool MCP server.*
 
-[Downloads](#-direct-downloads--instant-setup) • [Docs Hub](docs/README.md) • [Quickstart](docs/quickstart.md) • [Guides](docs/guides/README.md) • [API Reference](docs/api-reference/README.md) • [TTS Engines & Models](docs/tts-engines.md) • [Benchmarks](docs/benchmarks.md) • [Installation Guide](docs/installation.md) • [User Manual](docs/user-guide.md) • [Architecture](docs/architecture.md) • [API Spec](docs/api.md) • [MCP](docs/mcp.md) • [Wireframes](docs/wireframes.md)
+| Listen: What VoxForge actually outputs | Engine | Mode | Length / Size |
+| :--- | :--- | :--- | :--- |
+| [**Piper Lessac (English US)**](assets/audio/piper-en-lessac-medium.mp3) | `piper-tts` (native C++) | Offline CPU · zero Python | `5.3 s` · `43 KB` |
+| [**Edge-TTS Aria (English US)**](assets/audio/edge-en-us-aria.mp3) | `edge-tts` | Cloud relay | `7.6 s` · `61 KB` |
+| [**Edge-TTS Midhun (Malayalam മലയാളം)**](assets/audio/edge-ml-in-midhun.mp3) | `edge-tts` | Cloud relay · native script | `4.6 s` · `37 KB` |
+
+[Quick Start](#-quick-start--run-in-1-step) • [Downloads](#-direct-downloads--instant-setup) • [Benchmarks](docs/benchmarks.md) • [Docs Hub](docs/README.md) • [TTS Engines](docs/tts-engines.md) • [API Spec](docs/api.md) • [MCP](docs/mcp.md)
 
 </div>
 
 ---
 
 > [!NOTE]
-> **Project Status: Public Beta — Desktop + API v0.14.2**  
-> Built as a 15-crate Rust workspace with a native **Tauri v2 Desktop App** (`voxforge-desktop`) + CLI/API daemon (`voxforge`): no Python required for core synthesis (`Native Rust Core` + 1-click standalone native Piper C++ runtime) plus optional PyTorch sidecar engines (Chatterbox-Turbo, KittenTTS 2, F5-TTS, Canto-TTS, OmniVoice, CosyVoice, Kokoro, Pocket TTS, and optional isolated VoxCPM2). The legacy `qwen3-tts` engine ID now displays as **VoxForge Studio Engine**: cloning extracts a 512-D handcrafted acoustic feature vector and requires a ready, cloning-capable sidecar (otherwise requests fail closed); explicit `allow_tone_match: true` opts into non-neural Edge-TTS + DSP Tone Match. Pocket TTS is the CPU-first option (~219 MB preset-voice weights); reference cloning with Pocket requires gated upstream weights and Hugging Face auth. Also includes voice blend studio, Whisper ASR, visual DAG pipeline builder, 19-tool MCP server, SHA-256 verified auto-updater, and OpenAI-compatible API.
-
-> [!TIP]
-> **Local-first by default — know which engine leaves the machine**  
-> Piper, Kokoro, Pocket TTS and Whisper run on your hardware. Edge-TTS is a Microsoft cloud relay and streams the requested text for synthesis; the UI shows a first-use disclosure before the first Edge-TTS request or Tone Match opt-in, and you can select a local engine for air-gapped work. Restricted or non-commercial model weights and sidecars (OmniVoice, F5-TTS, KittenTTS 2, unverified IndicF5 mirror) are never bundled and require explicit license acknowledgment before download or start; `full_cloning` setup, restricted runtime installs, and gated sidecar starts enforce the same gate. Optional Python sidecar dependencies are pinned to exact versions, and sidecar model downloads for OmniVoice, Kokoro-82M, KittenTTS, faster-whisper-base, and opt-in IndicF5 default to pinned Hugging Face commit SHAs. IndicF5 runs a sidecar-owned inline F5/Vocos runtime over pinned data files and is disabled unless `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1` (mirror Python code is never executed). VoxCPM2 is an optional isolated backend, not part of default pins. The auto-updater checks GitHub Releases at startup unless `VOXFORGE_DISABLE_UPDATE_CHECK=1` is set. No telemetry, no voice recordings uploaded, no tracking.
+> **Public Beta v0.14.2 — Know what runs locally vs cloud**  
+> Core runtime needs no Python (`Native Rust Core` + resident native Piper C++ worker). **Edge-TTS** relays text to Microsoft online (first-use disclosure shown in UI). **Neural cloning** requires a ready, cloning-capable optional Python sidecar (OmniVoice, Chatterbox-Turbo, CosyVoice, F5-TTS, gated Pocket TTS, or isolated VoxCPM2) — requests fail closed otherwise unless `allow_tone_match: true` opts into non-neural Tone Match. Restricted/non-commercial weights and IndicF5 (`VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1`) are never bundled and require explicit license acknowledgment; IndicF5 runs a sidecar-owned inline runtime (never mirror Python code). Legacy ID `qwen3-tts` displays as **VoxForge Studio Engine**. Auto-updater checks GitHub Releases unless `VOXFORGE_DISABLE_UPDATE_CHECK=1`. No telemetry, no tracking.
 
 ---
 
@@ -78,7 +80,7 @@ Full documentation mirroring every workflow, engine, and API route is available 
 | :---: | :---: |
 | ![Voice Lab with studio controls, auto-detect language selector, and voice roster](assets/screenshots/voice-lab.png) | ![Model Catalog showing local runtimes, hardware fit filters, and Verified badges](assets/screenshots/catalog.png) |
 
-Both screenshots were captured from the `0.13.1` UI build on Windows 11.
+Both screenshots were captured from the `v0.14.2` UI build on Windows 11.
 The left panel shows Voice Lab with the searchable voice roster, auto-detect language
 bar, and single primary action; the right panel shows Model Catalog with local runtime
 telemetry, quality/hardware filters, and digest-backed `Verified` badges. Measured

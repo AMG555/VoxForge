@@ -13,18 +13,19 @@ and a slow engine sound better.
 | CPU | AMD Ryzen 5 4600H, 6 cores / 12 threads, AVX2 |
 | GPU | NVIDIA GTX 1650, 4 GB (detected; not exercised by these runs) |
 | RAM | 15.4 GB usable |
-| VoxForge | `0.14.0`, debug build (`cargo build --bin voxforge`) |
-| Model | `piper-en-lessac-medium` (63 MB, SHA-256 verified on install) |
-| Text | `The quick brown fox jumps over the lazy dog. Speech synthesis benchmark test sentence.` |
+| VoxForge | `0.14.2`, `release-small` build (`10.98 MB`, `cargo build --profile release-small --bin voxforge`) |
+| Model | `piper-en-lessac-medium` (63 MB, SHA-256 `5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f`) |
+| Text | `The quick brown fox jumps over the lazy dog. Speech synthesis benchmark test sentence, take N.` |
 | Network | Edge-TTS runs require outbound access; Piper runs do not |
 
 ## Results
 
 | Engine | Voice | Runs | Synthesis latency (median / max) | Audio duration | RTF | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| `piper-tts` (native C++) | `en_US-lessac-medium` | 5 unique texts | 2.153 s / 2.265 s | 6.51 s | 0.331 | Local CPU, no Python; each call spawns the Piper process and reloads the voice |
-| `edge-tts` | `en-US-AriaNeural` | 5 unique texts | 1.396 s / 1.851 s | 7.80 s | 0.179 | Cloud relay; includes network round trip and DSP mastering |
-| `piper-tts` (cache hit) | `en_US-lessac-medium` | 1 miss + 4 repeats | 0.0155 s / 0.0161 s | 3.78 s | 0.004 | Identical request served from the in-process LRU audio cache |
+| `piper-tts` (native C++, warm worker) | `en_US-lessac-medium` | 5 unique texts | 0.967 s / 1.659 s | 6.39 s | 0.151 | Local CPU, zero Python; persistent `piper --json-input` worker keeps ONNX loaded |
+| `piper-tts` (native C++, cold start) | `en_US-lessac-medium` | 1 first call | 2.161 s / 2.161 s | 5.33 s | 0.405 | Spawns worker + loads `.onnx` model once (previous per-call spawn paid `2.153 s` median every call) |
+| `edge-tts` | `en-US-AriaNeural` | 5 unique texts | 2.842 s / 3.742 s | 7.85 s | 0.362 | Cloud relay; includes network round trip and DSP mastering |
+| `piper-tts` (cache hit) | `en_US-lessac-medium` | 4 repeats of take 1 | 0.015 s / 0.033 s | 6.52 s | 0.002 | Identical request served from the in-process LRU audio cache |
 
 RTF = synthesis wall time ÷ produced audio duration. Lower is faster; below 1.0
 means faster than real time.
@@ -64,8 +65,7 @@ weights to be installed first; it does not download them.
 
 - **Quality (MOS).** No listener panel has scored these takes. Do not read the
   latency table as "piper sounds better than edge-tts".
-- **Cold start.** The numbers above are warm-process requests. First synthesis
-  after startup includes model load and is slower.
+- **Cold start.** Separate cold-start row above covers first worker spawn and model load (`2.161 s`); subsequent unique requests reuse the loaded model in RAM.
 - **GPU paths.** Kokoro/CUDA and neural sidecar backends (OmniVoice, F5-TTS, etc.) are not in this table.
 - **Concurrency.** Single-request latency, not throughput under load.
 - **Memory.** Measure with `voxforge hardware` and the OS monitor for the
