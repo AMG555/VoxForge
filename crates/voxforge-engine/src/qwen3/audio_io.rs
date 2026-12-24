@@ -50,7 +50,9 @@ pub(super) fn looks_like_compressed_audio(bytes: &[u8]) -> bool {
 }
 
 /// Decode in-memory compressed audio (MP3, OGG/Vorbis, FLAC, M4A/AAC/ALAC) to mono PCM16.
-pub(super) fn decode_compressed_audio_to_pcm16(bytes: &[u8]) -> std::result::Result<(Vec<i16>, u32), String> {
+pub(super) fn decode_compressed_audio_to_pcm16(
+    bytes: &[u8],
+) -> std::result::Result<(Vec<i16>, u32), String> {
     use std::io::Cursor;
     use symphonia::core::audio::SampleBuffer;
     use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
@@ -145,7 +147,9 @@ pub(super) fn decode_compressed_audio_to_pcm16(bytes: &[u8]) -> std::result::Res
 
 /// Decode a reference audio payload (RIFF WAV, MP3/OGG/FLAC/M4A compressed, or legacy
 /// raw 24 kHz PCM16) into mono PCM16 samples plus the source sample rate.
-pub(super) fn decode_reference_audio_bytes(bytes: &[u8]) -> std::result::Result<(Vec<i16>, u32), String> {
+pub(super) fn decode_reference_audio_bytes(
+    bytes: &[u8],
+) -> std::result::Result<(Vec<i16>, u32), String> {
     if bytes.is_empty() {
         return Err("reference audio payload is empty".to_string());
     }
@@ -253,4 +257,3 @@ pub(super) fn decode_base64(input: &str) -> Option<Vec<u8>> {
         Some(out)
     }
 }
-

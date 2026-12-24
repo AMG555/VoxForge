@@ -871,7 +871,10 @@ pub fn detect_script_lang(text: &str) -> &'static str {
     }
 }
 
-pub(super) fn resolve_cloned_profile_gender(explicit: Option<&Gender>, f0_mean_hz: Option<f32>) -> Gender {
+pub(super) fn resolve_cloned_profile_gender(
+    explicit: Option<&Gender>,
+    f0_mean_hz: Option<f32>,
+) -> Gender {
     match explicit {
         Some(Gender::Male) => Gender::Male,
         Some(Gender::Female) => Gender::Female,
@@ -947,4 +950,3 @@ pub fn resolve_cross_lingual_base_voice(
     // 4. English fallback
     pick("en-US-GuyNeural", "en-US-AriaNeural")
 }
-

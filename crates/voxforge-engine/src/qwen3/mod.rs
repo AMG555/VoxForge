@@ -12,17 +12,16 @@ use voxforge_core::models::{
 
 use crate::traits::{ClonedSynthesisMeta, EngineCapabilities, SynthesisRequest, TtsEngine};
 
-
 mod audio_io;
 mod lang;
 mod sentence_split;
 
+#[cfg(test)]
+use audio_io::looks_like_compressed_audio;
 use audio_io::{
     decode_audio_payload, decode_reference_audio_bytes, encode_base64_bytes,
     normalize_reference_audio_for_sidecar, parse_sidecar_warnings_header, sidecar_header_opt,
 };
-#[cfg(test)]
-use audio_io::looks_like_compressed_audio;
 pub use lang::{
     detect_script_lang, is_valid_language_code, normalize_cloned_target_language,
     normalize_detected_language_code, normalize_language_code, prepare_clone_reference,
@@ -31,9 +30,7 @@ pub use lang::{
 };
 #[cfg(test)]
 use lang::{resolve_clone_language, LANGUAGE_CATALOG_TSV};
-use lang::{
-    resolve_cloned_profile_gender, resolve_cloned_target_language, EDGE_TTS_LANG_TABLE,
-};
+use lang::{resolve_cloned_profile_gender, resolve_cloned_target_language, EDGE_TTS_LANG_TABLE};
 use sentence_split::split_text_to_sentences;
 
 const TONE_MATCH_MODE_WARNING: &str = "Rendered with non-neural Tone Match (Edge-TTS + DSP). This matches timbre/prosody heuristics; it is not neural voice cloning.";
@@ -2573,7 +2570,6 @@ fn compute_l2_centroid(embeddings: &[Vec<f32>]) -> Vec<f32> {
     centroid
 }
 
-
 /// Auto-discover a local neural sidecar on the well-known ports.
 ///
 /// Unit tests must stay hermetic: a developer running the app with a live sidecar
@@ -4636,4 +4632,3 @@ mod tests {
         assert!(err.is_err());
     }
 }
-

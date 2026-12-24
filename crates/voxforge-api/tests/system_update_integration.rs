@@ -13,7 +13,9 @@ use voxforge_hardware::HardwareProbe;
 
 async fn test_app() -> axum::Router {
     let registry = Arc::new(EngineRegistry::new());
-    registry.register(Arc::new(MockTtsEngine::new(24_000))).await;
+    registry
+        .register(Arc::new(MockTtsEngine::new(24_000)))
+        .await;
 
     let store = Arc::new(MemoryStore::new());
     let hardware = HardwareProbe::probe();

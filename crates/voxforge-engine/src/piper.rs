@@ -55,7 +55,10 @@ struct PiperWorker {
 impl PiperWorker {
     fn spawn(key: &PiperWorkerKey) -> Result<Self> {
         let mut command = Command::new(&key.binary);
-        command.arg("--model").arg(&key.model_path).arg("--json-input");
+        command
+            .arg("--model")
+            .arg(&key.model_path)
+            .arg("--json-input");
         if key.length_scale_millis != 1000 {
             let length_scale = (key.length_scale_millis as f32) / 1000.0;
             command
@@ -108,10 +111,8 @@ impl PiperWorker {
 
     fn synthesize(&mut self, text: &str, expected_sample_rate: u32) -> Result<AudioChunk> {
         let seq = WORKER_REQ_SEQ.fetch_add(1, Ordering::Relaxed);
-        let out_path = std::env::temp_dir().join(format!(
-            "voxforge-piper-{}-{seq}.wav",
-            std::process::id()
-        ));
+        let out_path =
+            std::env::temp_dir().join(format!("voxforge-piper-{}-{seq}.wav", std::process::id()));
         let _guard = TempWavGuard(out_path.clone());
 
         let payload = build_piper_worker_json_line(text, &out_path)?;
@@ -1260,10 +1261,7 @@ mod tests {
         assert!(line.ends_with('\n'));
         let parsed: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
         assert_eq!(parsed["text"], "Line 1 \"quoted\"\nനമസ്കാരം");
-        assert_eq!(
-            parsed["output_file"],
-            r"C:\tmp dir\voxforge-piper-42-1.wav"
-        );
+        assert_eq!(parsed["output_file"], r"C:\tmp dir\voxforge-piper-42-1.wav");
         assert!(worker_line_matches_output(
             "C:/tmp dir/voxforge-piper-42-1.wav\r\n",
             out
