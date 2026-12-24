@@ -194,11 +194,9 @@ jobs:
           lipo -create -output dist/voxforge-desktop-macos-universal \
             target/aarch64-apple-darwin/release-small/voxforge-desktop \
             target/x86_64-apple-darwin/release-small/voxforge-desktop
-          # Provide arch-specific copies so install.sh and npm runner succeed on any architecture
-          cp dist/voxforge-macos-universal dist/voxforge-macos-aarch64
-          cp dist/voxforge-macos-universal dist/voxforge-macos-x86_64
-          cp dist/voxforge-macos-universal dist/voxforge-macos-arm64
-          chmod +x dist/voxforge-macos* dist/voxforge-desktop-macos-universal
+          # Ship a single universal binary for macOS (Apple Silicon + Intel);
+          # install.sh, voxforge.js, and the auto-updater all prefer voxforge-macos-universal first.
+          chmod +x dist/voxforge-macos-universal dist/voxforge-desktop-macos-universal
           cp LICENSE dist/LICENSE
           cp THIRD_PARTY_LICENSES.md dist/THIRD_PARTY_LICENSES.md
           mkdir -p dist/scripts
@@ -252,9 +250,6 @@ jobs:
         with:
           files: |
             dist/voxforge-macos-universal
-            dist/voxforge-macos-aarch64
-            dist/voxforge-macos-x86_64
-            dist/voxforge-macos-arm64
             dist/voxforge-desktop-macos-universal
             dist/voxforge-macos-universal.tar.gz
         env:
@@ -360,14 +355,11 @@ jobs:
             --pattern 'voxforge-desktop-linux-x86_64' \
             --pattern 'voxforge-linux-x86_64.tar.gz' \
             --pattern 'voxforge-macos-universal' \
-            --pattern 'voxforge-macos-aarch64' \
-            --pattern 'voxforge-macos-x86_64' \
-            --pattern 'voxforge-macos-arm64' \
             --pattern 'voxforge-desktop-macos-universal' \
             --pattern 'voxforge-macos-universal.tar.gz' \
             --pattern 'LICENSE' \
             --pattern 'THIRD_PARTY_LICENSES.md'
-          expected="VoxForge_Setup_x64.exe VoxForge-Windows-x64.zip voxforge.exe voxforge-windows-x86_64.exe voxforge-desktop-windows-x86_64.exe voxforge.ico voxforge-linux-x86_64 voxforge-desktop-linux-x86_64 voxforge-linux-x86_64.tar.gz voxforge-macos-universal voxforge-macos-aarch64 voxforge-macos-x86_64 voxforge-macos-arm64 voxforge-desktop-macos-universal voxforge-macos-universal.tar.gz LICENSE THIRD_PARTY_LICENSES.md"
+          expected="VoxForge_Setup_x64.exe VoxForge-Windows-x64.zip voxforge.exe voxforge-windows-x86_64.exe voxforge-desktop-windows-x86_64.exe voxforge.ico voxforge-linux-x86_64 voxforge-desktop-linux-x86_64 voxforge-linux-x86_64.tar.gz voxforge-macos-universal voxforge-desktop-macos-universal voxforge-macos-universal.tar.gz LICENSE THIRD_PARTY_LICENSES.md"
           missing=0
           for asset in $expected; do
             if [ ! -f "release-assets/$asset" ]; then

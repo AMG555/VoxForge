@@ -4,6 +4,11 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      cargo-minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
     ignore:
       # Tauri v2 (wry / webkit2gtk / gtk 0.18 / libappindicator) locks Linux GUI
       # builds onto glib ^0.18. The patched glib 0.20.0 (GHSA-wrw7-89jp-8q8g,
@@ -18,8 +23,17 @@ updates:
     directory: "/ui"
     schedule:
       interval: "weekly"
+    groups:
+      ui-minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      actions-updates:
+        patterns:
+          - "*"
