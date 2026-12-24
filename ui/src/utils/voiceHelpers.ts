@@ -1,4 +1,4 @@
-import { Voice } from '../types';
+import type { Voice } from '../types';
 
 export function isCustomVoice(v: Voice | null | undefined): boolean {
   if (!v) return false;

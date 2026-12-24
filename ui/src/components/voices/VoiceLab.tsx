@@ -16,15 +16,12 @@ import {
   Download,
   FileUp,
   ArrowRightLeft,
-  BookA,
-  BookOpen,
   History,
   Lock,
   Unlock,
   Dice5,
   ShieldCheck,
   Gauge,
-  ExternalLink,
   ChevronDown,
   ChevronUp,
   RefreshCw,
@@ -34,17 +31,14 @@ import {
   Radio,
   RotateCcw,
   Eraser,
-  FileArchive,
 } from 'lucide-react';
 import { HardwareInfo, RuntimeEndpointStatus, RuntimeStatusResponse, Voice } from '../../types';
-import { isTauriRuntime, openExternalUrl } from '../../services/desktopBridge';
 import { api, isAbortError } from '../../services/api';
 import { useAppDispatch } from '../../store';
 import { setWizardOpen } from '../../store/setupSlice';
 import {
   assessEngineSystemFit,
   ENGINE_REFERENCE_MAP,
-  getFitBadgeClasses,
 } from '../../services/engineMetadata';
 import { AudioVisualizer } from '../common/AudioVisualizer';
 import {
@@ -64,7 +58,9 @@ import { VoiceRoster, VoiceSortMode } from './VoiceRoster';
 import { VoiceDesignModal } from './VoiceDesignModal';
 import { VoiceBlendModal } from './VoiceBlendModal';
 import { VoiceMasteringRack } from './VoiceMasteringRack';
-import { ConsentModal } from '../common/ConsentModal';
+import { VoiceLabToolsMenu } from './VoiceLabToolsMenu';
+import { VoiceEngineGuideDrawer } from './VoiceEngineGuideDrawer';
+import { SidecarLicensePrompt, VoiceLabConsentModals } from './VoiceLabConsentModals';
 import {
   AudioProcessor,
   AudioQualityAssessment,
@@ -228,13 +224,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [runtimeStatusError, setRuntimeStatusError] = useState<string | null>(null);
   const [runtimeActionBusy, setRuntimeActionBusy] = useState<string | null>(null);
   const [runtimeActionInfo, setRuntimeActionInfo] = useState<string | null>(null);
-  const [sidecarLicensePrompt, setSidecarLicensePrompt] = useState<{
-    backend: 'auto' | 'omnivoice' | 'indicf5';
-    port: number;
-    name: string;
-    license: string;
-    licenseUrl: string;
-  } | null>(null);
+  const [sidecarLicensePrompt, setSidecarLicensePrompt] = useState<SidecarLicensePrompt | null>(null);
 
   const refreshRuntimeStatus = async () => {
     // Health is fast (lightweight sidecar probe) while host runtime inspection
@@ -1704,7 +1694,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const handleSaveRouterConfig = () => {
     if (typeof window !== 'undefined') {
       localStorage.setItem('voxforge_router_provider', routerProvider);
-      localStorage.setItem('voxforge_api_key', apiKeyInput.trim());
+      if (apiKeyInput.trim()) {
+        localStorage.setItem('voxforge_api_key', apiKeyInput.trim());
+      } else {
+        localStorage.removeItem('voxforge_api_key');
+      }
       localStorage.setItem('voxforge_router_model', routerModelInput.trim());
       if (routerCustomUrl.trim()) {
         localStorage.setItem('voxforge_router_url', routerCustomUrl.trim());
@@ -1712,6 +1706,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       setKeySaved(true);
       setTimeout(() => setKeySaved(false), 2500);
     }
+  };
+
+  const handleClearRouterKey = () => {
+    setApiKeyInput('');
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('voxforge_api_key');
+    }
+    setKeySaved(false);
   };
 
   const assessReferenceClip = async (b64: string) => {
@@ -2880,125 +2882,29 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               </button>
             </div>
 
-            {/* Studio Tools Menu (Lexicon, Manuscript, Presets, Persona, Tips, Refine) */}
-            <div className="relative" ref={toolsMenuRef}>
-              <button
-                type="button"
-                onClick={() => setShowToolsMenu((v) => !v)}
-                aria-expanded={showToolsMenu}
-                aria-haspopup="menu"
-                className="vf-btn h-8"
-              >
-                <span>Tools</span>
-                <ChevronDown className="w-3.5 h-3.5 text-content-muted" />
-              </button>
-              {showToolsMenu && (
-                <div
-                  role="menu"
-                  className="absolute right-0 mt-1.5 w-56 rounded-md bg-surface border border-line-strong shadow-elev2 p-1.5 space-y-0.5 z-50"
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowPronunciationModal(true);
-                      setShowToolsMenu(false);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-content-secondary hover:text-content hover:bg-elevated text-left"
-                  >
-                    <BookA className="w-3.5 h-3.5 text-content" />
-                    <span>Pronunciation Lexicon</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowManuscriptModal(true);
-                      setShowToolsMenu(false);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-content-secondary hover:text-content hover:bg-elevated text-left"
-                  >
-                    <BookOpen className="w-3.5 h-3.5 text-content-muted" />
-                    <span>Audiobook Manuscript</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowBatchModal(true);
-                      setShowToolsMenu(false);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-content-secondary hover:text-content hover:bg-elevated text-left"
-                  >
-                    <FileArchive className="w-3.5 h-3.5 text-content-muted" />
-                    <span>Batch Render (ZIP + SRT)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      presetFileInputRef.current?.click();
-                      setShowToolsMenu(false);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-content-secondary hover:text-content hover:bg-elevated text-left"
-                  >
-                    <Upload className="w-3.5 h-3.5 text-content-muted" />
-                    <span>Upload Preset</span>
-                  </button>
-                  {selectedVoice && isCustomVoice(selectedVoice) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleExportPersona(selectedVoice.id);
-                        setShowToolsMenu(false);
-                      }}
-                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-content-secondary hover:text-content hover:bg-elevated text-left"
-                    >
-                      <Download className="w-3.5 h-3.5 text-content-muted" />
-                      <span>Export .voxpersona</span>
-                    </button>
-                  )}
-                  {selectedVoice && isCustomVoice(selectedVoice) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        refineFileInputRef.current?.click();
-                        setShowToolsMenu(false);
-                      }}
-                      disabled={isRefining}
-                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-content hover:bg-elevated text-left"
-                    >
-                      <FileUp className="w-3.5 h-3.5" />
-                      <span>{isRefining ? 'Refining Voice…' : 'Refine Clone Sample'}</span>
-                    </button>
-                  )}
-                  <div className="my-1 border-t border-line" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowTipsModal(true);
-                      setShowToolsMenu(false);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-content-secondary hover:text-content hover:bg-elevated text-left"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5 text-content-secondary" />
-                    <span>Voice Quality Tips</span>
-                  </button>
-                  {!neuralRunning &&
-                    !neuralStarting &&
-                    runtimeStatus?.python_packages.omnivoice && (
-                      <button
-                        type="button"
-                        disabled={runtimeActionBusy !== null}
-                        onClick={() => {
-                          handleStartSidecarQuick('omnivoice', 9000);
-                          setShowToolsMenu(false);
-                        }}
-                        className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-content-secondary hover:text-content hover:bg-elevated text-left"
-                      >
-                        <Play className="w-3.5 h-3.5" />
-                        <span>{runtimeActionBusy === 'start-omnivoice' ? 'Starting Sidecar…' : 'Start Neural Sidecar (:9000)'}</span>
-                      </button>
-                    )}
-                </div>
-              )}
-            </div>
+            <VoiceLabToolsMenu
+              open={showToolsMenu}
+              toolsMenuRef={toolsMenuRef}
+              selectedVoice={selectedVoice}
+              isRefining={isRefining}
+              showStartSidecar={
+                !neuralRunning &&
+                !neuralStarting &&
+                Boolean(runtimeStatus?.python_packages.omnivoice)
+              }
+              sidecarStarting={runtimeActionBusy === 'start-omnivoice'}
+              runtimeActionBusy={runtimeActionBusy}
+              onToggleOpen={() => setShowToolsMenu((v) => !v)}
+              onClose={() => setShowToolsMenu(false)}
+              onOpenPronunciation={() => setShowPronunciationModal(true)}
+              onOpenManuscript={() => setShowManuscriptModal(true)}
+              onOpenBatch={() => setShowBatchModal(true)}
+              onUploadPreset={() => presetFileInputRef.current?.click()}
+              onExportPersona={handleExportPersona}
+              onRefineVoice={() => refineFileInputRef.current?.click()}
+              onOpenTips={() => setShowTipsModal(true)}
+              onStartSidecar={() => handleStartSidecarQuick('omnivoice', 9000)}
+            />
 
             <button
               type="button"
@@ -3033,70 +2939,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           />
         </div>
 
-        {/* Collapsible Engine Details & Docs Drawer (shown on demand) */}
-        {showEngineGuide && selectedVoice && ENGINE_REFERENCE_MAP[selectedVoice.engine_id] && (() => {
-          const engRef = ENGINE_REFERENCE_MAP[selectedVoice.engine_id];
-          const fit = assessEngineSystemFit(selectedVoice.engine_id, hardware);
-          return (
-            <div className="shrink-0 px-5 py-3 bg-ink-900 border-b border-line text-xs space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className={`text-2xs font-mono font-bold px-2 py-0.5 rounded border ${getFitBadgeClasses(fit.tier)}`}>
-                    {fit.label}
-                  </span>
-                  <span className="font-semibold text-content">{engRef.name}</span>
-                  <span className="text-2xs font-mono text-content-muted">{engRef.footprint}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <a
-                    href={engRef.docsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={(e) => {
-                      if (isTauriRuntime()) {
-                        e.preventDefault();
-                        void openExternalUrl(engRef.docsUrl);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-surface hover:bg-elevated text-content-secondary border border-line text-2xs font-mono"
-                  >
-                    <ExternalLink className="w-3 h-3" />
-                    <span>{engRef.docsLabel}</span>
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => setShowEngineGuide(false)}
-                    className="vf-icon-btn w-6 h-6"
-                    aria-label="Close engine guide"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-              <p className="text-2xs text-content-secondary">{engRef.description} — Match: <strong className="text-content">{fit.reason}</strong></p>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 bg-surface border border-line rounded-lg p-2.5 text-2xs">
-                <div className="space-y-0.5">
-                  <div className="font-mono text-content">Pros</div>
-                  {engRef.pros.map((p) => (
-                    <div key={p} className="text-content-secondary">+ {p}</div>
-                  ))}
-                </div>
-                <div className="space-y-0.5">
-                  <div className="font-mono text-content">Cons</div>
-                  {engRef.cons.map((c) => (
-                    <div key={c} className="text-content-secondary">− {c}</div>
-                  ))}
-                </div>
-                <div className="space-y-0.5">
-                  <div className="font-mono text-content-secondary">Best For</div>
-                  {engRef.bestFor.map((b) => (
-                    <div key={b} className="text-content-secondary">• {b}</div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          );
-        })()}
+        {showEngineGuide && selectedVoice && (
+          <VoiceEngineGuideDrawer
+            engineId={selectedVoice.engine_id}
+            hardware={hardware}
+            onClose={() => setShowEngineGuide(false)}
+          />
+        )}
 
         {/* Main 2-Pane Split: Center Script Stage + Right Tuning/Takes Inspector */}
         <div className="flex-1 flex min-h-0 overflow-hidden">
@@ -3548,7 +3397,20 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       <span>Save override</span>
                     )}
                   </button>
+                  {apiKeyInput && (
+                    <button
+                      type="button"
+                      onClick={handleClearRouterKey}
+                      className="vf-btn h-8 px-2.5 text-2xs"
+                      title="Remove saved router key from browser localStorage"
+                    >
+                      Clear
+                    </button>
+                  )}
                 </div>
+                <p className="mt-1 text-2xs text-content-muted font-mono">
+                  Saved in browser localStorage only when you click Save override — avoid shared machines.
+                </p>
               </div>
 
               {!hasLocalRouterOverride && (
@@ -6272,103 +6134,17 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         }}
       />
 
-      {/* Edge-TTS cloud-relay disclosure before first synthesis */}
-      <ConsentModal
-        open={showEdgeCloudModal}
-        eyebrow="Cloud engine disclosure"
-        title="Edge-TTS sends text to Microsoft"
-        icon={<Globe className="w-4 h-4" />}
-        confirmLabel="I understand, synthesize"
-        checkboxLabel="I understand that Edge-TTS sends my text over the internet to the Microsoft Edge online speech relay and is not an offline or private local engine."
-        onClose={() => setShowEdgeCloudModal(false)}
-        onConfirm={handleConfirmEdgeCloud}
-        testId="edge-tts-cloud-modal"
-      >
-        <div className="space-y-2.5">
-          <p>
-            The selected voice uses the{' '}
-            <span className="font-semibold text-content">Microsoft Edge Cloud Relay</span>,
-            not a local model. VoxForge streams the requested text to Microsoft's online
-            neural speech service and receives synthesized audio back.
-          </p>
-          <ul className="rounded-md bg-well border border-line p-2.5 space-y-1.5 text-2xs">
-            <li>• Text leaves this device; do not send confidential or regulated content.</li>
-            <li>• Requires an active internet connection and is unavailable offline.</li>
-            <li>• Use is subject to Microsoft's applicable service terms and availability.</li>
-            <li>• Choose a local engine such as Piper or Kokoro for offline, private synthesis.</li>
-          </ul>
-          <p>
-            Your acknowledgment is stored locally in this browser so you are not prompted on
-            every render. Clear site data to show this warning again.
-          </p>
-          <a
-            href="https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support?tabs=tts"
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(event) => {
-              if (isTauriRuntime()) {
-                event.preventDefault();
-                void openExternalUrl(
-                  'https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support?tabs=tts'
-                );
-              }
-            }}
-            className="inline-flex items-center gap-1.5 text-content underline underline-offset-2 hover:text-caution"
-          >
-            <ExternalLink className="w-3 h-3" />
-            <span>Microsoft neural voice documentation</span>
-          </a>
-        </div>
-      </ConsentModal>
-
-      {/* Restricted-license disclosure before starting a sidecar backend that downloads non-commercial or unverified weights */}
-      <ConsentModal
-        open={sidecarLicensePrompt !== null}
-        eyebrow="License acknowledgment required"
-        title={
-          sidecarLicensePrompt
-            ? `Start ${sidecarLicensePrompt.name} sidecar?`
-            : 'Start sidecar?'
-        }
-        icon={<AlertTriangle className="w-4 h-4" />}
-        confirmLabel="Acknowledge & start sidecar"
-        checkboxLabel="I have reviewed the upstream license terms and understand these weights may be non-commercial or governed by unverified terms."
-        onClose={() => setSidecarLicensePrompt(null)}
-        onConfirm={() => {
-          const prompt = sidecarLicensePrompt;
+      <VoiceLabConsentModals
+        showEdgeCloudModal={showEdgeCloudModal}
+        onCloseEdgeCloud={() => setShowEdgeCloudModal(false)}
+        onConfirmEdgeCloud={handleConfirmEdgeCloud}
+        sidecarLicensePrompt={sidecarLicensePrompt}
+        onCloseSidecarLicense={() => setSidecarLicensePrompt(null)}
+        onConfirmSidecarLicense={(prompt) => {
           setSidecarLicensePrompt(null);
-          if (prompt) void runStartSidecarQuick(prompt.backend, prompt.port, true);
+          void runStartSidecarQuick(prompt.backend, prompt.port, true);
         }}
-        testId="sidecar-license-modal"
-      >
-        {sidecarLicensePrompt && (
-          <div className="space-y-2.5">
-            <p>
-              <span className="font-semibold text-content">{sidecarLicensePrompt.name}</span> has
-              restricted or unverified terms: {sidecarLicensePrompt.license}.
-            </p>
-            <p>
-              VoxForge does not bundle these weights. Starting the sidecar may download them from
-              upstream under those terms.
-            </p>
-            <a
-              href={sidecarLicensePrompt.licenseUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(event) => {
-                if (isTauriRuntime()) {
-                  event.preventDefault();
-                  void openExternalUrl(sidecarLicensePrompt.licenseUrl);
-                }
-              }}
-              className="inline-flex items-center gap-1.5 text-content underline underline-offset-2 hover:text-caution"
-            >
-              <ExternalLink className="w-3 h-3" />
-              <span>Read upstream license terms</span>
-            </a>
-          </div>
-        )}
-      </ConsentModal>
+      />
     </div>
   );
 };

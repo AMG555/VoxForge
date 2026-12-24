@@ -64,6 +64,9 @@ jobs:
       - name: TypeScript Typecheck
         run: npm --prefix ui run lint
 
+      - name: UI Unit Tests
+        run: npm --prefix ui test
+
       - name: Build Web UI
         run: npm --prefix ui run build
 

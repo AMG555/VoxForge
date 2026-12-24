@@ -1,4 +1,4 @@
-import { HardwareInfo, HardwareProfile, SystemFitAssessment } from '../types';
+import type { HardwareInfo, HardwareProfile, SystemFitAssessment } from '../types';
 
 export interface EngineReferenceInfo {
   id: string;
