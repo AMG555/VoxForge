@@ -13,7 +13,7 @@ and a slow engine sound better.
 | CPU | AMD Ryzen 5 4600H, 6 cores / 12 threads, AVX2 |
 | GPU | NVIDIA GTX 1650, 4 GB (detected; not exercised by these runs) |
 | RAM | 15.4 GB usable |
-| VoxForge | `0.14.2`, `release-small` build (`10.98 MB`, `cargo build --profile release-small --bin voxforge`) |
+| VoxForge | `0.14.3`, `release-small` build (`10.98 MB`, `cargo build --profile release-small --bin voxforge`) |
 | Model | `piper-en-lessac-medium` (63 MB, SHA-256 `5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f`) |
 | Text | `The quick brown fox jumps over the lazy dog. Speech synthesis benchmark test sentence, take N.` |
 | Network | Edge-TTS runs require outbound access; Piper runs do not |

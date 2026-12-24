@@ -6,6 +6,19 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.3] — 2026-12-24
+
+### Fixed
+- **Windows sidecar port dual-bind guard**: added `SidecarHTTPServer` (`allow_reuse_address = os.name != "nt"` with `SO_EXCLUSIVEADDRUSE` on Windows) so a second sidecar fails loudly instead of silently dual-binding `:9000` and shadowing requests.
+- **Hardware tier RAM floor**: `HardwareProbe::determine_tier` now requires `total_ram_mb >= 4096` before promoting AVX2/NEON hosts to `TIER_2_STANDARD`, keeping 2 GB ARM64/AVX2 devices on `TIER_1_MINIMAL`.
+- **Hardware tier serialization**: unified `HardwareTier` `serde` and `Display` names (`TIER_1_MINIMAL` .. `TIER_4_ENTERPRISE`) and added 7-machine × 4-tier E2E matrix test.
+- **Core hardening**: honored `VOXFORGE_DATA_DIR`, hardened scoped local file reads and Piper LRU worker pool, persisted profile store, honest SHA-256 update copy, and logged sidecar exception handlers.
+
+### Changed
+- **Piper persistent worker**: reused native Piper process via `--json-input` (warm median `0.967s` / RTF `0.151` vs old `2.153s` / RTF `0.331`).
+- **Modularization & proof**: split `qwen3.rs` into submodules, extracted `VoiceLab` subcomponents, added `node --test` UI suite, tightened README with audio demos and refreshed screenshots, and removed unwired Postgres Compose profile.
+- Version `0.14.3` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
 ## [0.14.2] — 2026-12-23
 
 ### Fixed
