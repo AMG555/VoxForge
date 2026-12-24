@@ -1,11 +1,14 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum HardwareTier {
+    #[serde(rename = "TIER_1_MINIMAL", alias = "TIER1_MINIMAL")]
     Tier1Minimal,
+    #[serde(rename = "TIER_2_STANDARD", alias = "TIER2_STANDARD")]
     Tier2Standard,
+    #[serde(rename = "TIER_3_PRO", alias = "TIER3_PRO")]
     Tier3Pro,
+    #[serde(rename = "TIER_4_ENTERPRISE", alias = "TIER4_ENTERPRISE")]
     Tier4Enterprise,
 }
 
