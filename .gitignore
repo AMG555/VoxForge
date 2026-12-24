@@ -45,6 +45,7 @@ voxforge.db
 /scratch/
 *.wav
 *.mp3
+!assets/audio/*.mp3
 *.opus
 *.pcm
 build.bat
