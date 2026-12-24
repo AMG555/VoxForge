@@ -1,7 +1,9 @@
 use async_trait::async_trait;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 use voxforge_audio::wav::WavEncoder;
@@ -10,14 +12,210 @@ use voxforge_core::models::{AudioChunk, Gender, Voice};
 
 use crate::traits::{EngineCapabilities, SynthesisRequest, TtsEngine};
 
+static WORKER_REQ_SEQ: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PiperWorkerKey {
+    binary: String,
+    model_path: PathBuf,
+    /// Quantized `length_scale * 1000` (1000 == default speed 1.0).
+    length_scale_millis: u32,
+}
+
+impl PiperWorkerKey {
+    fn new(binary: &str, model_path: &Path, speed: f32) -> Self {
+        let length_scale_millis = if (speed - 1.0).abs() <= 1e-3 {
+            1000
+        } else {
+            ((1.0 / speed.clamp(0.25, 4.0)) * 1000.0).round() as u32
+        };
+        Self {
+            binary: binary.to_string(),
+            model_path: model_path.to_path_buf(),
+            length_scale_millis,
+        }
+    }
+}
+
+struct TempWavGuard(PathBuf);
+
+impl Drop for TempWavGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+struct PiperWorker {
+    key: PiperWorkerKey,
+    child: Child,
+    stdin: Option<ChildStdin>,
+    stdout: BufReader<ChildStdout>,
+}
+
+impl PiperWorker {
+    fn spawn(key: &PiperWorkerKey) -> Result<Self> {
+        let mut command = Command::new(&key.binary);
+        command.arg("--model").arg(&key.model_path).arg("--json-input");
+        if key.length_scale_millis != 1000 {
+            let length_scale = (key.length_scale_millis as f32) / 1000.0;
+            command
+                .arg("--length_scale")
+                .arg(format!("{length_scale:.3}"));
+        }
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        info!(
+            binary = %key.binary,
+            model = %key.model_path.display(),
+            length_scale_millis = key.length_scale_millis,
+            "Starting persistent Piper worker"
+        );
+        let mut child = command.spawn().map_err(|e| {
+            VoxForgeError::Engine(format!(
+                "Failed to spawn persistent piper worker '{}': {e}",
+                key.binary
+            ))
+        })?;
+        let stdin = child.stdin.take().ok_or_else(|| {
+            let _ = child.kill();
+            let _ = child.wait();
+            VoxForgeError::Engine("Persistent piper worker missing stdin pipe".to_string())
+        })?;
+        let stdout = child.stdout.take().ok_or_else(|| {
+            let _ = child.kill();
+            let _ = child.wait();
+            VoxForgeError::Engine("Persistent piper worker missing stdout pipe".to_string())
+        })?;
+        Ok(Self {
+            key: key.clone(),
+            child,
+            stdin: Some(stdin),
+            stdout: BufReader::new(stdout),
+        })
+    }
+
+    fn is_alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    fn synthesize(&mut self, text: &str, expected_sample_rate: u32) -> Result<AudioChunk> {
+        let seq = WORKER_REQ_SEQ.fetch_add(1, Ordering::Relaxed);
+        let out_path = std::env::temp_dir().join(format!(
+            "voxforge-piper-{}-{seq}.wav",
+            std::process::id()
+        ));
+        let _guard = TempWavGuard(out_path.clone());
+
+        let payload = build_piper_worker_json_line(text, &out_path)?;
+        let stdin = self.stdin.as_mut().ok_or_else(|| {
+            VoxForgeError::Engine("Persistent piper worker stdin closed".to_string())
+        })?;
+        stdin.write_all(payload.as_bytes()).map_err(|e| {
+            VoxForgeError::Engine(format!("Failed writing to persistent piper worker: {e}"))
+        })?;
+        stdin.flush().map_err(|e| {
+            VoxForgeError::Engine(format!("Failed flushing persistent piper worker: {e}"))
+        })?;
+
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let n = self.stdout.read_line(&mut line).map_err(|e| {
+                VoxForgeError::Engine(format!(
+                    "Failed reading response from persistent piper worker: {e}"
+                ))
+            })?;
+            if n == 0 {
+                return Err(VoxForgeError::Engine(
+                    "Persistent piper worker exited unexpectedly".to_string(),
+                ));
+            }
+            if worker_line_matches_output(&line, &out_path) {
+                break;
+            }
+        }
+
+        let wav_bytes = std::fs::read(&out_path).map_err(|e| {
+            VoxForgeError::Engine(format!(
+                "Persistent piper worker did not produce WAV output: {e}"
+            ))
+        })?;
+        let (pcm_data, decoded_rate, channels) = WavEncoder::decode_wav_to_pcm16(&wav_bytes)?;
+        if pcm_data.is_empty() {
+            return Err(VoxForgeError::Engine(
+                "Persistent piper worker produced empty audio output".to_string(),
+            ));
+        }
+        Ok(AudioChunk {
+            pcm_data,
+            sample_rate: if decoded_rate > 0 {
+                decoded_rate
+            } else {
+                expected_sample_rate
+            },
+            channels,
+            is_final: true,
+        })
+    }
+}
+
+impl Drop for PiperWorker {
+    fn drop(&mut self) {
+        // Close stdin first so Piper exits cleanly, then force-terminate if still running.
+        drop(self.stdin.take());
+        for _ in 0..5 {
+            if matches!(self.child.try_wait(), Ok(Some(_)) | Err(_)) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn build_piper_worker_json_line(text: &str, out_path: &Path) -> Result<String> {
+    let mut line = serde_json::to_string(&serde_json::json!({
+        "text": text,
+        "output_file": out_path.to_string_lossy(),
+    }))
+    .map_err(|e| VoxForgeError::Engine(format!("Failed serializing Piper JSON request: {e}")))?;
+    line.push('\n');
+    Ok(line)
+}
+
+fn worker_line_matches_output(line: &str, out_path: &Path) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let expected = out_path.to_string_lossy();
+    let norm_actual = trimmed.replace('\\', "/");
+    let norm_expected = expected.replace('\\', "/");
+    norm_actual == norm_expected
+        || out_path
+            .file_name()
+            .and_then(|f| f.to_str())
+            .is_some_and(|fname| norm_actual.ends_with(fname))
+}
+
 /// Piper local neural text-to-speech engine running ONNX models.
-/// Supports both local process invocation via `piper` binary and HTTP sidecars.
+/// Supports a warm resident native `piper --json-input` worker, CLI fallback, and HTTP sidecars.
 pub struct PiperTtsEngine {
     sample_rate: u32,
     piper_path: Option<String>,
     sidecar_url: Option<String>,
     models_dir: PathBuf,
     http_client: reqwest::Client,
+    worker: Arc<Mutex<Option<PiperWorker>>>,
 }
 
 impl Default for PiperTtsEngine {
@@ -52,6 +250,7 @@ impl PiperTtsEngine {
                 .timeout(std::time::Duration::from_secs(30))
                 .build()
                 .unwrap_or_default(),
+            worker: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -175,6 +374,36 @@ impl PiperTtsEngine {
             channels,
             is_final: true,
         })
+    }
+
+    /// Synthesize via the warm resident native Piper worker (`--json-input`).
+    fn synthesize_via_worker(
+        worker_slot: &Arc<Mutex<Option<PiperWorker>>>,
+        binary: &str,
+        model_path: &Path,
+        text: &str,
+        sample_rate: u32,
+        speed: f32,
+    ) -> Result<AudioChunk> {
+        let key = PiperWorkerKey::new(binary, model_path, speed);
+        let mut guard = worker_slot.lock().unwrap_or_else(|e| e.into_inner());
+        let needs_respawn = match guard.as_mut() {
+            Some(worker) => worker.key != key || !worker.is_alive(),
+            None => true,
+        };
+        if needs_respawn {
+            *guard = None;
+            *guard = Some(PiperWorker::spawn(&key)?);
+        }
+        let result = guard
+            .as_mut()
+            .ok_or_else(|| VoxForgeError::Engine("Persistent piper worker missing".to_string()))?
+            .synthesize(text, sample_rate);
+        if result.is_err() {
+            // Drop crashed/desynced worker so next request starts clean.
+            *guard = None;
+        }
+        result
     }
 
     /// Synthesize via local CLI subprocess (`piper` binary or `python -m piper`).
@@ -543,18 +772,38 @@ impl TtsEngine for PiperTtsEngine {
         if let Some(ref bin) = resolved_bin {
             if let Some(model_path) = self.resolve_model_path(&req.voice_id) {
                 let sample_rate = Self::resolve_model_sample_rate(&model_path, self.sample_rate);
-                // The Piper CLI is a blocking subprocess; run it off the runtime.
-                let run_cli = |bin: String, model_path: PathBuf| {
+                let worker_slot = Arc::clone(&self.worker);
+                // Keep blocking subprocess I/O off the Tokio runtime.
+                let run_native_or_cli = |bin: String, model_path: PathBuf| {
                     let text = req.text.clone();
                     let speed = req.speed;
+                    let worker_slot = Arc::clone(&worker_slot);
                     async move {
                         tokio::task::spawn_blocking(move || {
+                            if !bin.starts_with("python-module:") {
+                                match Self::synthesize_via_worker(
+                                    &worker_slot,
+                                    &bin,
+                                    &model_path,
+                                    &text,
+                                    sample_rate,
+                                    speed,
+                                ) {
+                                    Ok(chunk) => return Ok(chunk),
+                                    Err(worker_err) => {
+                                        warn!(
+                                            error = %worker_err,
+                                            "Persistent Piper worker failed; falling back to one-shot CLI"
+                                        );
+                                    }
+                                }
+                            }
                             Self::synthesize_via_cli(&bin, &model_path, &text, sample_rate, speed)
                         })
                         .await
                     }
                 };
-                match run_cli(bin.clone(), model_path.clone()).await {
+                match run_native_or_cli(bin.clone(), model_path.clone()).await {
                     Ok(Ok(chunk)) => return Ok(chunk),
                     Ok(Err(native_err)) => {
                         // The pinned zero-Python native Piper binary (2023.11.14)
@@ -586,7 +835,7 @@ impl TtsEngine for PiperTtsEngine {
                                 voice = %req.voice_id,
                                 "Native Piper CLI failed; retrying with managed Python piper-tts"
                             );
-                            match run_cli(python_bin, model_path).await {
+                            match run_native_or_cli(python_bin, model_path).await {
                                 Ok(Ok(chunk)) => return Ok(chunk),
                                 Ok(Err(python_err)) => {
                                     warn!(error = %python_err, "Piper Python module invocation failed");
@@ -992,6 +1241,51 @@ mod tests {
             "unexpected error: {err}"
         );
         assert!(err.contains("sidecar warming up"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_piper_worker_key_and_json_line_helpers() {
+        let model = Path::new("models/en_US-lessac-medium.onnx");
+        let default_key = PiperWorkerKey::new("piper", model, 1.0);
+        let near_default_key = PiperWorkerKey::new("piper", model, 1.0005);
+        let fast_key = PiperWorkerKey::new("piper", model, 1.25);
+        assert_eq!(default_key, near_default_key);
+        assert_eq!(default_key.length_scale_millis, 1000);
+        assert_eq!(fast_key.length_scale_millis, 800);
+        assert_ne!(default_key, fast_key);
+
+        let out = Path::new(r"C:\tmp dir\voxforge-piper-42-1.wav");
+        let line = build_piper_worker_json_line("Line 1 \"quoted\"\nനമസ്കാരം", out).unwrap();
+        assert!(line.ends_with('\n'));
+        let parsed: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(parsed["text"], "Line 1 \"quoted\"\nനമസ്കാരം");
+        assert_eq!(
+            parsed["output_file"],
+            r"C:\tmp dir\voxforge-piper-42-1.wav"
+        );
+        assert!(worker_line_matches_output(
+            "C:/tmp dir/voxforge-piper-42-1.wav\r\n",
+            out
+        ));
+        assert!(worker_line_matches_output(
+            r"C:\tmp dir\voxforge-piper-42-1.wav",
+            out
+        ));
+        assert!(!worker_line_matches_output("   ", out));
+        assert!(!worker_line_matches_output("unrelated output", out));
+    }
+
+    #[test]
+    fn test_temp_wav_guard_removes_file_on_drop() {
+        let dir = scratch_dir("guard");
+        let wav = dir.join("out.wav");
+        std::fs::write(&wav, b"wav").unwrap();
+        assert!(wav.exists());
+        {
+            let _guard = TempWavGuard(wav.clone());
+        }
+        assert!(!wav.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
