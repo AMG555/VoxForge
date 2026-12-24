@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import {
   compactEngineCode,
@@ -81,4 +83,19 @@ test('assessEngineSystemFit scores CPU-only vs CUDA hardware accurately', () => 
   assert.equal(lowRamFit.tier, 'insufficient');
   assert.match(getFitBadgeClasses(lowRamFit.tier), /danger/);
   assert.match(getFitBadgeClasses(piperFit.tier), /success/);
+});
+
+test('update UI does not falsely claim unconditional code signing', () => {
+  const updateCenter = fs.readFileSync(
+    path.resolve('src/components/common/UpdateCenter.tsx'),
+    'utf8'
+  );
+  const hwInspector = fs.readFileSync(
+    path.resolve('src/components/telemetry/HardwareInspector.tsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(updateCenter, /Automatic signed updates/i);
+  assert.doesNotMatch(updateCenter, /Signed &amp; Verified/i);
+  assert.doesNotMatch(hwInspector, /Automatic signed updates/i);
+  assert.match(updateCenter, /SHA-256/i);
 });

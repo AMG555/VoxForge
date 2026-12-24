@@ -345,7 +345,7 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
                 Software Updates
               </h2>
               <p className="text-2xs text-content-secondary">
-                Automatic signed updates with SHA-256 verification
+                SHA-256 verified updates (unsigned unless a signing cert is configured)
               </p>
             </div>
           </div>
@@ -573,7 +573,9 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
             </div>
             <div className="flex items-center justify-between font-mono text-xs">
               <span className="text-content font-semibold">{updateInfo?.asset_name || 'voxforge'}</span>
-              <span className="text-content-secondary text-2xs">Signed &amp; Verified</span>
+              <span className="text-content-secondary text-2xs">
+                {updateInfo?.checksum_sha256 ? 'SHA-256 Verified' : 'Checksum Pending'}
+              </span>
             </div>
             {updateInfo?.checksum_sha256 && (
               <div className="text-2xs font-mono text-content-muted bg-surface px-2.5 py-1.5 rounded border border-line break-all">

@@ -2356,9 +2356,9 @@ def _repo_root() -> Path:
 def _rust_edge_table():
     import re
 
-    source = (_repo_root() / "crates" / "voxforge-engine" / "src" / "qwen3.rs").read_text(
-        encoding="utf-8"
-    )
+    source = (
+        _repo_root() / "crates" / "voxforge-engine" / "src" / "qwen3" / "lang.rs"
+    ).read_text(encoding="utf-8")
     start = source.find("pub(crate) static EDGE_TTS_LANG_TABLE")
     end = source.find("];", start)
     assert start >= 0 and end > start

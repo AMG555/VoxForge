@@ -1068,8 +1068,8 @@ def _configure_runtime_resources() -> int:
     if "torch" in sys.modules:
         try:
             sys.modules["torch"].set_num_threads(threads)
-        except Exception:
-            pass
+        except Exception as exc:
+            log.debug("Could not apply torch.set_num_threads(%s): %s", threads, exc)
     return threads
 
 
@@ -1084,8 +1084,8 @@ def _cleanup_vram_if_tight(force: bool = False) -> None:
         vram_mib = int(t.cuda.get_device_properties(0).total_memory // (1024 * 1024))
         if force or vram_mib <= 4608:
             t.cuda.empty_cache()
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug("Skipped CUDA cache cleanup: %s", exc)
 
 
 def detect_device() -> str:
@@ -1500,8 +1500,8 @@ def _ensure_whisper_tokenizer_files(model_dir: Path, local_files_only: bool) -> 
                 revision=tokenizer_revision,
             )
             shutil.copyfile(pre, model_dir / "preprocessor_config.json")
-        except Exception:
-            pass
+        except Exception as exc:
+            log.debug("Could not copy Whisper preprocessor_config.json: %s", exc)
         log.info("Fetched Whisper tokenizer fallback into %s", model_dir)
         return True
     except Exception as exc:
@@ -2424,8 +2424,8 @@ def transcribe_reference_audio(
         if original_detect_language is not None:
             try:
                 model.detect_language = original_detect_language
-            except Exception:
-                pass
+            except Exception as exc:
+                log.debug("Could not restore Whisper detect_language hook: %s", exc)
         if release_after:
             _release_implicit_asr()
 
@@ -2630,8 +2630,8 @@ def _load_omnivoice(device: str, _allow_cpu_fallback: bool = True) -> bool:
                 if device == "cuda" and torch.cuda.is_available():
                     try:
                         torch.cuda.empty_cache()
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        log.debug("Skipped CUDA cache cleanup after failure: %s", exc)
                 log.warning(
                     "OmniVoice load attempt %d (device_map=%s, dtype=%s) failed: %s",
                     idx + 1,

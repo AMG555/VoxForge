@@ -161,7 +161,7 @@ export const SUPPORTED_LANGUAGES: LanguageOption[] = [
   { code: 'ig-NG',   name: 'Igbo',                     flag: '🇳🇬' },
   { code: 'ps-AF',   name: 'Pashto (پښتو)',            flag: '🇦🇫', nativeScript: 'پښتو' },
 
-  // ── Backend locale sync (present in EDGE_TTS_LANG_TABLE / qwen3.rs) ────
+  // ── Backend locale sync (present in EDGE_TTS_LANG_TABLE / qwen3/lang.rs) ────
   { code: 'ar-BH',   name: 'Arabic (Bahrain)',           flag: '🇧🇭', nativeScript: 'العربية' },
   { code: 'ar-DZ',   name: 'Arabic (Algeria)',           flag: '🇩🇿', nativeScript: 'العربية' },
   { code: 'ar-IQ',   name: 'Arabic (Iraq)',              flag: '🇮🇶', nativeScript: 'العربية' },

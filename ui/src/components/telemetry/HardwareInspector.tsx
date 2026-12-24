@@ -607,7 +607,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
               </div>
               <p className="text-2xs text-content-secondary mt-0.5">
                 {updateInfo?.update_hint ||
-                  'Automatic signed updates with SHA-256 verification and atomic executable swap.'}
+                  'SHA-256 verified updates with atomic executable swap (unsigned unless a signing cert is configured).'}
               </p>
             </div>
           </div>
