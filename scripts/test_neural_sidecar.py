@@ -1,4 +1,4 @@
-﻿"""Unit tests for VoxForge neural sidecar DSP, cloning prep, caching, and routing."""
+"""Unit tests for VoxForge neural sidecar DSP, cloning prep, caching, and routing."""
 
 import base64
 import contextlib
@@ -3242,3 +3242,19 @@ def test_reference_window_limits_are_backend_specific(monkeypatch):
     global_windowed, global_text = sidecar.prepare_reference_window(clip, sr, "full transcript")
     assert global_text is None
     assert global_windowed.size <= int(16.5 * sr)
+
+
+def test_sidecar_http_server_disables_windows_dual_bind():
+    assert sidecar.SidecarHTTPServer.allow_reuse_address is (os.name != "nt")
+    s1 = sidecar.SidecarHTTPServer(("127.0.0.1", 0), sidecar.SidecarHandler)
+    port = s1.server_address[1]
+    try:
+        with pytest.raises(OSError):
+            s2 = sidecar.SidecarHTTPServer(("127.0.0.1", port), sidecar.SidecarHandler)
+            s2.server_close()
+    finally:
+        s1.server_close()
+
+    # Rebinding after close succeeds cleanly.
+    s3 = sidecar.SidecarHTTPServer(("127.0.0.1", port), sidecar.SidecarHandler)
+    s3.server_close()

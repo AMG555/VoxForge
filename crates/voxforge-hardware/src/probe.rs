@@ -202,7 +202,7 @@ impl HardwareProbe {
             HardwareTier::Tier4Enterprise
         } else if (has_cuda_or_mps && max_vram >= 4096) || total_ram_mb >= 12288 {
             HardwareTier::Tier3Pro
-        } else if simd.avx2 || simd.neon || total_ram_mb >= 6144 {
+        } else if total_ram_mb >= 4096 && (simd.avx2 || simd.neon || total_ram_mb >= 6144) {
             HardwareTier::Tier2Standard
         } else {
             HardwareTier::Tier1Minimal

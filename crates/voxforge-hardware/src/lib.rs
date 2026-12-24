@@ -176,6 +176,22 @@ mod precision_tests {
             HardwareTier::Tier1Minimal
         );
         assert_eq!(
+            HardwareProbe::determine_tier(2048, 4, &simd(false, true), &[]),
+            HardwareTier::Tier1Minimal
+        );
+        assert_eq!(
+            HardwareProbe::determine_tier(2048, 4, &simd(true, false), &[]),
+            HardwareTier::Tier1Minimal
+        );
+        assert_eq!(
+            HardwareProbe::determine_tier(4096, 4, &simd(false, true), &[]),
+            HardwareTier::Tier2Standard
+        );
+        assert_eq!(
+            HardwareProbe::determine_tier(6144, 4, &simd(false, false), &[]),
+            HardwareTier::Tier2Standard
+        );
+        assert_eq!(
             HardwareProbe::determine_tier(16384, 4, &simd(false, false), &[gpu_16]),
             HardwareTier::Tier4Enterprise
         );

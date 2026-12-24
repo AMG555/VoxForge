@@ -65,6 +65,7 @@ import os
 import random
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -6814,6 +6815,19 @@ class SidecarHandler(BaseHTTPRequestHandler):
                 )
 
 
+class SidecarHTTPServer(http.server.ThreadingHTTPServer):
+    """ThreadingHTTPServer that prevents Windows SO_REUSEADDR dual-bind conflicts."""
+
+    # On Windows, SO_REUSEADDR lets a second live process bind the same port and
+    # silently shadow/split requests. Keep POSIX TIME_WAIT reuse elsewhere.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self) -> None:
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def main():
     parser = argparse.ArgumentParser(description="VoxForge Neural Sidecar")
     parser.add_argument(
@@ -6838,7 +6852,7 @@ def main():
         )
     if loaded and ACTIVE_BACKEND != "pocket" and _is_cloning_capable(ACTIVE_BACKEND):
         _prefetch_malayalam_asr_async()
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), SidecarHandler)
+    server = SidecarHTTPServer(("127.0.0.1", args.port), SidecarHandler)
     log.info(
         "VoxForge Neural Sidecar listening on http://127.0.0.1:%d (backend=%s, device=%s, ready=%s)",
         args.port,
