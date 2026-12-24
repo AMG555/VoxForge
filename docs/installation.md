@@ -244,18 +244,14 @@ To launch VoxForge with dedicated offline neural containers:
 VOXFORGE_API_KEY="$(openssl rand -hex 32)" docker compose -f docker-compose.neural.yml up -d
 ```
 
-### 4.2 Standalone Container & Optional PostgreSQL (`docker-compose.yml`)
+### 4.2 Standalone Container (`docker-compose.yml`)
 Launch VoxForge as a self-contained non-root container (binds only to `127.0.0.1:8080`, requires `VOXFORGE_API_KEY`):
 
 ```bash
 VOXFORGE_API_KEY="$(openssl rand -hex 32)" docker compose up -d
 ```
 
-To also launch an accompanying standalone PostgreSQL 16 service (requires `POSTGRES_PASSWORD`; no host port is published; not wired to VoxForge storage yet — current storage is in-memory `MemoryStore` plus JSON voice profiles under the data directory):
-
-```bash
-VOXFORGE_API_KEY="$(openssl rand -hex 32)" POSTGRES_PASSWORD="$(openssl rand -hex 16)" docker compose --profile db up -d
-```
+Current storage uses in-memory `MemoryStore` for pipelines plus JSON voice profiles under the data directory.
 
 ---
 

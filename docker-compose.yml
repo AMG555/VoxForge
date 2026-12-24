@@ -30,27 +30,6 @@ services:
       retries: 3
       start_period: 10s
 
-  postgres:
-    image: postgres:16-alpine
-    container_name: voxforge-postgres
-    profiles: ["db"]
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-voxforge}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your environment or .env}
-      POSTGRES_DB: ${POSTGRES_DB:-voxforge}
-    # No host port published by default. Postgres is reachable only from other
-    # compose services on the internal network; add a "127.0.0.1:5432:5432"
-    # mapping explicitly if you need local access for development.
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\""]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
 volumes:
   voxforge-data:
   voxforge-models:
-  pgdata:

@@ -11,7 +11,7 @@ Modular REST & WebSocket API reference derived from `crates/voxforge-api/src/rou
 
 | Section | Endpoints Covered |
 |---|---|
-| [Audio](./audio.md) | Speech synthesis, streaming, WS, ASR, voice conversion, telephony WS |
+| [Audio](./audio.md) | Speech synthesis, streaming, WS, ASR, voice conversion, telephony stub (`501`) |
 | [Voices & Cloning](./voices.md) | Voices, design, import/export, compose, cloning, profiles, identities |
 | [Dubbing & Refinement](./dubbing.md) | Multi-speaker dubbing, text refinement, pipeline execution, A/B QA |
 | [Long-Form Jobs](./long-form.md) | Manuscript parsing, checkpoints, job resumption |

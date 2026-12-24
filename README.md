@@ -55,7 +55,7 @@ Clone https://github.com/AMG555/VoxForge.git, navigate into VoxForge, launch the
 | **Windows 1-Click** | Double-click `run.bat` | Auto-detects MSVC compiler, builds & opens workstation |
 | **Linux / macOS 1-Click** | `./run.sh` | Shell launcher for workstation daemon |
 | **Docker (prebuilt, local-only)** | `docker run -p 127.0.0.1:8080:8080 -e VOXFORGE_HOST=0.0.0.0 -e VOXFORGE_API_KEY=<your-key> -v voxforge-data:/app/data ghcr.io/amg555/voxforge:latest` | Pulls the release image (backend + embedded UI). The image binds loopback inside the container by default; exposing it requires `VOXFORGE_HOST=0.0.0.0` and an API key. |
-| **Docker Compose (source)** | `VOXFORGE_API_KEY=$(openssl rand -hex 32) docker compose up -d` | Builds locally, binds only to `127.0.0.1:8080`, and requires `VOXFORGE_API_KEY`; add `--profile db` for an optional standalone Postgres 16 service container (requires `POSTGRES_PASSWORD`, no host port published; not wired to VoxForge storage yet) |
+| **Docker Compose (source)** | `VOXFORGE_API_KEY=$(openssl rand -hex 32) docker compose up -d` | Builds locally, binds only to `127.0.0.1:8080`, and requires `VOXFORGE_API_KEY` |
 
 ---
 
@@ -242,7 +242,7 @@ Or build from a cloned repository:
 ```bash
 docker compose up -d
 ```
-The compose file also includes an optional standalone Postgres 16 service behind `--profile db`; it is not wired to VoxForge storage yet (pipelines are in-memory and voice profiles are persisted as JSON files under the data directory). The neural stack compose file is a source-build path:
+Current storage uses in-memory `MemoryStore` for pipelines plus JSON voice profiles under the data directory (no external database service required). The neural stack compose file is a source-build path:
 ```bash
 docker compose -f docker-compose.neural.yml up -d
 ```
@@ -462,7 +462,7 @@ cargo clippy --workspace -- -D warnings
 ## Security Policy
 
 VoxForge treats audio generation security with rigor:
-- **No Client Secrets**: API keys, storage bucket credentials, and master configurations are strictly server-side.
+- **Secret Handling**: Daemon master configs, model downloads, and server-side environment secrets stay on the host. When you explicitly enter an optional router BYOK key (`voxforge_api_key`) or `--api-key` daemon bearer token (`voxforge_server_token`) in the browser UI, the SPA stores it in browser `localStorage` for convenience — avoid entering secrets on shared or untrusted browsers.
 - **Input Sanitization**: Text and SSML input is validated against injection attacks and buffer overrun limits.
 - **Path Traversal Protection**: Export directories, custom audio models, and voice assets are strictly scoped to designated storage roots.
 - **Rate Limiting**: Configurable token bucket rate limiting prevents denial-of-service on local inference engines.

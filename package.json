@@ -29,7 +29,6 @@
     "openai-compatible",
     "self-hosted-tts",
     "local-ai",
-    "telephony",
     "audiobook",
     "rust"
   ],

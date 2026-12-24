@@ -13,7 +13,7 @@ VoxForge exposes a local **OpenAI-compatible audio API** on port `8080` by defau
 | Interactive Docs (Scalar) | `http://localhost:8080/docs` |
 | MCP HTTP Endpoint | `http://localhost:8080/mcp` |
 | WebSocket Speech Stream | `ws://localhost:8080/v1/audio/speech/ws` |
-| Twilio Media Stream WS | `ws://localhost:8080/v1/telephony/twilio/stream` |
+| Twilio Media Stream (stub) | `http://localhost:8080/v1/telephony/twilio/stream` (returns `501` — not wired yet) |
 | Prometheus Metrics | `http://localhost:8080/metrics` |
 
 ---

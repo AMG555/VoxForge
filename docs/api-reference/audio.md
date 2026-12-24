@@ -11,7 +11,7 @@
 | `POST` | `/v1/audio/batch` | Render a script of lines to a ZIP of 24 kHz WAVs, `captions.srt`, and `manifest.json`. |
 | `POST` | `/v1/audio/speech-to-speech` | Neural voice conversion (speech-to-speech). |
 | `POST` | `/v1/audio/voice-conversion` | Alias for `/v1/audio/speech-to-speech`. |
-| `GET` | `/v1/telephony/twilio/stream` | Twilio Media Streams WebSocket gateway. |
+| `GET` | `/v1/telephony/twilio/stream` | Twilio Media Streams stub (returns `501` — media pipeline not wired yet). |
 
 See [Call Local Speech](../call-local-speech.md) for copy-paste examples and [docs/api.md](../api.md) for full request/response schemas.
 
