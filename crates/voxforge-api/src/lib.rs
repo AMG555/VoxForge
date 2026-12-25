@@ -144,13 +144,15 @@ mod tests {
     use voxforge_engine::{EngineRegistry, MockTtsEngine};
     use voxforge_hardware::HardwareProbe;
 
-    async fn setup_test_state(api_key: Option<String>) -> AppState {
+    async fn setup_test_state_with_hardware(
+        api_key: Option<String>,
+        hardware: voxforge_hardware::HardwareProfile,
+    ) -> AppState {
         let registry = Arc::new(EngineRegistry::new());
         let mock_engine = Arc::new(MockTtsEngine::new(24000));
         registry.register(mock_engine).await;
 
         let store = Arc::new(MemoryStore::new());
-        let hardware = HardwareProbe::probe();
         let catalog = Arc::new(
             voxforge_catalog::ModelCatalogStore::with_curated_models()
                 .with_simulated_downloads(true)
@@ -159,6 +161,10 @@ mod tests {
                 )),
         );
         AppState::new(registry, store, hardware, api_key).with_model_catalog(catalog)
+    }
+
+    async fn setup_test_state(api_key: Option<String>) -> AppState {
+        setup_test_state_with_hardware(api_key, HardwareProbe::probe()).await
     }
 
     #[tokio::test]
@@ -1595,7 +1601,33 @@ mod tests {
 
     #[tokio::test]
     async fn test_max_setup_excludes_restricted_unless_acknowledged() {
-        let state = setup_test_state(None).await;
+        use voxforge_hardware::{GpuAccelerator, HardwareProfile, HardwareTier, SimdSupport};
+
+        let tier3_gpu = HardwareProfile {
+            os: "linux".to_string(),
+            arch: "x86_64".to_string(),
+            cpu_brand: "Test CPU".to_string(),
+            cpu_physical_cores: 6,
+            cpu_logical_threads: 12,
+            total_memory_mb: 16384,
+            available_memory_mb: 16384,
+            simd: SimdSupport {
+                avx: true,
+                avx2: true,
+                avx512: false,
+                neon: false,
+            },
+            gpus: vec![GpuAccelerator {
+                name: "Test GPU".to_string(),
+                vram_mb: 4096,
+                has_cuda: true,
+                has_mps: false,
+                has_directml: false,
+            }],
+            assigned_tier: HardwareTier::Tier3Pro,
+            recommended_engines: Vec::new(),
+        };
+        let state = setup_test_state_with_hardware(None, tier3_gpu.clone()).await;
         let app = create_app(state);
 
         let req = Request::builder()
@@ -1612,6 +1644,7 @@ mod tests {
             .iter()
             .map(|v| v.as_str().unwrap().to_string())
             .collect();
+        assert_eq!(skipped, vec!["omnivoice-base".to_string()]);
         for item in plan["items"].as_array().unwrap() {
             let risk = item["license_risk"].as_str().unwrap();
             assert_eq!(risk, "permissive", "default plan must stay permissive");
@@ -1630,9 +1663,65 @@ mod tests {
             .as_array()
             .unwrap()
             .is_empty());
+        assert_eq!(acked["items"][0]["id"], "omnivoice-base");
         assert!(acked["items"].as_array().unwrap().iter().any(|item| {
             item["license_risk"] == "restricted" || item["license_risk"] == "unknown"
         }));
+
+        // CPU-only Tier 3 hosts (like CI runners): permissive kokoro-v0_19 wins
+        // over restricted CPU-eligible models, so acknowledging licenses must
+        // neither degrade slot 1 nor advertise unselectable skipped IDs.
+        let tier3_cpu = HardwareProfile {
+            gpus: Vec::new(),
+            ..tier3_gpu
+        };
+        let cpu_app = create_app(setup_test_state_with_hardware(None, tier3_cpu).await);
+        let cpu_default_res = cpu_app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/catalog/max-setup")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cpu_default_res.status(), StatusCode::OK);
+        let cpu_default: serde_json::Value = serde_json::from_slice(
+            &cpu_default_res
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes(),
+        )
+        .unwrap();
+        assert!(cpu_default["skipped_restricted_ids"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert_eq!(cpu_default["items"][0]["id"], "kokoro-v0_19");
+        let cpu_acked_res = cpu_app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/catalog/max-setup?acknowledge_license=true")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cpu_acked_res.status(), StatusCode::OK);
+        let cpu_acked: serde_json::Value = serde_json::from_slice(
+            &cpu_acked_res
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes(),
+        )
+        .unwrap();
+        assert_eq!(cpu_acked["items"][0]["id"], "kokoro-v0_19");
+        assert_eq!(cpu_acked["items"].as_array().unwrap().len(), 4);
     }
 
     #[tokio::test]

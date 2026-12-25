@@ -140,50 +140,13 @@ fn push_selection(
     });
 }
 
-/// Build the max-setup plan from catalogue items (with or without precomputed
-/// `system_fit`) and the detected host hardware profile.
-///
-/// Unless `include_restricted` is true, models whose licence risk is not
-/// permissive are left out of the plan and reported in `skipped_restricted_ids`.
-pub fn build_max_setup_plan(
-    mut items: Vec<CatalogItem>,
+fn select_max_setup_entries(
+    eligible: &[CatalogItem],
+    tier: HardwareTier,
+    tier_label: &str,
+    cap: usize,
     hardware: &HardwareProfile,
-    include_restricted: bool,
-) -> MaxSetupPlan {
-    for item in &mut items {
-        if item.system_fit.is_none() {
-            item.system_fit = Some(assess_system_fit(item, hardware));
-        }
-    }
-    items.sort_by(|a, b| {
-        b.quality_rank
-            .cmp(&a.quality_rank)
-            .then_with(|| {
-                let sa = a.system_fit.as_ref().map_or(0, |fit| fit.score);
-                let sb = b.system_fit.as_ref().map_or(0, |fit| fit.score);
-                sb.cmp(&sa)
-            })
-            .then_with(|| a.id.cmp(&b.id))
-    });
-
-    let mut skipped_restricted_ids = Vec::new();
-    let eligible: Vec<CatalogItem> = items
-        .into_iter()
-        .filter(|item| {
-            if !is_eligible(item, hardware) {
-                return false;
-            }
-            if !include_restricted && item.requires_license_acknowledgment() {
-                skipped_restricted_ids.push(item.id.clone());
-                return false;
-            }
-            true
-        })
-        .collect();
-
-    let tier = hardware.assigned_tier;
-    let tier_label = hardware_tier_label(tier).to_string();
-    let cap = max_models_for_tier(tier);
+) -> Vec<Selection> {
     let mut selected: Vec<Selection> = Vec::new();
 
     // 1. Primary TTS: prefer a model that covers English (or all languages),
@@ -281,6 +244,73 @@ pub fn build_max_setup_plan(
     //    space on unwanted downloads. When `include_restricted` is true, step 1
     //    already promotes the highest-ranked acknowledged TTS (e.g. OmniVoice)
     //    into the single primary `tts` slot instead of piling a second TTS on top.
+    selected
+}
+
+/// Build the max-setup plan from catalogue items (with or without precomputed
+/// `system_fit`) and the detected host hardware profile.
+///
+/// Unless `include_restricted` is true, models whose licence risk is not
+/// permissive are left out of the plan. `skipped_restricted_ids` only reports
+/// restricted/unknown models that acknowledging licenses would actually select
+/// into this lean plan (never dead prompts that leave the plan unchanged).
+pub fn build_max_setup_plan(
+    mut items: Vec<CatalogItem>,
+    hardware: &HardwareProfile,
+    include_restricted: bool,
+) -> MaxSetupPlan {
+    for item in &mut items {
+        if item.system_fit.is_none() {
+            item.system_fit = Some(assess_system_fit(item, hardware));
+        }
+    }
+    items.sort_by(|a, b| {
+        b.quality_rank
+            .cmp(&a.quality_rank)
+            .then_with(|| {
+                let sa = a.system_fit.as_ref().map_or(0, |fit| fit.score);
+                let sb = b.system_fit.as_ref().map_or(0, |fit| fit.score);
+                sb.cmp(&sa)
+            })
+            .then_with(|| a.id.cmp(&b.id))
+    });
+
+    let all_eligible: Vec<CatalogItem> = items
+        .into_iter()
+        .filter(|item| is_eligible(item, hardware))
+        .collect();
+
+    let tier = hardware.assigned_tier;
+    let tier_label = hardware_tier_label(tier).to_string();
+    let cap = max_models_for_tier(tier);
+
+    let (selected, skipped_restricted_ids) = if include_restricted {
+        (
+            select_max_setup_entries(&all_eligible, tier, &tier_label, cap, hardware),
+            Vec::new(),
+        )
+    } else {
+        let permissive_eligible: Vec<CatalogItem> = all_eligible
+            .iter()
+            .filter(|item| !item.requires_license_acknowledgment())
+            .cloned()
+            .collect();
+        let permissive_selected =
+            select_max_setup_entries(&permissive_eligible, tier, &tier_label, cap, hardware);
+        let full_selected =
+            select_max_setup_entries(&all_eligible, tier, &tier_label, cap, hardware);
+        let skipped: Vec<String> = full_selected
+            .into_iter()
+            .filter(|entry| entry.item.requires_license_acknowledgment())
+            .filter(|entry| {
+                !permissive_selected
+                    .iter()
+                    .any(|perm| perm.item.id == entry.item.id)
+            })
+            .map(|entry| entry.item.id)
+            .collect();
+        (permissive_selected, skipped)
+    };
 
     let entries: Vec<MaxSetupEntry> = selected
         .into_iter()
@@ -614,22 +644,27 @@ mod tests {
     }
 
     #[test]
-    fn default_plan_excludes_restricted_models_and_reports_them() {
+    fn default_plan_excludes_restricted_models_and_only_reports_actionable_ones() {
         let hw = hardware(HardwareTier::Tier3Pro, 16384, 4096);
         let plan = build_max_setup_plan(sample_catalog(), &hw, false);
         let selected = ids(&plan);
         assert!(!selected.contains(&"omnivoice-base"));
         assert!(!selected.contains(&"indextts-2_5"));
-        assert!(plan
-            .skipped_restricted_ids
-            .contains(&"omnivoice-base".to_string()));
-        assert!(plan
-            .skipped_restricted_ids
-            .contains(&"indextts-2_5".to_string()));
+        assert_eq!(plan.skipped_restricted_ids, vec!["omnivoice-base"]);
         assert!(plan
             .items
             .iter()
             .all(|entry| !entry.model.requires_license_acknowledgment()));
+    }
+
+    #[test]
+    fn cpu_only_tier3_reports_no_unselectable_restricted_models() {
+        let hw = hardware(HardwareTier::Tier3Pro, 16384, 0);
+        let default_plan = build_max_setup_plan(sample_catalog(), &hw, false);
+        let acked_plan = build_max_setup_plan(sample_catalog(), &hw, true);
+        assert_eq!(default_plan.items[0].model.id, "kokoro-v0_19");
+        assert!(default_plan.skipped_restricted_ids.is_empty());
+        assert_eq!(ids(&default_plan), ids(&acked_plan));
     }
 
     #[test]
