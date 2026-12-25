@@ -473,6 +473,14 @@ To report security vulnerabilities, please contact `amgt503@gmail.com`.
 
 ---
 
+## Companion Fine-Tuning Pipeline
+
+Looking to fine-tune **IndicF5** zero-shot voice cloning for **11 Indian languages** (Malayalam, Hindi, Tamil, Telugu, Bengali, Kannada, Marathi, Gujarati, Odia, Punjabi, Assamese) on a free Colab Tesla T4 GPU?
+
+- **[`AMG555/VoxForge-TTS-model`](https://github.com/AMG555/VoxForge-TTS-model)** — bounded Rasa & IndicVoices-R slicing (`0.75 GB`/language), `bf16` trainer with exact resume, 447-tensor export compatible with `scripts/neural_sidecar.py`, and honest open benchmarks.
+
+---
+
 ## License
 
 VoxForge is licensed under the **GNU Affero General Public License v3.0 only** (`AGPL-3.0-only`). See [LICENSE](LICENSE) for the full license text and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for third-party Rust, Piper C++, optional Python, UI, and model-backend notices.
