@@ -90,7 +90,7 @@ const DEFAULT_PRESETS: StoredWorkflow[] = [
       {
         id: 'sn-1',
         title: 'Dialogue Flow',
-        content: 'Parses speaker names automatically and crossfades speech segments seamlessly.',
+        content: 'Parses speaker names automatically and crossfades speech segments smoothly.',
         color: 'sky',
         position: { x: 60, y: 320 },
         width: 280,

@@ -331,7 +331,7 @@ Client configuration (the token is sent as a header, e.g. `Authorization: Bearer
 VoxForge's canonical MCP metadata lives in the repository root:
 
 - **`server.json`** — official MCP Registry manifest (`io.github.amg555/voxforge`)
-  using the npm package `voxforge@0.14.3`, stdio transport, and package
+  using the npm package `voxforge@0.14.4`, stdio transport, and package
   argument `mcp` (so `npx -y voxforge mcp` launches pure JSON-RPC on stdio).
 - **`.mcp.json`** — local Cursor/Claude-style workspace configuration; includes
   the source checkout command (`cargo run -p voxforge-cli -- mcp`).

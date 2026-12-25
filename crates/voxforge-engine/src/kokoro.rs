@@ -219,12 +219,15 @@ impl KokoroTtsEngine {
         }
     }
 
-    /// Decode WAV or RAW PCM payload into 16-bit PCM samples plus the WAV sample rate.
+    /// Decode WAV or RAW PCM payload into mono 16-bit PCM samples plus sample rate.
+    /// Supports PCM (16/24/32-bit int) and IEEE float (32-bit) WAV with mono or multi-channel downmix.
     fn parse_audio_response(&self, bytes: &[u8]) -> Result<(Vec<i16>, u32)> {
         if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
-            // Standard WAV format: find 'fmt ' and 'data' subchunks
             let mut offset = 12;
             let mut sample_rate = self.sample_rate;
+            let mut audio_format = 1u16;
+            let mut num_channels = 1u16;
+            let mut bits_per_sample = 16u16;
             while offset + 8 <= bytes.len() {
                 let chunk_id = &bytes[offset..offset + 4];
                 let chunk_size = u32::from_le_bytes(
@@ -235,8 +238,16 @@ impl KokoroTtsEngine {
                 offset += 8;
 
                 if chunk_id == b"fmt " && chunk_size >= 16 && offset + 16 <= bytes.len() {
-                    let parsed_rate =
-                        u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap());
+                    audio_format = u16::from_le_bytes([bytes[offset], bytes[offset + 1]]);
+                    num_channels =
+                        u16::from_le_bytes([bytes[offset + 2], bytes[offset + 3]]).max(1);
+                    let parsed_rate = u32::from_le_bytes([
+                        bytes[offset + 4],
+                        bytes[offset + 5],
+                        bytes[offset + 6],
+                        bytes[offset + 7],
+                    ]);
+                    bits_per_sample = u16::from_le_bytes([bytes[offset + 14], bytes[offset + 15]]);
                     if (8_000..=192_000).contains(&parsed_rate) {
                         sample_rate = parsed_rate;
                     }
@@ -245,10 +256,71 @@ impl KokoroTtsEngine {
                 if chunk_id == b"data" {
                     let end = std::cmp::min(offset + chunk_size, bytes.len());
                     let pcm_bytes = &bytes[offset..end];
-                    let samples = pcm_bytes
-                        .chunks_exact(2)
-                        .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
-                        .collect();
+                    let ch = num_channels as usize;
+                    let samples = match (audio_format, bits_per_sample) {
+                        (1, 16) => pcm_bytes
+                            .chunks_exact(2 * ch)
+                            .map(|frame| {
+                                let sum: i32 = frame
+                                    .chunks_exact(2)
+                                    .map(|p| i16::from_le_bytes([p[0], p[1]]) as i32)
+                                    .sum();
+                                (sum / ch as i32).clamp(i16::MIN as i32, i16::MAX as i32) as i16
+                            })
+                            .collect(),
+                        (1, 24) => pcm_bytes
+                            .chunks_exact(3 * ch)
+                            .map(|frame| {
+                                let sum: i64 = frame
+                                    .chunks_exact(3)
+                                    .map(|p| {
+                                        let v = (p[0] as i32)
+                                            | ((p[1] as i32) << 8)
+                                            | ((p[2] as i8 as i32) << 16);
+                                        (v >> 8) as i64
+                                    })
+                                    .sum();
+                                (sum / ch as i64).clamp(i16::MIN as i64, i16::MAX as i64) as i16
+                            })
+                            .collect(),
+                        (1, 32) => pcm_bytes
+                            .chunks_exact(4 * ch)
+                            .map(|frame| {
+                                let sum: i64 = frame
+                                    .chunks_exact(4)
+                                    .map(|p| {
+                                        (i32::from_le_bytes([p[0], p[1], p[2], p[3]]) >> 16) as i64
+                                    })
+                                    .sum();
+                                (sum / ch as i64).clamp(i16::MIN as i64, i16::MAX as i64) as i16
+                            })
+                            .collect(),
+                        (3, 32) => pcm_bytes
+                            .chunks_exact(4 * ch)
+                            .map(|frame| {
+                                let sum: f32 = frame
+                                    .chunks_exact(4)
+                                    .map(|p| {
+                                        let s = f32::from_le_bytes([p[0], p[1], p[2], p[3]]);
+                                        if s.is_finite() {
+                                            s.clamp(-1.0, 1.0)
+                                        } else {
+                                            0.0
+                                        }
+                                    })
+                                    .sum();
+                                ((sum / ch as f32) * 32767.0)
+                                    .round()
+                                    .clamp(i16::MIN as f32, i16::MAX as f32)
+                                    as i16
+                            })
+                            .collect(),
+                        (fmt, bps) => {
+                            return Err(VoxForgeError::AudioProcessing(format!(
+                                "Unsupported Kokoro WAV encoding (format={fmt}, bits_per_sample={bps})"
+                            )));
+                        }
+                    };
                     return Ok((samples, sample_rate));
                 }
 
@@ -394,10 +466,27 @@ impl TtsEngine for KokoroTtsEngine {
         request: &SynthesisRequest,
     ) -> Result<mpsc::Receiver<Result<AudioChunk>>> {
         let (tx, rx) = mpsc::channel(8);
-        let chunk = self.synthesize(request).await?;
+        let full_chunk = self.synthesize(request).await?;
 
         tokio::spawn(async move {
-            let _ = tx.send(Ok(chunk)).await;
+            // 100 ms chunks scaled to the voice's real output sample rate.
+            let chunk_size = ((full_chunk.sample_rate as usize) / 10).max(1);
+            let mut offset = 0;
+            let total = full_chunk.pcm_data.len();
+
+            while offset < total {
+                let end = (offset + chunk_size).min(total);
+                let sub = AudioChunk {
+                    sample_rate: full_chunk.sample_rate,
+                    channels: full_chunk.channels,
+                    pcm_data: full_chunk.pcm_data[offset..end].to_vec(),
+                    is_final: end >= total,
+                };
+                if tx.send(Ok(sub)).await.is_err() {
+                    break;
+                }
+                offset = end;
+            }
         });
 
         Ok(rx)
@@ -651,5 +740,31 @@ mod tests {
         let (parsed_valid, sample_rate) = engine.parse_audio_response(&valid_wav).unwrap();
         assert_eq!(parsed_valid, vec![0x1234, 0x5678]);
         assert_eq!(sample_rate, 22050);
+
+        // 32-bit IEEE float stereo WAV decodes to mono i16 instead of static noise
+        let mut f32_wav = Vec::new();
+        let frames: &[(f32, f32)] = &[(0.5, 0.5), (-0.5, -0.5)];
+        let data_len = (frames.len() * 8) as u32;
+        f32_wav.extend_from_slice(b"RIFF");
+        f32_wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+        f32_wav.extend_from_slice(b"WAVEfmt ");
+        f32_wav.extend_from_slice(&16u32.to_le_bytes());
+        f32_wav.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
+        f32_wav.extend_from_slice(&2u16.to_le_bytes()); // stereo
+        f32_wav.extend_from_slice(&24000u32.to_le_bytes());
+        f32_wav.extend_from_slice(&(24000u32 * 8).to_le_bytes());
+        f32_wav.extend_from_slice(&8u16.to_le_bytes());
+        f32_wav.extend_from_slice(&32u16.to_le_bytes());
+        f32_wav.extend_from_slice(b"data");
+        f32_wav.extend_from_slice(&data_len.to_le_bytes());
+        for (l, r) in frames {
+            f32_wav.extend_from_slice(&l.to_le_bytes());
+            f32_wav.extend_from_slice(&r.to_le_bytes());
+        }
+        let (f32_pcm, f32_sr) = engine.parse_audio_response(&f32_wav).unwrap();
+        assert_eq!(f32_sr, 24000);
+        assert_eq!(f32_pcm.len(), 2);
+        assert!((f32_pcm[0] as i32 - 16384).abs() <= 2);
+        assert!((f32_pcm[1] as i32 + 16384).abs() <= 2);
     }
 }

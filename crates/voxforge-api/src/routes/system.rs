@@ -2240,7 +2240,9 @@ pub async fn start_sidecar_handler(
     let pid = child.id();
     let job_path = sidecar_job_state_path(port);
     if let Some(parent) = job_path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        if let Err(e) = std::fs::create_dir_all(parent) {
+            tracing::warn!(error = %e, path = %parent.display(), "Failed to create sidecar state directory");
+        }
     }
     let job_state = json!({
         "pid": pid,

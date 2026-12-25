@@ -127,6 +127,10 @@ export const ApiDocsModal: React.FC<ApiDocsModalProps> = ({ isOpen, onClose }) =
       className="fixed inset-0 z-50 bg-ink-1000/80 backdrop-blur-sm flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
+      aria-label="VoxForge API Reference"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
     <div className="bg-surface border border-line-strong rounded-lg shadow-xl w-full max-w-4xl max-h-[86vh] flex flex-col overflow-hidden">
       <div className="px-5 py-3.5 border-b border-line bg-app flex items-center justify-between gap-3 shrink-0">
@@ -163,6 +167,7 @@ export const ApiDocsModal: React.FC<ApiDocsModalProps> = ({ isOpen, onClose }) =
             <Search className="w-3.5 h-3.5 text-content-muted absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
+              aria-label="Filter API endpoints"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Filter endpoints (e.g. /v1/voices, /v1/audio/speech, /mcp)..."
@@ -181,6 +186,20 @@ export const ApiDocsModal: React.FC<ApiDocsModalProps> = ({ isOpen, onClose }) =
           {error && (
             <div className="p-3 rounded-lg bg-danger/10 border border-danger/30 text-xs font-mono text-danger">
               {error}
+            </div>
+          )}
+          {!loading && !error && filtered.length === 0 && (
+            <div className="py-10 text-center space-y-2 border border-dashed border-line rounded-lg bg-well">
+              <p className="text-xs font-mono text-content-secondary">
+                No endpoints match "{query}".
+              </p>
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                className="vf-btn h-7 px-3 text-xs"
+              >
+                Clear search
+              </button>
             </div>
           )}
           {!loading &&
@@ -216,6 +235,7 @@ export const ApiDocsModal: React.FC<ApiDocsModalProps> = ({ isOpen, onClose }) =
                       {ep.method === 'post' && (
                         <textarea
                           rows={4}
+                          aria-label={`Request JSON body for ${ep.method.toUpperCase()} ${ep.path}`}
                           value={bodies[key] ?? '{}'}
                           onChange={(e) => setBodies((prev) => ({ ...prev, [key]: e.target.value }))}
                           className="vf-input w-full h-auto p-2 text-xs font-mono"
@@ -231,7 +251,15 @@ export const ApiDocsModal: React.FC<ApiDocsModalProps> = ({ isOpen, onClose }) =
                           {runningKey === key ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3 fill-current" />}
                           <span>Try Request</span>
                         </button>
-                          {resp && <span className="font-mono text-2xs text-success">{resp.status}</span>}
+                          {resp && (
+                            <span
+                              className={`font-mono text-2xs ${
+                                /^2\d\d/.test(resp.status) ? 'text-success' : 'text-danger'
+                              }`}
+                            >
+                              {resp.status}
+                            </span>
+                          )}
                       </div>
                       {resp && (
                         <pre className="p-2.5 rounded bg-ink-1000 border border-line text-2xs font-mono text-content-secondary max-h-48 overflow-auto">

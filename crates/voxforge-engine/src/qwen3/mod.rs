@@ -878,6 +878,20 @@ impl TtsEngine for Qwen3TtsEngine {
             return self.synthesize_cloned(&cloned_req).await;
         }
 
+        // Fail closed for missing custom/cloned profile IDs so callers never silently
+        // receive Microsoft Edge-TTS base synthesis under an unknown voice ID.
+        if request.voice_id.starts_with("qwen3-cloned-")
+            || request.voice_id.starts_with("cloned-")
+            || request.voice_id.starts_with("designed-")
+            || request.voice_id.starts_with("persona-")
+            || request.voice_id.starts_with("custom-")
+        {
+            return Err(VoxForgeError::VoiceNotFound(format!(
+                "Cloned voice profile '{}' not found",
+                request.voice_id
+            )));
+        }
+
         // Punjabi (Gurmukhi) and Odia have no working Microsoft Edge voice at
         // all (Edge returns empty/silent audio for every locale and multilingual
         // voice). Route those scripts directly to the local OmniVoice sidecar

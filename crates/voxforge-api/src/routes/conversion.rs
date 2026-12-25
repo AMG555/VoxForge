@@ -355,7 +355,7 @@ pub async fn speech_to_speech(
             let cloned_req = ClonedSynthesisRequest {
                 text: state
                     .pronunciation
-                    .process_with_language(text, pron_lang.as_deref()),
+                    .process_neural_narration(text, pron_lang.as_deref()),
                 profile: profile.clone(),
                 speed: target_speed,
                 pitch: 0.0,

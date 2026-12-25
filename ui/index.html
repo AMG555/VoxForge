@@ -11,7 +11,7 @@
     <title>VoxForge — Reference-Conditioned Voice Cloning &amp; Neural Speech Workstation</title>
     <link rel="canonical" href="https://www.voxforge.run.place/" />
     <meta name="description" content="Reference-conditioned voice cloning (neural sidecar or explicit non-neural Tone Match), studio TTS server, and visual audio pipeline builder in Rust. 130+ Edge-TTS languages, cross-lingual synthesis, voice blending, biometric verification, broadcast DSP mastering, and MCP server." />
-    <meta name="keywords" content="voice cloning, reference-conditioned voice cloning, text to speech, tts, speech synthesis, ai voice, voice generator, mcp server, rust audio, kokoro, whisper, edge-tts, omnivoice, indicf5, malayalam tts, cosyvoice, voice blend, broadcast mastering, self-hosted tts, local ai" />
+    <meta name="keywords" content="voice cloning, text to speech, local tts, self-hosted tts, mcp server, rust audio, kokoro, whisper, edge-tts, omnivoice, malayalam tts" />
     <meta name="author" content="VoxForge Core Contributors" />
     <meta name="robots" content="index, follow" />
 
@@ -22,13 +22,14 @@
     <meta property="og:description" content="Reference-conditioned voice cloning (neural sidecar or explicit Tone Match), studio TTS server, and visual audio pipeline builder in Rust. 130+ Edge-TTS languages, voice blending, and MCP server." />
     <meta property="og:image" content="https://raw.githubusercontent.com/AMG555/VoxForge/main/assets/screenshots/voice-lab.png" />
     <meta property="og:image:type" content="image/png" />
-    <meta property="og:image:width" content="1360" />
-    <meta property="og:image:height" content="860" />
+    <meta property="og:image:width" content="1440" />
+    <meta property="og:image:height" content="900" />
     <meta property="og:image:alt" content="VoxForge Voice Lab showing the searchable voice roster, auto-detect language selector, and studio controls" />
     <meta property="og:site_name" content="VoxForge" />
 
     <!-- Twitter / X Cards -->
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:url" content="https://www.voxforge.run.place/" />
     <meta name="twitter:title" content="VoxForge — Reference-Conditioned Voice Cloning &amp; Neural Speech Workstation" />
     <meta name="twitter:description" content="Reference-conditioned voice cloning (neural sidecar or explicit Tone Match), studio TTS server, and visual audio pipeline builder in Rust. 130+ Edge-TTS languages, voice blending, and MCP server." />
     <meta name="twitter:image" content="https://raw.githubusercontent.com/AMG555/VoxForge/main/assets/screenshots/voice-lab.png" />
@@ -46,7 +47,25 @@
         "url": "https://www.voxforge.run.place/",
         "downloadUrl": "https://github.com/AMG555/VoxForge/releases/latest",
         "license": "https://www.gnu.org/licenses/agpl-3.0.html",
-        "softwareVersion": "0.14.3",
+        "softwareVersion": "0.14.4",
+        "codeRepository": "https://github.com/AMG555/VoxForge",
+        "sameAs": [
+          "https://github.com/AMG555/VoxForge",
+          "https://github.com/AMG555/VoxForge/releases"
+        ],
+        "screenshot": "https://raw.githubusercontent.com/AMG555/VoxForge/main/assets/screenshots/voice-lab.png",
+        "author": {
+          "@type": "Organization",
+          "name": "VoxForge Core Contributors",
+          "url": "https://github.com/AMG555/VoxForge"
+        },
+        "featureList": [
+          "Reference-conditioned voice cloning with optional local neural sidecars",
+          "130+ Edge-TTS neural voices and offline native Piper ONNX synthesis",
+          "Cross-lingual synthesis, voice blending, and broadcast DSP mastering",
+          "OpenAI-compatible REST, streaming PCM, WebSocket, and 19-tool MCP server",
+          "Multi-track dialogue timeline, visual DSP pipeline canvas, and A/B QA Lab"
+        ],
         "offers": {
           "@type": "Offer",
           "price": "0",
@@ -57,6 +76,13 @@
 
   </head>
   <body class="bg-app text-content antialiased selection:bg-amber-500 selection:text-black">
+    <noscript>
+      <main style="padding:2rem;font-family:system-ui,sans-serif;max-width:44rem;margin:0 auto;color:#f5f5f5;background:#0b0b0c;">
+        <h1>VoxForge — Reference-Conditioned Voice Cloning &amp; Neural Speech Workstation</h1>
+        <p>VoxForge is an open-source Rust speech synthesis workstation with offline Piper ONNX, 130+ Edge-TTS voices, optional neural cloning sidecars (OmniVoice, Kokoro-82M, opt-in IndicF5), broadcast DSP mastering, and a 19-tool MCP server.</p>
+        <p><a href="https://github.com/AMG555/VoxForge/releases/latest" style="color:#f5a524;">Download latest release</a> · <a href="https://github.com/AMG555/VoxForge#readme" style="color:#f5a524;">Documentation</a></p>
+      </main>
+    </noscript>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -75,6 +75,7 @@ const NODE_TEMPLATES = [
     type: 'character_voice' as NodeType,
     name: 'Character Voice & Line',
     category: 'Character',
+    description: 'Single spoken line with speaker voice, speed & pitch',
     icon: <Mic className="w-3.5 h-3.5 text-content-muted" />,
     defaultParams: {
       character_name: 'Speaker',
@@ -88,20 +89,23 @@ const NODE_TEMPLATES = [
     type: 'text_input' as NodeType,
     name: 'Text Script Input',
     category: 'Ingestion',
+    description: 'Paste plain text or multi-speaker script ("Host: ...")',
     icon: <FileText className="w-3.5 h-3.5 text-content-muted" />,
     defaultParams: { text: 'New synthesized line.' },
   },
   {
     type: 'asr_transcriber' as NodeType,
-    name: 'Audio Ingestion (ASR)',
+    name: 'Audio Transcription (ASR)',
     category: 'Audio Ingestion',
+    description: 'Transcribe speech audio into text using local Whisper',
     icon: <Headphones className="w-3.5 h-3.5 text-content-muted" />,
-    defaultParams: { model: 'whisper-large-v3', language: 'en' },
+    defaultParams: { model: 'whisper-base', language: 'en' },
   },
   {
     type: 'document_chunker' as NodeType,
     name: 'Document Chunker',
     category: 'Preprocessing',
+    description: 'Split long scripts cleanly into synthesis-sized chunks',
     icon: <FileText className="w-3.5 h-3.5 text-content-muted" />,
     defaultParams: { chunk_size: 500, overlap_words: 30 },
   },
@@ -109,6 +113,7 @@ const NODE_TEMPLATES = [
     type: 'speaker_parser' as NodeType,
     name: 'Speaker Script Parser',
     category: 'Analysis',
+    description: 'Detect speaker names from "Name: line" script format',
     icon: <Users className="w-3.5 h-3.5 text-content-muted" />,
     defaultParams: {},
   },
@@ -116,6 +121,7 @@ const NODE_TEMPLATES = [
     type: 'diarization' as NodeType,
     name: 'Speaker Diarization',
     category: 'Analysis',
+    description: 'Label who spoke when across multi-speaker transcripts',
     icon: <UserCheck className="w-3.5 h-3.5 text-content-muted" />,
     defaultParams: { max_speakers: 2, speaker_prefix: 'Speaker' },
   },
@@ -123,20 +129,23 @@ const NODE_TEMPLATES = [
     type: 'voice_assigner' as NodeType,
     name: 'Voice Assigner',
     category: 'Routing',
+    description: 'Map each detected speaker to a voice or clone',
     icon: <UserCheck className="w-3.5 h-3.5 text-content-muted" />,
     defaultParams: { default_voice: 'en-US-AriaNeural' },
   },
   {
     type: 'synthesizer' as NodeType,
-    name: 'Neural Synthesizer',
+    name: 'Speech Synthesizer',
     category: 'Synthesis',
+    description: 'Render assigned dialogue lines into audio segments',
     icon: <Cpu className="w-3.5 h-3.5 text-content-muted" />,
     defaultParams: { speed: 1.0, pitch: 0.0 },
   },
   {
     type: 'audio_filter' as NodeType,
-    name: 'DSP Filter Chain',
+    name: 'Mastering & EQ',
     category: 'DSP Filter',
+    description: 'Trim silence, apply EQ, compression & peak normalize',
     icon: <Sliders className="w-3.5 h-3.5 text-content-muted" />,
     defaultParams: { trim_silence: true, normalize_peak: 0.95 },
   },
@@ -144,6 +153,7 @@ const NODE_TEMPLATES = [
     type: 'audio_time_stretch' as NodeType,
     name: 'Audio Time Stretch',
     category: 'DSP Warp',
+    description: 'Speed up or slow down audio while preserving pitch',
     icon: <Clock className="w-3.5 h-3.5 text-content-muted" />,
     defaultParams: { stretch_ratio: 1.05, preserve_pitch: true },
   },
@@ -151,6 +161,7 @@ const NODE_TEMPLATES = [
     type: 'voice_conversion' as NodeType,
     name: 'Voice Morph / Pitch',
     category: 'Voice Morph',
+    description: 'Shift pitch (WSOLA) and dial vocal harmonic warmth',
     icon: <ArrowRightLeft className="w-3.5 h-3.5 text-content-muted" />,
     defaultParams: { pitch_shift_semitones: 0, timbre_warmth: 0.45 },
   },
@@ -158,6 +169,7 @@ const NODE_TEMPLATES = [
     type: 'watermark' as NodeType,
     name: 'Audio Watermark',
     category: 'Provenance',
+    description: 'Embed spread-spectrum ownership signature into WAV',
     icon: <ShieldCheck className="w-3.5 h-3.5 text-content-muted" />,
     defaultParams: { payload: 0x5658, strength: 0.0035 },
   },
@@ -165,6 +177,7 @@ const NODE_TEMPLATES = [
     type: 'audio_merge' as NodeType,
     name: 'Audio Track Merge',
     category: 'Mastering',
+    description: 'Join segments cleanly with pauses and crossfades',
     icon: <Layers className="w-3.5 h-3.5 text-content-muted" />,
     defaultParams: { pause_ms: 150 },
   },
@@ -172,13 +185,15 @@ const NODE_TEMPLATES = [
     type: 'audio_mux' as NodeType,
     name: 'Audio/Video Muxer',
     category: 'Video Dubbing',
+    description: 'Mix voice over background track with auto-ducking',
     icon: <Film className="w-3.5 h-3.5 text-content-muted" />,
     defaultParams: { mix_mode: 'stereo_master', ducking_db: -12 },
   },
   {
     type: 'output_sink' as NodeType,
-    name: 'Master Audio Sink',
+    name: 'Master Audio Output',
     category: 'Output Sink',
+    description: 'Export final rendered audio file (WAV)',
     icon: <Save className="w-3.5 h-3.5 text-content-muted" />,
     defaultParams: { format: 'wav' },
   },
@@ -917,38 +932,57 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     });
 
     const sortedCols = Array.from(columns.keys()).sort((a, b) => a - b);
-    const colSpacing = 340;
+    const colSpacing = 330;
     const rowSpacing = 220;
+    const bandSpacing = 250;
+    const maxColsPerRow = 3;
     const startX = 80;
     const startY = 80;
 
     const newPositions = new Map<string, { x: number; y: number }>();
 
-    sortedCols.forEach((colIdx, colOrder) => {
-      const colNodes = columns.get(colIdx)!;
-      colNodes.forEach((node, rowIdx) => {
-        newPositions.set(node.id, {
-          x: startX + colOrder * colSpacing,
-          y: startY + rowIdx * rowSpacing,
+    // Wrap wide linear pipelines into readable rows of 3 columns so cards
+    // stay legible (~85-100% zoom) instead of shrinking into a tiny horizontal strip.
+    let currentY = startY;
+    for (let bandStart = 0; bandStart < sortedCols.length; bandStart += maxColsPerRow) {
+      const bandCols = sortedCols.slice(bandStart, bandStart + maxColsPerRow);
+      let maxNodesInBandCol = 1;
+      bandCols.forEach((colIdx, colOrder) => {
+        const colNodes = columns.get(colIdx)!;
+        maxNodesInBandCol = Math.max(maxNodesInBandCol, colNodes.length);
+        colNodes.forEach((node, rowIdx) => {
+          newPositions.set(node.id, {
+            x: startX + colOrder * colSpacing,
+            y: currentY + rowIdx * rowSpacing,
+          });
         });
       });
-    });
+      currentY += (maxNodesInBandCol - 1) * rowSpacing + bandSpacing;
+    }
 
     setPipeline((prev) => {
       const updatedNodes = prev.nodes.map((n) => ({
         ...n,
         position: newPositions.get(n.id) || n.position || { x: 100, y: 100 },
       }));
+      const updatedNotes = (prev.sticky_notes || []).map((note, idx) => ({
+        ...note,
+        position: {
+          x: startX + (idx % maxColsPerRow) * colSpacing,
+          y: currentY + Math.floor(idx / maxColsPerRow) * 200,
+        },
+      }));
       const updated = {
         ...prev,
         nodes: updatedNodes,
+        sticky_notes: updatedNotes,
       };
       setIsDirty(true);
       pushHistory(updated);
       return updated;
     });
 
-    showToast(`Auto-arranged ${pipeline.nodes.length} nodes into clean columns`);
+    showToast(`Auto-arranged ${pipeline.nodes.length} nodes into clean rows`);
     scheduleFitToView(80);
   }, [pipeline.nodes, pipeline.edges, pushHistory, scheduleFitToView, showToast]);
 
@@ -1257,7 +1291,11 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
   // ── Marquee Box Drag Selection & Pan Handlers ────────────────────────────
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
-    if (target.closest('.node-card-interactive') || target.tagName === 'BUTTON' || target.tagName === 'INPUT') {
+    if (
+      target.closest(
+        '.node-card-interactive, button, input, textarea, select, a, [contenteditable="true"]'
+      )
+    ) {
       return;
     }
 
@@ -2084,24 +2122,91 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                 </button>
               </div>
             ) : (
-              <div
+              <button
+                type="button"
                 onClick={() => {
                   setNameInput(pipeline.name);
                   setIsEditingName(true);
                 }}
+                aria-label={`Rename workflow ${pipeline.name}`}
                 className="flex items-center gap-1.5 cursor-pointer group hover:bg-elevated px-2 py-1 rounded transition-colors min-w-0"
                 title="Click to rename workflow"
               >
                 <span className="text-xs font-mono font-semibold text-content truncate max-w-[160px] whitespace-nowrap">
                   {pipeline.name}
                 </span>
-                <Edit2 className="w-3 h-3 text-content-muted opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
-              </div>
+                <Edit2 className="w-3 h-3 text-content-muted opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-visible:opacity-100 transition-opacity shrink-0" />
+              </button>
             )}
 
             <span className="text-2xs font-mono text-content-muted bg-app px-2 py-0.5 rounded border border-line whitespace-nowrap shrink-0 vf-tnum">
               {pipeline.nodes.length}n
             </span>
+
+            {(() => {
+              const activeNodes = pipeline.nodes.filter((n) => !n.disabled);
+              const connectedIds = new Set<string>();
+              pipeline.edges.forEach((e) => {
+                connectedIds.add(e.from_node);
+                connectedIds.add(e.to_node);
+              });
+              const issues: { nodeId?: string; message: string }[] = [];
+              if (pipeline.nodes.length === 0) {
+                issues.push({ message: 'Add a node to begin' });
+              } else if (activeNodes.length === 0) {
+                issues.push({ message: 'All nodes are bypassed' });
+              } else {
+                const hasProducer = activeNodes.some(
+                  (n) => n.node_type === 'synthesizer' || n.node_type === 'character_voice'
+                );
+                if (!hasProducer) {
+                  issues.push({ message: 'No speech node to render audio' });
+                }
+                if (activeNodes.length > 1) {
+                  activeNodes.forEach((n) => {
+                    if (!connectedIds.has(n.id)) {
+                      issues.push({ nodeId: n.id, message: `${n.name} is disconnected` });
+                    }
+                  });
+                }
+                activeNodes.forEach((n) => {
+                  if (n.node_type === 'asr_transcriber' && n.params.model === 'whisper-large-v3') {
+                    issues.push({
+                      nodeId: n.id,
+                      message: `${n.name} uses external-only whisper-large-v3`,
+                    });
+                  }
+                });
+              }
+              if (issues.length === 0) {
+                return (
+                  <span
+                    className="hidden xl:inline-flex items-center gap-1 text-2xs font-mono px-2 py-0.5 rounded border border-success/30 bg-success/10 text-success whitespace-nowrap shrink-0"
+                    title="Pipeline graph checks passed"
+                  >
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>Ready</span>
+                  </span>
+                );
+              }
+              const first = issues[0];
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (first.nodeId) {
+                      setSelectedNodeIds(new Set([first.nodeId]));
+                    }
+                    showToast(first.message, 'error');
+                  }}
+                  className="inline-flex items-center gap-1 text-2xs font-mono px-2 py-0.5 rounded border border-caution/40 bg-caution/10 text-caution hover:bg-caution/20 whitespace-nowrap shrink-0 transition-colors"
+                  title={issues.map((i) => i.message).join('\n')}
+                >
+                  <AlertCircle className="w-3 h-3" />
+                  <span>{issues.length} {issues.length === 1 ? 'check' : 'checks'}</span>
+                </button>
+              );
+            })()}
 
             {/* Undo / Redo */}
             <div className="flex items-center space-x-0.5 border-l border-line pl-2">
@@ -2238,7 +2343,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                               <div className="truncate font-semibold text-xs text-content">
                                 {tmpl.name}
                               </div>
-                              <div className="text-2xs text-content-muted">{tmpl.category}</div>
+                              <div className="text-2xs text-content-muted leading-snug">
+                                {tmpl.description}
+                              </div>
                             </div>
                           </button>
                         ))
@@ -2521,7 +2628,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
             {/* Canvas Sticky Notes */}
             {(pipeline.sticky_notes || []).map((note) => (
-              <div key={note.id} className="pointer-events-auto">
+              <div key={note.id} className="pointer-events-auto node-card-interactive">
                 <StickyNoteCard
                   note={note}
                   onUpdate={handleUpdateStickyNote}
@@ -2672,7 +2779,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="truncate font-semibold">{tmpl.name}</div>
-                          <div className="text-2xs text-content-muted truncate">{tmpl.category}</div>
+                          <div className="text-2xs text-content-muted truncate">{tmpl.description}</div>
                         </div>
                       </button>
                     ))
@@ -2813,7 +2920,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
         {/* Toast Notification Banner */}
         {toastMessage && (
-          <div className="absolute top-16 right-6 z-50 flex items-center space-x-2 px-3.5 py-2 rounded-md bg-surface border border-line-strong text-content shadow-xl text-xs font-mono animate-in fade-in slide-in-from-top-2 duration-200">
+          <div className="absolute bottom-12 right-5 z-50 flex items-center space-x-2 px-3.5 py-2 rounded-md bg-surface border border-line-strong text-content shadow-xl text-xs font-mono animate-in fade-in slide-in-from-bottom-2 duration-200">
             {toastMessage.type === 'error' ? (
               <AlertCircle className="w-4 h-4 text-danger shrink-0" />
             ) : (
@@ -2912,7 +3019,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                   </div>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setShowShortcutsModal(false)}
+                  aria-label="Close shortcuts guide"
                   className="p-1.5 rounded-lg text-content-secondary hover:text-content hover:bg-elevated transition-colors"
                 >
                   <X className="w-4 h-4" />

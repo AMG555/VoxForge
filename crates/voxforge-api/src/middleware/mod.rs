@@ -266,7 +266,7 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
             )
         } else {
             HeaderValue::from_static(
-                "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; media-src 'self' blob: data:; connect-src 'self' ws: wss: http: https:; img-src 'self' data: https:;"
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; media-src 'self' blob: data:; connect-src 'self' blob: data: ws: wss: http: https:; img-src 'self' data: https:;"
             )
         },
     );

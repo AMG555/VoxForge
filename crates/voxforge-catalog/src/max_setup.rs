@@ -1,13 +1,13 @@
 //! Hardware-tier aware "max setup" planning.
 //!
 //! Normal users should not have to compare 23 catalogue rows to build a usable
-//! stack. The planner picks the highest-fidelity models that actually fit the
-//! detected hardware tier, always covers speech synthesis, transcription and
-//! voice activity detection, keeps a native Piper fallback for non-minimal
-//! hosts, and fills the remaining tier budget with the highest-ranked
-//! compatible models. Models already installed anywhere on the machine stay in
-//! the plan as `installed`, so the one-click installer only downloads what is
-//! missing.
+//! stack — or burn gigabytes downloading duplicate TTS engines. The planner
+//! picks a lean, non-redundant set that fits the detected hardware tier: one
+//! best-fit primary TTS, one best-fit ASR, one tiny voice activity detector,
+//! and (on Tier 2+) one small native Piper fallback when the primary TTS is not
+//! already native Piper. Models already installed anywhere on the machine stay
+//! in the plan as `installed`, so the one-click installer only downloads what
+//! is missing.
 
 use serde::{Deserialize, Serialize};
 use voxforge_hardware::{HardwareProfile, HardwareTier};
@@ -55,13 +55,13 @@ pub fn hardware_tier_label(tier: HardwareTier) -> &'static str {
     }
 }
 
-/// Maximum number of models a tier's max setup should include.
+/// Maximum number of models a tier's lean recommended setup includes.
+/// One best-fit engine per role (TTS, ASR, VAD, plus a tiny native Piper
+/// fallback on Tier 2+) avoids burning gigabytes on redundant duplicate models.
 pub fn max_models_for_tier(tier: HardwareTier) -> usize {
     match tier {
         HardwareTier::Tier1Minimal => 3,
-        HardwareTier::Tier2Standard => 4,
-        HardwareTier::Tier3Pro => 5,
-        HardwareTier::Tier4Enterprise => 7,
+        HardwareTier::Tier2Standard | HardwareTier::Tier3Pro | HardwareTier::Tier4Enterprise => 4,
     }
 }
 
@@ -275,53 +275,12 @@ pub fn build_max_setup_plan(
         );
     }
 
-    // 5. When restricted licences were explicitly acknowledged, make the
-    //    opt-in meaningful: give the highest-ranked eligible restricted or
-    //    unknown-licence model the first remaining slot before filling the
-    //    rest with permissive models.
-    if include_restricted && selected.len() < cap {
-        if let Some(item) = eligible.iter().find(|item| {
-            item.requires_license_acknowledgment()
-                && !selected.iter().any(|entry| entry.item.id == item.id)
-        }) {
-            let reason = format!(
-                "Acknowledged {} model selected as an opt-in extra for maximum capability on {} (rank {}).",
-                quality_label(item.quality_tier),
-                tier_label,
-                item.quality_rank
-            );
-            selected.push(Selection {
-                item: item.clone(),
-                role: "extra".to_string(),
-                reason,
-            });
-        }
-    }
-
-    // 6. Fill the remaining tier budget with the highest-ranked compatible
-    //    models not already selected.
-    for item in &eligible {
-        if selected.len() >= cap {
-            break;
-        }
-        let already = selected.iter().any(|entry| entry.item.id == item.id);
-        if already {
-            continue;
-        }
-        let role = "extra";
-        let reason = format!(
-            "Additional top-ranked {} model for maximum capability on {} ({}, rank {}).",
-            format!("{:?}", item.model_type).to_ascii_lowercase(),
-            tier_label,
-            quality_label(item.quality_tier),
-            item.quality_rank
-        );
-        selected.push(Selection {
-            item: item.clone(),
-            role: role.to_string(),
-            reason,
-        });
-    }
+    // 5. Lean by default: do NOT stuff duplicate multi-GB TTS or ASR engines
+    //    into the one-click plan. Additional specialized engines remain
+    //    available individually in the Model Catalog so users never burn disk
+    //    space on unwanted downloads. When `include_restricted` is true, step 1
+    //    already promotes the highest-ranked acknowledged TTS (e.g. OmniVoice)
+    //    into the single primary `tts` slot instead of piling a second TTS on top.
 
     let entries: Vec<MaxSetupEntry> = selected
         .into_iter()
@@ -631,15 +590,23 @@ mod tests {
     }
 
     #[test]
-    fn tier3_gpu_uses_flagship_and_respects_budget() {
+    fn tier3_gpu_uses_flagship_without_redundant_extras() {
         let hw = hardware(HardwareTier::Tier3Pro, 16384, 4096);
         let plan = build_max_setup_plan(sample_catalog(), &hw, true);
-        assert_eq!(plan.max_models, 5);
-        assert_eq!(plan.items.len(), 5);
+        assert_eq!(plan.max_models, 4);
+        assert_eq!(
+            ids(&plan),
+            vec![
+                "omnivoice-base",
+                "whisper-small",
+                "silero-vad",
+                "piper-en-lessac-medium"
+            ]
+        );
         assert_eq!(plan.items[0].model.id, "omnivoice-base");
         assert_eq!(plan.items[0].model.status, ModelStatus::Installed);
         assert_eq!(plan.installed_count, 1);
-        assert_eq!(plan.missing_count, 4);
+        assert_eq!(plan.missing_count, 3);
         assert!(plan.missing_bytes < plan.total_bytes);
         assert!(plan.skipped_restricted_ids.is_empty());
         assert!(!missing_model_ids(&plan).contains(&"omnivoice-base".to_string()));
@@ -666,49 +633,38 @@ mod tests {
     }
 
     #[test]
-    fn acknowledged_restricted_model_is_surfaced_on_cpu_only_tier3() {
-        let hw = hardware(HardwareTier::Tier3Pro, 16384, 0);
-        let mut catalog = sample_catalog();
-        catalog.push(item(
-            "supertonic-3",
-            ModelType::Tts,
-            "onnx_runtime",
-            1024,
-            0,
-            60,
-            &["en"],
-        ));
-        // Mark the low-rank ONNX model as restricted.
-        catalog.last_mut().unwrap().license_risk = crate::models::LicenseRisk::Restricted;
-
-        let default_plan = build_max_setup_plan(catalog.clone(), &hw, false);
+    fn acknowledged_restricted_model_replaces_primary_tts_without_duplicating() {
+        let hw = hardware(HardwareTier::Tier3Pro, 16384, 4096);
+        let default_plan = build_max_setup_plan(sample_catalog(), &hw, false);
         assert!(default_plan
             .skipped_restricted_ids
-            .contains(&"supertonic-3".to_string()));
+            .contains(&"omnivoice-base".to_string()));
         assert!(default_plan
             .items
             .iter()
             .all(|entry| entry.model.license_risk == crate::models::LicenseRisk::Permissive));
+        assert_eq!(default_plan.items[0].model.id, "chatterbox-multilingual");
 
-        let acked_plan = build_max_setup_plan(catalog, &hw, true);
+        let acked_plan = build_max_setup_plan(sample_catalog(), &hw, true);
         assert!(acked_plan.skipped_restricted_ids.is_empty());
-        assert!(acked_plan
-            .items
-            .iter()
-            .any(|entry| entry.model.id == "supertonic-3"));
+        assert_eq!(acked_plan.items[0].model.id, "omnivoice-base");
+        assert_eq!(
+            acked_plan
+                .items
+                .iter()
+                .filter(|entry| entry.role == "tts")
+                .count(),
+            1
+        );
     }
 
     #[test]
-    fn tier4_includes_three_top_extras() {
+    fn tier4_stays_lean_with_one_model_per_role() {
         let hw = hardware(HardwareTier::Tier4Enterprise, 32768, 8192);
         let plan = build_max_setup_plan(sample_catalog(), &hw, true);
-        assert_eq!(plan.max_models, 7);
-        assert_eq!(plan.items.len(), 7);
-        let extra_roles = plan
-            .items
-            .iter()
-            .filter(|entry| entry.role == "extra")
-            .count();
-        assert_eq!(extra_roles, 3);
+        assert_eq!(plan.max_models, 4);
+        assert_eq!(plan.items.len(), 4);
+        let roles: Vec<&str> = plan.items.iter().map(|e| e.role.as_str()).collect();
+        assert_eq!(roles, vec!["tts", "asr", "vad", "baseline"]);
     }
 }

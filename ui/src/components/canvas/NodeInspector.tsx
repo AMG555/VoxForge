@@ -834,12 +834,12 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 aria-label="ASR model engine"
                 searchable={false}
                 size="sm"
-                value={node.params.model || 'whisper-large-v3'}
+                value={node.params.model || 'whisper-base'}
                 onChange={(v) => handleChange('model', v)}
                 options={[
-                  { value: 'whisper-large-v3', label: 'Whisper Large v3 (Studio Accuracy)' },
-                  { value: 'whisper-base', label: 'Whisper Base (Low Latency)' },
-                  { value: 'web-speech-native', label: 'Browser Native Web Speech' },
+                  { value: 'whisper-base', label: 'Whisper Base (Local / Low Latency)' },
+                  { value: 'whisper-small', label: 'Whisper Small (Local / Higher Accuracy)' },
+                  { value: 'whisper-large-v3', label: 'Whisper Large v3 (External API Only)' },
                 ]}
               />
             </div>

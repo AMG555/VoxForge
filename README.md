@@ -6,10 +6,10 @@
 
 **Rust-first Tauri studio for local speech synthesis, optional neural sidecar cloning & 130+ Edge-TTS locales**
 
-[![Download VoxForge](https://img.shields.io/badge/⬇️_Download-VoxForge_v0.14.3-20bf6b?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyem0tMiAxNWwtNS01IDEuNDEtMS40MUwxMCAxNC4xN2w3LjU5LTcuNTlMMTkgOGwtOSA5eiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/AMG555/VoxForge/releases/latest)
-[![Release](https://img.shields.io/badge/Release-v0.14.3-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
+[![Download VoxForge](https://img.shields.io/badge/⬇️_Download-VoxForge_v0.14.4-20bf6b?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyem0tMiAxNWwtNS01IDEuNDEtMS40MUwxMCAxNC4xN2w3LjU5LTcuNTlMMTkgOGwtOSA5eiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/AMG555/VoxForge/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.14.4-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
 
-[![Status](https://img.shields.io/badge/Status-Public_Beta_v0.14.3-orange.svg)](docs/architecture.md)
+[![Status](https://img.shields.io/badge/Status-Public_Beta_v0.14.4-orange.svg)](docs/architecture.md)
 [![License](https://img.shields.io/badge/License-AGPL_3.0-blue.svg)](#license)
 [![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange.svg)](https://www.rust-lang.org)
 [![Desktop](https://img.shields.io/badge/Desktop-Tauri_v2_%2B_React_19-61dafb.svg)](https://v2.tauri.app)
@@ -31,7 +31,7 @@
 ---
 
 > [!NOTE]
-> **Public Beta v0.14.3 — Know what runs locally vs cloud**  
+> **Public Beta v0.14.4 — Know what runs locally vs cloud**  
 > Core runtime needs no Python (`Native Rust Core` + resident native Piper C++ worker). **Edge-TTS** relays text to Microsoft online (first-use disclosure shown in UI). **Neural cloning** requires a ready, cloning-capable optional Python sidecar (OmniVoice, Chatterbox-Turbo, CosyVoice, F5-TTS, gated Pocket TTS, or isolated VoxCPM2) — requests fail closed otherwise unless `allow_tone_match: true` opts into non-neural Tone Match. Restricted/non-commercial weights and IndicF5 (`VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1`) are never bundled and require explicit license acknowledgment; IndicF5 runs a sidecar-owned inline runtime (never mirror Python code). Legacy ID `qwen3-tts` displays as **VoxForge Studio Engine**. Auto-updater checks GitHub Releases unless `VOXFORGE_DISABLE_UPDATE_CHECK=1`. No telemetry, no tracking.
 
 ---
@@ -80,7 +80,7 @@ Full documentation mirroring every workflow, engine, and API route is available 
 | :---: | :---: |
 | ![Voice Lab with studio controls, auto-detect language selector, and voice roster](assets/screenshots/voice-lab.png) | ![Model Catalog showing local runtimes, hardware fit filters, and Verified badges](assets/screenshots/catalog.png) |
 
-Both screenshots were captured from the `v0.14.3` UI build on Windows 11.
+Both screenshots were captured from the `v0.14.4` UI build on Windows 11.
 The left panel shows Voice Lab with the searchable voice roster, auto-detect language
 bar, and single primary action; the right panel shows Model Catalog with local runtime
 telemetry, quality/hardware filters, and digest-backed `Verified` badges. Measured
@@ -102,6 +102,23 @@ Install the `voxforge` CLI and browser studio into system PATH or cleanly remove
 > **What the 1-line terminal installers install:** the `voxforge` CLI with license/third-party notices, plus PATH and browser-studio shortcuts. Launch the browser studio with `voxforge serve --open`. Native desktop binaries ship in the Windows Setup/ZIP and the macOS/Linux release tarballs.
 >
 > **Need to delete models and voice profiles too?** Pass `-PurgeData` (Windows PowerShell: `.\scripts\uninstall.ps1 -PurgeData`) or `--purge-data` (Linux/macOS: `./scripts/uninstall.sh --purge-data`).
+
+---
+
+## Why VoxForge? (Comparison)
+
+Factual comparison against common cloud and self-hosted TTS workflows:
+
+| Capability | **VoxForge** | ElevenLabs (Cloud) | Coqui XTTS v2 | Standalone Piper / Kokoro |
+| :--- | :--- | :--- | :--- | :--- |
+| **Offline Local Synthesis** | Yes — native Piper C++ ONNX (zero Python) | No (cloud only) | Yes (Python + PyTorch) | Yes |
+| **Desktop App + Studio UI** | Native Tauri v2 + embedded React 19 UI | Web app only | CLI / community UIs | CLI / separate wrappers |
+| **OpenAI-Compatible TTS API** | Built-in (`/v1/audio/speech`, stream, WS) | Own API schema | Requires wrapper | Requires wrapper |
+| **AI Agent / MCP Server** | Built-in 19-tool MCP (`stdio` + HTTP) | Separate MCP packages | No | No |
+| **Voice Cloning** | Optional neural sidecar (fail-closed) | Built-in (cloud) | Built-in (unmaintained) | No (preset voices) |
+| **Multilingual Coverage** | 130+ Edge-TTS locales + 23-script routing | 30+ languages | 17 languages | Limited per voicepack |
+| **DSP Mastering & Timeline** | LUFS norm, limiter, multi-track & DAG canvas | Basic editor | No | No |
+| **Cost / License** | Free · `AGPL-3.0-only` | Paid subscription | Unmaintained repo (CPML) | MIT / Apache-2.0 |
 
 ---
 
@@ -393,12 +410,12 @@ Recommended Engines: qwen3-tts, kokoro, piper-tts, edge-tts
 
 ## Visual Pipeline Nodes
 
-The visual workflow editor (`ui/`) supports real-time DAG composition:
+The visual workflow editor (`ui/`) supports DAG composition across **15 node types** with live pre-flight checks (`Ready` / `N checks`), wrapped auto-arrange, undo/redo, and multi-project persistence:
 
-- **Text Input / Ingestion**: Raw text, Markdown parser, SSML injector, Document chunker.
-- **Voice Allocation**: Regex-based speaker detection (`Alice: ...`, `Bob: ...`), dynamic voice assigner.
-- **Audio Processing**: Pitch shift, tempo scale, stereo panning, dynamic range compressor.
-- **Assembly**: Concatenation with configurable crossfades, background music ducking, stem export.
+- **Ingestion & Parsing**: `TextInput`, `DocumentChunker`, `SpeakerParser`, `AsrTranscriber`, `Diarization`.
+- **Voices & Synthesis**: `CharacterVoice`, `VoiceAssigner`, `Synthesizer`, `VoiceConversion` (WSOLA pitch shifting).
+- **Audio & DSP**: `AudioFilter`, `AudioTimeStretch`, `AudioMerge`, `AudioMux`, `Watermark`.
+- **Output**: `OutputSink`.
 
 ---
 
@@ -428,7 +445,8 @@ voxforge/
 │   ├── voxforge-catalog/        # Open-weights model catalog & hardware validation
 │   ├── voxforge-mcp/            # Model Context Protocol JSON-RPC 2.0 stdio server
 │   ├── voxforge-api/            # Axum REST & WebSocket server, OpenAPI 3.1, metrics
-│   └── voxforge-cli/            # Unified CLI binary (serve, synth, hardware, bench, ab-test, mcp)
+│   ├── voxforge-cli/            # Unified CLI binary (serve, synth, hardware, bench, ab-test, mcp)
+│   └── voxforge-desktop/        # Native Tauri v2 desktop shell (embeds voxforge-api)
 └── ui/                         # React 19 + TypeScript + Tailwind UI
 ```
 
@@ -470,6 +488,37 @@ VoxForge treats audio generation security with rigor:
 - **Rate Limiting**: Configurable token bucket rate limiting prevents denial-of-service on local inference engines.
 
 To report security vulnerabilities, please contact `amgt503@gmail.com`.
+
+---
+
+## Frequently Asked Questions
+
+**Does VoxForge require Python?**  
+No. Core server, desktop app, Edge-TTS, DSP mastering, and native Piper C++ ONNX synthesis run without Python. Python is only used for optional neural cloning/ASR sidecars (OmniVoice, Kokoro-82M, Whisper, opt-in IndicF5).
+
+**Is VoxForge completely offline?**  
+Local synthesis with Piper ONNX, Kokoro-82M, and installed neural sidecars runs fully offline on your machine. **Edge-TTS** relays text to Microsoft's online service and displays a first-use disclosure before sending anything.
+
+**Can I drop VoxForge into apps using OpenAI's TTS SDK?**  
+Yes. Point `base_url` to `http://localhost:8080/v1` and call `/v1/audio/speech` (plus `/v1/audio/speech/stream` and WebSocket `/v1/audio/speech/ws`). Loopback requests need no API key unless `VOXFORGE_API_KEY` is configured.
+
+**Why does voice cloning return an error instead of speaking?**  
+Cloning fails closed (`HTTP 503` when no cloning-capable neural sidecar is ready, `HTTP 404` for an unknown profile ID), so VoxForge never silently fakes a cloned voice. Pass `allow_tone_match: true` only when you intentionally want non-neural DSP Tone Match.
+
+**Which models should I install for my PC?**  
+Open **Catalog → Max setup**. VoxForge profiles your CPU, RAM, and GPU and recommends a lean non-redundant set (`3–4` models: 1 TTS, 1 Whisper ASR, 1 tiny Silero VAD, and 1 Piper fallback on Tier 2+) to save disk space.
+
+**Is VoxForge free to use?**  
+Yes. VoxForge source is licensed under `AGPL-3.0-only`. Downloaded model weights keep their own upstream licenses; restricted/non-commercial models are excluded by default unless explicitly acknowledged.
+
+---
+
+## Community & Support
+
+If VoxForge is useful in your workflow:
+- **Star the repository** so others searching for local-first Rust TTS & MCP tools can find it.
+- Share voice samples, setups, and feature ideas in [GitHub Discussions](https://github.com/AMG555/VoxForge/discussions).
+- Report bugs or submit fixes via [Issues](https://github.com/AMG555/VoxForge/issues) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 

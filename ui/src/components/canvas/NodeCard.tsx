@@ -363,7 +363,7 @@ export const NodeCard: React.FC<NodeCardProps> = ({
         )}
         {node.node_type === 'asr_transcriber' && (
           <div className="text-2xs flex items-center justify-between gap-2">
-            <span className="truncate">{node.params.model || 'whisper-large-v3'}</span>
+            <span className="truncate">{node.params.model || 'whisper-base'}</span>
             <span className="text-content-muted uppercase shrink-0">{node.params.language || 'auto'}</span>
           </div>
         )}

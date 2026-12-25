@@ -1029,9 +1029,9 @@ export const NATIVE_LANGUAGE_SAMPLES: Record<string, string> = {
   'en-gb':
     'Good morning from London. Notice how naturally clear consonants and balanced studio cadence bring long-form narration to life.',
   'en-in':
-    'Welcome to VoxForge Studio. Our neural synthesis engine renders crisp, warm, and natural Indian English cadence with zero latency.',
+    'Welcome to VoxForge Studio. Our neural synthesis engine renders crisp, warm, and natural Indian English cadence for low-latency local playback.',
   'en-au':
-    'G’day! Welcome to the studio — notice how relaxed inflection and clear acoustics keep conversational narration effortless.',
+    'G’day! Welcome to the studio — notice how relaxed inflection and clear acoustics keep conversational narration easy to follow.',
   ml: 'പ്രഭാതവെയിലിൽ തിളങ്ങുന്ന മുറിയിലേക്ക് നോക്കി അവൻ സന്തോഷത്തോടെ പറഞ്ഞു, ഈ ശബ്ദം വളരെ വ്യക്തവും സ്വാഭാവികവുമാണ്.',
   hi: 'सुबह की सुनहरी धूप में कमरे की खूबसूरती देखकर उसने मुस्कुराते हुए कहा, यह आवाज़ बिल्कुल स्वाभाविक और स्पष्ट लग रही है।',
   ta: 'காலை இளவெயில் அறையைப் பொன்னிறமாக்கும் அழகைப் பார்த்து, இந்தக் குரல் மிகவும் இயல்பாகவும் தெளிவாகவும் ஒலிக்கிறது என்று அவர் கூறினார்.',

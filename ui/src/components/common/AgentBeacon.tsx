@@ -281,7 +281,7 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
               <a
                 href={serverUrl ? `${serverUrl}/docs` : '/docs'}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="text-2xs text-content-secondary hover:text-content flex items-center space-x-1"
               >
                 <span>API Docs</span>

@@ -12,29 +12,29 @@ interface StickyNoteCardProps {
 
 const colorStyles = {
   amber: {
-    card: 'bg-surface border-line-strong text-content',
+    card: 'bg-surface border-line-strong border-l-2 border-l-brand text-content',
     header: 'bg-well border-line text-content-secondary',
-    accent: 'text-content-muted',
+    accent: 'text-brand',
   },
   sky: {
-    card: 'bg-surface border-line text-content',
+    card: 'bg-surface border-line border-l-2 border-l-sky-400/70 text-content',
     header: 'bg-well border-line text-content-secondary',
-    accent: 'text-content-muted',
+    accent: 'text-sky-400',
   },
   emerald: {
-    card: 'bg-surface border-line text-content',
+    card: 'bg-surface border-line border-l-2 border-l-success text-content',
     header: 'bg-well border-line text-content-secondary',
-    accent: 'text-content-muted',
+    accent: 'text-success',
   },
   purple: {
-    card: 'bg-surface border-line text-content',
+    card: 'bg-surface border-line border-l-2 border-l-violet-400/70 text-content',
     header: 'bg-well border-line text-content-secondary',
-    accent: 'text-content-muted',
+    accent: 'text-violet-400',
   },
   rose: {
-    card: 'bg-surface border-line text-content',
+    card: 'bg-surface border-line border-l-2 border-l-danger text-content',
     header: 'bg-well border-line text-content-secondary',
-    accent: 'text-content-muted',
+    accent: 'text-danger',
   },
 };
 
@@ -74,22 +74,25 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
           {isEditing ? (
             <input
               type="text"
+              aria-label="Sticky note title"
               value={note.title}
               onChange={(e) => onUpdate({ ...note, title: e.target.value })}
               onBlur={() => setIsEditing(false)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') setIsEditing(false);
+                if (e.key === 'Enter' || e.key === 'Escape') setIsEditing(false);
               }}
               autoFocus
               className="bg-well border border-line rounded px-1.5 py-0.5 text-xs text-content font-mono focus:outline-none w-36"
             />
           ) : (
-            <span
+            <button
+              type="button"
               onClick={() => setIsEditing(true)}
-              className="text-xs font-semibold font-mono truncate cursor-pointer hover:underline"
+              className="text-xs font-semibold font-mono truncate cursor-pointer hover:underline text-left"
+              title="Click to edit note title"
             >
               {note.title || 'Note'}
-            </span>
+            </button>
           )}
         </div>
 
@@ -97,6 +100,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
           <button
             type="button"
             onClick={handleNextColor}
+            aria-label={`Cycle note color (current: ${note.color})`}
             className="p-1 rounded hover:bg-elevated text-content-muted hover:text-content transition-colors"
             title="Cycle note color"
           >
@@ -104,6 +108,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
           </button>
           <button
             type="button"
+            aria-label="Delete note"
             onClick={(e) => {
               e.stopPropagation();
               onDelete(note.id);

@@ -241,6 +241,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           <input
             ref={inputRef}
             type="text"
+            aria-label="Search commands, workspaces, and voices"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Jump to workspace, voice, or action…"

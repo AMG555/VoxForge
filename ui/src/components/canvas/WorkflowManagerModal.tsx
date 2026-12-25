@@ -211,6 +211,7 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
             </label>
 
             <button
+              type="button"
               onClick={handleCreateNew}
               className="vf-btn vf-btn-primary h-7 px-3 font-mono"
             >
@@ -219,7 +220,9 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
             </button>
 
             <button
+              type="button"
               onClick={onClose}
+              aria-label="Close workflow manager"
               className="p-1.5 rounded-lg text-content-muted hover:text-content hover:bg-elevated transition-colors"
             >
               <X className="w-4 h-4" />
@@ -230,9 +233,9 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
         {/* Toolbar Filter */}
         <div className="px-6 py-3 border-b border-line bg-surface flex flex-wrap items-center justify-between gap-3 shrink-0">
           {modalNotice && (
-            <div className="w-full text-xs font-mono text-content-secondary bg-well border border-line px-3 py-1.5 rounded flex items-center justify-between">
+            <div className="w-full text-xs font-mono text-content-secondary bg-well border border-line px-3 py-1.5 rounded flex items-center justify-between" role="status">
               <span>{modalNotice}</span>
-                <button onClick={() => setModalNotice(null)} className="text-content-secondary hover:text-content">
+                <button type="button" onClick={() => setModalNotice(null)} aria-label="Dismiss notice" className="text-content-secondary hover:text-content">
                 <X className="w-3 h-3" />
               </button>
             </div>
@@ -243,6 +246,7 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              aria-label="Search workflows"
               placeholder="Search workflows, tags, categories..."
               className="vf-input h-8 pl-8 pr-3 text-xs font-mono"
             />
@@ -252,6 +256,8 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
             {categories.map((cat) => (
               <button
                 key={cat}
+                type="button"
+                aria-pressed={selectedCategory === cat}
                 onClick={() => setSelectedCategory(cat)}
                 className={`px-2.5 py-1 rounded-md text-2xs font-mono transition-colors ${
                   selectedCategory === cat
@@ -267,14 +273,33 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
 
         {/* Workflow Grid */}
         <div className="p-6 overflow-y-auto flex-1 grid grid-cols-1 md:grid-cols-2 gap-4">
+          {filteredWorkflows.length === 0 && (
+            <div className="col-span-full py-12 text-center space-y-3 border border-dashed border-line rounded-lg bg-well">
+              <p className="text-xs font-mono text-content-secondary">
+                No workflows match the current search or category filter.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSelectedCategory('All');
+                }}
+                className="vf-btn h-7 px-3 text-xs"
+              >
+                Clear filters
+              </button>
+            </div>
+          )}
           {filteredWorkflows.map((w) => {
             const isActive = w.id === activeWorkflowId;
             const isEditingThis = editingId === w.id;
+            const isConfirmingDelete = confirmDeleteId === w.id;
 
             return (
               <div
                 key={w.id}
                 onClick={() => {
+                  if (isEditingThis) return;
                   onSelectWorkflow(w.id);
                   onClose();
                 }}
@@ -302,6 +327,7 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
                       <input
                         type="text"
                         value={editNameInput}
+                        aria-label="Workflow name"
                         onChange={(e) => setEditNameInput(e.target.value)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') saveEditing(w.id, e as any);
@@ -311,12 +337,16 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
                         className="vf-input h-7 px-2 text-xs font-mono"
                       />
                       <button
+                        type="button"
+                        aria-label="Save workflow name"
                         onClick={(e) => saveEditing(w.id, e)}
                         className="p-1 text-content-secondary hover:text-content"
                       >
                         <Check className="w-3.5 h-3.5" />
                       </button>
                       <button
+                        type="button"
+                        aria-label="Cancel rename"
                         onClick={(e) => {
                           e.stopPropagation();
                           setEditingId(null);
@@ -328,12 +358,22 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
                     </div>
                   ) : (
                     <div className="flex items-center space-x-2">
-                      <h3 className="font-semibold text-content text-sm truncate">
-                        {w.name}
-                      </h3>
                       <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectWorkflow(w.id);
+                          onClose();
+                        }}
+                        className="font-semibold text-content text-sm truncate text-left hover:underline focus-visible:underline"
+                      >
+                        {w.name}
+                      </button>
+                      <button
+                        type="button"
                         onClick={(e) => startEditing(w, e)}
-                        className="opacity-0 group-hover:opacity-100 p-1 rounded text-content-muted hover:text-content transition-opacity"
+                        aria-label={`Rename ${w.name}`}
+                        className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 focus:opacity-100 p-1 rounded text-content-muted hover:text-content transition-opacity shrink-0"
                         title="Rename"
                       >
                         <Edit2 className="w-3 h-3" />
@@ -380,14 +420,18 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
 
                   <div className="flex items-center space-x-1">
                     <button
+                      type="button"
                       onClick={(e) => handleDuplicate(w.id, e)}
+                      aria-label={`Duplicate ${w.name}`}
                       className="p-1 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
                       title="Duplicate workflow"
                     >
                       <Copy className="w-3.5 h-3.5" />
                     </button>
                     <button
+                      type="button"
                       onClick={(e) => handleExport(w, e)}
+                      aria-label={`Export ${w.name} as JSON`}
                       className="p-1 rounded hover:bg-elevated text-content-secondary hover:text-content transition-colors"
                       title="Export JSON"
                     >
@@ -395,16 +439,25 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
                     </button>
                     {workflows.length > 1 && (
                       <button
+                        type="button"
                         onClick={(e) => handleDelete(w.id, w.name, e)}
-                        className="p-1 rounded hover:bg-danger/10 text-content-muted hover:text-danger transition-colors"
-                        title="Delete workflow"
+                        aria-label={isConfirmingDelete ? `Confirm delete ${w.name}` : `Delete ${w.name}`}
+                        className={`px-1.5 py-1 rounded flex items-center gap-1 transition-colors ${
+                          isConfirmingDelete
+                            ? 'bg-danger/15 text-danger border border-danger/40 text-2xs font-semibold'
+                            : 'hover:bg-danger/10 text-content-muted hover:text-danger'
+                        }`}
+                        title={isConfirmingDelete ? 'Click again to confirm deletion' : 'Delete workflow'}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
+                        {isConfirmingDelete && <span>Confirm</span>}
                       </button>
                     )}
                     <div className="w-px h-3 bg-line mx-1" />
                     <button
-                      onClick={() => {
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
                         onSelectWorkflow(w.id);
                         onClose();
                       }}

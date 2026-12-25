@@ -88,7 +88,7 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
             }}
             className="p-1 rounded text-content-secondary hover:text-content"
             title={isExpanded ? 'Collapse Drawer' : 'Expand Drawer'}
-            aria-label={isExpanded ? 'Collapse drawer' : 'Expand drawer'}
+            aria-label={isExpanded ? 'Collapse execution telemetry' : 'Expand execution telemetry'}
           >
             {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
           </button>

@@ -1,6 +1,6 @@
 # VoxForge API Specification
 
-**Version:** 0.14.3  
+**Version:** 0.14.4  
 **OpenAPI Specification:** 3.1.0  
 **Protocol:** HTTPS / WSS  
 **Base URL:** `http://localhost:8080` (Default Local)
@@ -353,7 +353,7 @@ Returns quick liveness status:
 {
   "status": "healthy",
   "service": "voxforge",
-  "version": "0.14.3",
+  "version": "0.14.4",
   "neural_sidecar": { "running": false }
 }
 ```
@@ -1151,9 +1151,9 @@ Uninstalls catalogue-managed local model weights, freeing host storage. Returns 
 
 ### `GET /v1/catalog/max-setup`
 
-Computes a one-click max-setup plan tailored to the host hardware tier (`TIER_1_MINIMAL` to `TIER_4_ENTERPRISE`). The planner picks the highest-fidelity model for TTS, ASR, and VAD that fits the tier (Tier 1 restricts itself to runtimes that do not require Python; Tier 2+ includes a native Piper fallback), then fills the tier budget (3/4/5/7 models) with the highest-ranked compatible extras. Models already installed anywhere on the system remain in the plan as `installed`.
+Computes a one-click lean setup plan tailored to the host hardware tier (`TIER_1_MINIMAL` to `TIER_4_ENTERPRISE`). The planner picks one best-fit engine per role — TTS, ASR, and VAD (Tier 1 restricts itself to runtimes that do not require Python; Tier 2+ adds a small native Piper fallback when the primary TTS is not already Piper) — with a cap of 3/4/4/4 models so users never burn disk space downloading duplicate engines. Models already installed anywhere on the system remain in the plan as `installed`.
 
-Restricted/unknown-licence models are excluded by default and listed in `skipped_restricted_ids`. Pass `?acknowledge_license=true` (alias `acknowledgeLicense`) to include them after explicit license acknowledgment.
+Restricted/unknown-licence models are excluded by default and listed in `skipped_restricted_ids`. Pass `?acknowledge_license=true` (alias `acknowledgeLicense`) to promote an acknowledged restricted model into the primary TTS slot instead of stacking a second TTS engine on top.
 
 #### Response (`200 OK`)
 ```json
@@ -1161,12 +1161,12 @@ Restricted/unknown-licence models are excluded by default and listed in `skipped
   "tier": "TIER_3_PRO",
   "tier_label": "Tier 3 Pro",
   "title": "Tier 3 Pro max setup",
-  "summary": "1 of 5 recommended models for Tier 3 Pro already installed · 4 to download (1.5 GB). 2 restricted models excluded pending license acknowledgment.",
-  "max_models": 5,
-  "total_bytes": 3912187904,
+  "summary": "1 of 4 recommended models for Tier 3 Pro already installed · 3 to download (1.5 GB). 2 restricted models excluded pending license acknowledgment.",
+  "max_models": 4,
+  "total_bytes": 2440000000,
   "missing_bytes": 1600000000,
   "installed_count": 1,
-  "missing_count": 4,
+  "missing_count": 3,
   "skipped_restricted_ids": ["omnivoice-base", "f5-tts-v1"],
   "items": [
     {

@@ -226,6 +226,9 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
       role="dialog"
       aria-modal="true"
       aria-labelledby="vf-pronunciation-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div className="bg-surface border border-line rounded-lg shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col font-mono text-xs overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
@@ -245,6 +248,7 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             aria-label="Close pronunciation lexicon"
             className="vf-icon-btn h-8 w-8 text-content-muted hover:text-content"
@@ -264,8 +268,9 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
-                <label className="text-2xs text-content-secondary block mb-1">Original Term / Word</label>
+                <label htmlFor="vf-lex-term" className="text-2xs text-content-secondary block mb-1">Original Term / Word</label>
                 <input
+                  id="vf-lex-term"
                   type="text"
                   value={term}
                   onChange={(e) => setTerm(e.target.value)}
@@ -275,8 +280,9 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
                 />
               </div>
               <div>
-                <label className="text-2xs text-content-secondary block mb-1">Pronounce As (Respelling)</label>
+                <label htmlFor="vf-lex-replacement" className="text-2xs text-content-secondary block mb-1">Pronounce As (Respelling)</label>
                 <input
+                  id="vf-lex-replacement"
                   type="text"
                   value={replacement}
                   onChange={(e) => setReplacement(e.target.value)}
@@ -287,9 +293,10 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
               </div>
             </div>
             <div>
-              <label className="text-2xs text-content-secondary block mb-1">Optional Note / Language Scope</label>
+              <label htmlFor="vf-lex-note" className="text-2xs text-content-secondary block mb-1">Optional Note / Language Scope</label>
               <div className="flex items-center space-x-2">
                 <input
+                  id="vf-lex-note"
                   type="text"
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
@@ -381,6 +388,7 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
               />
             </div>
             <textarea
+              aria-label="Lexicon import content"
               value={importText}
               onChange={(e) => setImportText(e.target.value)}
               placeholder="Paste a PLS (W3C pronunciation lexicon) or JSON lexicon here…"
@@ -423,6 +431,7 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
               </button>
             </div>
             <input
+              aria-label="Test sentence for pronunciation normalization"
               type="text"
               value={testText}
               onChange={(e) => setTestText(e.target.value)}
@@ -469,7 +478,9 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
                         {item.note && <p className="text-2xs text-content-muted truncate mt-0.5">{item.note}</p>}
                     </div>
                     <button
+                      type="button"
                       onClick={() => handleDelete(item.term)}
+                      aria-label={`Delete rule for ${item.term}`}
                       className="p-1 rounded text-content-muted hover:text-danger hover:bg-danger/10 transition-colors ml-2"
                       title="Delete rule"
                     >
@@ -485,6 +496,7 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
         {/* Footer */}
         <div className="px-5 py-3 border-t border-line bg-well flex items-center justify-end shrink-0">
           <button
+            type="button"
             onClick={onClose}
             className="vf-btn h-7 px-3"
           >

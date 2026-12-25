@@ -1241,21 +1241,23 @@ impl PipelineExecutor {
                     .and_then(|w| w.as_f64())
                     .unwrap_or(0.5) as f32;
 
+                let sample_rate = ctx.sample_rate.max(8000);
                 let process_samples = |samples: &mut [i16]| {
                     // 1. Apply harmonic warmth to shift vocal timbre
                     voxforge_audio::dsp::HarmonicWarmth::process(samples, warmth_amount, 0.4);
 
-                    // 2. If pitch shift requested, apply WSOLA resampling
-                    if pitch_shift.abs() > 0.05 {
+                    // 2. Duration-preserving pitch shift: WSOLA stretch to `orig_len * ratio`,
+                    //    then resample back to `orig_len` so pitch shifts by `pitch_shift` st.
+                    if pitch_shift.abs() > 0.05 && !samples.is_empty() {
                         let ratio = 2.0f32.powf(pitch_shift / 12.0);
-                        if ratio > 0.5 && ratio < 2.0 {
+                        if (0.5..=2.0).contains(&ratio) {
                             let orig_len = samples.len();
-                            let target_len = (orig_len as f32 / ratio) as usize;
-                            if target_len > 0 {
-                                let stretched = time_stretch_linear(samples, target_len);
-                                // Resample back to original length
-                                let restored = time_stretch_linear(&stretched, orig_len);
-                                samples.copy_from_slice(&restored[..orig_len.min(restored.len())]);
+                            let target_len = ((orig_len as f32 * ratio).round() as usize).max(1);
+                            let stretcher = voxforge_audio::dsp::WsolaTimeStretch::new(sample_rate);
+                            let stretched = stretcher.stretch_to_len(samples, target_len);
+                            let shifted = time_stretch_linear(&stretched, orig_len);
+                            if shifted.len() == orig_len {
+                                samples.copy_from_slice(&shifted);
                             }
                         }
                     }
@@ -1434,5 +1436,46 @@ mod tests {
         assert_eq!(result.segments.len(), 1);
         assert_eq!(result.segments[0].start_ms, 500);
         assert_eq!(result.segments[0].end_ms, 1250);
+    }
+
+    #[tokio::test]
+    async fn test_voice_conversion_pitch_shift_changes_frequency_without_changing_duration() {
+        let sr = 24_000u32;
+        let len = 24_000usize;
+        // 220 Hz sine wave
+        let input: Vec<i16> = (0..len)
+            .map(|i| {
+                ((2.0 * std::f32::consts::PI * 220.0 * (i as f32) / (sr as f32)).sin() * 12_000.0)
+                    as i16
+            })
+            .collect();
+        let zero_crossings = |buf: &[i16]| -> usize {
+            buf.windows(2)
+                .filter(|w| (w[0] < 0 && w[1] >= 0) || (w[0] >= 0 && w[1] < 0))
+                .count()
+        };
+        let zc_before = zero_crossings(&input);
+
+        let mut ctx = ExecutionContext::new();
+        ctx.sample_rate = sr;
+        ctx.master_audio_pcm = input;
+
+        let exec = PipelineExecutor::new(Arc::new(EngineRegistry::new()));
+        let node = voxforge_core::models::PipelineNode {
+            id: "vc".to_string(),
+            name: "Voice Morph".to_string(),
+            node_type: NodeType::VoiceConversion,
+            params: serde_json::json!({ "pitch_shift_semitones": 12.0, "timbre_warmth": 0.0 }),
+            position: None,
+        };
+        exec.execute_node(&node, &mut ctx).await.unwrap();
+
+        assert_eq!(ctx.master_audio_pcm.len(), len);
+        let zc_after = zero_crossings(&ctx.master_audio_pcm);
+        // +12 semitones doubles frequency (~2x zero crossings); a no-op stays ~1x.
+        assert!(
+            zc_after > (zc_before * 3) / 2,
+            "expected pitch shift up (~2x zero crossings), before={zc_before}, after={zc_after}"
+        );
     }
 }

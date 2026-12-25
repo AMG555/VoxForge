@@ -6,6 +6,24 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.4] — 2026-12-25
+
+### Fixed
+- **Canvas & sticky-note interaction**: fixed `handleCanvasPointerDown` stealing pointer capture on clicks hitting SVG icons inside sticky-note buttons, added `node-card-interactive` to sticky-note wrappers, gave all 5 sticky-note colors visible muted dark accent stripes, and moved Canvas toast notifications from top-right (overlapping toolbar) to bottom-right (`bottom-12 right-5`).
+- **VoiceConversion pitch shift**: replaced no-op pitch-shift handling in `voxforge-pipeline` with real `WsolaTimeStretch` + resample shifting with inclusive `(0.5..=2.0)` ratio bounds and unit test coverage.
+- **Audio streaming & cloning hardening**: shared `synthesize_cloned_profile_chunks` across `/v1/audio/speech`, `/stream`, and `/ws`; rejected compressed streaming formats with `406`; awaited first chunk before HTTP `200`; propagated mid-stream errors; extended fail-closed `VoiceNotFound` (`404`) handling across `designed-`, `persona-`, and `custom-` IDs; decoded full WAV bit depths and multi-channel downmix in `kokoro.rs`; routed cloned S2S through `process_neural_narration`; populated `_LOAD_ERROR` and transcript/speed warnings in `neural_sidecar.py`.
+- **API docs & lock/error hygiene**: replaced `innerHTML` rendering in `/docs` with safe DOM creation (`textContent`), restyled `/docs` to match Forge Instrument dark/amber with endpoint filtering and an optional in-memory Bearer API key input, added `rel="noopener noreferrer"` on external links, replaced 4 `RwLock::unwrap()` calls in `pronunciation.rs` with poison recovery, and logged `create_dir_all` failures in `system.rs`.
+- **CSP, compression, & accessibility**: moved embedded UI fallback inside `CompressionLayer`/`security_headers`/`cors` (`index.js` gzipped ~`59 KB`) with `blob: data:` in `connect-src` for waveform rendering; added `role="dialog"`/`aria-modal`/`Escape` dismissal and `h-10` mobile drawer tap targets in `Navigation.tsx`; fixed missing `type="button"`, `aria-label`, `<label htmlFor>`, empty filter states, and keyboard/touch rename visibility across modals.
+
+### Changed
+- **Lean tier-aware `Max setup`**: streamlined non-redundant role-based planner to `3/4/4/4` models (saving ~1.8 GB on Tier 3) and updated `docs/api.md`.
+- **Engine-aware Voice Lab Inspector**: gated `Refinement steps`, `Split long text`, `Preprocess reference prompt`, `Demucs`, `Neural mastering`, and OmniVoice hints to `qwen3-tts` / Studio voices; wrapped `VoiceLab.tsx` `localStorage` access in safe helpers.
+- **SEO, copy, & repo assets**: updated `robots.txt`, `sitemap.xml`, JSON-LD, OpenGraph dimensions (`1440×900`), refreshed `assets/banner.svg` and `assets/screenshots/voice-lab.png`, added factual comparison matrix + FAQ + exact 15-node list + `voxforge-desktop/` to `README.md`, and removed remaining hype copy (`seamlessly`, `zero latency`, `effortless`).
+- **Bundle splitting**: lazy-loaded `WorkflowsDashboard`, `CommandPalette`, `UpdateCenter`, `ApiDocsModal`, and `ServerAccessToken`.
+- Version `0.14.4` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.3] — 2026-12-24
 
 ### Fixed

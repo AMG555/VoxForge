@@ -1,13 +1,8 @@
 import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { Navigation, TopContextBar, TabId, TAB_META } from './components/Navigation';
-import { WorkflowsDashboard } from './components/workflows/WorkflowsDashboard';
 import { DictationBar } from './components/dictation/DictationBar';
-import { UpdateCenter } from './components/common/UpdateCenter';
-import { ApiDocsModal } from './components/common/ApiDocsModal';
-import { ServerAccessToken } from './components/common/ServerAccessToken';
-import { CommandPalette } from './components/common/CommandPalette';
-import { TitleBar } from './components/desktop/TitleBar';
 import { FirstRunWizard } from './components/setup/FirstRunWizard';
+import { TitleBar } from './components/desktop/TitleBar';
 import { HardwareInfo, SystemUpdateInfo, Voice } from './types';
 import { api, UNAUTHORIZED_EVENT } from './services/api';
 import { WorkflowStorage } from './services/workflowStorage';
@@ -28,8 +23,33 @@ function dedupeVoices(list: Voice[]): Voice[] {
   return out;
 }
 
-// Non-default panels are code-split so the initial bundle only carries the
-// Workflows dashboard. Each loads on first navigation to its tab.
+// Non-default panels and on-demand modals are code-split so the initial bundle
+// only carries the shell, global dictation hotkey listener, and first-run wizard.
+const WorkflowsDashboard = lazy(() =>
+  import('./components/workflows/WorkflowsDashboard').then((m) => ({
+    default: m.WorkflowsDashboard,
+  }))
+);
+const CommandPalette = lazy(() =>
+  import('./components/common/CommandPalette').then((m) => ({
+    default: m.CommandPalette,
+  }))
+);
+const UpdateCenter = lazy(() =>
+  import('./components/common/UpdateCenter').then((m) => ({
+    default: m.UpdateCenter,
+  }))
+);
+const ApiDocsModal = lazy(() =>
+  import('./components/common/ApiDocsModal').then((m) => ({
+    default: m.ApiDocsModal,
+  }))
+);
+const ServerAccessToken = lazy(() =>
+  import('./components/common/ServerAccessToken').then((m) => ({
+    default: m.ServerAccessToken,
+  }))
+);
 const PipelineCanvas = lazy(() =>
   import('./components/canvas/PipelineCanvas').then((m) => ({ default: m.PipelineCanvas }))
 );
@@ -337,15 +357,6 @@ export const App: React.FC = () => {
             sample_rate_hz: 24000,
             tags: ['urdu', 'poetic'],
           },
-          {
-            id: 'pa-IN-VaaniNeural',
-            name: 'Vaani (Neural - ਪੰਜਾਬੀ)',
-            engine_id: 'edge-tts',
-            language: 'pa-IN',
-            gender: 'female',
-            sample_rate_hz: 24000,
-            tags: ['punjabi', 'energetic'],
-          },
         ];
         const customIds = new Set(custom.map((c) => c.id));
         setVoices(dedupeVoices([...custom, ...fallback.filter((f) => !customIds.has(f.id))]));
@@ -476,35 +487,43 @@ export const App: React.FC = () => {
         </div>
       </div>
 
-      <CommandPalette
-        isOpen={isCommandPaletteOpen}
-        onClose={() => setIsCommandPaletteOpen(false)}
-        onNavigate={setActiveTab}
-        onToggleDictation={() => setIsDictationOpen((prev) => !prev)}
-        onOpenUpdates={() => {
-          const shouldAutoApply = Boolean(updateInfo?.update_available && updateInfo?.can_self_update);
-          setAutoStartUpdate(shouldAutoApply);
-          setIsUpdateModalOpen(true);
-          if (!shouldAutoApply) {
-            refreshSystemUpdate(false);
-          }
-        }}
-        onOpenRuntimeSetup={() => dispatch(setWizardOpen(true))}
-        onOpenApiDocs={() => setIsApiDocsOpen(true)}
-        voices={voices}
-      />
+      {isCommandPaletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            isOpen={isCommandPaletteOpen}
+            onClose={() => setIsCommandPaletteOpen(false)}
+            onNavigate={setActiveTab}
+            onToggleDictation={() => setIsDictationOpen((prev) => !prev)}
+            onOpenUpdates={() => {
+              const shouldAutoApply = Boolean(updateInfo?.update_available && updateInfo?.can_self_update);
+              setAutoStartUpdate(shouldAutoApply);
+              setIsUpdateModalOpen(true);
+              if (!shouldAutoApply) {
+                refreshSystemUpdate(false);
+              }
+            }}
+            onOpenRuntimeSetup={() => dispatch(setWizardOpen(true))}
+            onOpenApiDocs={() => setIsApiDocsOpen(true)}
+            voices={voices}
+          />
+        </Suspense>
+      )}
 
-      <UpdateCenter
-        isOpen={isUpdateModalOpen}
-        onClose={() => {
-          setIsUpdateModalOpen(false);
-          setAutoStartUpdate(false);
-        }}
-        updateInfo={updateInfo}
-        onRefresh={refreshSystemUpdate}
-        isChecking={isCheckingUpdates}
-        autoStartUpdate={autoStartUpdate}
-      />
+      {isUpdateModalOpen && (
+        <Suspense fallback={null}>
+          <UpdateCenter
+            isOpen={isUpdateModalOpen}
+            onClose={() => {
+              setIsUpdateModalOpen(false);
+              setAutoStartUpdate(false);
+            }}
+            updateInfo={updateInfo}
+            onRefresh={refreshSystemUpdate}
+            isChecking={isCheckingUpdates}
+            autoStartUpdate={autoStartUpdate}
+          />
+        </Suspense>
+      )}
 
       {/* VoxForge Global Push-to-Talk Dictation Studio */}
       <DictationBar
@@ -519,11 +538,19 @@ export const App: React.FC = () => {
       />
 
       <FirstRunWizard />
-      <ApiDocsModal isOpen={isApiDocsOpen} onClose={() => setIsApiDocsOpen(false)} />
-      <ServerAccessToken
-        isOpen={isTokenPromptOpen}
-        onClose={() => setIsTokenPromptOpen(false)}
-      />
+      {isApiDocsOpen && (
+        <Suspense fallback={null}>
+          <ApiDocsModal isOpen={isApiDocsOpen} onClose={() => setIsApiDocsOpen(false)} />
+        </Suspense>
+      )}
+      {isTokenPromptOpen && (
+        <Suspense fallback={null}>
+          <ServerAccessToken
+            isOpen={isTokenPromptOpen}
+            onClose={() => setIsTokenPromptOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

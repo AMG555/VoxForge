@@ -42,6 +42,18 @@ pub async fn static_handler(uri: Uri) -> Response {
             let mime = mime_guess::from_path(path).first_or_octet_stream();
             let cache_header = if path.starts_with("assets/") {
                 "public, max-age=31536000, immutable"
+            } else if matches!(
+                path,
+                "favicon.ico"
+                    | "favicon.svg"
+                    | "logo.png"
+                    | "logo.svg"
+                    | "apple-touch-icon.png"
+                    | "manifest.json"
+                    | "robots.txt"
+                    | "sitemap.xml"
+            ) {
+                "public, max-age=86400"
             } else {
                 "no-cache, no-store, must-revalidate"
             };

@@ -126,13 +126,32 @@ const detectedLanguageOption = (code: string) => {
 /** Persisted acknowledgment for the Edge-TTS online Microsoft relay. */
 const EDGE_TTS_CLOUD_ACK_KEY = 'voxforge_edge_tts_cloud_ack';
 
-const hasEdgeTtsCloudAcknowledgment = (): boolean => {
+const safeGetStorage = (key: string): string | null => {
   try {
-    return window.localStorage.getItem(EDGE_TTS_CLOUD_ACK_KEY) === 'true';
+    return typeof window !== 'undefined' ? window.localStorage.getItem(key) : null;
   } catch {
-    return false;
+    return null;
   }
 };
+
+const safeSetStorage = (key: string, value: string): void => {
+  try {
+    if (typeof window !== 'undefined') window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage errors (private browsing / restricted WebView).
+  }
+};
+
+const safeRemoveStorage = (key: string): void => {
+  try {
+    if (typeof window !== 'undefined') window.localStorage.removeItem(key);
+  } catch {
+    // Ignore storage errors (private browsing / restricted WebView).
+  }
+};
+
+const hasEdgeTtsCloudAcknowledgment = (): boolean =>
+  safeGetStorage(EDGE_TTS_CLOUD_ACK_KEY) === 'true';
 
 interface VoiceLabProps {
   voices: Voice[];
@@ -611,9 +630,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   };
 
   // Pro Studio Audio Mastering and Cadence Humanizer state
-  const [studioMode, setStudioMode] = useState<boolean>(() => {
-    return typeof window !== 'undefined' ? localStorage.getItem('voxforge_studio_pro_mode') === 'true' : false;
-  });
+  const [studioMode, setStudioMode] = useState<boolean>(
+    () => safeGetStorage('voxforge_studio_pro_mode') === 'true'
+  );
   const [studioConfig, setStudioConfig] = useState<StudioMasteringConfig>(() => {
     return { ...DEFAULT_STUDIO_MASTERING, enabled: true };
   });
@@ -753,9 +772,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const toggleStudioMode = () => {
     const next = !studioMode;
     setStudioMode(next);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('voxforge_studio_pro_mode', String(next));
-    }
+    safeSetStorage('voxforge_studio_pro_mode', String(next));
   };
 
   const applyMasteringPreset = (presetName: string) => {
@@ -863,7 +880,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       });
       if (!studioMode) {
         setStudioMode(true);
-        if (typeof window !== 'undefined') localStorage.setItem('voxforge_studio_pro_mode', 'true');
+        safeSetStorage('voxforge_studio_pro_mode', 'true');
       }
     }
     setPresetUploadStatus(`Preset "${preset.name}" loaded and active!`);
@@ -945,18 +962,18 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   };
 
   // Router Multi-Platform config state
-  const [routerProvider, setRouterProvider] = useState<'openrouter' | 'openai' | 'groq' | 'together' | 'custom'>(() => {
-    return (typeof window !== 'undefined' ? (localStorage.getItem('voxforge_router_provider') as any) : null) || 'openrouter';
-  });
-  const [apiKeyInput, setApiKeyInput] = useState<string>(() => {
-    return typeof window !== 'undefined' ? localStorage.getItem('voxforge_api_key') || '' : '';
-  });
-  const [routerModelInput, setRouterModelInput] = useState<string>(() => {
-    return typeof window !== 'undefined' ? localStorage.getItem('voxforge_router_model') || 'openai/tts-1' : 'openai/tts-1';
-  });
-  const [routerCustomUrl, setRouterCustomUrl] = useState<string>(() => {
-    return typeof window !== 'undefined' ? localStorage.getItem('voxforge_router_url') || '' : '';
-  });
+  const [routerProvider, setRouterProvider] = useState<'openrouter' | 'openai' | 'groq' | 'together' | 'custom'>(
+    () => (safeGetStorage('voxforge_router_provider') as 'openrouter' | 'openai' | 'groq' | 'together' | 'custom') || 'openrouter'
+  );
+  const [apiKeyInput, setApiKeyInput] = useState<string>(
+    () => safeGetStorage('voxforge_api_key') || ''
+  );
+  const [routerModelInput, setRouterModelInput] = useState<string>(
+    () => safeGetStorage('voxforge_router_model') || 'openai/tts-1'
+  );
+  const [routerCustomUrl, setRouterCustomUrl] = useState<string>(
+    () => safeGetStorage('voxforge_router_url') || ''
+  );
   const [keySaved, setKeySaved] = useState<boolean>(false);
 
   // Voice cloning studio state
@@ -1685,34 +1702,30 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     else if (provider === 'together') defaultModel = 'cartesia/sonic';
 
     setRouterModelInput(defaultModel);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('voxforge_router_provider', provider);
-      localStorage.setItem('voxforge_router_model', defaultModel);
-    }
+    safeSetStorage('voxforge_router_provider', provider);
+    safeSetStorage('voxforge_router_model', defaultModel);
   };
 
   const handleSaveRouterConfig = () => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('voxforge_router_provider', routerProvider);
-      if (apiKeyInput.trim()) {
-        localStorage.setItem('voxforge_api_key', apiKeyInput.trim());
-      } else {
-        localStorage.removeItem('voxforge_api_key');
-      }
-      localStorage.setItem('voxforge_router_model', routerModelInput.trim());
-      if (routerCustomUrl.trim()) {
-        localStorage.setItem('voxforge_router_url', routerCustomUrl.trim());
-      }
-      setKeySaved(true);
-      setTimeout(() => setKeySaved(false), 2500);
+    safeSetStorage('voxforge_router_provider', routerProvider);
+    if (apiKeyInput.trim()) {
+      safeSetStorage('voxforge_api_key', apiKeyInput.trim());
+    } else {
+      safeRemoveStorage('voxforge_api_key');
     }
+    safeSetStorage('voxforge_router_model', routerModelInput.trim());
+    if (routerCustomUrl.trim()) {
+      safeSetStorage('voxforge_router_url', routerCustomUrl.trim());
+    } else {
+      safeRemoveStorage('voxforge_router_url');
+    }
+    setKeySaved(true);
+    setTimeout(() => setKeySaved(false), 2500);
   };
 
   const handleClearRouterKey = () => {
     setApiKeyInput('');
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('voxforge_api_key');
-    }
+    safeRemoveStorage('voxforge_api_key');
     setKeySaved(false);
   };
 
@@ -4513,7 +4526,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   ))}
                 </div>
                 <p className="text-2xs text-content-muted leading-snug">
-                  OmniVoice voice controls: male/female, child/teenager/young adult/middle-aged/elderly, low/moderate/high pitch, whisper, or an accent.
+                  {selectedVoice?.engine_id === 'qwen3-tts'
+                    ? 'OmniVoice voice controls: male/female, child/teenager/young adult/middle-aged/elderly, low/moderate/high pitch, whisper, or an accent.'
+                    : 'Applies local DSP delivery steering (e.g. whisper, intimate, urgent, broadcast).'}
                 </p>
               </div>
 
@@ -4547,17 +4562,19 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               {/* Quality & Seed */}
               <div className="space-y-3 pt-4 border-t border-line">
                 <span className="vf-label block">Output &amp; Seed</span>
-                <StudioFader
-                  label="Refinement steps"
-                  min={8}
-                  max={64}
-                  step={4}
-                  defaultValue={24}
-                  value={refinementSteps}
-                  onChange={setRefinementSteps}
-                  valueDisplay={`${refinementSteps} steps`}
-                  compact
-                />
+                {selectedVoice?.engine_id === 'qwen3-tts' && (
+                  <StudioFader
+                    label="Refinement steps"
+                    min={8}
+                    max={64}
+                    step={4}
+                    defaultValue={24}
+                    value={refinementSteps}
+                    onChange={setRefinementSteps}
+                    valueDisplay={`${refinementSteps} steps`}
+                    compact
+                  />
+                )}
                 <div className="grid grid-cols-3 gap-0.5 bg-ink-900 p-0.5 rounded-md border border-line">
                   {[
                     { bits: 16, label: '16-bit' },
@@ -4609,56 +4626,56 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 </div>
               </div>
 
-              {/* Neural Synthesis Options (forwarded to sidecar) */}
-              <div className="space-y-2.5 pt-4 border-t border-line">
-                <span className="vf-label block">Neural Engine Options</span>
-                <div className="space-y-2 text-2xs">
-                  <StudioSwitch
-                    checked={splitSentences}
-                    onChange={setSplitSentences}
-                    label="Split long text into sentences"
-                    size="sm"
-                  />
-                  <div className={splitSentences ? '' : 'opacity-40 pointer-events-none'}>
-                    <StudioFader
-                      label="Sentence pause"
-                      min={0}
-                      max={1000}
-                      step={20}
-                      defaultValue={180}
-                      value={sentencePauseMs}
-                      onChange={setSentencePauseMs}
-                      valueDisplay={`${sentencePauseMs} ms`}
-                      compact
+              {/* Neural Synthesis Options (only forwarded to Studio / sidecar engine) */}
+              {selectedVoice?.engine_id === 'qwen3-tts' ? (
+                <div className="space-y-2.5 pt-4 border-t border-line">
+                  <span className="vf-label block">Neural Engine Options</span>
+                  <div className="space-y-2 text-2xs">
+                    <StudioSwitch
+                      checked={splitSentences}
+                      onChange={setSplitSentences}
+                      label="Split long text into sentences"
+                      size="sm"
                     />
-                  </div>
-                  <StudioSwitch
-                    checked={preprocessPrompt}
-                    onChange={setPreprocessPrompt}
-                    label="Preprocess reference prompt"
-                    size="sm"
-                  />
-                  <StudioSwitch
-                    checked={isolateVocals}
-                    onChange={setIsolateVocals}
-                    label="Isolate vocals on reference (Demucs, sidecar only)"
-                    size="sm"
-                  />
-                  <div className="text-2xs text-content-muted font-mono leading-snug">
-                    Off by default — background music in the reference is kept unless this is enabled on a neural sidecar with Demucs installed.
-                  </div>
-                  {isolateVocals && runtimeStatus && !runtimeStatus.python_packages?.demucs && (
-                    <div className="text-2xs text-content-muted font-mono leading-snug">
-                      Demucs is not installed — reference clip will be used as-is.
+                    <div className={splitSentences ? '' : 'opacity-40 pointer-events-none'}>
+                      <StudioFader
+                        label="Sentence pause"
+                        min={0}
+                        max={1000}
+                        step={20}
+                        defaultValue={180}
+                        value={sentencePauseMs}
+                        onChange={setSentencePauseMs}
+                        valueDisplay={`${sentencePauseMs} ms`}
+                        compact
+                      />
                     </div>
-                  )}
-                  <StudioSwitch
-                    checked={neuralMastering}
-                    onChange={setNeuralMastering}
-                    label="Neural mastering"
-                    size="sm"
-                  />
-                  {selectedVoice?.engine_id === 'qwen3-tts' && (
+                    <StudioSwitch
+                      checked={preprocessPrompt}
+                      onChange={setPreprocessPrompt}
+                      label="Preprocess reference prompt"
+                      size="sm"
+                    />
+                    <StudioSwitch
+                      checked={isolateVocals}
+                      onChange={setIsolateVocals}
+                      label="Isolate vocals on reference (Demucs, sidecar only)"
+                      size="sm"
+                    />
+                    <div className="text-2xs text-content-muted font-mono leading-snug">
+                      Off by default — background music in the reference is kept unless this is enabled on a neural sidecar with Demucs installed.
+                    </div>
+                    {isolateVocals && runtimeStatus && !runtimeStatus.python_packages?.demucs && (
+                      <div className="text-2xs text-content-muted font-mono leading-snug">
+                        Demucs is not installed — reference clip will be used as-is.
+                      </div>
+                    )}
+                    <StudioSwitch
+                      checked={neuralMastering}
+                      onChange={setNeuralMastering}
+                      label="Neural mastering"
+                      size="sm"
+                    />
                     <div className="rounded-lg border border-line bg-ink-900 px-2.5 py-2 space-y-1.5">
                       <label className="flex items-start gap-2 cursor-pointer text-2xs">
                         <input
@@ -4679,23 +4696,29 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         </p>
                       )}
                     </div>
-                  )}
-                  <div className={neuralMastering ? '' : 'opacity-40 pointer-events-none'}>
-                    <span className="block text-2xs text-content-muted mb-1">Mastering profile</span>
-                    <StudioSelect
-                      aria-label="Mastering profile"
-                      size="sm"
-                      searchable={false}
-                      value={masteringProfile}
-                      onChange={(val) => setMasteringProfile(val as 'broadcast' | 'intimate')}
-                      options={[
-                        { value: 'broadcast', label: 'Broadcast (clear, full-bodied)' },
-                        { value: 'intimate', label: 'Intimate (close-mic, warm)' },
-                      ]}
-                    />
+                    <div className={neuralMastering ? '' : 'opacity-40 pointer-events-none'}>
+                      <span className="block text-2xs text-content-muted mb-1">Mastering profile</span>
+                      <StudioSelect
+                        aria-label="Mastering profile"
+                        size="sm"
+                        searchable={false}
+                        value={masteringProfile}
+                        onChange={(val) => setMasteringProfile(val as 'broadcast' | 'intimate')}
+                        options={[
+                          { value: 'broadcast', label: 'Broadcast (clear, full-bodied)' },
+                          { value: 'intimate', label: 'Intimate (close-mic, warm)' },
+                        ]}
+                      />
+                    </div>
                   </div>
                 </div>
-              </div>
+              ) : (
+                <div className="pt-4 border-t border-line">
+                  <p className="text-2xs text-content-muted leading-snug">
+                    Select a cloned or Studio Engine voice to configure sidecar options (refinement steps, sentence splitting, Demucs vocal isolation, neural mastering).
+                  </p>
+                </div>
+              )}
 
               {/* Studio Mastering Toggle */}
               <div className="space-y-2.5 pt-4 border-t border-line">

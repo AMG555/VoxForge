@@ -71,12 +71,12 @@ impl PronunciationLexicon {
 
     /// List all rules
     pub fn list_rules(&self) -> Vec<PronunciationRule> {
-        self.rules.read().unwrap().clone()
+        self.rules.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Add or update a rule
     pub fn upsert_rule(&self, rule: PronunciationRule) {
-        let mut rules = self.rules.write().unwrap();
+        let mut rules = self.rules.write().unwrap_or_else(|e| e.into_inner());
         if let Some(pos) = rules.iter().position(|r| r.id == rule.id) {
             rules[pos] = rule;
         } else {
@@ -86,7 +86,7 @@ impl PronunciationLexicon {
 
     /// Remove a rule by ID
     pub fn remove_rule(&self, id: &str) -> bool {
-        let mut rules = self.rules.write().unwrap();
+        let mut rules = self.rules.write().unwrap_or_else(|e| e.into_inner());
         let len_before = rules.len();
         rules.retain(|r| r.id != id);
         rules.len() < len_before
@@ -96,7 +96,7 @@ impl PronunciationLexicon {
     ///
     /// Longest keys matched first. ReDoS safe with single-pass substitution.
     pub fn apply(&self, text: &str, lang: Option<&str>) -> String {
-        let rules_guard = self.rules.read().unwrap();
+        let rules_guard = self.rules.read().unwrap_or_else(|e| e.into_inner());
         let mut active_rules: Vec<&PronunciationRule> = rules_guard
             .iter()
             .filter(|r| {

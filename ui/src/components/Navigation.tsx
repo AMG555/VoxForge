@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Activity,
   ArrowUpCircle,
@@ -109,6 +109,15 @@ export const Navigation: React.FC<NavigationProps> = ({
     onCloseMobile?.();
   };
 
+  useEffect(() => {
+    if (!mobileOpen || !onCloseMobile) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseMobile();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileOpen, onCloseMobile]);
+
   const renderNavItem = (
     { id, label, icon: Icon, title }: NavGroupItem,
     isDrawer: boolean
@@ -127,9 +136,9 @@ export const Navigation: React.FC<NavigationProps> = ({
           hideLabelsDesktop
             ? 'justify-center px-0'
             : isDrawer
-            ? 'gap-2.5 px-2.5'
-            : 'justify-center lg:justify-start lg:gap-2.5 px-0 lg:px-2.5'
-        } h-7 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+            ? 'gap-2.5 px-3 h-10 text-[13px]'
+            : 'justify-center lg:justify-start lg:gap-2.5 px-0 lg:px-2.5 h-7 text-xs'
+        } ${hideLabelsDesktop ? 'h-7 text-xs' : ''} rounded-md font-medium whitespace-nowrap transition-colors ${
           isActive
             ? 'bg-elevated text-content'
             : 'text-content-muted hover:text-content hover:bg-elevated/60'
@@ -245,11 +254,11 @@ export const Navigation: React.FC<NavigationProps> = ({
               }}
               className={`w-full flex items-center ${
                 collapsed && !isDrawer
-                  ? 'justify-center px-0'
+                  ? 'justify-center px-0 h-7 text-xs'
                   : isDrawer
-                  ? 'gap-2.5 px-2.5'
-                  : 'justify-center lg:justify-start lg:gap-2.5 px-0 lg:px-2.5'
-              } h-7 rounded-md text-xs font-medium text-content-muted hover:text-content hover:bg-elevated/60 transition-colors`}
+                  ? 'gap-2.5 px-3 h-10 text-[13px]'
+                  : 'justify-center lg:justify-start lg:gap-2.5 px-0 lg:px-2.5 h-7 text-xs'
+              } rounded-md font-medium text-content-muted hover:text-content hover:bg-elevated/60 transition-colors`}
               title="Configure local neural runtime or remote connection"
             >
               <SlidersHorizontal className="w-[15px] h-[15px] text-content-muted shrink-0" strokeWidth={1.75} />
@@ -270,11 +279,11 @@ export const Navigation: React.FC<NavigationProps> = ({
             }}
             className={`w-full flex items-center ${
               collapsed && !isDrawer
-                ? 'justify-center px-0'
+                ? 'justify-center px-0 h-7 text-xs'
                 : isDrawer
-                ? 'gap-2.5 px-2.5'
-                : 'justify-center lg:justify-start lg:gap-2.5 px-0 lg:px-2.5'
-            } h-7 rounded-md text-xs font-medium text-content-muted hover:text-content hover:bg-elevated/60 transition-colors`}
+                ? 'gap-2.5 px-3 h-10 text-[13px]'
+                : 'justify-center lg:justify-start lg:gap-2.5 px-0 lg:px-2.5 h-7 text-xs'
+            } rounded-md font-medium text-content-muted hover:text-content hover:bg-elevated/60 transition-colors`}
             title="Interactive API reference"
           >
             <Activity className="w-[15px] h-[15px] text-content-muted shrink-0" strokeWidth={1.75} />
@@ -294,11 +303,11 @@ export const Navigation: React.FC<NavigationProps> = ({
               }}
               className={`relative w-full flex items-center ${
                 collapsed && !isDrawer
-                  ? 'justify-center px-0'
+                  ? 'justify-center px-0 h-7 text-xs'
                   : isDrawer
-                  ? 'justify-between px-2.5'
-                  : 'justify-center lg:justify-between px-0 lg:px-2.5'
-              } h-7 rounded-md text-xs font-medium border transition-colors ${
+                  ? 'justify-between px-3 h-10 text-[13px]'
+                  : 'justify-center lg:justify-between px-0 lg:px-2.5 h-7 text-xs'
+              } rounded-md font-medium border transition-colors ${
                 updateInfo?.update_available
                   ? 'vf-tint-brand'
                   : 'border-transparent text-content-muted hover:text-content hover:bg-elevated/60'
@@ -347,7 +356,12 @@ export const Navigation: React.FC<NavigationProps> = ({
     <>
       <div className="hidden md:flex h-full shrink-0">{renderRail(false)}</div>
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 flex md:hidden">
+        <div
+          className="fixed inset-0 z-50 flex md:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+        >
           <div
             className="fixed inset-0 bg-ink-1000/75 backdrop-blur-sm"
             onClick={onCloseMobile}
@@ -390,7 +404,7 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
           <button
             type="button"
             onClick={onOpenMobileNav}
-            className="vf-icon-btn w-8 h-8 md:hidden"
+            className="vf-icon-btn w-10 h-10 md:hidden -ml-1.5"
             aria-label="Open navigation menu"
           >
             <Menu className="w-4 h-4" />

@@ -2666,7 +2666,7 @@ def _load_omnivoice(device: str, _allow_cpu_fallback: bool = True) -> bool:
 
 def _load_cosyvoice3(device: str) -> bool:
     """Load Fun-CosyVoice3-0.5B or CosyVoice2."""
-    global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE
+    global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE, _LOAD_ERROR
     try:
         log.info("Attempting to load CosyVoice 3 / 2 on %s...", device)
         from cosyvoice.cli.cosyvoice import AutoModel, CosyVoice2
@@ -2687,6 +2687,7 @@ def _load_cosyvoice3(device: str) -> bool:
                 _tts_model = AutoModel(model_dir=model_dir)
                 ACTIVE_BACKEND = "cosyvoice3"
                 ACTIVE_DEVICE = device
+                _LOAD_ERROR = None
                 log.info("Fun-CosyVoice3 loaded from %s", model_dir)
                 return True
             except Exception as inner_exc:
@@ -2694,16 +2695,19 @@ def _load_cosyvoice3(device: str) -> bool:
                 _tts_model = CosyVoice2(model_dir=model_dir)
                 ACTIVE_BACKEND = "cosyvoice"
                 ACTIVE_DEVICE = device
+                _LOAD_ERROR = None
                 log.info("CosyVoice 2 loaded from %s", model_dir)
                 return True
+        _LOAD_ERROR = f"CosyVoice model directory not found: {model_dir}"
     except Exception as exc:
+        _LOAD_ERROR = f"CosyVoice unavailable: {exc}"
         log.debug("CosyVoice unavailable: %s", exc)
     return False
 
 
 def _load_f5tts(device: str) -> bool:
     """Load F5-TTS flow matching model."""
-    global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE
+    global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE, _LOAD_ERROR
     try:
         from f5_tts.api import F5TTS
 
@@ -2712,9 +2716,11 @@ def _load_f5tts(device: str) -> bool:
         _tts_model = F5TTS(model_type="F5TTS", device=device, ckpt_file=checkpoint or "")
         ACTIVE_BACKEND = "f5tts"
         ACTIVE_DEVICE = device
+        _LOAD_ERROR = None
         log.info("F5-TTS loaded (%s)", device)
         return True
     except Exception as exc:
+        _LOAD_ERROR = f"F5-TTS unavailable: {exc}"
         log.debug("F5-TTS unavailable: %s", exc)
         return False
 
@@ -2840,7 +2846,7 @@ def _load_kokoro(device: str) -> bool:
 
 def _load_chatterbox(device: str) -> bool:
     """Load Resemble AI Chatterbox / Chatterbox-Turbo zero-shot cloning model."""
-    global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE
+    global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE, _LOAD_ERROR
     try:
         try:
             from chatterbox.tts_turbo import ChatterboxTurboTTS as CBCls
@@ -2851,9 +2857,11 @@ def _load_chatterbox(device: str) -> bool:
         _tts_model = CBCls.from_pretrained(device=device)
         ACTIVE_BACKEND = "chatterbox"
         ACTIVE_DEVICE = device
+        _LOAD_ERROR = None
         log.info("Chatterbox TTS loaded (%s)", device)
         return True
     except Exception as exc:
+        _LOAD_ERROR = f"Chatterbox unavailable: {exc}"
         log.debug("Chatterbox unavailable: %s", exc)
         return False
 
@@ -6406,6 +6414,8 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                     _cleanup_vram_if_tight()
 
         elif ACTIVE_BACKEND == "indicf5":
+            if tmp_path and cleaned_transcript is None:
+                _meta_warn("IndicF5 works best with an exact reference_transcript for the reference clip.")
             infer_ctx = (
                 sys.modules["torch"].inference_mode()
                 if "torch" in sys.modules
@@ -6451,6 +6461,8 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
             sr_out = 24000
 
         elif ACTIVE_BACKEND == "f5tts":
+            if tmp_path and not (cleaned_transcript or "").strip():
+                _meta_warn("F5-TTS works best with an exact reference_transcript; empty transcript may reduce clone fidelity.")
             kw = {"gen_text": text, "speed": speed, "nfe_step": refinement_steps}
             if tmp_path:
                 kw["ref_audio"] = tmp_path
@@ -6485,6 +6497,8 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
             sr_out = 24000
 
         elif ACTIVE_BACKEND == "chatterbox":
+            if abs(speed - 1.0) > 1e-3:
+                _meta_warn("Chatterbox does not support speed control; using native pace.")
             kw: Dict[str, Any] = {}
             if tmp_path:
                 kw["audio_prompt_path"] = tmp_path

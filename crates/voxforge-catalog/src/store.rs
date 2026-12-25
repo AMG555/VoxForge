@@ -764,7 +764,7 @@ impl ModelCatalogStore {
             CatalogItem {
                 id: "canto-tts-nano".to_string(),
                 name: "Canto-TTS Nano (HK Cantonese ONNX)".to_string(),
-                description: "0.1B parameter MOSS-TTS-Nano ONNX model fine-tuned specifically for natural Hong Kong Cantonese tone accuracy and seamless inline Cantonese-English code-switching on CPU (typangaa/canto-tts-nano).".to_string(),
+                description: "0.1B parameter MOSS-TTS-Nano ONNX model fine-tuned specifically for natural Hong Kong Cantonese tone accuracy and clean inline Cantonese-English code-switching on CPU (typangaa/canto-tts-nano).".to_string(),
                 model_type: ModelType::Tts,
                 format: ModelFormat::Onnx,
                 size_bytes: 421 * 1024 * 1024,

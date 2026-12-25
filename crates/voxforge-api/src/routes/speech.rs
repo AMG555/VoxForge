@@ -714,163 +714,51 @@ pub async fn synthesize_speech(
 
     // ── Cloned voice profile synthesis path ──────────────────────────────
     if let Some(profile) = state.voice_profiles.find(&payload.voice).await {
-        // If `engine_id` is not registered, fall through to the qwen3-tts lookup below.
-        let engine_opt = state.engine_registry.get(&profile.engine_id).await;
-        let target_engine = match engine_opt {
+        let target_engine = match state.engine_registry.get(&profile.engine_id).await {
             Some(e) => Some(e),
             None => state.engine_registry.get("qwen3-tts").await,
         };
-        if let Some(engine) = target_engine {
-            if engine.supports_cloning() {
-                let effective_lang = payload
-                    .language
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("AUTO"))
-                    .map(voxforge_engine::qwen3::normalize_cloned_target_language);
-                let chunks = split_text_into_chunks(&payload.input, 800);
-                let crossfade_ms = payload.crossfade_ms.unwrap_or(30);
-                let mut pcm_chunks: Vec<Vec<i16>> = Vec::with_capacity(chunks.len());
-                let mut f32_chunks: Vec<Vec<f32>> = Vec::with_capacity(chunks.len());
-                let mut all_chunks_have_f32 = true;
-                let mut sample_rate = 24000;
-                let mut channels = 1;
-                let mut synthesis_meta = ClonedSynthesisMeta::default();
-
-                for chunk_text in chunks {
-                    let norm_lang = effective_pronunciation_language(
-                        &chunk_text,
-                        effective_lang
-                            .as_deref()
-                            .or(Some(profile.language.as_str())),
-                    );
-                    let cloned_req = voxforge_core::models::ClonedSynthesisRequest {
-                        text: state
-                            .pronunciation
-                            .process_neural_narration(&chunk_text, norm_lang.as_deref()),
-                        profile: profile.clone(),
-                        speed: payload.speed,
-                        pitch: payload.pitch.unwrap_or(0.0),
-                        format: payload.response_format,
-                        language: effective_lang.clone(),
-                        instruct: payload.instruct.clone(),
-                        num_step: payload.num_step,
-                        seed: payload.seed,
-                        precision: payload.precision,
-                        preprocess_prompt: payload.preprocess_prompt,
-                        split_sentences: payload.split_sentences,
-                        sentence_pause_ms: payload.sentence_pause_ms,
-                        isolate_vocals: payload.isolate_vocals,
-                        mastering: payload.mastering,
-                        mastering_profile: payload.mastering_profile.clone(),
-                        allow_tone_match: payload.allow_tone_match,
-                    };
-                    let (chunk, opt_f32, chunk_meta) = engine
-                        .synthesize_cloned_hq_with_meta(&cloned_req)
-                        .await
-                        .map_err(|e| {
-                            let status = match &e {
-                                VoxForgeError::Config(_) => StatusCode::UNPROCESSABLE_ENTITY,
-                                VoxForgeError::Engine(_) => StatusCode::SERVICE_UNAVAILABLE,
-                                _ => StatusCode::INTERNAL_SERVER_ERROR,
-                            };
-                            let err = ProblemDetails {
-                                problem_type: match status {
-                                    StatusCode::SERVICE_UNAVAILABLE => {
-                                        "https://voxforge.org/errors/cloning-failed"
-                                    }
-                                    _ => "https://voxforge.org/errors/cloned-synthesis-failure",
-                                }
-                                .to_string(),
-                                title: match status {
-                                    StatusCode::UNPROCESSABLE_ENTITY => "Cloned Synthesis Rejected",
-                                    StatusCode::SERVICE_UNAVAILABLE => "Neural Sidecar Unavailable",
-                                    _ => "Cloned Synthesis Error",
-                                }
-                                .to_string(),
-                                status: status.as_u16(),
-                                detail: e.to_string(),
-                                instance: "/v1/audio/speech".to_string(),
-                            };
-                            (status, Json(err))
-                        })?;
-                    merge_synthesis_meta(&mut synthesis_meta, &chunk_meta);
-                    sample_rate = chunk.sample_rate;
-                    channels = chunk.channels;
-                    pcm_chunks.push(chunk.pcm_data);
-                    if let Some(f32_buf) = opt_f32 {
-                        f32_chunks.push(f32_buf);
-                    } else {
-                        all_chunks_have_f32 = false;
-                    }
-                }
-
-                // Preserve lossless 24-bit/32-bit float fidelity when neural sidecar produced f32 output
-                if all_chunks_have_f32
-                    && !f32_chunks.is_empty()
-                    && payload.response_format == AudioContainerFormat::Wav
-                    && payload.precision.unwrap_or(16) > 16
-                {
-                    let final_f32 = if f32_chunks.len() == 1 {
-                        f32_chunks.remove(0)
-                    } else {
-                        let slices: Vec<&[f32]> = f32_chunks.iter().map(|v| v.as_slice()).collect();
-                        AudioMerger::concatenate_f32_with_equal_power_crossfade(
-                            &slices,
-                            sample_rate,
-                            crossfade_ms,
-                        )
-                    };
-                    let wav_bytes = WavEncoder::encode_f32_to_wav_with_precision(
-                        &final_f32,
-                        sample_rate,
-                        channels,
-                        payload.precision.unwrap_or(24),
-                    )
-                    .map_err(|e| {
-                        let err = ProblemDetails {
-                            problem_type: "https://voxforge.org/errors/encoding-failure"
-                                .to_string(),
-                            title: "Encoding Error".to_string(),
-                            status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
-                            detail: e.to_string(),
-                            instance: "/v1/audio/speech".to_string(),
-                        };
-                        (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
-                    })?;
-
-                    let mut response = Response::new(Body::from(wav_bytes));
-                    response
-                        .headers_mut()
-                        .insert(header::CONTENT_TYPE, HeaderValue::from_static("audio/wav"));
-                    apply_synthesis_meta_headers(&mut response, &synthesis_meta);
-                    return Ok(response);
-                }
-
-                let final_pcm = if pcm_chunks.len() == 1 {
-                    pcm_chunks.remove(0)
-                } else {
-                    let slices: Vec<&[i16]> = pcm_chunks.iter().map(|v| v.as_slice()).collect();
-                    AudioMerger::concatenate_with_equal_power_crossfade(
-                        &slices,
-                        sample_rate,
-                        crossfade_ms,
-                    )
-                };
-
-                let audio_chunk = AudioChunk {
-                    pcm_data: final_pcm,
-                    sample_rate,
-                    channels,
-                    is_final: true,
-                };
-                return encode_chunk_to_response(
-                    audio_chunk,
-                    payload.response_format,
-                    payload.precision,
-                    Some(&synthesis_meta),
+        if target_engine.is_some_and(|e| e.supports_cloning()) {
+            let (audio_chunk, opt_f32, synthesis_meta) =
+                synthesize_cloned_profile_chunks(&state, &payload, &profile, "/v1/audio/speech")
+                    .await?;
+            if let (Some(final_f32), true, true) = (
+                opt_f32,
+                payload.response_format == AudioContainerFormat::Wav,
+                payload.precision.unwrap_or(16) > 16,
+            ) {
+                let wav_bytes = WavEncoder::encode_f32_to_wav_with_precision(
+                    &final_f32,
+                    audio_chunk.sample_rate,
+                    audio_chunk.channels,
+                    payload.precision.unwrap_or(24),
                 )
-                .await;
+                .map_err(|e| {
+                    let err = ProblemDetails {
+                        problem_type: "https://voxforge.org/errors/encoding-failure".to_string(),
+                        title: "Encoding Error".to_string(),
+                        status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+                        detail: e.to_string(),
+                        instance: "/v1/audio/speech".to_string(),
+                    };
+                    (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
+                })?;
+
+                let mut response = Response::new(Body::from(wav_bytes));
+                response
+                    .headers_mut()
+                    .insert(header::CONTENT_TYPE, HeaderValue::from_static("audio/wav"));
+                apply_synthesis_meta_headers(&mut response, &synthesis_meta);
+                return Ok(response);
             }
+
+            return encode_chunk_to_response(
+                audio_chunk,
+                payload.response_format,
+                payload.precision,
+                Some(&synthesis_meta),
+            )
+            .await;
         }
     }
 
@@ -921,7 +809,12 @@ pub async fn synthesize_speech(
                     .synthesize_cached(engine.clone(), &synth_req)
                     .await
                     .map_err(|e| {
-                        let (status_code, detail) = e.classify_synthesis_error();
+                        let (status_code, detail) = if matches!(&e, VoxForgeError::VoiceNotFound(_))
+                        {
+                            (StatusCode::NOT_FOUND.as_u16(), e.to_string())
+                        } else {
+                            e.classify_synthesis_error()
+                        };
                         let err = ProblemDetails {
                             problem_type: "https://voxforge.org/errors/synthesis-failure"
                                 .to_string(),
@@ -969,7 +862,11 @@ pub async fn synthesize_speech(
                 .synthesize_cached(engine.clone(), &synth_req)
                 .await
                 .map_err(|e| {
-                    let (status_code, detail) = e.classify_synthesis_error();
+                    let (status_code, detail) = if matches!(&e, VoxForgeError::VoiceNotFound(_)) {
+                        (StatusCode::NOT_FOUND.as_u16(), e.to_string())
+                    } else {
+                        e.classify_synthesis_error()
+                    };
                     let err = ProblemDetails {
                         problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
                         title: "Synthesis Error".to_string(),
@@ -1031,62 +928,315 @@ fn split_text_into_chunks(text: &str, max_chunk_chars: usize) -> Vec<String> {
     voxforge_pronunciation::chunk_text(text, max_chunk_chars)
 }
 
+fn validate_stream_format(
+    format: AudioContainerFormat,
+    instance: &str,
+) -> Result<(), (StatusCode, Json<ProblemDetails>)> {
+    match format {
+        // `Wav` stays allowed because it is `AudioContainerFormat::default()`, so
+        // callers omitting `response_format` keep working. Reject compressed formats
+        // instead of silently returning raw PCM bytes.
+        AudioContainerFormat::Pcm | AudioContainerFormat::Wav => Ok(()),
+        other => Err((
+            StatusCode::NOT_ACCEPTABLE,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/format-not-supported".to_string(),
+                title: "Output Format Not Supported".to_string(),
+                status: StatusCode::NOT_ACCEPTABLE.as_u16(),
+                detail: format!(
+                    "Streaming synthesis returns raw 16-bit PCM ('audio/pcm'); requested '{other:?}'. Use 'pcm' (or omit 'response_format')."
+                ),
+                instance: instance.to_string(),
+            }),
+        )),
+    }
+}
+
+async fn synthesize_cloned_profile_chunks(
+    state: &AppState,
+    payload: &OpenAiSpeechRequest,
+    profile: &voxforge_core::models::VoiceProfile,
+    instance: &str,
+) -> Result<(AudioChunk, Option<Vec<f32>>, ClonedSynthesisMeta), (StatusCode, Json<ProblemDetails>)>
+{
+    let engine_opt = state.engine_registry.get(&profile.engine_id).await;
+    let target_engine = match engine_opt {
+        Some(e) => Some(e),
+        None => state.engine_registry.get("qwen3-tts").await,
+    };
+    let engine = target_engine
+        .filter(|e| e.supports_cloning())
+        .ok_or_else(|| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/cloning-failed".to_string(),
+                    title: "Cloning Engine Unavailable".to_string(),
+                    status: StatusCode::SERVICE_UNAVAILABLE.as_u16(),
+                    detail: format!(
+                        "No cloning-capable engine registered for profile '{}'",
+                        profile.id
+                    ),
+                    instance: instance.to_string(),
+                }),
+            )
+        })?;
+
+    let effective_lang = payload
+        .language
+        .as_deref()
+        .filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("AUTO"))
+        .map(voxforge_engine::qwen3::normalize_cloned_target_language);
+    let chunks = split_text_into_chunks(&payload.input, 800);
+    let crossfade_ms = payload.crossfade_ms.unwrap_or(30);
+    let mut pcm_chunks: Vec<Vec<i16>> = Vec::with_capacity(chunks.len());
+    let mut f32_chunks: Vec<Vec<f32>> = Vec::with_capacity(chunks.len());
+    let mut all_chunks_have_f32 = true;
+    let mut sample_rate = 24000;
+    let mut channels = 1;
+    let mut synthesis_meta = ClonedSynthesisMeta::default();
+
+    for chunk_text in chunks {
+        let norm_lang = effective_pronunciation_language(
+            &chunk_text,
+            effective_lang
+                .as_deref()
+                .or(Some(profile.language.as_str())),
+        );
+        let cloned_req = voxforge_core::models::ClonedSynthesisRequest {
+            text: state
+                .pronunciation
+                .process_neural_narration(&chunk_text, norm_lang.as_deref()),
+            profile: profile.clone(),
+            speed: payload.speed,
+            pitch: payload.pitch.unwrap_or(0.0),
+            format: payload.response_format,
+            language: effective_lang.clone(),
+            instruct: payload.instruct.clone(),
+            num_step: payload.num_step,
+            seed: payload.seed,
+            precision: payload.precision,
+            preprocess_prompt: payload.preprocess_prompt,
+            split_sentences: payload.split_sentences,
+            sentence_pause_ms: payload.sentence_pause_ms,
+            isolate_vocals: payload.isolate_vocals,
+            mastering: payload.mastering,
+            mastering_profile: payload.mastering_profile.clone(),
+            allow_tone_match: payload.allow_tone_match,
+        };
+        let (chunk, opt_f32, chunk_meta) = engine
+            .synthesize_cloned_hq_with_meta(&cloned_req)
+            .await
+            .map_err(|e| {
+                let status = match &e {
+                    VoxForgeError::Config(_) => StatusCode::UNPROCESSABLE_ENTITY,
+                    VoxForgeError::Engine(_) => StatusCode::SERVICE_UNAVAILABLE,
+                    _ => StatusCode::INTERNAL_SERVER_ERROR,
+                };
+                let err = ProblemDetails {
+                    problem_type: match status {
+                        StatusCode::SERVICE_UNAVAILABLE => {
+                            "https://voxforge.org/errors/cloning-failed"
+                        }
+                        _ => "https://voxforge.org/errors/cloned-synthesis-failure",
+                    }
+                    .to_string(),
+                    title: match status {
+                        StatusCode::UNPROCESSABLE_ENTITY => "Cloned Synthesis Rejected",
+                        StatusCode::SERVICE_UNAVAILABLE => "Neural Sidecar Unavailable",
+                        _ => "Cloned Synthesis Error",
+                    }
+                    .to_string(),
+                    status: status.as_u16(),
+                    detail: e.to_string(),
+                    instance: instance.to_string(),
+                };
+                (status, Json(err))
+            })?;
+        merge_synthesis_meta(&mut synthesis_meta, &chunk_meta);
+        sample_rate = chunk.sample_rate;
+        channels = chunk.channels;
+        pcm_chunks.push(chunk.pcm_data);
+        if let Some(f32_buf) = opt_f32 {
+            f32_chunks.push(f32_buf);
+        } else {
+            all_chunks_have_f32 = false;
+        }
+    }
+
+    let final_f32 = if all_chunks_have_f32 && !f32_chunks.is_empty() {
+        Some(if f32_chunks.len() == 1 {
+            f32_chunks.remove(0)
+        } else {
+            let slices: Vec<&[f32]> = f32_chunks.iter().map(|v| v.as_slice()).collect();
+            AudioMerger::concatenate_f32_with_equal_power_crossfade(
+                &slices,
+                sample_rate,
+                crossfade_ms,
+            )
+        })
+    } else {
+        None
+    };
+
+    let final_pcm = if pcm_chunks.len() == 1 {
+        pcm_chunks.remove(0)
+    } else if pcm_chunks.is_empty() {
+        Vec::new()
+    } else {
+        let slices: Vec<&[i16]> = pcm_chunks.iter().map(|v| v.as_slice()).collect();
+        AudioMerger::concatenate_with_equal_power_crossfade(&slices, sample_rate, crossfade_ms)
+    };
+
+    Ok((
+        AudioChunk {
+            pcm_data: final_pcm,
+            sample_rate,
+            channels,
+            is_final: true,
+        },
+        final_f32,
+        synthesis_meta,
+    ))
+}
+
+fn slice_audio_chunk_into_stream(chunk: AudioChunk) -> mpsc::Receiver<CoreResult<AudioChunk>> {
+    let (tx, rx) = mpsc::channel(16);
+    tokio::spawn(async move {
+        let chunk_size = ((chunk.sample_rate as usize) / 10).max(1);
+        let total = chunk.pcm_data.len();
+        let mut offset = 0;
+        while offset < total {
+            let end = (offset + chunk_size).min(total);
+            let sub = AudioChunk {
+                sample_rate: chunk.sample_rate,
+                channels: chunk.channels,
+                pcm_data: chunk.pcm_data[offset..end].to_vec(),
+                is_final: end >= total,
+            };
+            if tx.send(Ok(sub)).await.is_err() {
+                break;
+            }
+            offset = end;
+        }
+    });
+    rx
+}
+
 pub async fn synthesize_speech_stream(
     State(state): State<AppState>,
     Json(payload): Json<OpenAiSpeechRequest>,
 ) -> Result<Response, (StatusCode, Json<ProblemDetails>)> {
     validate_speech_request(&payload)?;
-    let (engine, voice) = resolve_engine_and_voice(&state, &payload).await?;
-    ensure_engine_runtime_ready(engine.as_ref(), &voice, "/v1/audio/speech/stream").await?;
+    validate_stream_format(payload.response_format, "/v1/audio/speech/stream")?;
 
-    let eff_lang = payload
-        .language
-        .as_deref()
-        .filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("AUTO"))
-        .or(Some(voice.language.as_str()));
-    let synth_lang = effective_pronunciation_language(&payload.input, eff_lang);
-    let synth_req = SynthesisRequest {
-        text: state
-            .pronunciation
-            .process_with_language(&payload.input, synth_lang.as_deref()),
-        voice_id: voice.id.clone(),
-        speed: payload.speed,
-        pitch: payload.pitch.unwrap_or(0.0),
-        format: payload.response_format,
-    };
-
-    // Paralinguistic tags (`[laugh]`, `[whisper]…[/whisper]`, `[pause:500ms]`)
-    // must be honoured on the streaming surface too — otherwise the tags leak
-    // into the prompt and get spoken literally. Build a chunk channel from the
-    // parsed segments; a plain prompt keeps the engine's native stream.
-    let mut rx: mpsc::Receiver<CoreResult<AudioChunk>> = if has_paralinguistic_tags(&payload.input)
-    {
-        let (tx, rx) = mpsc::channel(16);
-        let seg_state = state.clone();
-        let seg_engine = engine.clone();
-        let seg_voice = voice.clone();
-        let seg_payload = payload.clone();
-        tokio::spawn(async move {
-            stream_tagged_segments(tx, seg_state, seg_engine, seg_payload, seg_voice).await;
-        });
-        rx
+    let (mut rx, synthesis_meta, apply_instruct): (
+        mpsc::Receiver<CoreResult<AudioChunk>>,
+        Option<ClonedSynthesisMeta>,
+        bool,
+    ) = if let Some(profile) = state.voice_profiles.find(&payload.voice).await {
+        let (chunk, _f32, meta) =
+            synthesize_cloned_profile_chunks(&state, &payload, &profile, "/v1/audio/speech/stream")
+                .await?;
+        (slice_audio_chunk_into_stream(chunk), Some(meta), false)
     } else {
-        engine.synthesize_stream(&synth_req).await.map_err(|e| {
-            let err = ProblemDetails {
-                problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
-                title: "Streaming Synthesis Error".to_string(),
-                status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
-                detail: e.to_string(),
-                instance: "/v1/audio/speech/stream".to_string(),
+        let (engine, voice) = resolve_engine_and_voice(&state, &payload).await?;
+        ensure_engine_runtime_ready(engine.as_ref(), &voice, "/v1/audio/speech/stream").await?;
+
+        let rx = if has_paralinguistic_tags(&payload.input) {
+            let (tx, rx) = mpsc::channel(16);
+            let seg_state = state.clone();
+            let seg_engine = engine.clone();
+            let seg_voice = voice.clone();
+            let seg_payload = payload.clone();
+            tokio::spawn(async move {
+                stream_tagged_segments(tx, seg_state, seg_engine, seg_payload, seg_voice).await;
+            });
+            rx
+        } else {
+            let eff_lang = payload
+                .language
+                .as_deref()
+                .filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("AUTO"))
+                .or(Some(voice.language.as_str()));
+            let synth_lang = effective_pronunciation_language(&payload.input, eff_lang);
+            let synth_req = SynthesisRequest {
+                text: state
+                    .pronunciation
+                    .process_with_language(&payload.input, synth_lang.as_deref()),
+                voice_id: voice.id.clone(),
+                speed: payload.speed,
+                pitch: payload.pitch.unwrap_or(0.0),
+                format: payload.response_format,
             };
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
-        })?
+            engine.synthesize_stream(&synth_req).await.map_err(|e| {
+                let (status_code, detail) = if matches!(&e, VoxForgeError::VoiceNotFound(_)) {
+                    (StatusCode::NOT_FOUND.as_u16(), e.to_string())
+                } else {
+                    e.classify_synthesis_error()
+                };
+                let err = ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
+                    title: "Streaming Synthesis Error".to_string(),
+                    status: status_code,
+                    detail,
+                    instance: "/v1/audio/speech/stream".to_string(),
+                };
+                (
+                    StatusCode::from_u16(status_code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                    Json(err),
+                )
+            })?
+        };
+        (rx, None, true)
     };
 
-    let instruct_filter = payload.instruct.clone().filter(|s| !s.trim().is_empty());
+    // Wait for the first chunk before committing HTTP 200 so chunk-1 errors return
+    // proper HTTP error status codes and headers report the real sample rate/channels.
+    let first_chunk = match rx.recv().await {
+        Some(Ok(chunk)) => chunk,
+        Some(Err(e)) => {
+            let (status_code, detail) = if matches!(&e, VoxForgeError::VoiceNotFound(_)) {
+                (StatusCode::NOT_FOUND.as_u16(), e.to_string())
+            } else {
+                e.classify_synthesis_error()
+            };
+            return Err((
+                StatusCode::from_u16(status_code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
+                    title: "Streaming Synthesis Error".to_string(),
+                    status: status_code,
+                    detail,
+                    instance: "/v1/audio/speech/stream".to_string(),
+                }),
+            ));
+        }
+        None => {
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
+                    title: "Empty Stream Output".to_string(),
+                    status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+                    detail: "Synthesis stream completed with no audio samples".to_string(),
+                    instance: "/v1/audio/speech/stream".to_string(),
+                }),
+            ));
+        }
+    };
 
-    let stream = poll_fn(move |cx| match rx.poll_recv(cx) {
-        std::task::Poll::Ready(Some(Ok(mut chunk))) => {
+    let stream_sample_rate = first_chunk.sample_rate;
+    let stream_channels = first_chunk.channels;
+    let instruct_filter = if apply_instruct {
+        payload.instruct.clone().filter(|s| !s.trim().is_empty())
+    } else {
+        None
+    };
+
+    let mut pending_first = Some(first_chunk);
+    let stream = poll_fn(move |cx| {
+        if let Some(mut chunk) = pending_first.take() {
             if let Some(instruct) = instruct_filter.as_deref() {
                 if !chunk.pcm_data.is_empty() {
                     voxforge_audio::apply_instruct_style(
@@ -1101,17 +1251,37 @@ pub async fn synthesize_speech_stream(
                 .iter()
                 .flat_map(|s| s.to_le_bytes())
                 .collect();
-            std::task::Poll::Ready(Some(Ok::<_, std::io::Error>(Bytes::from(bytes))))
+            return std::task::Poll::Ready(Some(Ok::<_, std::io::Error>(Bytes::from(bytes))));
         }
-        std::task::Poll::Ready(Some(Err(e))) => {
-            warn!("Streaming synthesis chunk error: {e}");
-            std::task::Poll::Ready(None)
+
+        match rx.poll_recv(cx) {
+            std::task::Poll::Ready(Some(Ok(mut chunk))) => {
+                if let Some(instruct) = instruct_filter.as_deref() {
+                    if !chunk.pcm_data.is_empty() {
+                        voxforge_audio::apply_instruct_style(
+                            &mut chunk.pcm_data,
+                            chunk.sample_rate,
+                            instruct,
+                        );
+                    }
+                }
+                let bytes: Vec<u8> = chunk
+                    .pcm_data
+                    .iter()
+                    .flat_map(|s| s.to_le_bytes())
+                    .collect();
+                std::task::Poll::Ready(Some(Ok::<_, std::io::Error>(Bytes::from(bytes))))
+            }
+            std::task::Poll::Ready(Some(Err(e))) => {
+                warn!("Streaming synthesis chunk error: {e}");
+                std::task::Poll::Ready(Some(Err(std::io::Error::other(e.to_string()))))
+            }
+            std::task::Poll::Ready(None) => std::task::Poll::Ready(None),
+            std::task::Poll::Pending => std::task::Poll::Pending,
         }
-        std::task::Poll::Ready(None) => std::task::Poll::Ready(None),
-        std::task::Poll::Pending => std::task::Poll::Pending,
     });
 
-    let response = Response::builder()
+    let mut response = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, HeaderValue::from_static("audio/pcm"))
         .header(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"))
@@ -1130,6 +1300,20 @@ pub async fn synthesize_speech_stream(
             };
             (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
         })?;
+
+    insert_header_string(
+        &mut response,
+        "x-voxforge-sample-rate",
+        &stream_sample_rate.to_string(),
+    );
+    insert_header_string(
+        &mut response,
+        "x-voxforge-channels",
+        &stream_channels.to_string(),
+    );
+    if let Some(ref meta) = synthesis_meta {
+        apply_synthesis_meta_headers(&mut response, meta);
+    }
 
     Ok(response)
 }
@@ -1252,9 +1436,59 @@ async fn handle_speech_socket(mut socket: WebSocket, state: AppState) {
                     continue;
                 }
 
-                let (engine, voice) = match resolve_engine_and_voice(&state, &req).await {
-                    Ok(res) => res,
-                    Err((_status, err_json)) => {
+                if let Err((_status, err_json)) =
+                    validate_stream_format(req.response_format, "/v1/audio/speech/ws")
+                {
+                    let _ = socket
+                        .send(Message::Text(
+                            json!({ "error": err_json.detail }).to_string().into(),
+                        ))
+                        .await;
+                    continue;
+                }
+
+                let (mut rx, cloned_meta, apply_ws_instruct): (
+                    mpsc::Receiver<CoreResult<AudioChunk>>,
+                    Option<ClonedSynthesisMeta>,
+                    bool,
+                ) = if let Some(profile) = state.voice_profiles.find(&req.voice).await {
+                    match synthesize_cloned_profile_chunks(
+                        &state,
+                        &req,
+                        &profile,
+                        "/v1/audio/speech/ws",
+                    )
+                    .await
+                    {
+                        Ok((chunk, _f32, meta)) => {
+                            (slice_audio_chunk_into_stream(chunk), Some(meta), false)
+                        }
+                        Err((_status, err_json)) => {
+                            let _ = socket
+                                .send(Message::Text(
+                                    json!({ "error": err_json.detail }).to_string().into(),
+                                ))
+                                .await;
+                            continue;
+                        }
+                    }
+                } else {
+                    let (engine, voice) = match resolve_engine_and_voice(&state, &req).await {
+                        Ok(res) => res,
+                        Err((_status, err_json)) => {
+                            let _ = socket
+                                .send(Message::Text(
+                                    json!({ "error": err_json.detail }).to_string().into(),
+                                ))
+                                .await;
+                            continue;
+                        }
+                    };
+
+                    if let Err((_status, err_json)) =
+                        ensure_engine_runtime_ready(engine.as_ref(), &voice, "/v1/audio/speech/ws")
+                            .await
+                    {
                         let _ = socket
                             .send(Message::Text(
                                 json!({ "error": err_json.detail }).to_string().into(),
@@ -1262,12 +1496,10 @@ async fn handle_speech_socket(mut socket: WebSocket, state: AppState) {
                             .await;
                         continue;
                     }
-                };
 
-                // Honour paralinguistic tags on the socket surface too, so tagged
-                // prompts aren't read literally.
-                let mut rx: mpsc::Receiver<CoreResult<AudioChunk>> =
-                    if has_paralinguistic_tags(&req.input) {
+                    // Honour paralinguistic tags on the socket surface too, so tagged
+                    // prompts aren't read literally.
+                    let rx = if has_paralinguistic_tags(&req.input) {
                         let (tx, rx) = mpsc::channel(16);
                         let seg_state = state.clone();
                         let seg_engine = engine.clone();
@@ -1306,13 +1538,47 @@ async fn handle_speech_socket(mut socket: WebSocket, state: AppState) {
                             }
                         }
                     };
+                    (rx, None, true)
+                };
 
-                let ws_instruct = req.instruct.clone().filter(|s| !s.trim().is_empty());
+                let ws_instruct = if apply_ws_instruct {
+                    req.instruct.clone().filter(|s| !s.trim().is_empty())
+                } else {
+                    None
+                };
 
+                let mut sent_start = false;
                 let mut total_samples = 0;
+                let mut had_error = false;
                 while let Some(chunk_res) = rx.recv().await {
                     match chunk_res {
                         Ok(mut chunk) => {
+                            if !sent_start {
+                                let mut start_ev = json!({
+                                    "event": "start",
+                                    "sample_rate": chunk.sample_rate,
+                                    "channels": chunk.channels
+                                });
+                                if let Some(ref meta) = cloned_meta {
+                                    if let Some(ref backend) = meta.backend {
+                                        start_ev["backend"] = json!(backend);
+                                    }
+                                    if let Some(ref device) = meta.device {
+                                        start_ev["device"] = json!(device);
+                                    }
+                                    if let Some(warnings) = meta.warnings_header_value() {
+                                        start_ev["warnings"] = json!(warnings);
+                                    }
+                                }
+                                if socket
+                                    .send(Message::Text(start_ev.to_string().into()))
+                                    .await
+                                    .is_err()
+                                {
+                                    return;
+                                }
+                                sent_start = true;
+                            }
                             if let Some(instruct) = ws_instruct.as_deref() {
                                 if !chunk.pcm_data.is_empty() {
                                     voxforge_audio::apply_instruct_style(
@@ -1333,6 +1599,7 @@ async fn handle_speech_socket(mut socket: WebSocket, state: AppState) {
                             }
                         }
                         Err(e) => {
+                            had_error = true;
                             let _ = socket
                                 .send(Message::Text(
                                     json!({ "error": e.to_string() }).to_string().into(),
@@ -1343,13 +1610,15 @@ async fn handle_speech_socket(mut socket: WebSocket, state: AppState) {
                     }
                 }
 
-                let _ = socket
-                    .send(Message::Text(
-                        json!({ "event": "done", "total_samples": total_samples })
-                            .to_string()
-                            .into(),
-                    ))
-                    .await;
+                if !had_error {
+                    let _ = socket
+                        .send(Message::Text(
+                            json!({ "event": "done", "total_samples": total_samples })
+                                .to_string()
+                                .into(),
+                        ))
+                        .await;
+                }
             }
             Message::Close(_) => break,
             _ => {}
@@ -1480,5 +1749,26 @@ mod tests {
                 .and_then(|v| v.to_str().ok()),
             Some("first warning | second warning")
         );
+    }
+
+    #[test]
+    fn test_validate_stream_format_rejects_compressed_formats() {
+        assert!(
+            validate_stream_format(AudioContainerFormat::Pcm, "/v1/audio/speech/stream").is_ok()
+        );
+        assert!(
+            validate_stream_format(AudioContainerFormat::Wav, "/v1/audio/speech/stream").is_ok()
+        );
+        for bad in [
+            AudioContainerFormat::Mp3,
+            AudioContainerFormat::Opus,
+            AudioContainerFormat::Flac,
+            AudioContainerFormat::Aac,
+        ] {
+            let (status, body) = validate_stream_format(bad, "/v1/audio/speech/stream")
+                .expect_err("compressed stream format must be rejected");
+            assert_eq!(status, StatusCode::NOT_ACCEPTABLE);
+            assert!(body.0.detail.contains("audio/pcm"));
+        }
     }
 }

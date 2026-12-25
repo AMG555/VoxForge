@@ -32,25 +32,40 @@ pub async fn scalar_docs_html() -> impl IntoResponse {
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <style>
       :root { color-scheme: dark; }
-      body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace, sans-serif; background: #0b0e14; color: #f0f4f8; }
+      body { margin: 0; font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0b0b0c; color: #f2f2f3; }
       .vf-shell { max-width: 1080px; margin: 0 auto; padding: 28px 20px 60px; }
-      .vf-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid #242e3d; padding-bottom: 16px; margin-bottom: 20px; }
-      .vf-title { font-size: 20px; font-weight: 700; color: #f59e0b; margin: 0; }
-      .vf-sub { font-size: 12px; color: #94a3b8; margin: 4px 0 0; }
-      .vf-btn { background: #1a222d; color: #cbd5e1; border: 1px solid #3b485c; padding: 7px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
-      .vf-btn:hover { border-color: #f59e0b; color: #fff; }
-      .vf-card { background: #121820; border: 1px solid #242e3d; border-radius: 10px; margin-bottom: 12px; overflow: hidden; }
-      .vf-row { padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; }
-      .vf-method { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 4px; text-transform: uppercase; }
-      .get { background: rgba(16,185,129,.15); color: #34d399; border: 1px solid rgba(16,185,129,.35); }
-      .post { background: rgba(245,158,11,.15); color: #fbbf24; border: 1px solid rgba(245,158,11,.35); }
-      .delete { background: rgba(244,63,94,.15); color: #fb7185; border: 1px solid rgba(244,63,94,.35); }
-      .vf-path { font-size: 13px; font-weight: 600; color: #fff; font-family: monospace; }
-      .vf-summary { font-size: 12px; color: #94a3b8; }
-      .vf-body { border-top: 1px solid #1e2633; padding: 14px 16px; background: #0d1219; display: none; font-size: 12px; }
+      .vf-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid #26262a; padding-bottom: 16px; margin-bottom: 20px; }
+      .vf-title { font-size: 20px; font-weight: 700; color: #f5a524; margin: 0; }
+      .vf-sub { font-size: 12px; color: #ababb3; margin: 4px 0 0; }
+      .vf-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
+      .vf-input { background: #0e0e0f; color: #f2f2f3; border: 1px solid #26262a; border-radius: 6px; padding: 7px 10px; font-size: 12px; font-family: ui-monospace, 'SF Mono', Menlo, monospace; }
+      .vf-input:focus { outline: none; border-color: #f5a524; }
+      .vf-btn { background: #1f1f22; color: #f2f2f3; border: 1px solid #3c3c42; padding: 7px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+      .vf-btn:hover { border-color: #f5a524; color: #ffbc58; }
+      .vf-btn-primary { background: #f5a524; color: #141006; border-color: transparent; font-weight: 600; }
+      .vf-btn-primary:hover { background: #ffbc58; color: #141006; }
+      .vf-card { background: #151516; border: 1px solid #26262a; border-radius: 8px; margin-bottom: 10px; overflow: hidden; }
+      .vf-row { width: 100%; box-sizing: border-box; background: transparent; border: 0; color: inherit; text-align: left; padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; }
+      .vf-row:hover { background: #1b1b1d; }
+      .vf-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      .vf-method { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 4px; text-transform: uppercase; font-family: ui-monospace, 'SF Mono', Menlo, monospace; }
+      .get { background: rgba(76,195,138,.12); color: #4cc38a; border: 1px solid rgba(76,195,138,.35); }
+      .post { background: rgba(245,165,36,.12); color: #ffbc58; border: 1px solid rgba(245,165,36,.38); }
+      .delete { background: rgba(229,104,107,.12); color: #e5686b; border: 1px solid rgba(229,104,107,.38); }
+      .put, .patch { background: rgba(154,154,162,.14); color: #f2f2f3; border: 1px solid #3c3c42; }
+      .vf-path { font-size: 13px; font-weight: 600; color: #f2f2f3; font-family: ui-monospace, 'SF Mono', Menlo, monospace; }
+      .vf-summary { font-size: 12px; color: #ababb3; }
+      .vf-body { border-top: 1px solid #26262a; padding: 14px 16px; background: #0e0e0f; display: none; font-size: 12px; }
       .vf-card.open .vf-body { display: block; }
-      textarea.vf-json { width: 100%; box-sizing: border-box; background: #080b10; color: #e2e8f0; border: 1px solid #242e3d; border-radius: 6px; padding: 10px; font-family: monospace; font-size: 12px; min-height: 96px; margin-top: 8px; }
-      pre.vf-out { background: #080b10; border: 1px solid #242e3d; border-radius: 6px; padding: 10px; font-size: 11px; overflow: auto; max-height: 220px; color: #a7f3d0; }
+      .vf-desc { margin: 0 0 8px; color: #ababb3; line-height: 1.5; }
+      .vf-label { color: #8f8f98; font-size: 11px; display: block; }
+      textarea.vf-json { width: 100%; box-sizing: border-box; background: #070708; color: #f2f2f3; border: 1px solid #26262a; border-radius: 6px; padding: 10px; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 12px; min-height: 96px; margin-top: 6px; }
+      .vf-actions { margin-top: 10px; display: flex; align-items: center; gap: 10px; }
+      .vf-status-ok { color: #4cc38a; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 11px; }
+      .vf-status-err { color: #e5686b; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 11px; }
+      .vf-status-muted { color: #8f8f98; font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 11px; }
+      pre.vf-out { background: #070708; border: 1px solid #26262a; border-radius: 6px; padding: 10px; font-size: 11px; overflow: auto; max-height: 240px; color: #f2f2f3; }
+      .vf-err { color: #e5686b; font-size: 12px; }
     </style>
   </head>
   <body>
@@ -61,16 +76,26 @@ pub async fn scalar_docs_html() -> impl IntoResponse {
           <p class="vf-sub" id="vf-base-url">Loading OpenAPI 3.1 schema...</p>
         </div>
         <div style="display:flex;gap:8px;">
-          <a class="vf-btn" href="/openapi.json" target="_blank">OpenAPI JSON</a>
+          <a class="vf-btn" href="/openapi.json" target="_blank" rel="noopener noreferrer">OpenAPI JSON</a>
           <button class="vf-btn" id="vf-scalar-toggle" type="button">Scalar UI</button>
         </div>
+      </div>
+      <div class="vf-toolbar">
+        <input id="vf-filter" class="vf-input" type="text" placeholder="Filter endpoints..." aria-label="Filter endpoints" style="flex:1;min-width:200px;" />
+        <input id="vf-api-key" class="vf-input" type="password" placeholder="Optional Bearer API key" aria-label="Optional Bearer API key" autocomplete="off" style="min-width:240px;" />
       </div>
       <div id="vf-endpoints"></div>
     </div>
     <div id="vf-scalar-mount" style="display:none;">
-      <script id="api-reference" data-url="/openapi.json" data-configuration='{"theme":"purple","layout":"modern","darkMode":true}'></script>
+      <script id="api-reference" data-url="/openapi.json" data-configuration='{"theme":"default","layout":"modern","darkMode":true}'></script>
     </div>
     <script>
+      function makeEl(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined && text !== null) node.textContent = String(text);
+        return node;
+      }
       document.getElementById('vf-scalar-toggle').onclick = function() {
         document.getElementById('vf-offline-docs').style.display = 'none';
         document.getElementById('vf-scalar-mount').style.display = 'block';
@@ -83,47 +108,81 @@ pub async fn scalar_docs_html() -> impl IntoResponse {
       };
       (async function() {
         const origin = window.location.origin;
-        document.getElementById('vf-base-url').textContent = 'Live Server: ' + origin + ' · Interactive zero-dependency explorer';
+        const root = document.getElementById('vf-endpoints');
+        const filterInput = document.getElementById('vf-filter');
+        const keyInput = document.getElementById('vf-api-key');
+        document.getElementById('vf-base-url').textContent = 'Live Server: ' + origin + ' · Offline OpenAPI 3.1 explorer';
+        const cards = [];
+        filterInput.addEventListener('input', function() {
+          const q = filterInput.value.trim().toLowerCase();
+          cards.forEach(function(item) {
+            item.el.style.display = !q || item.search.indexOf(q) !== -1 ? '' : 'none';
+          });
+        });
         try {
           const res = await fetch('/openapi.json');
+          if (!res.ok) throw new Error('HTTP ' + res.status);
           const spec = await res.json();
-          const root = document.getElementById('vf-endpoints');
-          const entries = Object.entries(spec.paths || {});
-          entries.forEach(([path, methods]) => {
-            Object.entries(methods).forEach(([method, op]) => {
-              const card = document.createElement('div');
-              card.className = 'vf-card';
-              const reqSchema = op.requestBody?.content?.['application/json']?.schema;
-              const sample = reqSchema?.example ? JSON.stringify(reqSchema.example, null, 2) : '{}';
-              card.innerHTML = `
-                <div class="vf-row">
-                  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                    <span class="vf-method ${method}">${method}</span>
-                    <span class="vf-path">${path}</span>
-                  </div>
-                  <span class="vf-summary">${op.summary || ''}</span>
-                </div>
-                <div class="vf-body">
-                  <p style="margin:0 0 8px;color:#cbd5e1;">${op.description || ''}</p>
-                  ${method === 'post' ? `<label style="color:#94a3b8;font-size:11px;">JSON Request Body</label><textarea class="vf-json">${sample}</textarea>` : ''}
-                  <div style="margin-top:10px;display:flex;align-items:center;gap:8px;">
-                    <button class="vf-btn vf-try" type="button">Try Request</button>
-                    <span class="vf-status" style="color:#94a3b8;"></span>
-                  </div>
-                  <pre class="vf-out" style="display:none;"></pre>
-                </div>`;
-              card.querySelector('.vf-row').onclick = () => card.classList.toggle('open');
-              card.querySelector('.vf-try').onclick = async () => {
-                const statusEl = card.querySelector('.vf-status');
-                const outEl = card.querySelector('.vf-out');
+          Object.entries(spec.paths || {}).forEach(function([path, methods]) {
+            Object.entries(methods || {}).forEach(function([method, op]) {
+              const verb = String(method || '').toLowerCase();
+              const summary = (op && op.summary) ? String(op.summary) : '';
+              const desc = (op && op.description) ? String(op.description) : '';
+              const reqSchema = op && op.requestBody && op.requestBody.content && op.requestBody.content['application/json'] && op.requestBody.content['application/json'].schema;
+              const sample = (reqSchema && reqSchema.example) ? JSON.stringify(reqSchema.example, null, 2) : '{}';
+
+              const card = makeEl('div', 'vf-card');
+              const row = makeEl('button', 'vf-row');
+              row.type = 'button';
+              row.setAttribute('aria-expanded', 'false');
+              const left = makeEl('div', 'vf-left');
+              const safeVerb = ['get', 'post', 'delete', 'put', 'patch'].includes(verb) ? verb : 'get';
+              left.appendChild(makeEl('span', 'vf-method ' + safeVerb, verb));
+              left.appendChild(makeEl('span', 'vf-path', path));
+              row.appendChild(left);
+              row.appendChild(makeEl('span', 'vf-summary', summary));
+
+              const body = makeEl('div', 'vf-body');
+              if (desc) body.appendChild(makeEl('p', 'vf-desc', desc));
+
+              let textarea = null;
+              if (verb === 'post' || verb === 'put' || verb === 'patch') {
+                const lbl = makeEl('label', 'vf-label', 'JSON Request Body');
+                textarea = makeEl('textarea', 'vf-json');
+                textarea.value = sample;
+                lbl.appendChild(textarea);
+                body.appendChild(lbl);
+              }
+
+              const actions = makeEl('div', 'vf-actions');
+              const tryBtn = makeEl('button', 'vf-btn vf-btn-primary', 'Try Request');
+              tryBtn.type = 'button';
+              const statusEl = makeEl('span', 'vf-status-muted', '');
+              const outEl = makeEl('pre', 'vf-out', '');
+              outEl.style.display = 'none';
+              actions.appendChild(tryBtn);
+              actions.appendChild(statusEl);
+              body.appendChild(actions);
+              body.appendChild(outEl);
+
+              row.onclick = function() {
+                const open = card.classList.toggle('open');
+                row.setAttribute('aria-expanded', String(open));
+              };
+              tryBtn.onclick = async function() {
+                statusEl.className = 'vf-status-muted';
                 statusEl.textContent = 'Sending...';
                 try {
-                  const opts = { method: method.toUpperCase(), headers: {} };
-                  if (method === 'post') {
-                    opts.headers['Content-Type'] = 'application/json';
-                    opts.body = card.querySelector('textarea.vf-json').value;
+                  const headers = {};
+                  const token = keyInput.value.trim();
+                  if (token) headers['Authorization'] = 'Bearer ' + token;
+                  const opts = { method: verb.toUpperCase(), headers: headers };
+                  if (textarea) {
+                    headers['Content-Type'] = 'application/json';
+                    opts.body = textarea.value;
                   }
                   const r = await fetch(origin + path, opts);
+                  statusEl.className = r.ok ? 'vf-status-ok' : 'vf-status-err';
                   statusEl.textContent = r.status + ' ' + r.statusText;
                   outEl.style.display = 'block';
                   const ct = r.headers.get('content-type') || '';
@@ -136,14 +195,19 @@ pub async fn scalar_docs_html() -> impl IntoResponse {
                     catch { outEl.textContent = txt.slice(0, 4000); }
                   }
                 } catch (e) {
-                  statusEl.textContent = 'Error: ' + e.message;
+                  statusEl.className = 'vf-status-err';
+                  statusEl.textContent = 'Error: ' + (e && e.message ? e.message : 'request failed');
                 }
               };
+
+              card.appendChild(row);
+              card.appendChild(body);
               root.appendChild(card);
+              cards.push({ el: card, search: (verb + ' ' + path + ' ' + summary).toLowerCase() });
             });
           });
         } catch (err) {
-          document.getElementById('vf-endpoints').innerHTML = '<p style="color:#f87171;">Failed loading /openapi.json: ' + err.message + '</p>';
+          root.replaceChildren(makeEl('p', 'vf-err', 'Failed loading /openapi.json: ' + (err && err.message ? err.message : 'unknown error')));
         }
       })();
     </script>
