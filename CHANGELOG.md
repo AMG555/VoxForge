@@ -6,6 +6,17 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.5] — 2026-12-25
+
+### Fixed
+- **Actionable `Max setup` restricted-model prompts**: `build_max_setup_plan` (`voxforge-catalog`) now reports `skipped_restricted_ids` only for restricted/unknown models that acknowledging licenses would actually promote into the lean `3/4/4/4` plan (preventing dead `"Include restricted models"` prompts on CPU-only Tier 2/3 hosts and narrowing Tier 3/4 GPU prompts to the single promoted TTS, e.g. `omnivoice-base`).
+- **Deterministic cross-platform tests**: stabilized `test_max_setup_excludes_restricted_unless_acknowledged` (`voxforge-api`) across both Tier 3 GPU and Tier 3 CPU-only hardware profiles (previously failed on CPU-only CI runners) and added `cpu_only_tier3_reports_no_unselectable_restricted_models`.
+
+### Changed
+- Version `0.14.5` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.4] — 2026-12-25
 
 ### Fixed
