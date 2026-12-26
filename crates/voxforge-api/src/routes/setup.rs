@@ -356,7 +356,17 @@ fn path_is_reparse_point(path: &Path) -> bool {
 /// (8.3) aliases can make `canonicalize()` differ without any reparse point,
 /// so callers must not treat a canonical-path mismatch as a junction.
 fn path_has_reparse_in_chain(path: &Path) -> bool {
-    let mut current = Some(path);
+    if path_is_reparse_point(path) {
+        return true;
+    }
+    // Only Windows RedirectionTrust treats ancestor junctions/symlinks as a
+    // trust boundary for the interpreter. On Unix the temp/workspace root
+    // itself is often behind a symlink (e.g. macOS `/var` -> `/private/var`),
+    // which says nothing about the scanned interpreter.
+    if !cfg!(windows) {
+        return false;
+    }
+    let mut current = path.parent();
     while let Some(candidate) = current {
         if path_is_reparse_point(candidate) {
             return true;
