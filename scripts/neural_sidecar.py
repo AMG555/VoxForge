@@ -154,6 +154,22 @@ OMNIVOICE_FALLBACK_SEEDS = (1, 42)
 MAX_PITCH_SEMITONES = 24.0
 MIN_REFERENCE_SECONDS = 0.25
 
+def _compute_script_hash() -> str:
+    """64-bit FNV-1a digest matching Rust's embedded_sidecar_hash() byte-for-byte."""
+    try:
+        data = Path(__file__).read_bytes()
+    except OSError:
+        return ""
+    h = 0xCBF29CE484222325
+    mask = 0xFFFFFFFFFFFFFFFF
+    for b in data:
+        h ^= b
+        h = (h * 0x100000001B3) & mask
+    return f"{h:016x}"
+
+
+_SCRIPT_HASH = _compute_script_hash()
+
 ACTIVE_BACKEND: Optional[str] = None
 ACTIVE_DEVICE: Optional[str] = None
 _ACTIVE_MODEL_TAG: Optional[str] = None
@@ -1303,6 +1319,7 @@ def _health_payload() -> Dict[str, Any]:
         "cuda_available": cuda_ready,
         "torch_version": torch_ver,
         "python_executable": sys.executable,
+        "script_hash": _SCRIPT_HASH,
         "device_name": device_name,
         "vram_total_mb": vram_total_mb,
         "vram_free_mb": vram_free_mb,
@@ -6740,6 +6757,34 @@ def parse_omnivoice_segments(text: str) -> Tuple[List[Tuple[str, Any, bool]], Li
     return segments, warnings
 
 
+def _apply_gentle_whisper_contour(samples: np.ndarray, sample_rate: int) -> np.ndarray:
+    """Give inline [whisper] spans audible intimate contrast inside mixed scripts.
+
+    OmniVoice's instruct="whisper" softens delivery modestly when cloning a
+    voiced reference clip, so a mixed normal+[whisper] utterance can sound
+    nearly uniform in level. Apply a light 1-pole high-pass (~220 Hz) and
+    -5.5 dB attenuation without adding synthetic noise.
+    """
+    x = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if x.size < 32 or sample_rate <= 0:
+        return x
+    rc = 1.0 / (2.0 * math.pi * 220.0)
+    dt = 1.0 / float(sample_rate)
+    alpha = rc / (rc + dt)
+    try:
+        from scipy.signal import lfilter
+
+        y = lfilter([alpha, -alpha], [1.0, -alpha], x).astype(np.float32, copy=False)
+    except Exception:
+        y = np.empty_like(x)
+        y[0] = x[0]
+        for i in range(1, x.size):
+            y[i] = alpha * (y[i - 1] + x[i] - x[i - 1])
+    # Blend mostly high-passed signal with slight dry warmth, then drop level -5.5 dB
+    blended = (0.78 * y + 0.22 * x) * 0.53
+    return sanitize_audio(blended)
+
+
 def _join_omnivoice_segments(
     parts: List[Tuple[str, np.ndarray]],
     sample_rate: int,
@@ -7188,6 +7233,8 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                             chunk_waves, sample_rate=sr_out, pause_ms=sentence_pause_ms
                         )
                         _cleanup_vram_if_tight()
+                    if seg_whisper and len(ov_segments) > 1:
+                        seg_wave = _apply_gentle_whisper_contour(seg_wave, sr_out)
                     rendered_segments.append(("speech", seg_wave))
 
                 if len(rendered_segments) == 1 and rendered_segments[0][0] == "speech":

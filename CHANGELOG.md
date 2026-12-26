@@ -6,6 +6,17 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.14] — 2026-12-27
+
+### Fixed
+- **Stale in-memory sidecar persisted across upgrades**: `neural_sidecar.py` `/health` now exposes its own 64-bit FNV-1a `script_hash` (matching Rust's `embedded_sidecar_hash()`), and `system.rs` (`sidecar_probe_is_stale`, `has_managed_sidecar_on_port`, `stop_managed_sidecar_on_port`) now detects and replaces orphaned/pre-`v0.14.10` `neural_sidecar.py --port <port>` processes even when `job.json` is missing or `/health` omits `script_hash` (plus Windows `uv` trampoline child workers). Previously, upgrading to `v0.14.13` updated `scripts/neural_sidecar.py` on disk while silently keeping an older pre-`v0.14.11` sidecar running in RAM on `:9000`, so new emotion-tag fixes never ran.
+- **Clearer inline `[whisper]` contrast on mixed OmniVoice utterances**: added `_apply_gentle_whisper_contour()` (220 Hz high-pass blend + `-5.5 dB` level trim, no synthetic white-noise hiss) for whispered spans inside multi-segment OmniVoice prompts so `[whisper]` stands out distinctly against normal voiced speech.
+
+### Changed
+- Version `0.14.14` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.13] — 2026-12-26
 
 ### Fixed

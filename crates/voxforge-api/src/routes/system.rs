@@ -1286,6 +1286,8 @@ pub struct RuntimeEndpointStatus {
     pub cuda_available: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub python_executable: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_hash: Option<String>,
     #[serde(default)]
     pub device_fallback: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1786,6 +1788,11 @@ pub(crate) async fn probe_http_health_timeout(
             .and_then(|p| p.as_str())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+        out.script_hash = v
+            .get("script_hash")
+            .and_then(|h| h.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         out.device_fallback_reason = v
             .get("device_fallback_reason")
             .and_then(|r| r.as_str())
@@ -2137,6 +2144,49 @@ fn matches_managed_sidecar_cmd(args: &[String]) -> bool {
         .any(|arg| arg.to_ascii_lowercase().contains("neural_sidecar.py"))
 }
 
+fn matches_managed_sidecar_cmd_for_port(args: &[String], port: u16) -> bool {
+    if !matches_managed_sidecar_cmd(args) {
+        return false;
+    }
+    let port_str = port.to_string();
+    let eq_flag = format!("--port={port_str}");
+    for idx in 0..args.len() {
+        let low = args[idx].to_ascii_lowercase();
+        if low == eq_flag {
+            return true;
+        }
+        if low == "--port" && args.get(idx + 1).is_some_and(|next| next == &port_str) {
+            return true;
+        }
+    }
+    false
+}
+
+fn find_managed_sidecar_pids_on_port(port: u16) -> Vec<u32> {
+    let Ok(mut sys) = sysinfo::System::new() else {
+        return Vec::new();
+    };
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    sys.processes()
+        .iter()
+        .filter_map(|(pid, proc_info)| {
+            if !process_status_is_live(proc_info.status()) {
+                return None;
+            }
+            let args: Vec<String> = proc_info
+                .cmd()
+                .iter()
+                .map(|s| s.to_string_lossy().to_string())
+                .collect();
+            matches_managed_sidecar_cmd_for_port(&args, port).then(|| pid.as_u32())
+        })
+        .collect()
+}
+
+fn has_managed_sidecar_on_port(port: u16) -> bool {
+    launch_job_process(port).is_some() || !find_managed_sidecar_pids_on_port(port).is_empty()
+}
+
 fn sidecar_job_script_hash(port: u16) -> Option<String> {
     let raw = std::fs::read_to_string(sidecar_job_state_path(port)).ok()?;
     let v = serde_json::from_str::<Value>(&raw).ok()?;
@@ -2152,69 +2202,101 @@ fn sidecar_job_is_stale(port: u16) -> bool {
     }
 }
 
-/// Terminate a VoxForge-managed sidecar process recorded for `port`, only when
-/// its command line still matches `neural_sidecar.py` (protects unrelated PIDs).
+fn sidecar_probe_is_stale(probe: &RuntimeEndpointStatus, port: u16) -> bool {
+    let expected = embedded_sidecar_hash();
+    match probe.script_hash.as_deref() {
+        Some(live_hash) if live_hash != expected => true,
+        // Pre-v0.14.14 sidecars do not emit script_hash in /health; treat them
+        // as stale so upgrades automatically recycle orphaned processes.
+        None if probe.running => true,
+        _ => sidecar_job_is_stale(port),
+    }
+}
+
+/// Terminate a VoxForge-managed sidecar process recorded for `port` AND any
+/// orphaned `neural_sidecar.py --port <port>` processes (e.g. from pre-v0.14.10
+/// builds missing `job.json`, or Windows `uv` trampoline children).
 pub fn stop_managed_sidecar_on_port(port: u16) -> bool {
+    let mut stopped_any = false;
     let path = sidecar_job_state_path(port);
-    let Ok(raw) = std::fs::read_to_string(&path) else {
-        return false;
-    };
-    let Ok(v) = serde_json::from_str::<Value>(&raw) else {
-        let _ = std::fs::remove_file(&path);
-        return false;
-    };
-    let Some(pid) = v.get("pid").and_then(|x| x.as_u64()).map(|p| p as u32) else {
-        let _ = std::fs::remove_file(&path);
-        return false;
-    };
-    let Ok(mut sys) = sysinfo::System::new() else {
-        return false;
-    };
-    let target = sysinfo::Pid::from_u32(pid);
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target]), false);
-    let Some(proc_info) = sys.process(target) else {
-        let _ = std::fs::remove_file(&path);
-        return false;
-    };
-    let recorded_started_at = v.get("started_at").and_then(|x| x.as_u64());
-    if !process_status_is_live(proc_info.status())
-        || !process_start_time_matches(recorded_started_at, proc_info.start_time())
-    {
-        tracing::warn!(
-            port,
-            pid,
-            "Refusing to kill PID from stale sidecar job file; process identity no longer matches"
-        );
-        let _ = std::fs::remove_file(&path);
-        return false;
-    }
-    let args: Vec<String> = proc_info
-        .cmd()
-        .iter()
-        .map(|s| s.to_string_lossy().to_string())
-        .collect();
-    if !matches_managed_sidecar_cmd(&args) {
-        tracing::warn!(
-            port,
-            pid,
-            "Refusing to kill PID from stale sidecar job file; command line does not match neural_sidecar.py"
-        );
-        let _ = std::fs::remove_file(&path);
-        return false;
-    }
-    let killed = proc_info.kill();
-    if killed {
-        for _ in 0..15 {
-            std::thread::sleep(Duration::from_millis(100));
-            sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target]), false);
-            if sys.process(target).is_none() {
-                break;
+    if let Ok(raw) = std::fs::read_to_string(&path) {
+        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            if let Some(pid) = v.get("pid").and_then(|x| x.as_u64()).map(|p| p as u32) {
+                if let Ok(mut sys) = sysinfo::System::new() {
+                    let target = sysinfo::Pid::from_u32(pid);
+                    sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target]), false);
+                    if let Some(proc_info) = sys.process(target) {
+                        let recorded_started_at = v.get("started_at").and_then(|x| x.as_u64());
+                        let args: Vec<String> = proc_info
+                            .cmd()
+                            .iter()
+                            .map(|s| s.to_string_lossy().to_string())
+                            .collect();
+                        if process_status_is_live(proc_info.status())
+                            && process_start_time_matches(
+                                recorded_started_at,
+                                proc_info.start_time(),
+                            )
+                            && matches_managed_sidecar_cmd(&args)
+                        {
+                            if proc_info.kill() {
+                                stopped_any = true;
+                                for _ in 0..15 {
+                                    std::thread::sleep(Duration::from_millis(100));
+                                    sys.refresh_processes(
+                                        sysinfo::ProcessesToUpdate::Some(&[target]),
+                                        false,
+                                    );
+                                    if sys.process(target).is_none() {
+                                        break;
+                                    }
+                                }
+                                tracing::info!(port, pid, "Stopped managed neural sidecar");
+                            }
+                        } else {
+                            tracing::warn!(
+                                port,
+                                pid,
+                                "Refusing to kill PID from stale sidecar job file; process identity no longer matches"
+                            );
+                        }
+                    }
+                }
             }
         }
-        tracing::info!(port, pid, "Stopped managed neural sidecar");
+        let _ = std::fs::remove_file(&path);
     }
-    let _ = std::fs::remove_file(&path);
-    killed
+
+    let orphan_pids = find_managed_sidecar_pids_on_port(port);
+    if !orphan_pids.is_empty() {
+        if let Ok(mut sys) = sysinfo::System::new() {
+            let targets: Vec<sysinfo::Pid> = orphan_pids
+                .iter()
+                .map(|p| sysinfo::Pid::from_u32(*p))
+                .collect();
+            sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&targets), false);
+            for target in &targets {
+                if let Some(proc_info) = sys.process(*target) {
+                    if proc_info.kill() {
+                        stopped_any = true;
+                        tracing::info!(
+                            port,
+                            pid = target.as_u32(),
+                            "Stopped orphaned managed neural sidecar"
+                        );
+                    }
+                }
+            }
+            for _ in 0..15 {
+                std::thread::sleep(Duration::from_millis(100));
+                sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&targets), false);
+                if targets.iter().all(|t| sys.process(*t).is_none()) {
+                    break;
+                }
+            }
+        }
+    }
+    stopped_any
 }
 
 /// Stop all known VoxForge-managed sidecars during desktop exit or self-restart
@@ -2424,8 +2506,8 @@ pub async fn maybe_autostart_sidecar() {
     let port = url_port(&url, 9000);
     let probe = probe_http_health(&url).await;
     let should_replace_managed = probe.running
-        && (!probe.ready || sidecar_job_is_stale(port))
-        && launch_job_process(port).is_some();
+        && (!probe.ready || sidecar_probe_is_stale(&probe, port))
+        && has_managed_sidecar_on_port(port);
     if probe.running && !should_replace_managed {
         if probe.ready {
             tracing::info!(
@@ -4363,7 +4445,58 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
             "uvicorn".to_string(),
             "app.main:app".to_string(),
         ]));
+        assert!(matches_managed_sidecar_cmd_for_port(
+            &[
+                "python.exe".to_string(),
+                r"C:\VoxForge\scripts\neural_sidecar.py".to_string(),
+                "--port".to_string(),
+                "9000".to_string(),
+            ],
+            9000
+        ));
+        assert!(matches_managed_sidecar_cmd_for_port(
+            &[
+                "python3".to_string(),
+                "/opt/voxforge/neural_sidecar.py".to_string(),
+                "--port=9000".to_string(),
+            ],
+            9000
+        ));
+        assert!(!matches_managed_sidecar_cmd_for_port(
+            &[
+                "python.exe".to_string(),
+                r"C:\VoxForge\scripts\neural_sidecar.py".to_string(),
+                "--port".to_string(),
+                "8880".to_string(),
+            ],
+            9000
+        ));
         assert_eq!(embedded_sidecar_hash().len(), 16);
+
+        let expected = embedded_sidecar_hash();
+        let fresh = RuntimeEndpointStatus {
+            running: true,
+            ready: true,
+            script_hash: Some(expected.clone()),
+            ..Default::default()
+        };
+        assert!(!sidecar_probe_is_stale(&fresh, 19999));
+
+        let mismatched = RuntimeEndpointStatus {
+            running: true,
+            ready: true,
+            script_hash: Some("0000000000000000".to_string()),
+            ..Default::default()
+        };
+        assert!(sidecar_probe_is_stale(&mismatched, 19999));
+
+        let missing_hash = RuntimeEndpointStatus {
+            running: true,
+            ready: true,
+            script_hash: None,
+            ..Default::default()
+        };
+        assert!(sidecar_probe_is_stale(&missing_hash, 19999));
     }
 
     #[test]

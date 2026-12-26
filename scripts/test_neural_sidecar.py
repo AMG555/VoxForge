@@ -3722,3 +3722,16 @@ def test_omnivoice_synthesize_applies_whisper_instruct_and_pause_silence(monkeyp
         dur_s = wf.getnframes() / wf.getframerate()
     assert dur_s >= 0.95
     assert sidecar._LAST_SYNTH_META["warnings"] == []
+
+
+def test_sidecar_health_exposes_fnv1a_script_hash_and_whisper_contour():
+    assert len(sidecar._SCRIPT_HASH) == 16
+    assert int(sidecar._SCRIPT_HASH, 16) >= 0
+    assert sidecar._health_payload()["script_hash"] == sidecar._SCRIPT_HASH
+
+    tone = _make_tone(180.0, 0.5, 24000, amp=0.5)
+    whispered = sidecar._apply_gentle_whisper_contour(tone, 24000)
+    rms_before = float(sidecar.np.sqrt(sidecar.np.mean(tone * tone)))
+    rms_after = float(sidecar.np.sqrt(sidecar.np.mean(whispered * whispered)))
+    assert whispered.shape == tone.shape
+    assert rms_after < rms_before * 0.65
