@@ -966,6 +966,8 @@ def test_health_payload_reports_ready_cloning_capability_and_accurate_backends(m
     assert payload["cloning_capable"] is True
     assert payload["device"] == "cpu"
     assert payload["device_fallback"] is True
+    assert payload["device_fallback_reason"] == "cuda failed"
+    assert payload["device_name"].startswith("CPU fallback (")
     assert payload["available_backends"]["omnivoice"] is True
     # transformers alone does not provide the missing f5_tts dependency
     assert payload["available_backends"]["indicf5"] is False
@@ -1014,6 +1016,44 @@ def test_omnivoice_cuda_load_failure_falls_back_to_cpu(monkeypatch):
     assert sidecar.ACTIVE_DEVICE == "cpu"
     assert sidecar._LOAD_ERROR is None
     assert "triton" in (sidecar._DEVICE_FALLBACK_REASON or "")
+
+
+def test_omnivoice_failed_cpu_fallback_clears_stale_fallback_reason(monkeypatch):
+    import types
+
+    fake_torch = types.SimpleNamespace(
+        float32="f32",
+        float16="f16",
+        bfloat16="bf16",
+        cuda=types.SimpleNamespace(
+            is_available=lambda: True,
+            get_device_capability=lambda _i: (7, 5),
+            get_device_properties=lambda _i: types.SimpleNamespace(total_memory=4 * 1024**3),
+            is_bf16_supported=lambda: False,
+            empty_cache=lambda: None,
+        ),
+    )
+
+    class AlwaysFailingOmniVoice:
+        @classmethod
+        def from_pretrained(cls, checkpoint, **kwargs):
+            raise RuntimeError(f"load failed on {kwargs.get('device_map')}")
+
+    fake_ov = types.SimpleNamespace(OmniVoice=AlwaysFailingOmniVoice)
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "omnivoice", fake_ov)
+    monkeypatch.setattr(sidecar, "_pick_omnivoice_cuda_dtype", lambda _torch: "float16")
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", None)
+    monkeypatch.setattr(sidecar, "ACTIVE_DEVICE", None)
+    monkeypatch.setattr(sidecar, "_LOAD_ERROR", None)
+    monkeypatch.setattr(sidecar, "_DEVICE_FALLBACK_REASON", None)
+    monkeypatch.setattr(sidecar, "_tts_model", None)
+    monkeypatch.delenv("VOXFORGE_OMNIVOICE_DTYPE", raising=False)
+
+    assert sidecar._load_omnivoice("cuda") is False
+    assert sidecar._DEVICE_FALLBACK_REASON is None
+    assert "CPU fallback failed" in (sidecar._LOAD_ERROR or "")
+    assert "cuda" in (sidecar._LOAD_ERROR or "")
 
 
 def test_sidecar_disables_transformers_hub_kernels_unless_overridden():

@@ -48,7 +48,7 @@ const installedSourceLabel = (source?: string): string | null => {
     case 'huggingface_cache':
       return 'HF cache';
     case 'runtime_cache':
-      return 'runtime cache';
+      return 'ready locally';
     case 'system_models_dir':
       return 'system models';
     case 'catalog':
@@ -788,6 +788,14 @@ export const ModelCatalog: React.FC = () => {
         {runtimes && (() => {
           const cudaGpu = hostHardware?.gpus?.find((g) => g.has_cuda);
           const sidecar = runtimes.neural_sidecar;
+          const sidecarReadyOnCpu = Boolean(
+            sidecar.running &&
+              sidecar.ready &&
+              String(sidecar.device || '').toLowerCase() === 'cpu'
+          );
+          const sidecarCpuFallback = Boolean(
+            sidecarReadyOnCpu && sidecar.device_fallback
+          );
           const sidecarOnGpu = Boolean(
             sidecar.running &&
               sidecar.ready &&
@@ -795,10 +803,7 @@ export const ModelCatalog: React.FC = () => {
               !['cpu', 'unknown'].includes(String(sidecar.device).toLowerCase())
           );
           const sidecarCpuOnlyOnCudaHost = Boolean(
-            cudaGpu &&
-              sidecar.running &&
-              sidecar.ready &&
-              String(sidecar.device || '').toLowerCase() === 'cpu'
+            cudaGpu && sidecarReadyOnCpu && !sidecarCpuFallback
           );
           const sidecarPort = (() => {
             const rawUrl = sidecar.url;
@@ -814,9 +819,12 @@ export const ModelCatalog: React.FC = () => {
             cudaGpu &&
               runtimes.python_packages.torch &&
               !runtimes.python_packages.cuda_torch &&
-              !sidecarOnGpu
+              !sidecarOnGpu &&
+              !sidecarReadyOnCpu &&
+              !sidecarCpuFallback
           );
-          const cpuRuntimeWarning = cpuOnlyTorch || sidecarCpuOnlyOnCudaHost;
+          const cpuRuntimeWarning =
+            cpuOnlyTorch || sidecarCpuOnlyOnCudaHost || sidecarCpuFallback;
           return (
             <section className="vf-panel overflow-hidden text-xs">
               <div className="vf-panel-header">
@@ -839,9 +847,14 @@ export const ModelCatalog: React.FC = () => {
                   <div className="flex items-center gap-2 text-content-secondary min-w-0">
                     <AlertTriangle className="w-3.5 h-3.5 text-caution shrink-0" />
                     <span>
-                      {sidecarCpuOnlyOnCudaHost && !cpuOnlyTorch ? (
+                      {sidecarCpuFallback ? (
                         <>
-                          <strong className="text-content font-medium">Neural sidecar running on CPU</strong> while {cudaGpu?.name} is present (PyTorch {sidecar.torch_version || 'CPU build'}) — re-run Runtime Setup so the managed CUDA environment is used.
+                          <strong className="text-content font-medium">Neural sidecar fell back to CPU</strong> while {cudaGpu?.name} is present
+                          {sidecar.device_fallback_reason ? ` — ${sidecar.device_fallback_reason}` : ''}. Short clips still work on CPU; restart the engine or re-run Runtime Setup to retry the GPU.
+                        </>
+                      ) : sidecarCpuOnlyOnCudaHost ? (
+                        <>
+                          <strong className="text-content font-medium">Neural sidecar running on CPU</strong> while {cudaGpu?.name} is present (PyTorch {sidecar.torch_version || 'CPU build'}) — restart the engine to retry the GPU, or re-run Runtime Setup if CUDA wheels are missing.
                         </>
                       ) : (
                         <>
@@ -855,7 +868,7 @@ export const ModelCatalog: React.FC = () => {
                     onClick={() => dispatch(setWizardOpen(true))}
                     className="vf-btn h-7 text-2xs shrink-0"
                   >
-                    Enable GPU CUDA
+                    {sidecarCpuFallback ? 'Open Runtime Setup' : 'Enable GPU CUDA'}
                   </button>
                 </div>
               )}
@@ -896,7 +909,7 @@ export const ModelCatalog: React.FC = () => {
                       {runtimes.neural_sidecar.running && runtimes.neural_sidecar.ready && (
                         <span className="block font-mono text-content-secondary mt-1">
                           {runtimes.neural_sidecar.device
-                            ? `Device: ${String(runtimes.neural_sidecar.device).toUpperCase()}`
+                            ? `Device: ${String(runtimes.neural_sidecar.device).toUpperCase()}${runtimes.neural_sidecar.device_fallback ? ' (fallback)' : ''}`
                             : 'Device: unknown'}
                           {runtimes.neural_sidecar.device_name
                             ? ` · ${runtimes.neural_sidecar.device_name}`
@@ -904,7 +917,9 @@ export const ModelCatalog: React.FC = () => {
                           {runtimes.neural_sidecar.torch_version
                             ? ` · PyTorch ${runtimes.neural_sidecar.torch_version}`
                             : ''}
-                          {runtimes.neural_sidecar.cuda_available === true
+                          {runtimes.neural_sidecar.device_fallback
+                            ? ' · GPU load failed'
+                            : runtimes.neural_sidecar.cuda_available === true
                             ? ' · CUDA available'
                             : runtimes.neural_sidecar.cuda_available === false
                             ? ' · CPU-only'
@@ -977,10 +992,10 @@ export const ModelCatalog: React.FC = () => {
                         disabled={runtimeBusy !== null}
                         onClick={() => handleInstallRuntime('pocket')}
                         className="vf-btn h-7 text-2xs"
-                        title="Install Pocket TTS 4.0.1 (CPU-first, ~219 MB model)"
+                        title="Install optional Pocket TTS 4.0.1 (CPU-first English voices, ~219 MB)"
                       >
                         {runtimeBusy === 'install-pocket' ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
-                        <span>Pocket TTS</span>
+                        <span>+ Pocket TTS (extra)</span>
                       </button>
                     )}
                     {(!runtimes.python_packages.whisper || !runtimes.python_packages.faster_whisper) && runtimes.python_available && (
@@ -1014,7 +1029,7 @@ export const ModelCatalog: React.FC = () => {
                 <div className="p-3.5 flex flex-col justify-between gap-3 min-w-0">
                   <div className="min-w-0">
                     <div className="flex items-center justify-between gap-2 min-w-0">
-                      <span className="font-medium text-content truncate">Kokoro-82M sidecar</span>
+                      <span className="font-medium text-content truncate">Kokoro-82M (fast English)</span>
                       <span className="vf-status shrink-0">
                         <span
                           className={`vf-status-dot ${
@@ -1126,10 +1141,18 @@ export const ModelCatalog: React.FC = () => {
                 if (sidecarOnGpu) {
                   return 'GPU acceleration ready in the active runtime: OmniVoice 600+ (FP16, CC-BY-NC acknowledgment required), explicit opt-in IndicF5, and Kokoro-82M deliver strong cloning/synthesis options.';
                 }
-                if (
-                  sidecarReady &&
-                  sidecarDevice === 'cpu'
-                ) {
+                if (sidecarReady && sidecarDevice === 'cpu') {
+                  if (sidecar.device_fallback) {
+                    const reason = String(sidecar.device_fallback_reason || '').trim();
+                    return `Host GPU detected, but the neural sidecar fell back to CPU${reason ? ` (${reason})` : ''}. Restart the engine or re-run Runtime Setup; CPU inference is ~10× slower.`;
+                  }
+                  const cudaInstalledButInactive =
+                    runtimes.python_packages.cuda_torch ||
+                    sidecar.cuda_available === true ||
+                    Boolean(sidecar.torch_version && !/\+cpu\b/i.test(sidecar.torch_version));
+                  if (cudaInstalledButInactive) {
+                    return 'Host GPU detected and CUDA PyTorch is installed, but the neural sidecar is currently running on CPU. Restart the engine to retry GPU acceleration.';
+                  }
                   return 'Host GPU detected, but the neural sidecar is running on CPU with CPU-only PyTorch. Re-run Runtime Setup so Full Voice Cloning uses the isolated CUDA environment.';
                 }
                 if (
@@ -1164,6 +1187,16 @@ export const ModelCatalog: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-2xs text-content-secondary leading-relaxed">{maxSetupPlan.summary}</p>
+                {runtimes?.neural_sidecar.running &&
+                  runtimes.neural_sidecar.ready &&
+                  String(runtimes.neural_sidecar.backend || '').toLowerCase() === 'omnivoice' && (
+                    <p className="text-2xs text-success leading-relaxed flex items-start gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>
+                        OmniVoice (600+ languages) is already active on your computer — models below are optional extras.
+                      </span>
+                    </p>
+                  )}
                 <p className="text-2xs text-content-muted leading-relaxed">
                   One click installs every missing model tuned for this tier. Models already installed anywhere on this PC are kept and never downloaded again.
                 </p>

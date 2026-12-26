@@ -725,7 +725,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                 <span className="vf-chip font-mono">Multi-track</span>
               </h1>
               <p className="text-2xs text-content-secondary truncate hidden sm:block">
-                Multi-speaker dialogue sequencer, panning &amp; stereo WAV mixdown
+                Arrange speakers on a timeline and export a finished audio file.
               </p>
             </div>
           </div>

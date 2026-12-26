@@ -6,6 +6,21 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.10] — 2026-12-26
+
+### Fixed
+- **Fail-closed runtime repair & sidecar lifecycle**: `/v1/system/runtimes/install` now returns `424 managed-python-unusable` instead of pip-installing into a fallback system Python when managed-venv repair fails; sidecar job markers are written atomically, validated against process status and start time (rejecting zombies and reused PIDs), and cleaned up by a child reaper so stale launches no longer stick on “starting”.
+- **Truthful GPU fallback reporting**: sidecar `/health`, runtime status probes, `/health` bridge, start-sidecar responses, and Studio surfaces now carry and display `device_fallback` / `device_fallback_reason`; stale fallback reasons are cleared when a backend fails to load, and CPU fallback is labeled distinctly from “CPU-only PyTorch”.
+- **Managed sidecar lifecycle across updates & exits**: desktop `RunEvent::Exit` now calls `stop_managed_sidecars()` (matching PID command lines against `neural_sidecar.py` before terminating), `neural_sidecar_{port}.job.json` records `script_hash`, `start_sidecar_handler` accepts `restart: true`, and `maybe_autostart_sidecar()` automatically replaces unhealthy (`503`) or outdated managed sidecars so updates never inherit a broken orphaned engine.
+- **Clone Studio recovery & visibility**: added a 1-click **`Restart Engine`** button when the local voice engine is unhealthy (`503`), auto-scrolled `Quality & Multi-Clip Options` into view on expand, and added a plain-English CPU render-time hint (`15–60s` for short clips; pick `Fast (16)` for quicker previews).
+- **UI truncation, Canvas zoom & macOS CI**: fixed clipped sidebar `Update v0.1... v0.14.x` button to show `Update to vX.Y.Z` cleanly, raised initial Canvas auto-fit floor to `78%` for readable nodes on `1440×900`, hid contradictory green `"already installed"` banner in `FirstRunWizard` whenever `python_warning` is present, and restricted `path_has_reparse_in_chain()` ancestor traversal to Windows so macOS `/var -> /private/var` temp paths pass CI (`test_scan_canonical_python_bases_picks_real_requested_version`).
+
+### Changed
+- **Plain-English UX across Studio**: simplified developer-heavy topbar/screen labels for non-technical users (`Ready · N voice engines`, `Connect Apps`, `Voice Enhancer`, `Audio Format & Advanced`, `Remove background music`, `Sound style`, `ready locally`, `+ Pocket TTS (extra)`, `Kokoro-82M (fast English)`, reassuring note on `Max setup` when OmniVoice is already active, and friendlier subtitles across Voice Cloning Studio, Workflows, Timeline, and QA Lab) without removing any advanced controls.
+- Version `0.14.10` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.9] — 2026-12-26
 
 ### Fixed

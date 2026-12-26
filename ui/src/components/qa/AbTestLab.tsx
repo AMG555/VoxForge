@@ -351,7 +351,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
       <ScreenHeader
         overline="Automated QA"
         title="Voice & Engine A/B Testing Lab"
-        description="Run double-blind synthesis comparisons, analyze real-time factor, and detect clipping."
+        description="Compare two voices side by side and check audio clarity."
         actions={
           <button
             type="button"
@@ -364,7 +364,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
             className={isBlindTest ? 'vf-btn vf-tint-brand h-8' : 'vf-btn h-8'}
           >
             {isBlindTest ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-            <span>Double-blind: {isBlindTest ? 'active' : 'off'}</span>
+            <span>Hidden labels: {isBlindTest ? 'on' : 'off'}</span>
           </button>
         }
       />
@@ -580,7 +580,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
             ) : (
               <>
                 <Scale className="w-3.5 h-3.5" />
-                <span>{isBlindTest ? 'Start double-blind audition' : 'Run A/B evaluation'}</span>
+                <span>{isBlindTest ? 'Start blind compare' : 'Compare voices'}</span>
               </>
             )}
           </button>

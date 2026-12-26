@@ -313,10 +313,36 @@ export function assessEngineSystemFit(
       }
       // A ready sidecar reporting CPU means inference is CPU-bound even if the
       // host has a GPU or another interpreter has CUDA wheels installed.
+      if (sidecar?.device_fallback) {
+        const fallbackReason = String(sidecar.device_fallback_reason || '').trim();
+        return {
+          tier: 'cpu_slow',
+          score: 68,
+          label: 'CPU Fallback · GPU Load Failed',
+          reason: `${gpuName} (${(maxAccelVram / 1024).toFixed(1)} GB VRAM) is available, but the neural sidecar fell back to CPU${fallbackReason ? `: ${fallbackReason}` : ''}. Restart the engine or check the sidecar log; CPU inference is ~10× slower.`,
+        };
+      }
       if (maxAccelVram >= 3500) {
         const torchLabel = sidecar?.torch_version
           ? ` (PyTorch ${sidecar.torch_version})`
           : '';
+        const activeSidecarHasCudaTorch = Boolean(
+          sidecar?.cuda_available === true ||
+            (sidecar?.torch_version && !/\+cpu\b/i.test(sidecar.torch_version))
+        );
+        const cudaInstalledButSidecarOnCpu = Boolean(
+          activeSidecarHasCudaTorch ||
+            (runtimeStatus?.python_packages?.cuda_torch === true &&
+              !sidecar?.torch_version)
+        );
+        if (cudaInstalledButSidecarOnCpu) {
+          return {
+            tier: 'cpu_slow',
+            score: 74,
+            label: 'CPU Runtime · Restart Needed',
+            reason: `${gpuName} (${(maxAccelVram / 1024).toFixed(1)} GB VRAM) is available and CUDA PyTorch is installed${torchLabel}, but the active neural sidecar is running on CPU. Restart the engine to use the GPU.`,
+          };
+        }
         return {
           tier: 'cpu_slow',
           score: 74,

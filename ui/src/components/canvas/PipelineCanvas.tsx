@@ -1644,7 +1644,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     setPan(nextPan);
   }, [pipeline.nodes, pipeline.sticky_notes]);
 
-  const handleFitToView = useCallback(() => {
+  const handleFitToView = useCallback((minAutoZoom = 0) => {
     const bounds = getCanvasContentBounds(pipeline.nodes, pipeline.sticky_notes || []);
     if (!bounds) return;
     const rect = canvasContainerRef.current?.getBoundingClientRect();
@@ -1655,7 +1655,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     const availableHeight = Math.max(120, rect.height - padding * 2);
     const scaleX = availableWidth / bounds.width;
     const scaleY = availableHeight / bounds.height;
-    const newZoom = clampZoom(Math.min(Math.min(scaleX, scaleY), 1.0));
+    const fitZoom = Math.min(Math.min(scaleX, scaleY), 1.0);
+    const newZoom = clampZoom(minAutoZoom > 0 ? Math.max(fitZoom, minAutoZoom) : fitZoom);
 
     const newPanX = (rect.width - bounds.width * newZoom) / 2 - bounds.minX * newZoom;
     const newPanY = (rect.height - bounds.height * newZoom) / 2 - bounds.minY * newZoom;
@@ -1667,12 +1668,12 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
   }, [pipeline.nodes, pipeline.sticky_notes]);
 
   // Keep the deferred fit-to-view call pointing at the current handler.
-  fitToViewRef.current = handleFitToView;
+  fitToViewRef.current = () => handleFitToView(0);
   viewportActionsRef.current = {
     zoomIn: handleZoomIn,
     zoomOut: handleZoomOut,
     resetZoom: handleResetZoom,
-    fitToView: handleFitToView,
+    fitToView: () => handleFitToView(0),
   };
 
   // Fit the initial workflow once the canvas has a real size (first paint).
@@ -1692,7 +1693,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       }
       if (rect.width < 40 || rect.height < 40) return;
       initialFitDoneRef.current = true;
-      handleFitToView();
+      handleFitToView(0.78);
     };
     frame = window.requestAnimationFrame(attemptFit);
     return () => window.cancelAnimationFrame(frame);
@@ -2830,7 +2831,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             <div className="w-px h-6 bg-line mx-1" />
             <button
               type="button"
-              onClick={handleFitToView}
+              onClick={() => handleFitToView(0)}
               className="flex items-center gap-1.5 h-9 px-2.5 rounded-md hover:bg-elevated text-xs font-mono text-content-secondary hover:text-content transition-colors"
               title="Fit workflow to view (F)"
               aria-label="Fit workflow to view"

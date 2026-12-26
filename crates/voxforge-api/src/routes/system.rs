@@ -1285,6 +1285,10 @@ pub struct RuntimeEndpointStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cuda_available: Option<bool>,
     #[serde(default)]
+    pub device_fallback: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_fallback_reason: Option<String>,
+    #[serde(default)]
     pub cloning_capable: bool,
     #[serde(default)]
     pub starting: bool,
@@ -1353,6 +1357,8 @@ pub struct StartSidecarRequest {
     pub port: Option<u16>,
     #[serde(default, alias = "acknowledgeLicense")]
     pub acknowledge_license: Option<bool>,
+    #[serde(default)]
+    pub restart: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1585,10 +1591,6 @@ pub(crate) async fn probe_python_executable_detailed() -> PythonResolution {
     }
 }
 
-pub(crate) async fn probe_python_executable() -> Option<String> {
-    probe_python_executable_detailed().await.executable
-}
-
 async fn run_python_json_probe(
     exe: &str,
     snippet: &str,
@@ -1777,6 +1779,16 @@ pub(crate) async fn probe_http_health_timeout(
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
         out.cuda_available = v.get("cuda_available").and_then(|c| c.as_bool());
+        out.device_fallback_reason = v
+            .get("device_fallback_reason")
+            .and_then(|r| r.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        out.device_fallback = v
+            .get("device_fallback")
+            .and_then(|f| f.as_bool())
+            .unwrap_or(false)
+            || out.device_fallback_reason.is_some();
         out.cloning_capable = v
             .get("cloning_capable")
             .and_then(|c| c.as_bool())
@@ -2104,6 +2116,108 @@ async fn probe_runtime_status() -> RuntimeStatusResponse {
     }
 }
 
+fn embedded_sidecar_hash() -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in EMBEDDED_NEURAL_SIDECAR_PY.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
+fn matches_managed_sidecar_cmd(args: &[String]) -> bool {
+    args.iter()
+        .any(|arg| arg.to_ascii_lowercase().contains("neural_sidecar.py"))
+}
+
+fn sidecar_job_script_hash(port: u16) -> Option<String> {
+    let raw = std::fs::read_to_string(sidecar_job_state_path(port)).ok()?;
+    let v = serde_json::from_str::<Value>(&raw).ok()?;
+    v.get("script_hash")
+        .and_then(|x| x.as_str())
+        .map(|s| s.to_string())
+}
+
+fn sidecar_job_is_stale(port: u16) -> bool {
+    match sidecar_job_script_hash(port) {
+        Some(recorded) => recorded != embedded_sidecar_hash(),
+        None => std::fs::metadata(sidecar_job_state_path(port)).is_ok(),
+    }
+}
+
+/// Terminate a VoxForge-managed sidecar process recorded for `port`, only when
+/// its command line still matches `neural_sidecar.py` (protects unrelated PIDs).
+pub fn stop_managed_sidecar_on_port(port: u16) -> bool {
+    let path = sidecar_job_state_path(port);
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return false;
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&raw) else {
+        let _ = std::fs::remove_file(&path);
+        return false;
+    };
+    let Some(pid) = v.get("pid").and_then(|x| x.as_u64()).map(|p| p as u32) else {
+        let _ = std::fs::remove_file(&path);
+        return false;
+    };
+    let Ok(mut sys) = sysinfo::System::new() else {
+        return false;
+    };
+    let target = sysinfo::Pid::from_u32(pid);
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target]), false);
+    let Some(proc_info) = sys.process(target) else {
+        let _ = std::fs::remove_file(&path);
+        return false;
+    };
+    let recorded_started_at = v.get("started_at").and_then(|x| x.as_u64());
+    if !process_status_is_live(proc_info.status())
+        || !process_start_time_matches(recorded_started_at, proc_info.start_time())
+    {
+        tracing::warn!(
+            port,
+            pid,
+            "Refusing to kill PID from stale sidecar job file; process identity no longer matches"
+        );
+        let _ = std::fs::remove_file(&path);
+        return false;
+    }
+    let args: Vec<String> = proc_info
+        .cmd()
+        .iter()
+        .map(|s| s.to_string_lossy().to_string())
+        .collect();
+    if !matches_managed_sidecar_cmd(&args) {
+        tracing::warn!(
+            port,
+            pid,
+            "Refusing to kill PID from stale sidecar job file; command line does not match neural_sidecar.py"
+        );
+        let _ = std::fs::remove_file(&path);
+        return false;
+    }
+    let killed = proc_info.kill();
+    if killed {
+        for _ in 0..15 {
+            std::thread::sleep(Duration::from_millis(100));
+            sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target]), false);
+            if sys.process(target).is_none() {
+                break;
+            }
+        }
+        tracing::info!(port, pid, "Stopped managed neural sidecar");
+    }
+    let _ = std::fs::remove_file(&path);
+    killed
+}
+
+/// Stop all known VoxForge-managed sidecars during desktop exit or self-restart
+/// so updated builds never inherit a stale or broken orphaned sidecar.
+pub fn stop_managed_sidecars() {
+    for port in [9000u16, 8880u16] {
+        let _ = stop_managed_sidecar_on_port(port);
+    }
+}
+
 fn sidecar_job_state_path(port: u16) -> PathBuf {
     crate::routes::setup::active_data_dir()
         .join("logs")
@@ -2117,17 +2231,70 @@ fn url_port(url: &str, default: u16) -> u16 {
         .unwrap_or(default)
 }
 
-fn launch_job_process(port: u16) -> Option<(u32, Option<String>)> {
-    let path = sidecar_job_state_path(port);
-    let raw = std::fs::read_to_string(&path).ok()?;
-    let v = serde_json::from_str::<Value>(&raw).ok()?;
-    let pid = v.get("pid").and_then(|x| x.as_u64())? as u32;
+/// Tolerance between the persisted job timestamp and the OS process start
+/// time (both whole seconds from epoch) to absorb spawn/write/clock skew.
+const SIDECAR_JOB_START_TIME_TOLERANCE_SECS: u64 = 5;
+
+fn process_status_is_live(status: sysinfo::ProcessStatus) -> bool {
+    !matches!(
+        status,
+        sysinfo::ProcessStatus::Zombie | sysinfo::ProcessStatus::Dead
+    )
+}
+
+fn process_start_time_matches(recorded_started_at: Option<u64>, actual_start_time: u64) -> bool {
+    match recorded_started_at {
+        Some(expected) if expected > 0 && actual_start_time > 0 => {
+            expected.abs_diff(actual_start_time) <= SIDECAR_JOB_START_TIME_TOLERANCE_SECS
+        }
+        // Older job files may lack started_at, and some hosts cannot report a
+        // process start time; do not reject a live process in those cases.
+        _ => true,
+    }
+}
+
+fn write_job_state_atomic(path: &std::path::Path, state: &Value) -> std::io::Result<()> {
+    let payload = serde_json::to_string_pretty(state).map_err(std::io::Error::other)?;
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    std::fs::write(&tmp, &payload)?;
+    match std::fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(rename_err) => {
+            // Some Windows filesystems reject rename-over-existing; fall back to
+            // an in-place write so a stale marker never blocks launch state.
+            let _ = std::fs::remove_file(&tmp);
+            std::fs::write(path, &payload).map_err(|_| rename_err)
+        }
+    }
+}
+
+fn launch_job_process_at(path: &std::path::Path) -> Option<(u32, Option<String>)> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let Ok(v) = serde_json::from_str::<Value>(&raw) else {
+        // Job files are written atomically now; malformed content is stale.
+        let _ = std::fs::remove_file(path);
+        return None;
+    };
+    let Some(pid) = v.get("pid").and_then(|x| x.as_u64()).map(|p| p as u32) else {
+        let _ = std::fs::remove_file(path);
+        return None;
+    };
     let Ok(mut sys) = sysinfo::System::new() else {
         return None;
     };
     let target = sysinfo::Pid::from_u32(pid);
     sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target]), false);
-    if sys.process(target).is_some() {
+    let live = sys
+        .process(target)
+        .map(|proc| {
+            process_status_is_live(proc.status())
+                && process_start_time_matches(
+                    v.get("started_at").and_then(|x| x.as_u64()),
+                    proc.start_time(),
+                )
+        })
+        .unwrap_or(false);
+    if live {
         Some((
             pid,
             v.get("log_path")
@@ -2135,10 +2302,47 @@ fn launch_job_process(port: u16) -> Option<(u32, Option<String>)> {
                 .map(|s| s.to_string()),
         ))
     } else {
-        // Process is gone and the port is not serving: clear stale marker.
-        let _ = std::fs::remove_file(&path);
+        // Process is gone, a zombie, or the PID was reused by another program:
+        // clear the stale marker so the UI does not report a phantom loader.
+        let _ = std::fs::remove_file(path);
         None
     }
+}
+
+fn launch_job_process(port: u16) -> Option<(u32, Option<String>)> {
+    launch_job_process_at(&sidecar_job_state_path(port))
+}
+
+fn remove_job_state_if_owned(path: &std::path::Path, pid: u32, started_at: Option<u64>) {
+    let Some(v) = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+    else {
+        return;
+    };
+    if v.get("pid").and_then(|p| p.as_u64()) != Some(u64::from(pid)) {
+        return;
+    }
+    if let (Some(expected), Some(recorded)) =
+        (started_at, v.get("started_at").and_then(|s| s.as_u64()))
+    {
+        if expected != recorded {
+            return;
+        }
+    }
+    let _ = std::fs::remove_file(path);
+}
+
+/// Reap the launched sidecar when it exits so Unix never leaves a zombie and
+/// the job marker is removed only if it still belongs to this launch.
+fn reap_sidecar_child(
+    mut child: std::process::Child,
+    pid: u32,
+    started_at: Option<u64>,
+    job_path: std::path::PathBuf,
+) {
+    let _ = child.wait();
+    remove_job_state_if_owned(&job_path, pid, started_at);
 }
 
 /// If a previously launched sidecar process is still alive but its port is not
@@ -2155,6 +2359,28 @@ fn annotate_launch_state(status: &mut RuntimeEndpointStatus, port: u16) {
         status.pid = Some(pid);
         status.log_path = log_path;
     }
+}
+
+fn managed_python_unusable_problem(
+    warning: Option<&str>,
+    instance: &str,
+) -> (StatusCode, Json<ProblemDetails>) {
+    let detail = warning
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            "The managed Full Cloning Python environment could not be started. Re-run Runtime Setup to repair it."
+                .to_string()
+        });
+    (
+        StatusCode::FAILED_DEPENDENCY,
+        Json(ProblemDetails {
+            problem_type: "https://voxforge.org/errors/managed-python-unusable".to_string(),
+            title: "Managed Python Runtime Unusable".to_string(),
+            status: StatusCode::FAILED_DEPENDENCY.as_u16(),
+            detail,
+            instance: instance.to_string(),
+        }),
+    )
 }
 
 /// Auto-start the neural sidecar at server boot when the user completed setup
@@ -2188,8 +2414,12 @@ pub async fn maybe_autostart_sidecar() {
     }
     let url = std::env::var("VOXFORGE_SIDECAR_URL")
         .unwrap_or_else(|_| "http://127.0.0.1:9000".to_string());
+    let port = url_port(&url, 9000);
     let probe = probe_http_health(&url).await;
-    if probe.running {
+    let should_replace_managed = probe.running
+        && (!probe.ready || sidecar_job_is_stale(port))
+        && launch_job_process(port).is_some();
+    if probe.running && !should_replace_managed {
         if probe.ready {
             tracing::info!(
                 url = %url,
@@ -2199,6 +2429,13 @@ pub async fn maybe_autostart_sidecar() {
             );
         }
         return;
+    }
+    if should_replace_managed {
+        tracing::info!(
+            url = %url,
+            ready = probe.ready,
+            "Replacing unhealthy or outdated managed neural sidecar"
+        );
     }
     let resolution = probe_python_executable_detailed().await;
     if let Some(warning) = &resolution.warning {
@@ -2216,7 +2453,8 @@ pub async fn maybe_autostart_sidecar() {
     }
     let autostart_payload = serde_json::json!({
         "backend": "omnivoice",
-        "acknowledge_license": true
+        "acknowledge_license": true,
+        "restart": should_replace_managed
     })
     .to_string();
     match start_sidecar_handler(axum::body::Bytes::from(autostart_payload)).await {
@@ -2275,6 +2513,10 @@ pub async fn start_sidecar_handler(
     }
 
     let target_url = format!("http://127.0.0.1:{port}");
+    if req.restart.unwrap_or(false) {
+        let _ = stop_managed_sidecar_on_port(port);
+        invalidate_runtime_status_cache().await;
+    }
     let existing = probe_http_health(&target_url).await;
     if existing.running {
         invalidate_runtime_status_cache().await;
@@ -2288,6 +2530,10 @@ pub async fn start_sidecar_handler(
             "ready": existing.ready,
             "device": existing.device,
             "device_name": existing.device_name,
+            "torch_version": existing.torch_version,
+            "cuda_available": existing.cuda_available,
+            "device_fallback": existing.device_fallback,
+            "device_fallback_reason": existing.device_fallback_reason,
             "cloning_capable": existing.cloning_capable,
             "error": existing.error,
             "message": if existing.ready {
@@ -2331,19 +2577,9 @@ pub async fn start_sidecar_handler(
         .trim()
         .eq_ignore_ascii_case("full_cloning");
     if python_resolution.managed_venv_failed && full_cloning_profile {
-        let detail = python_resolution.warning.clone().unwrap_or_else(|| {
-            "The managed Full Cloning Python environment could not be started. Re-run Runtime Setup to repair it."
-                .to_string()
-        });
-        return Err((
-            StatusCode::FAILED_DEPENDENCY,
-            Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/managed-python-unusable".to_string(),
-                title: "Managed Python Runtime Unusable".to_string(),
-                status: StatusCode::FAILED_DEPENDENCY.as_u16(),
-                detail,
-                instance: "/v1/system/sidecar/start".to_string(),
-            }),
+        return Err(managed_python_unusable_problem(
+            python_resolution.warning.as_deref(),
+            "/v1/system/sidecar/start",
         ));
     }
     if let Some(warning) = &python_resolution.warning {
@@ -2457,21 +2693,20 @@ pub async fn start_sidecar_handler(
             tracing::warn!(error = %e, path = %parent.display(), "Failed to create sidecar state directory");
         }
     }
+    let started_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let job_state = json!({
         "pid": pid,
         "port": port,
         "backend": backend,
         "url": target_url,
+        "script_hash": embedded_sidecar_hash(),
         "log_path": log_path.to_string_lossy(),
-        "started_at": std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0)
+        "started_at": started_at
     });
-    if let Err(e) = std::fs::write(
-        &job_path,
-        serde_json::to_string_pretty(&job_state).unwrap_or_default(),
-    ) {
+    if let Err(e) = write_job_state_atomic(&job_path, &job_state) {
         tracing::warn!(error = %e, path = %job_path.display(), "Failed to persist sidecar launch state");
     }
 
@@ -2517,6 +2752,12 @@ pub async fn start_sidecar_handler(
     // host inspection; a fresh GET should reflect what was just started/stopped.
     invalidate_runtime_status_cache().await;
 
+    // Hand the still-running child to a waiter so Unix reaps it on exit and the
+    // job marker is cleared; without this the sidecar becomes a zombie child and
+    // runtime status can stay stuck on "starting" until the server restarts.
+    let reaper_job_path = job_path.clone();
+    std::thread::spawn(move || reap_sidecar_child(child, pid, Some(started_at), reaper_job_path));
+
     Ok(Json(json!({
         "status": if is_up { "running" } else { "starting" },
         "backend": if health.ready && health.backend.is_some() { health.backend.clone().unwrap() } else { backend.clone() },
@@ -2529,6 +2770,10 @@ pub async fn start_sidecar_handler(
         "ready": health.ready,
         "device": health.device,
         "device_name": health.device_name,
+        "torch_version": health.torch_version,
+        "cuda_available": health.cuda_available,
+        "device_fallback": health.device_fallback,
+        "device_fallback_reason": health.device_fallback_reason,
         "cloning_capable": health.cloning_capable,
         "error": health.error,
         "message": if is_up && health.ready {
@@ -2576,7 +2821,16 @@ pub async fn install_runtime_package_handler(
         }
     }
 
-    let python_exe = probe_python_executable().await.ok_or_else(|| {
+    let python_resolution = probe_python_executable_detailed().await;
+    // Fail closed instead of silently pip-installing into a system fallback
+    // Python when the managed venv exists but could not be repaired/started.
+    if python_resolution.managed_venv_failed {
+        return Err(managed_python_unusable_problem(
+            python_resolution.warning.as_deref(),
+            "/v1/system/runtimes/install",
+        ));
+    }
+    let python_exe = python_resolution.executable.ok_or_else(|| {
         (
             StatusCode::FAILED_DEPENDENCY,
             Json(ProblemDetails {
@@ -3864,6 +4118,8 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
                     "device_name": "Test CPU",
                     "torch_version": "2.6.0+cpu",
                     "cuda_available": false,
+                    "device_fallback": true,
+                    "device_fallback_reason": "OmniVoice on cuda failed (No module named 'triton'); using CPU fallback",
                     "cloning_capable": true,
                     "available_backends": {"omnivoice": true, "kokoro": false}
                 }))
@@ -3884,6 +4140,11 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
         assert_eq!(ready.device_name.as_deref(), Some("Test CPU"));
         assert_eq!(ready.torch_version.as_deref(), Some("2.6.0+cpu"));
         assert_eq!(ready.cuda_available, Some(false));
+        assert!(ready.device_fallback);
+        assert_eq!(
+            ready.device_fallback_reason.as_deref(),
+            Some("OmniVoice on cuda failed (No module named 'triton'); using CPU fallback")
+        );
         assert!(ready.cloning_capable);
         assert_eq!(ready.available_backends, vec!["omnivoice".to_string()]);
         assert!(ready.error.is_none());
@@ -3952,6 +4213,8 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
         assert_eq!(cuda.device.as_deref(), Some("cuda:0"));
         assert_eq!(cuda.torch_version.as_deref(), Some("2.6.0+cu124"));
         assert_eq!(cuda.cuda_available, Some(true));
+        assert!(!cuda.device_fallback);
+        assert!(cuda.device_fallback_reason.is_none());
     }
 
     #[test]
@@ -4066,5 +4329,158 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
         wait_for_pid_exit(child_pid, Duration::from_secs(5));
         let status = child.wait().expect("reap short-lived process");
         assert!(status.success());
+    }
+
+    #[test]
+    fn test_matches_managed_sidecar_cmd_guards_unrelated_pids() {
+        assert!(matches_managed_sidecar_cmd(&[
+            "python".to_string(),
+            r"C:\Users\u\AppData\Roaming\VoxForge\scripts\neural_sidecar.py".to_string(),
+            "--port".to_string(),
+            "9000".to_string(),
+        ]));
+        assert!(matches_managed_sidecar_cmd(&[
+            "python3".to_string(),
+            "/opt/voxforge/NEURAL_SIDECAR.PY".to_string(),
+        ]));
+        assert!(!matches_managed_sidecar_cmd(&[
+            "python".to_string(),
+            "-m".to_string(),
+            "uvicorn".to_string(),
+            "app.main:app".to_string(),
+        ]));
+        assert_eq!(embedded_sidecar_hash().len(), 16);
+    }
+
+    #[test]
+    fn test_sidecar_job_identity_rejects_reused_dead_and_malformed_pids() {
+        let tmp = std::env::temp_dir().join(format!(
+            "voxforge_job_state_{}.json",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let mut sys = sysinfo::System::new().expect("create sysinfo system");
+        let current_pid = std::process::id();
+        let target = sysinfo::Pid::from_u32(current_pid);
+        sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[target]), false);
+        let started_at = sys
+            .process(target)
+            .expect("current test process visible")
+            .start_time();
+        assert!(started_at > 0);
+
+        // Live PID with a matching process start time is accepted.
+        std::fs::write(
+            &tmp,
+            json!({
+                "pid": current_pid,
+                "started_at": started_at,
+                "log_path": "sidecar.log"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let (pid, log_path) = launch_job_process_at(&tmp).expect("matching live process accepted");
+        assert_eq!(pid, current_pid);
+        assert_eq!(log_path.as_deref(), Some("sidecar.log"));
+
+        // Same PID with a wildly different start time means PID reuse.
+        std::fs::write(
+            &tmp,
+            json!({
+                "pid": current_pid,
+                "started_at": started_at.saturating_add(3600)
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(launch_job_process_at(&tmp).is_none());
+        assert!(!tmp.exists(), "stale reused-PID marker must be removed");
+
+        // Nonexistent process removes the marker.
+        std::fs::write(
+            &tmp,
+            json!({
+                "pid": 4_000_000_000u32,
+                "started_at": started_at
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(launch_job_process_at(&tmp).is_none());
+        assert!(!tmp.exists(), "dead PID marker must be removed");
+
+        // Older marker without started_at remains supported for a live PID.
+        std::fs::write(&tmp, json!({ "pid": current_pid }).to_string()).unwrap();
+        assert!(launch_job_process_at(&tmp).is_some());
+
+        // Malformed atomic-write leftover is stale and cleaned up.
+        std::fs::write(&tmp, "{not-json").unwrap();
+        assert!(launch_job_process_at(&tmp).is_none());
+        assert!(!tmp.exists(), "malformed job marker must be removed");
+
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn test_process_identity_helpers_and_job_state_ownership() {
+        assert!(!process_status_is_live(sysinfo::ProcessStatus::Zombie));
+        assert!(!process_status_is_live(sysinfo::ProcessStatus::Dead));
+        assert!(process_status_is_live(sysinfo::ProcessStatus::Run));
+        assert!(process_status_is_live(sysinfo::ProcessStatus::Sleep));
+
+        assert!(process_start_time_matches(Some(1_000), 1_004));
+        assert!(!process_start_time_matches(Some(1_000), 1_006));
+        assert!(process_start_time_matches(None, 1_234));
+        assert!(process_start_time_matches(Some(1_000), 0));
+
+        let tmp = std::env::temp_dir().join(format!(
+            "voxforge_job_owner_{}.json",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::write(
+            &tmp,
+            json!({ "pid": 4242u32, "started_at": 100u64 }).to_string(),
+        )
+        .unwrap();
+        remove_job_state_if_owned(&tmp, 4243, Some(100));
+        assert!(tmp.exists(), "must not remove another PID's marker");
+        remove_job_state_if_owned(&tmp, 4242, Some(101));
+        assert!(tmp.exists(), "must not remove a newer launch marker");
+        remove_job_state_if_owned(&tmp, 4242, Some(100));
+        assert!(!tmp.exists(), "owning launch removes its marker");
+    }
+
+    #[test]
+    fn test_write_job_state_atomic_replaces_existing_file() {
+        let tmp = std::env::temp_dir().join(format!(
+            "voxforge_job_atomic_{}.json",
+            uuid::Uuid::new_v4().simple()
+        ));
+        write_job_state_atomic(&tmp, &json!({ "pid": 1, "started_at": 10 })).unwrap();
+        write_job_state_atomic(&tmp, &json!({ "pid": 2, "started_at": 20 })).unwrap();
+        let parsed: Value = serde_json::from_str(&std::fs::read_to_string(&tmp).unwrap()).unwrap();
+        assert_eq!(parsed["pid"], 2);
+        assert_eq!(parsed["started_at"], 20);
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn test_managed_python_unusable_problem_is_actionable_424() {
+        let (status, Json(body)) = managed_python_unusable_problem(
+            Some("Managed venv repair failed"),
+            "/v1/system/runtimes/install",
+        );
+        assert_eq!(status, StatusCode::FAILED_DEPENDENCY);
+        assert_eq!(body.status, 424);
+        assert_eq!(
+            body.problem_type,
+            "https://voxforge.org/errors/managed-python-unusable"
+        );
+        assert_eq!(body.detail, "Managed venv repair failed");
+        assert_eq!(body.instance, "/v1/system/runtimes/install");
+
+        let (_, Json(default_body)) =
+            managed_python_unusable_problem(None, "/v1/system/sidecar/start");
+        assert!(default_body.detail.contains("Re-run Runtime Setup"));
     }
 }

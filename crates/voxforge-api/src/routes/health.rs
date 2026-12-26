@@ -76,22 +76,31 @@ async fn probe_sidecar_backend() -> Value {
             || !status.available_backends.is_empty()
             || status.error.is_some();
         if status.running && identifies_as_sidecar {
-            return json!({
-                "running": true,
-                "url": status.url.unwrap_or(url),
-                "ready": status.ready,
-                "backend": status.backend,
-                "device": status.device,
-                "device_name": status.device_name,
-                "torch_version": status.torch_version,
-                "cuda_available": status.cuda_available,
-                "cloning_capable": status.cloning_capable,
-                "error": status.error,
-            });
+            return sidecar_health_json(&status, &url);
         }
     }
 
     json!({ "running": false, "ready": false })
+}
+
+fn sidecar_health_json(
+    status: &crate::routes::system::RuntimeEndpointStatus,
+    fallback_url: &str,
+) -> Value {
+    json!({
+        "running": true,
+        "url": status.url.clone().unwrap_or_else(|| fallback_url.to_string()),
+        "ready": status.ready,
+        "backend": status.backend,
+        "device": status.device,
+        "device_name": status.device_name,
+        "torch_version": status.torch_version,
+        "cuda_available": status.cuda_available,
+        "device_fallback": status.device_fallback,
+        "device_fallback_reason": status.device_fallback_reason,
+        "cloning_capable": status.cloning_capable,
+        "error": status.error,
+    })
 }
 
 pub async fn readiness_check(State(state): State<AppState>) -> Response {
@@ -172,6 +181,37 @@ mod tests {
         assert!(!res.0["version"].as_str().unwrap().is_empty());
         // neural_sidecar field must be present (running: true or false)
         assert!(res.0.get("neural_sidecar").is_some());
+    }
+
+    #[test]
+    fn test_sidecar_health_json_preserves_device_fallback_fields() {
+        let status = crate::routes::system::RuntimeEndpointStatus {
+            running: true,
+            ready: true,
+            backend: Some("omnivoice".to_string()),
+            device: Some("cpu".to_string()),
+            device_name: Some("CPU fallback (8 threads)".to_string()),
+            torch_version: Some("2.6.0+cu124".to_string()),
+            cuda_available: Some(true),
+            device_fallback: true,
+            device_fallback_reason: Some("OmniVoice on cuda failed; using CPU".to_string()),
+            cloning_capable: true,
+            ..Default::default()
+        };
+        let body = sidecar_health_json(&status, "http://127.0.0.1:9000");
+        assert_eq!(body["running"], true);
+        assert_eq!(body["ready"], true);
+        assert_eq!(body["backend"], "omnivoice");
+        assert_eq!(body["device"], "cpu");
+        assert_eq!(body["device_name"], "CPU fallback (8 threads)");
+        assert_eq!(body["torch_version"], "2.6.0+cu124");
+        assert_eq!(body["cuda_available"], true);
+        assert_eq!(body["device_fallback"], true);
+        assert_eq!(
+            body["device_fallback_reason"],
+            "OmniVoice on cuda failed; using CPU"
+        );
+        assert_eq!(body["url"], "http://127.0.0.1:9000");
     }
 
     #[test]

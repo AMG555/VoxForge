@@ -1080,8 +1080,16 @@ export const api = {
   async startSidecar(
     backend: 'auto' | 'omnivoice' | 'indicf5' | 'chatterbox' | 'cosyvoice' | 'f5tts' | 'kokoro' | 'kitten' | 'canto' | 'pocket' | 'voxcpm' = 'auto',
     port?: number,
-    options?: { acknowledgeLicense?: boolean }
-  ): Promise<{ status: string; backend: string; port: number; url: string; message: string }> {
+    options?: { acknowledgeLicense?: boolean; restart?: boolean }
+  ): Promise<{
+    status: string;
+    backend: string;
+    port: number;
+    url: string;
+    message: string;
+    device_fallback?: boolean;
+    device_fallback_reason?: string | null;
+  }> {
     const res = await longRequest(`${BASE_URL}/v1/system/sidecar/start`, {
       method: 'POST',
       headers: getHeaders({ 'Content-Type': 'application/json' }),
@@ -1089,6 +1097,7 @@ export const api = {
         backend,
         port,
         acknowledge_license: options?.acknowledgeLicense === true,
+        restart: options?.restart === true,
       }),
     });
     if (!res.ok) {

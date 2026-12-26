@@ -328,13 +328,13 @@ export const Navigation: React.FC<NavigationProps> = ({
                 {showDesktopLabels && (
                   <span className={`truncate ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
                     {updateInfo?.update_available && updateInfo.latest_version
-                      ? `Update v${updateInfo.latest_version}`
+                      ? `Update to v${updateInfo.latest_version}`
                       : 'Updates'}
                   </span>
                 )}
               </span>
-              {showDesktopLabels && (
-                <span className={`text-2xs font-mono text-content-muted ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
+              {showDesktopLabels && !updateInfo?.update_available && (
+                <span className={`text-2xs font-mono text-content-muted shrink-0 ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
                   v{updateInfo?.current_version || __APP_VERSION__}
                 </span>
               )}
@@ -420,14 +420,18 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('hardware')}
-          className="hidden lg:inline-flex items-center gap-1.5 h-6 px-2 rounded hover:bg-elevated text-2xs font-mono text-content-muted hover:text-content transition-colors vf-tnum"
-          title="Inspect host hardware & active engines"
+          className="hidden lg:inline-flex items-center gap-1.5 h-6 px-2 rounded hover:bg-elevated text-2xs text-content-muted hover:text-content transition-colors vf-tnum"
+          title={
+            hardware
+              ? `System profile: ${hardware.hardware_tier.replace(/_/g, ' ')} · Click to inspect computer & voice engines`
+              : 'Inspect computer & voice engines'
+          }
         >
           <span
             className={`w-1.5 h-1.5 rounded-full ${hardware ? 'bg-success' : 'bg-content-muted'}`}
           />
           <span>
-            {hardware ? `${hardware.hardware_tier.replace(/_/g, ' ')} · ${engineCount} engines` : 'Offline'}
+            {hardware ? `Ready · ${engineCount} voice engines` : 'Offline'}
           </span>
         </button>
       </div>

@@ -1273,13 +1273,20 @@ def _health_payload() -> Dict[str, Any]:
                     device_name = _t.cuda.get_device_name(0)
         except Exception:
             cuda_ready = False
-    if device_name is None and device != "cuda":
-        try:
-            import platform
-
-            device_name = platform.processor() or f"{os.cpu_count() or 1} CPU threads"
-        except Exception:
-            device_name = "CPU"
+    if device_name is None:
+        if device == "cuda":
+            device_name = "CUDA GPU unavailable" if not cuda_ready else "CUDA GPU"
+        elif device == "mps":
+            device_name = "Apple Silicon GPU (MPS)"
+        elif device == "cpu":
+            cpu_threads = os.cpu_count() or 1
+            device_name = (
+                f"CPU fallback ({cpu_threads} threads)"
+                if _DEVICE_FALLBACK_REASON
+                else f"{cpu_threads} CPU threads"
+            )
+        else:
+            device_name = str(device)
 
     ready = bool(ACTIVE_BACKEND)
     backend_id = ACTIVE_BACKEND or "none"
@@ -2968,6 +2975,9 @@ def _load_omnivoice(device: str, _allow_cpu_fallback: bool = True) -> bool:
             log.warning("%s — retrying OmniVoice on CPU (float32)", _DEVICE_FALLBACK_REASON)
             if _load_omnivoice("cpu", _allow_cpu_fallback=False):
                 return True
+            # No backend is active after a failed CPU fallback; do not report a
+            # stale device fallback for a later backend or an unavailable state.
+            _DEVICE_FALLBACK_REASON = None
             cpu_error = _LOAD_ERROR or "CPU load failed"
             _LOAD_ERROR = f"{device} load failed ({accel_error}); CPU fallback failed ({cpu_error})"
             return False
@@ -4993,6 +5003,10 @@ def load_backend(preferred: Optional[str] = None) -> bool:
                 ", cloning capable" if _is_cloning_capable(ACTIVE_BACKEND) else "",
             )
             return True
+        # A device fallback reason describes the active backend only. If this
+        # loader failed (even after an internal CPU retry), clear it before
+        # trying the next backend so /health never reports a stale fallback.
+        _DEVICE_FALLBACK_REASON = None
 
     if preferred and not _LOAD_ERROR:
         _LOAD_ERROR = f"Requested backend '{preferred}' could not be loaded"

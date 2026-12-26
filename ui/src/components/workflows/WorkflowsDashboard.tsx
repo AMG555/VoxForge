@@ -197,7 +197,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
               <span className="text-2xs font-mono vf-tnum text-content-muted">{workflows.length} total</span>
             </div>
             <p className="text-xs text-content-secondary mt-1">
-              Build, automate, and orchestrate multi-engine speech pipelines.
+              Turn scripts into finished multi-speaker audio automatically.
             </p>
           </div>
 

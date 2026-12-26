@@ -171,6 +171,69 @@ test('assessEngineSystemFit reflects live sidecar CPU/CUDA state over host GPU',
   assert.match(noTorchFit.label, /CUDA Runtime Not Installed/);
 });
 
+test('assessEngineSystemFit reports truthful GPU fallback and restart-only CPU wording', () => {
+  const cudaHost = {
+    total_memory_mb: 32768,
+    cpu_logical_threads: 16,
+    simd: { avx2: true, neon: false },
+    gpus: [
+      {
+        name: 'NVIDIA GeForce RTX 3060',
+        vram_mb: 6144,
+        has_cuda: true,
+        has_mps: false,
+      },
+    ],
+  };
+  const runtimeBase = {
+    python_available: true,
+    sidecar_script_available: true,
+    python_packages: { torch: true, cuda_torch: true },
+  };
+
+  const fallbackFit = assessEngineSystemFit('qwen3-tts', cudaHost, {
+    ...runtimeBase,
+    neural_sidecar: {
+      running: true,
+      ready: true,
+      backend: 'omnivoice',
+      device: 'cpu',
+      device_name: 'CPU fallback (16 threads)',
+      torch_version: '2.6.0+cu124',
+      cuda_available: true,
+      device_fallback: true,
+      device_fallback_reason:
+        "OmniVoice on cuda failed (No module named 'triton'); using CPU fallback",
+      cloning_capable: true,
+    },
+  });
+  assert.equal(fallbackFit.tier, 'cpu_slow');
+  assert.match(fallbackFit.label, /CPU Fallback/i);
+  assert.match(fallbackFit.reason, /fell back to CPU/);
+  assert.match(fallbackFit.reason, /triton/);
+  assert.match(fallbackFit.reason, /Restart the engine/);
+  assert.doesNotMatch(fallbackFit.reason, /Re-run Runtime Setup/);
+
+  const restartFit = assessEngineSystemFit('qwen3-tts', cudaHost, {
+    ...runtimeBase,
+    neural_sidecar: {
+      running: true,
+      ready: true,
+      backend: 'omnivoice',
+      device: 'cpu',
+      device_name: '16 CPU threads',
+      torch_version: '2.6.0+cu124',
+      cuda_available: true,
+      device_fallback: false,
+      cloning_capable: true,
+    },
+  });
+  assert.equal(restartFit.tier, 'cpu_slow');
+  assert.match(restartFit.label, /Restart Needed/);
+  assert.match(restartFit.reason, /Restart the engine to use the GPU/);
+  assert.doesNotMatch(restartFit.reason, /Re-run Runtime Setup/);
+});
+
 test('update UI does not falsely claim unconditional code signing', () => {
   const updateCenter = fs.readFileSync(
     path.resolve('src/components/common/UpdateCenter.tsx'),

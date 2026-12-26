@@ -416,6 +416,8 @@ export interface RuntimeEndpointStatus {
   device_name?: string;
   torch_version?: string;
   cuda_available?: boolean;
+  device_fallback?: boolean;
+  device_fallback_reason?: string | null;
   cloning_capable?: boolean;
   starting?: boolean;
   pid?: number;

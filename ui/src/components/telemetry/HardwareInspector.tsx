@@ -32,6 +32,11 @@ const fitDotColorLocal = (tier?: string): string => {
   return 'bg-caution';
 };
 
+const sidecarPortSuffix = (url: string | undefined, fallback: number): string => {
+  const match = url ? /:(\d+)(?:\/|$)/.exec(url) : null;
+  return `:${match ? match[1] : fallback}`;
+};
+
 interface HardwareInspectorProps {
   hardware: HardwareInfo | null;
   onNavigateTab?: (tab: 'workflows' | 'canvas' | 'timeline' | 'voices' | 'catalog' | 'hardware' | 'qa') => void;
@@ -254,10 +259,11 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
     if (!runtimes) return null;
     if (engineId === 'kokoro') {
       const isReady = runtimes.kokoro_sidecar.running;
+      const portSuffix = sidecarPortSuffix(runtimes.kokoro_sidecar.url, 8880);
       return {
         isReady,
         badge: isReady
-          ? { label: 'Sidecar live (:8880)', dot: 'bg-success' }
+          ? { label: `Sidecar live (${portSuffix})`, dot: 'bg-success' }
           : runtimes.python_packages.kokoro
           ? { label: 'Installed (stopped)', dot: 'bg-caution' }
           : { label: 'Not installed', dot: 'bg-danger' },
@@ -278,14 +284,15 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
       const running = Boolean(runtimes.neural_sidecar.running);
       const ready = Boolean(runtimes.neural_sidecar.ready);
       const err = runtimes.neural_sidecar.error;
+      const portSuffix = sidecarPortSuffix(runtimes.neural_sidecar.url, 9000);
       if (running && ready) {
-        return { isReady: true, badge: { label: 'Sidecar live (:9000)', dot: 'bg-success' } };
+        return { isReady: true, badge: { label: `Sidecar live (${portSuffix})`, dot: 'bg-success' } };
       }
       if (running && err) {
-        return { isReady: false, badge: { label: 'Sidecar error (:9000)', dot: 'bg-danger' } };
+        return { isReady: false, badge: { label: `Sidecar error (${portSuffix})`, dot: 'bg-danger' } };
       }
       if (running) {
-        return { isReady: false, badge: { label: 'Loading weights (:9000)', dot: 'bg-caution' } };
+        return { isReady: false, badge: { label: `Loading weights (${portSuffix})`, dot: 'bg-caution' } };
       }
       return {
         isReady: false,
@@ -396,33 +403,56 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
 
         {(() => {
           const cudaGpu = hardware?.hardware_profile?.gpus?.find((g) => g.has_cuda);
+          const sidecar = runtimes?.neural_sidecar;
           // Trust the live sidecar's reported device: a sidecar already running on a
           // GPU is proof that CUDA-enabled PyTorch is available, even if the runtime
           // probe selected a different Python interpreter.
+          const sidecarReady = Boolean(
+            sidecar?.running && (sidecar?.ready ?? Boolean(sidecar?.backend))
+          );
           const sidecarOnGpu = Boolean(
-            runtimes?.neural_sidecar?.running &&
-              runtimes?.neural_sidecar?.ready &&
-              runtimes?.neural_sidecar?.device &&
-              !['cpu', 'unknown'].includes(String(runtimes.neural_sidecar.device).toLowerCase())
+            sidecarReady &&
+              sidecar?.device &&
+              !['cpu', 'unknown'].includes(String(sidecar.device).toLowerCase())
+          );
+          const sidecarOnCpu = Boolean(
+            sidecarReady && String(sidecar?.device || '').toLowerCase() === 'cpu'
+          );
+          const sidecarCpuFallback = Boolean(cudaGpu && sidecarOnCpu && sidecar?.device_fallback);
+          const sidecarCpuWithCuda = Boolean(
+            cudaGpu &&
+              sidecarOnCpu &&
+              !sidecarCpuFallback &&
+              (runtimes?.python_packages?.cuda_torch ||
+                sidecar?.cuda_available === true ||
+                (sidecar?.torch_version && !/\+cpu\b/i.test(sidecar.torch_version)))
           );
           const cpuOnlyTorch = Boolean(
             cudaGpu &&
               runtimes?.python_packages?.torch &&
               !runtimes?.python_packages?.cuda_torch &&
-              !sidecarOnGpu
+              !sidecarOnGpu &&
+              !sidecarCpuFallback &&
+              !sidecarCpuWithCuda
           );
-          if (!cpuOnlyTorch) return null;
+          if (!cpuOnlyTorch && !sidecarCpuFallback && !sidecarCpuWithCuda) return null;
+          const title = sidecarCpuFallback
+            ? `GPU load failed (${cudaGpu?.name}), neural sidecar fell back to CPU`
+            : sidecarCpuWithCuda
+            ? `Neural sidecar is running on CPU despite ${cudaGpu?.name}`
+            : `CUDA GPU available (${cudaGpu?.name}), but Python PyTorch is CPU-only`;
+          const detail = sidecarCpuFallback
+            ? `${String(sidecar?.device_fallback_reason || 'The GPU backend could not load.').trim()} OmniVoice still works on CPU (~10× slower); restart the engine or re-run Runtime Setup to retry the GPU.`
+            : sidecarCpuWithCuda
+            ? `CUDA PyTorch is installed${sidecar?.torch_version ? ` (PyTorch ${sidecar.torch_version})` : ''}, but the active sidecar process is running on CPU. Restart the engine to retry GPU acceleration.`
+            : 'Neural cloning sidecars run on CPU (~10× slower) until CUDA PyTorch wheels are installed via Runtime Setup.';
           return (
             <div className="px-3.5 py-3 rounded-md bg-elevated border border-line flex flex-wrap items-center justify-between gap-3 text-xs">
               <div className="flex items-start gap-2.5 min-w-0">
                 <AlertTriangle className="w-3.5 h-3.5 text-caution shrink-0 mt-0.5" />
                 <div>
-                  <div className="font-medium text-content">
-                    CUDA GPU available ({cudaGpu?.name}), but Python PyTorch is CPU-only
-                  </div>
-                  <p className="text-2xs text-content-secondary mt-0.5">
-                    Neural cloning sidecars run on CPU (~10× slower) until CUDA PyTorch wheels are installed via Runtime Setup.
-                  </p>
+                  <div className="font-medium text-content">{title}</div>
+                  <p className="text-2xs text-content-secondary mt-0.5">{detail}</p>
                 </div>
               </div>
               {onOpenRuntimeSetup && (

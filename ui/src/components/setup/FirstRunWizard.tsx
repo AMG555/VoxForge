@@ -434,7 +434,7 @@ export const FirstRunWizard: React.FC = () => {
                 </div>
               )}
 
-              {alreadyInstalled && (
+              {alreadyInstalled && !status?.python_warning && (
                 <div className="bg-well border border-line rounded-lg px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
                   <div className="space-y-0.5 min-w-0">
                     <div className="text-xs font-medium text-content flex items-center space-x-1.5">

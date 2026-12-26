@@ -433,17 +433,18 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const runStartSidecarQuick = async (
     backend: 'auto' | 'omnivoice' | 'indicf5' | 'kokoro',
     port: number,
-    acknowledgeLicense: boolean
+    acknowledgeLicense: boolean,
+    restart = false
   ) => {
     setRuntimeActionBusy(`start-${backend}`);
     setRuntimeActionInfo(null);
     setSynthError(null);
     try {
-      const res = await api.startSidecar(backend, port, { acknowledgeLicense });
-      setRuntimeActionInfo(res.message || `Requested ${backend} sidecar start`);
+      const res = await api.startSidecar(backend, port, { acknowledgeLicense, restart });
+      setRuntimeActionInfo(res.message || `Requested ${backend} voice engine start`);
       await refreshRuntimeStatus();
     } catch (err: any) {
-      setSynthError(err?.message || `Failed to start ${backend} sidecar`);
+      setSynthError(err?.message || `Failed to start ${backend} voice engine`);
       await refreshRuntimeStatus();
     } finally {
       setRuntimeActionBusy(null);
@@ -1067,6 +1068,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [calibrationTranscriptSynced, setCalibrationTranscriptSynced] = useState<boolean>(false);
   const [showCloneTranscriptEditor, setShowCloneTranscriptEditor] = useState<boolean>(false);
   const [showCloneAdvanced, setShowCloneAdvanced] = useState<boolean>(false);
+  const cloneAdvancedRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!showCloneAdvanced) return;
+    const id = window.requestAnimationFrame(() => {
+      cloneAdvancedRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [showCloneAdvanced]);
   const [cloneSourceUrl, setCloneSourceUrl] = useState<string>('');
   const [isFetchingUrl, setIsFetchingUrl] = useState<boolean>(false);
   const [cloneName, setCloneName] = useState<string>('');
@@ -2871,18 +2880,21 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       neuralSidecar?.device &&
       !['cpu', 'unknown'].includes(String(neuralSidecar.device).toLowerCase())
   );
-  const sidecarCpuOnlyOnCudaGpu = Boolean(
+  const sidecarCpuOnCudaGpu = Boolean(
     cudaGpu &&
       neuralRunning &&
       neuralReady &&
       String(neuralSidecar?.device || '').toLowerCase() === 'cpu'
+  );
+  const sidecarCpuFallback = Boolean(
+    sidecarCpuOnCudaGpu && neuralSidecar?.device_fallback
   );
   const cpuOnlyOnCudaGpu = Boolean(
     cudaGpu &&
       !sidecarOnGpu &&
       ((runtimeStatus?.python_packages?.torch &&
         runtimeStatus?.python_packages?.cuda_torch === false) ||
-        sidecarCpuOnlyOnCudaGpu)
+        sidecarCpuOnCudaGpu)
   );
 
   return (
@@ -3717,10 +3729,15 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     <div className="flex items-center gap-2 text-content-secondary min-w-0">
                       <AlertTriangle className="w-4 h-4 text-content shrink-0" />
                       <span>
-                        {sidecarCpuOnlyOnCudaGpu ? (
+                        {sidecarCpuFallback ? (
+                          <>
+                            <strong className="text-content">Neural sidecar fell back to CPU</strong> while {cudaGpu?.name} is present
+                            {neuralSidecar?.device_fallback_reason ? ` — ${neuralSidecar.device_fallback_reason}` : ''}. Short clips still work on CPU; restart the engine or re-run Runtime Setup to retry the GPU.
+                          </>
+                        ) : sidecarCpuOnCudaGpu ? (
                           <>
                             <strong className="text-content">Neural sidecar running on CPU</strong> while {cudaGpu?.name} is present
-                            {neuralSidecar?.torch_version ? ` (PyTorch ${neuralSidecar.torch_version})` : ''} — re-run Runtime Setup to use the managed CUDA environment.
+                            {neuralSidecar?.torch_version ? ` (PyTorch ${neuralSidecar.torch_version})` : ''} — restart the engine to use the GPU, or re-run Runtime Setup if CUDA wheels are missing.
                           </>
                         ) : (
                           <>
@@ -3732,13 +3749,33 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         )}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => dispatch(setWizardOpen(true))}
-                      className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
-                    >
-                      <span>Enable GPU CUDA</span>
-                    </button>
+                    {sidecarCpuFallback ? (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={runtimeActionBusy !== null}
+                          onClick={() => void runStartSidecarQuick('omnivoice', 9000, true, true)}
+                          className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
+                        >
+                          <span>{runtimeActionBusy === 'start-omnivoice' ? 'Restarting…' : 'Restart Engine'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => dispatch(setWizardOpen(true))}
+                          className="vf-btn h-7 text-2xs shrink-0"
+                        >
+                          <span>Runtime Setup</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => dispatch(setWizardOpen(true))}
+                        className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
+                      >
+                        <span>Enable GPU CUDA</span>
+                      </button>
+                    )}
                   </div>
                 );
               }
@@ -4676,7 +4713,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
               {/* Quality & Seed */}
               <div className="space-y-3 pt-4 border-t border-line">
-                <span className="vf-label block">Output &amp; Seed</span>
+                <span className="vf-label block">Audio Format &amp; Advanced</span>
                 {selectedVoice?.engine_id === 'qwen3-tts' && (
                   <StudioFader
                     label="Refinement steps"
@@ -4774,21 +4811,21 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     <StudioSwitch
                       checked={isolateVocals}
                       onChange={setIsolateVocals}
-                      label="Isolate vocals on reference (Demucs, sidecar only)"
+                      label="Remove background music from reference"
                       size="sm"
                     />
-                    <div className="text-2xs text-content-muted font-mono leading-snug">
-                      Off by default — background music in the reference is kept unless this is enabled on a neural sidecar with Demucs installed.
+                    <div className="text-2xs text-content-muted leading-snug">
+                      Off by default — turn on if your voice sample has music or noise (requires local music separator add-on).
                     </div>
                     {isolateVocals && runtimeStatus && !runtimeStatus.python_packages?.demucs && (
-                      <div className="text-2xs text-content-muted font-mono leading-snug">
-                        Demucs is not installed — reference clip will be used as-is.
+                      <div className="text-2xs text-content-muted leading-snug">
+                        Music separator add-on is not installed yet — your clip will be used as-is.
                       </div>
                     )}
                     <StudioSwitch
                       checked={neuralMastering}
                       onChange={setNeuralMastering}
-                      label="Neural mastering"
+                      label="Polish final voice sound"
                       size="sm"
                     />
                     <div className="rounded-lg border border-line bg-ink-900 px-2.5 py-2 space-y-1.5">
@@ -4800,21 +4837,20 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                           className="mt-0.5"
                         />
                         <span className="text-content-secondary">
-                          <strong className="text-content">Allow non-neural Tone Match if sidecar unavailable</strong>
-                          {' '}(Edge-TTS + DSP; fail closed when off)
+                          <strong className="text-content">Allow online quick fallback when offline engine is unavailable</strong>
+                          {' '}(not true voice cloning)
                         </span>
                       </label>
                       {allowToneMatch && (
                         <p role="note" className="pl-5 text-2xs text-content-muted leading-snug">
-                          Not neural cloning. Text is sent to Microsoft&apos;s online Edge-TTS relay, then local DSP
-                          applies timbre/prosody heuristics. Leave off to require a cloning-capable neural sidecar.
+                          Uses Microsoft&apos;s online voice service plus local sound tuning instead of offline voice cloning. Leave off for true cloning.
                         </p>
                       )}
                     </div>
                     <div className={neuralMastering ? '' : 'opacity-40 pointer-events-none'}>
-                      <span className="block text-2xs text-content-muted mb-1">Mastering profile</span>
+                      <span className="block text-2xs text-content-muted mb-1">Sound style</span>
                       <StudioSelect
-                        aria-label="Mastering profile"
+                        aria-label="Sound style"
                         size="sm"
                         searchable={false}
                         value={masteringProfile}
@@ -4830,7 +4866,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               ) : (
                 <div className="pt-4 border-t border-line">
                   <p className="text-2xs text-content-muted leading-snug">
-                    Select a cloned or Studio Engine voice to configure sidecar options (refinement steps, sentence splitting, Demucs vocal isolation, neural mastering).
+                    Pick a cloned or Studio voice to adjust quality steps, sentence pauses, background-music removal, and sound polish.
                   </p>
                 </div>
               )}
@@ -4838,7 +4874,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               {/* Studio Mastering Toggle */}
               <div className="space-y-2.5 pt-4 border-t border-line">
                 <div className="flex items-center justify-between">
-                  <span className="vf-label">Mastering DSP</span>
+                  <span className="vf-label">Voice Enhancer</span>
                   <button
                     type="button"
                     onClick={toggleStudioMode}
@@ -4848,11 +4884,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         : 'bg-ink-900 border-line text-content-secondary hover:text-content'
                     }`}
                   >
-                    {studioMode ? 'Pro Rack On' : 'Enable Pro Rack'}
+                    {studioMode ? 'Sound Polish On' : 'Open Sound Controls'}
                   </button>
                 </div>
                 <p className="text-2xs text-content-muted leading-relaxed">
-                  4-band parametric EQ, analog warmth, de-esser, and room convolution inside the center stage.
+                  Optional warmth, clarity, harshness reduction, and subtle room tone controls.
                 </p>
               </div>
             </div>
@@ -5016,7 +5052,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
               <span>
                 Rendering {selectedVoice?.name} · {synthElapsedSecs}s
-                {selectedVoice?.engine_id === 'qwen3-tts' && cpuOnlyOnCudaGpu ? ' (CPU fallback)' : ''}
+                {selectedVoice?.engine_id === 'qwen3-tts' && cpuOnlyOnCudaGpu
+                  ? sidecarCpuFallback
+                    ? ' (CPU fallback)'
+                    : ' (CPU)'
+                  : ''}
               </span>
             </span>
           ) : (
@@ -5142,7 +5182,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-content">Voice Cloning Studio</h3>
-                    <p className="text-2xs text-content-secondary font-mono">Neural sidecar required for cloning, or explicit non-neural Tone Match</p>
+                    <p className="text-2xs text-content-secondary">Record or upload a clean voice clip to clone any voice offline.</p>
                 </div>
               </div>
               <div className="flex items-center space-x-2">
@@ -5323,9 +5363,19 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     </div>
                   )}
                   {neuralRunning && neuralReady && (
-                    <div className="pt-1.5 border-t border-line/60 text-2xs font-mono text-content-secondary">
-                      Neural sidecar ready: {neuralBackendLabel || neuralSidecar?.backend || 'unknown backend'}
-                      {neuralDeviceDetail ? ` · ${neuralDeviceDetail}` : ''} · {neuralSidecar?.cloning_capable ? 'neural cloning ready' : 'cloning unsupported by current backend'}
+                    <div className="pt-1.5 border-t border-line/60 text-2xs text-content-secondary space-y-1">
+                      <div className="font-mono">
+                        Local voice engine ready: {neuralBackendLabel || neuralSidecar?.backend || 'unknown backend'}
+                        {neuralDeviceDetail ? ` · ${neuralDeviceDetail}` : ''} · {neuralSidecar?.cloning_capable ? 'voice cloning ready' : 'cloning unsupported by current engine'}
+                      </div>
+                      {String(neuralSidecar?.device || '').toLowerCase() === 'cpu' && (
+                        <p className="text-content-muted">
+                          {neuralSidecar?.device_fallback
+                            ? 'GPU load failed; running on CPU fallback. '
+                            : 'Running on CPU. '}
+                          Short clips usually take 15–60s. Pick Fast (16) under Quality options for quicker previews.
+                        </p>
+                      )}
                     </div>
                   )}
                   {neuralRunning && !neuralReady && neuralSidecar?.error && (() => {
@@ -5340,15 +5390,25 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       <div className="pt-1.5 border-t border-line/60 text-2xs text-danger space-y-1">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span>{friendly.summary}</span>
-                          {friendly.suggestSetup && (
+                          <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
-                              onClick={() => dispatch(setWizardOpen(true))}
-                              className="vf-btn h-6 px-2 text-2xs shrink-0"
+                              disabled={runtimeActionBusy !== null}
+                              onClick={() => void runStartSidecarQuick('omnivoice', 9000, true, true)}
+                              className="vf-btn vf-btn-primary h-6 px-2 text-2xs shrink-0"
                             >
-                              Open Runtime Setup
+                              {runtimeActionBusy === 'start-omnivoice' ? 'Restarting…' : 'Restart Engine'}
                             </button>
-                          )}
+                            {friendly.suggestSetup && (
+                              <button
+                                type="button"
+                                onClick={() => dispatch(setWizardOpen(true))}
+                                className="vf-btn h-6 px-2 text-2xs shrink-0"
+                              >
+                                Open Runtime Setup
+                              </button>
+                            )}
+                          </div>
                         </div>
                         {friendly.detail && (
                           <details className="text-content-muted">
@@ -5981,7 +6041,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 )}
 
                 {/* Collapsible Advanced Controls (Steps, Precision, Extra Clips) */}
-                <div className="bg-well border border-line rounded-lg overflow-hidden">
+                <div ref={cloneAdvancedRef} className="bg-well border border-line rounded-lg overflow-hidden">
                   <button
                     type="button"
                     onClick={() => setShowCloneAdvanced((v) => !v)}
