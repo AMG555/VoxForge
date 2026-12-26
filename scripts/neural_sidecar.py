@@ -1302,6 +1302,7 @@ def _health_payload() -> Dict[str, Any]:
         "error": None if ready else (_LOAD_ERROR or "No neural TTS backend loaded"),
         "cuda_available": cuda_ready,
         "torch_version": torch_ver,
+        "python_executable": sys.executable,
         "device_name": device_name,
         "vram_total_mb": vram_total_mb,
         "vram_free_mb": vram_free_mb,

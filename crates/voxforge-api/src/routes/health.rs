@@ -96,6 +96,7 @@ fn sidecar_health_json(
         "device_name": status.device_name,
         "torch_version": status.torch_version,
         "cuda_available": status.cuda_available,
+        "python_executable": status.python_executable,
         "device_fallback": status.device_fallback,
         "device_fallback_reason": status.device_fallback_reason,
         "cloning_capable": status.cloning_capable,
@@ -193,6 +194,7 @@ mod tests {
             device_name: Some("CPU fallback (8 threads)".to_string()),
             torch_version: Some("2.6.0+cu124".to_string()),
             cuda_available: Some(true),
+            python_executable: Some("/opt/venv/bin/python".to_string()),
             device_fallback: true,
             device_fallback_reason: Some("OmniVoice on cuda failed; using CPU".to_string()),
             cloning_capable: true,
@@ -206,6 +208,7 @@ mod tests {
         assert_eq!(body["device_name"], "CPU fallback (8 threads)");
         assert_eq!(body["torch_version"], "2.6.0+cu124");
         assert_eq!(body["cuda_available"], true);
+        assert_eq!(body["python_executable"], "/opt/venv/bin/python");
         assert_eq!(body["device_fallback"], true);
         assert_eq!(
             body["device_fallback_reason"],

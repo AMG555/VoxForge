@@ -3744,8 +3744,26 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                             <strong className="text-content">CPU-only PyTorch detected</strong> while {cudaGpu?.name} is present — re-run Runtime Setup so the managed CUDA environment powers cloning (~10× faster).
                           </>
                         )}
-                        {runtimeStatus?.python_executable && (
-                          <> Active Python: <span className="font-mono">{runtimeStatus.python_executable}</span>.</>
+                        {neuralSidecar?.python_executable ? (
+                          <>
+                            {' '}
+                            Sidecar Python: <span className="font-mono">{neuralSidecar.python_executable}</span>.
+                            {runtimeStatus?.python_executable &&
+                              runtimeStatus.python_executable.toLowerCase() !==
+                                neuralSidecar.python_executable.toLowerCase() && (
+                                <>
+                                  {' '}
+                                  Host Python: <span className="font-mono">{runtimeStatus.python_executable}</span>.
+                                </>
+                              )}
+                          </>
+                        ) : (
+                          runtimeStatus?.python_executable && (
+                            <>
+                              {' '}
+                              Host Python: <span className="font-mono">{runtimeStatus.python_executable}</span>.
+                            </>
+                          )
                         )}
                       </span>
                     </div>

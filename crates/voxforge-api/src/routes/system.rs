@@ -1284,6 +1284,8 @@ pub struct RuntimeEndpointStatus {
     pub torch_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cuda_available: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub python_executable: Option<String>,
     #[serde(default)]
     pub device_fallback: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1779,6 +1781,11 @@ pub(crate) async fn probe_http_health_timeout(
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
         out.cuda_available = v.get("cuda_available").and_then(|c| c.as_bool());
+        out.python_executable = v
+            .get("python_executable")
+            .and_then(|p| p.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         out.device_fallback_reason = v
             .get("device_fallback_reason")
             .and_then(|r| r.as_str())
@@ -2532,6 +2539,7 @@ pub async fn start_sidecar_handler(
             "device_name": existing.device_name,
             "torch_version": existing.torch_version,
             "cuda_available": existing.cuda_available,
+            "python_executable": existing.python_executable,
             "device_fallback": existing.device_fallback,
             "device_fallback_reason": existing.device_fallback_reason,
             "cloning_capable": existing.cloning_capable,
@@ -2772,6 +2780,7 @@ pub async fn start_sidecar_handler(
         "device_name": health.device_name,
         "torch_version": health.torch_version,
         "cuda_available": health.cuda_available,
+        "python_executable": health.python_executable,
         "device_fallback": health.device_fallback,
         "device_fallback_reason": health.device_fallback_reason,
         "cloning_capable": health.cloning_capable,
@@ -4118,6 +4127,7 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
                     "device_name": "Test CPU",
                     "torch_version": "2.6.0+cpu",
                     "cuda_available": false,
+                    "python_executable": "C:\\Python313\\python.exe",
                     "device_fallback": true,
                     "device_fallback_reason": "OmniVoice on cuda failed (No module named 'triton'); using CPU fallback",
                     "cloning_capable": true,
@@ -4140,6 +4150,10 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
         assert_eq!(ready.device_name.as_deref(), Some("Test CPU"));
         assert_eq!(ready.torch_version.as_deref(), Some("2.6.0+cpu"));
         assert_eq!(ready.cuda_available, Some(false));
+        assert_eq!(
+            ready.python_executable.as_deref(),
+            Some("C:\\Python313\\python.exe")
+        );
         assert!(ready.device_fallback);
         assert_eq!(
             ready.device_fallback_reason.as_deref(),
