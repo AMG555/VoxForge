@@ -3637,3 +3637,88 @@ def test_secondary_hf_loaders_retry_with_symlink_free_dir(tmp_path, monkeypatch)
     res = sidecar._load_whisper_asr("base", local_files_only=False)
     assert res is not None and res[0] == "faster_whisper"
     assert fw_calls == [("base", False), (str(fw_dir), True)]
+
+
+def test_parse_omnivoice_segments_maps_native_tags_whisper_and_pauses():
+    segs, warns = sidecar.parse_omnivoice_segments(
+        "Hello [laugh] there [whisper] quiet secret [/whisper] [pause:350ms] "
+        "[chuckle] [gasp] [cough] [clear throat] [B EY1 S] [sigh] end."
+    )
+    assert segs == [
+        ("speech", "Hello[laughter] there", False),
+        ("speech", "quiet secret", True),
+        ("pause", 350, False),
+        ("speech", "[laughter][breath] [B EY1 S][sigh] end.", False),
+    ]
+    assert any("chuckle" in w for w in warns)
+    assert any("gasp" in w for w in warns)
+    assert any("cough" in w for w in warns)
+    assert any("clear throat" in w for w in warns)
+
+    # Unclosed whisper runs to end of input; decimal seconds pause supported
+    segs2, warns2 = sidecar.parse_omnivoice_segments(
+        "Start [pause:1.2s] [whisper] whispered tail [breath]"
+    )
+    assert segs2 == [
+        ("speech", "Start", False),
+        ("pause", 1200, False),
+        ("speech", "whispered tail[breath]", True),
+    ]
+    assert warns2 == []
+
+    # Malayalam inline tag preserved intact (no leading space before native tag)
+    ml_segs, ml_warns = sidecar.parse_omnivoice_segments(
+        "പ്രഭാതവെയിലിൽ [laugh] അവൻ പറഞ്ഞു [sigh]"
+    )
+    assert ml_segs == [
+        ("speech", "പ്രഭാതവെയിലിൽ[laughter] അവൻ പറഞ്ഞു[sigh]", False),
+    ]
+    assert ml_warns == []
+
+    # Fallback duration strips bracket text and adds light allowance for native tags
+    d_plain = sidecar._estimate_omnivoice_fallback_duration("Hello world", "en-US", 1.0)
+    d_tagged = sidecar._estimate_omnivoice_fallback_duration("Hello [laughter] world", "en-US", 1.0)
+    assert d_tagged > d_plain
+    d_only_tag = sidecar._estimate_omnivoice_fallback_duration("[sigh]", "en-US", 1.0)
+    assert d_only_tag >= 1.2
+
+
+def test_omnivoice_synthesize_applies_whisper_instruct_and_pause_silence(monkeypatch):
+    calls = []
+
+    class _FakeOmni:
+        sampling_rate = 24000
+
+        def create_voice_clone_prompt(self, **_kw):
+            return {"prompt": "fake"}
+
+        def generate(self, text, **kwargs):
+            calls.append((text, kwargs.get("instruct")))
+            return [_make_tone(240.0, 0.25, 24000, amp=0.3)]
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
+    monkeypatch.setattr(sidecar, "_tts_model", _FakeOmni())
+    monkeypatch.setattr(sidecar, "_PROMPT_CACHE", sidecar.VoiceClonePromptCache(max_entries=4))
+    ref_b64 = base64.b64encode(_wav_bytes_from_f32(_make_tone(200.0, 0.5, 24000))).decode("ascii")
+    wav_bytes, sr = sidecar.synthesize(
+        {
+            "text": "Hi [laugh] [whisper] secret [/whisper] [pause:250ms] bye",
+            "reference_audio": ref_b64,
+            "reference_transcript": "reference words",
+            "language": "en-US",
+            "instruct": "male",
+            "mastering": False,
+        }
+    )
+    assert sr == 24000
+    assert wav_bytes[:4] == b"RIFF"
+    assert calls == [
+        ("Hi[laughter]", "male"),
+        ("secret", "male, whisper"),
+        ("bye", "male"),
+    ]
+    # Check total duration includes the 250ms silence pause + 3x 250ms tones
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+        dur_s = wf.getnframes() / wf.getframerate()
+    assert dur_s >= 0.95
+    assert sidecar._LAST_SYNTH_META["warnings"] == []

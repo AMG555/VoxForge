@@ -6,6 +6,19 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.13] — 2026-12-26
+
+### Fixed
+- **Inline emotion tag insertion at cursor in Voice Lab**: replaced end-of-prompt appending in `handleInsertTag` with `insertTagAtSelection()` (`textareaRef` + `selectionStart`/`selectionEnd` tracking + `onMouseDown` focus preservation). Tags now insert cleanly between words or sentences with smart spacing (no double spaces or space before punctuation), selecting text and clicking `[whisper]` wraps it as `[whisper]…[/whisper]`, and caret restores immediately after the inserted tag for sequential insertion.
+- **Effective OmniVoice emotion, whisper, and pause tag handling**: added `parse_omnivoice_segments()` in `scripts/neural_sidecar.py` to normalize `[laugh]`/`[chuckle]` → `[laughter]` and `[gasp]` → `[breath]`, remove leading whitespace before native OmniVoice tags (`Qwen2Tokenizer` compatibility for English/Malayalam/space-separated scripts, per upstream OmniVoice Issue #28/#178), split `[whisper]…[/whisper]` into spans using native `instruct="whisper"`, splice exact silence frames for `[pause:Xms]`/`[pause:Xs]`, strip unsupported tags (`[cough]`, `[groan]`, `[clear throat]`) with clear warnings instead of reading them aloud, and exclude bracket text from `_estimate_omnivoice_fallback_duration` while adding a light tag allowance.
+- **Teleprompter multi-word cue tokens & `[breath]` DSP parity**: `Synchronized Teleprompter` now uses `tokenizeTeleprompterPrompt()` so tags like `[clear throat]` render as single atomic monospace chips; `crates/voxforge-audio/src/paralinguistics.rs` now recognizes and synthesizes `[breath]` and `[laughter]` on non-neural/Edge-TTS/Piper paths.
+- **Honest tag guidance**: Voice Lab's tag bar and Voice Tips Modal now include `[breath]`, `[sniff]`, and `[pause:350ms]`, dim unsupported OmniVoice tags when OmniVoice is active, and document exact engine support.
+
+### Changed
+- Version `0.14.13` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.12] — 2026-12-26
 
 ### Fixed

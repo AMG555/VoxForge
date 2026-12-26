@@ -7,8 +7,11 @@ import {
   compactEngineCode,
   formatDeviceLabel,
   formatTimecode,
+  insertTagAtSelection,
   isCustomVoice,
+  isParalinguisticTagToken,
   isServerBackedClone,
+  tokenizeTeleprompterPrompt,
 } from '../src/utils/voiceHelpers.ts';
 import {
   assessEngineSystemFit,
@@ -257,4 +260,36 @@ test('AudioVisualizer never closes element-bound AudioContext on unmount', () =>
   assert.doesNotMatch(visualizer, /\.ctx\.close\(/);
   assert.doesNotMatch(visualizer, /sourceMap\.delete\(/);
   assert.match(visualizer, /createMediaElementSource\(audioElement\)/);
+});
+
+test('insertTagAtSelection inserts at cursor, wraps whisper selection, and preserves punctuation', () => {
+  // Mid-sentence insertion
+  const mid = insertTagAtSelection('Hello world. Goodbye.', '[laugh]', { start: 12, end: 12 });
+  assert.equal(mid.text, 'Hello world. [laugh] Goodbye.');
+  assert.equal(mid.cursor, 'Hello world. [laugh] '.length);
+
+  // Selection replacement adds leading and trailing space cleanly
+  const between = insertTagAtSelection('Hello world', '[sigh]', { start: 5, end: 6 });
+  assert.equal(between.text, 'Hello [sigh] world');
+
+  // Before punctuation omits extra trailing space
+  const beforePunct = insertTagAtSelection('Wait, listen.', '[breath]', { start: 4, end: 4 });
+  assert.equal(beforePunct.text, 'Wait [breath], listen.');
+
+  // Wrapping selected text with [whisper]
+  const wrapped = insertTagAtSelection('Normal secret message end', '[whisper]', { start: 7, end: 21 });
+  assert.equal(wrapped.text, 'Normal [whisper]secret message[/whisper] end');
+  assert.equal(wrapped.cursor, 'Normal [whisper]secret message[/whisper] '.length);
+
+  // No selection falls back cleanly to end of text
+  const fallback = insertTagAtSelection('First line', '[pause:350ms]', null);
+  assert.equal(fallback.text, 'First line [pause:350ms]');
+});
+
+test('tokenizeTeleprompterPrompt keeps multi-word cue tags atomic', () => {
+  const tokens = tokenizeTeleprompterPrompt('Hello [clear throat] world [pause:350ms] [laughter]');
+  assert.deepEqual(tokens, ['Hello', '[clear throat]', 'world', '[pause:350ms]', '[laughter]']);
+  assert.equal(isParalinguisticTagToken('[clear throat]'), true);
+  assert.equal(isParalinguisticTagToken('[laughter]'), true);
+  assert.equal(isParalinguisticTagToken('world'), false);
 });

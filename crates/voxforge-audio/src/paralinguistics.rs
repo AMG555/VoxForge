@@ -6,6 +6,7 @@ pub enum ParalinguisticTag {
     Laugh,
     Chuckle,
     Gasp,
+    Breath,
     Sigh,
     Cough,
     Sniff,
@@ -30,6 +31,7 @@ pub fn has_paralinguistic_tags(input: &str) -> bool {
     lower.contains("[laugh")
         || lower.contains("[chuckle")
         || lower.contains("[gasp")
+        || lower.contains("[breath")
         || lower.contains("[sigh")
         || lower.contains("[cough")
         || lower.contains("[sniff")
@@ -129,6 +131,7 @@ fn parse_tag(tag_str: &str) -> Option<ParalinguisticTag> {
         "laugh" | "laughter" => Some(ParalinguisticTag::Laugh),
         "chuckle" => Some(ParalinguisticTag::Chuckle),
         "gasp" => Some(ParalinguisticTag::Gasp),
+        "breath" => Some(ParalinguisticTag::Breath),
         "sigh" => Some(ParalinguisticTag::Sigh),
         "cough" => Some(ParalinguisticTag::Cough),
         "sniff" => Some(ParalinguisticTag::Sniff),
@@ -184,6 +187,23 @@ impl ParalinguisticSynthesizer {
                     // Voiced inhalation tone
                     let formant = ((i as f32 / sample_rate as f32) * 650.0 * 2.0 * PI).sin() * 0.3;
                     let sample = ((white + formant) * env * 12000.0) as i16;
+                    pcm.push(sample);
+                }
+                pcm
+            }
+            ParalinguisticTag::Breath => {
+                // Gentle natural inhalation breath: 320ms soft filtered noise
+                let duration_s = 0.32;
+                let sample_count = (sample_rate as f32 * duration_s) as usize;
+                let mut pcm = Vec::with_capacity(sample_count);
+                let mut rng = 424242421u32;
+
+                for i in 0..sample_count {
+                    let t = i as f32 / sample_count as f32;
+                    let env = (t * PI).sin().powf(1.5);
+                    rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+                    let noise = ((rng as f32 / 4294967296.0) * 2.0 - 1.0) * 0.45;
+                    let sample = (noise * env * 6500.0) as i16;
                     pcm.push(sample);
                 }
                 pcm
@@ -442,6 +462,19 @@ mod tests {
 
         let sigh = ParalinguisticSynthesizer::synthesize_event(ParalinguisticTag::Sigh, 24000);
         assert!(!sigh.is_empty());
+
+        let breath = ParalinguisticSynthesizer::synthesize_event(ParalinguisticTag::Breath, 24000);
+        assert_eq!(breath.len(), (24000.0 * 0.32) as usize);
+        assert!(has_paralinguistic_tags("Wait [breath] okay"));
+        assert_eq!(
+            parse_paralinguistic_text("Wait [laughter] [breath] okay"),
+            vec![
+                ParalinguisticSegment::Text("Wait".into()),
+                ParalinguisticSegment::Emotion(ParalinguisticTag::Laugh),
+                ParalinguisticSegment::Emotion(ParalinguisticTag::Breath),
+                ParalinguisticSegment::Text("okay".into()),
+            ]
+        );
 
         let pause =
             ParalinguisticSynthesizer::synthesize_event(ParalinguisticTag::PauseMs(250), 24000);

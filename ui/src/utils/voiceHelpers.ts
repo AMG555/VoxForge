@@ -113,3 +113,53 @@ export function generateCryptoSafeId(prefix = 'id'): string {
   }
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
+
+/**
+ * Insert a paralinguistic cue tag at the textarea caret or selection range.
+ * When text is selected and `tag === '[whisper]'`, wraps the selection in
+ * `[whisper]...[/whisper]`. Keeps clean spacing without creating double spaces
+ * or adding whitespace before trailing punctuation.
+ */
+export function insertTagAtSelection(
+  text: string,
+  tag: string,
+  selection?: { start: number; end: number } | null
+): { text: string; cursor: number } {
+  const rawStart = selection ? Math.min(selection.start, selection.end) : text.length;
+  const rawEnd = selection ? Math.max(selection.start, selection.end) : text.length;
+  const start = Math.max(0, Math.min(text.length, rawStart));
+  const end = Math.max(start, Math.min(text.length, rawEnd));
+
+  const before = text.slice(0, start);
+  const selected = text.slice(start, end);
+  const after = text.slice(end);
+
+  const insertBody =
+    tag === '[whisper]' && selected.length > 0
+      ? `[whisper]${selected}[/whisper]`
+      : tag;
+
+  const needsLeadingSpace = before.length > 0 && !/\s$/.test(before);
+  const needsTrailingSpace =
+    after.length > 0 && !/^[\s.,!?;:\u0964\u0965\u06D4\u061F。，；：！？)\]]/.test(after);
+  const inserted = `${needsLeadingSpace ? ' ' : ''}${insertBody}${needsTrailingSpace ? ' ' : ''}`;
+  const nextText = `${before}${inserted}${after}`;
+  const stepPastSpace = !needsTrailingSpace && after.startsWith(' ') ? 1 : 0;
+  return {
+    text: nextText,
+    cursor: before.length + inserted.length + stepPastSpace,
+  };
+}
+
+/** Tokenize spoken prompt for the teleprompter while keeping `[tag name]` cues atomic. */
+export function tokenizeTeleprompterPrompt(prompt: string): string[] {
+  const trimmed = prompt.trim();
+  if (!trimmed) return [];
+  return trimmed.match(/\[[^[\]]+\]|\S+/g) ?? [];
+}
+
+/** Returns true when a teleprompter token is a bracketed cue/emotion tag. */
+export function isParalinguisticTagToken(token: string): boolean {
+  return /^\[[^[\]]+\]$/.test(token);
+}
+

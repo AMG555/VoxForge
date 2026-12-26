@@ -90,7 +90,14 @@ import {
 import {
   transliterateToNativeScript,
 } from '../../services/transliterateService';
-import { formatDeviceLabel, generateCryptoSafeId, isCustomVoice } from '../../utils/voiceHelpers';
+import {
+  formatDeviceLabel,
+  generateCryptoSafeId,
+  insertTagAtSelection,
+  isCustomVoice,
+  isParalinguisticTagToken,
+  tokenizeTeleprompterPrompt,
+} from '../../utils/voiceHelpers';
 
 export interface VoiceTake {
   id: string;
@@ -515,6 +522,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const promptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const promptSelectionRef = useRef<{ start: number; end: number } | null>(null);
 
   // Studio Playground Mode: Text-to-Speech vs Voice Changer (Speech-to-Speech)
   const [studioPlaygroundMode, setStudioPlaygroundMode] = useState<'tts' | 'sts'>('tts');
@@ -706,11 +715,30 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     }
   }, [showBlendModal, localVoices]);
 
+  const savePromptSelection = (el: HTMLTextAreaElement) => {
+    promptSelectionRef.current = {
+      start: el.selectionStart ?? el.value.length,
+      end: el.selectionEnd ?? el.value.length,
+    };
+  };
+
   const handleInsertTag = (tag: string) => {
-    setText((prev) => {
-      const trimmed = prev.trimEnd();
-      return trimmed ? `${trimmed} ${tag} ` : `${tag} `;
-    });
+    const el = promptTextareaRef.current;
+    const isFocused = el !== null && typeof document !== 'undefined' && document.activeElement === el;
+    const selection = isFocused
+      ? { start: el.selectionStart ?? text.length, end: el.selectionEnd ?? text.length }
+      : promptSelectionRef.current;
+    const { text: nextText, cursor } = insertTagAtSelection(text, tag, selection);
+    promptSelectionRef.current = { start: cursor, end: cursor };
+    setText(nextText);
+    if (typeof window !== 'undefined' && el) {
+      window.requestAnimationFrame(() => {
+        const target = promptTextareaRef.current;
+        if (!target) return;
+        target.focus();
+        target.setSelectionRange(cursor, cursor);
+      });
+    }
   };
 
   // Pro Studio Audio Mastering and Cadence Humanizer state
@@ -4045,11 +4073,19 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             {/* Calm, Elevated Script Editor Card */}
             <div className="bg-surface border border-line rounded-lg overflow-hidden flex flex-col focus-within:border-line-strong transition-colors">
               <textarea
+                ref={promptTextareaRef}
                 aria-label="Text to synthesize"
                 dir="auto"
                 rows={8}
                 value={text}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  savePromptSelection(e.target);
+                }}
+                onSelect={(e) => savePromptSelection(e.currentTarget)}
+                onKeyUp={(e) => savePromptSelection(e.currentTarget)}
+                onMouseUp={(e) => savePromptSelection(e.currentTarget)}
+                onBlur={(e) => savePromptSelection(e.currentTarget)}
                 onKeyDown={(e) => {
                   // Ctrl/Cmd+Enter renders without reaching for the button.
                   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
@@ -4061,33 +4097,58 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 placeholder='Type in any language or dialect (English, മലയാളം, Manglish "adipoli machane", हिन्दी, Hinglish "kya haal hai bhai", Tamil, etc.)…'
               />
 
-              {showEmotionTags && (
-                <div className="px-4 py-2 border-t border-line bg-ink-900/60 flex flex-wrap items-center gap-1.5">
-                  <span className="text-2xs font-mono text-content-muted mr-1">Insert tag:</span>
-                  {[
-                    '[whisper]',
-                    '[laugh]',
-                    '[chuckle]',
-                    '[gasp]',
-                    '[sigh]',
-                    '[cough]',
-                    '[groan]',
-                    '[sniff]',
-                    '[clear throat]',
-                    '[/whisper]',
-                  ].map((tag) => (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => handleInsertTag(tag)}
-                      className="px-2 py-0.5 rounded bg-elevated hover:bg-elevated text-content-secondary hover:text-content border border-line hover:border-line-strong text-2xs font-mono transition-colors"
-                      title={`Insert ${tag} into speech prompt`}
-                    >
-                      {tag}
-                    </button>
-                  ))}
-                </div>
-              )}
+              {showEmotionTags && (() => {
+                const isOmniVoiceActive =
+                  selectedVoice?.engine_id === 'qwen3-tts' &&
+                  neuralRunning &&
+                  neuralReady &&
+                  (neuralBackendLabel || '').toLowerCase().includes('omnivoice');
+                const tagDefs: Array<{ tag: string; title: string; omniNative?: boolean; dspOnlyOnOmni?: boolean }> = [
+                  { tag: '[whisper]', title: 'Start whisper (or wrap selected text in [whisper]…[/whisper])', omniNative: true },
+                  { tag: '[/whisper]', title: 'End whispered span', omniNative: true },
+                  { tag: '[laugh]', title: 'Natural laughter (auto-maps to [laughter] on OmniVoice)', omniNative: true },
+                  { tag: '[sigh]', title: 'Audible exhale / sigh', omniNative: true },
+                  { tag: '[breath]', title: 'Natural breath / inhale', omniNative: true },
+                  { tag: '[sniff]', title: 'Soft sniff', omniNative: true },
+                  { tag: '[pause:350ms]', title: 'Insert 350 ms silence pause', omniNative: true },
+                  { tag: '[chuckle]', title: 'Soft chuckle (maps to [laughter] on OmniVoice)' },
+                  { tag: '[gasp]', title: 'Sharp inhale gasp (maps to [breath] on OmniVoice)' },
+                  { tag: '[cough]', title: 'Cough (DSP/non-OmniVoice engines only)', dspOnlyOnOmni: true },
+                  { tag: '[groan]', title: 'Groan (DSP/non-OmniVoice engines only)', dspOnlyOnOmni: true },
+                  { tag: '[clear throat]', title: 'Clear throat (DSP/non-OmniVoice engines only)', dspOnlyOnOmni: true },
+                ];
+                return (
+                  <div className="px-4 py-2 border-t border-line bg-ink-900/60 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-2xs font-mono text-content-muted mr-1">Insert at cursor:</span>
+                      {tagDefs.map(({ tag, title, dspOnlyOnOmni }) => {
+                        const dimmed = isOmniVoiceActive && dspOnlyOnOmni;
+                        return (
+                          <button
+                            key={tag}
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => handleInsertTag(tag)}
+                            className={`px-2 py-0.5 rounded border text-2xs font-mono transition-colors ${
+                              dimmed
+                                ? 'bg-well text-content-muted border-line/60 hover:text-content-secondary hover:border-line'
+                                : 'bg-elevated hover:bg-elevated text-content-secondary hover:text-content border-line hover:border-line-strong'
+                            }`}
+                            title={title}
+                          >
+                            {tag}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-2xs text-content-muted">
+                      {isOmniVoiceActive
+                        ? 'OmniVoice renders [laugh]/[laughter], [sigh], [breath], [sniff], [whisper]…[/whisper], and [pause:350ms] natively. Select text then click [whisper] to wrap. Dimmed tags are not supported by OmniVoice.'
+                        : 'Place cursor anywhere between words or sentences, then click a tag. Select text and click [whisper] to wrap a whispered span.'}
+                    </p>
+                  </div>
+                );
+              })()}
 
               <div className="px-4 py-2.5 border-t border-line bg-ink-900 flex flex-wrap items-center justify-between gap-2.5 text-xs">
                 <div className="flex flex-wrap items-center gap-2.5 text-2xs text-content-muted">
@@ -4542,9 +4603,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
                     <div className="flex flex-wrap gap-1.5 p-3 rounded-md bg-well border border-line max-h-48 overflow-y-auto leading-relaxed select-none vf-scroll">
                     {(() => {
-                      const tokens = spokenPrompt.trim().split(/\s+/).filter(Boolean);
+                      const tokens = tokenizeTeleprompterPrompt(spokenPrompt);
                       const weights = tokens.map((tok) => {
-                        if (/^\[[^\]]+\]$/.test(tok)) return 1.5; // cue tag has light duration
+                        if (isParalinguisticTagToken(tok)) return 1.5; // cue tag has light duration
                         const cleanLen = tok.replace(/[.,!?;:—–"']/g, '').length;
                         const punctPause = /[.!?]$/.test(tok) ? 4.5 : /[,;:]$/.test(tok) ? 2.5 : 0;
                         return Math.max(1.5, cleanLen) + 2 + punctPause;
@@ -4569,6 +4630,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       return spans.map(({ word, idx, startRatio }) => {
                         const isPast = isPlaying && activeIdx >= 0 && idx < activeIdx;
                         const isCurrent = isPlaying && idx === activeIdx;
+                        const isTag = isParalinguisticTagToken(word);
 
                         return (
                           <button
@@ -4583,11 +4645,15 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                                 }
                               }
                             }}
-                            className={`px-1.5 py-0.5 rounded text-sm transition-colors duration-100 text-left ${
+                            className={`px-1.5 py-0.5 rounded transition-colors duration-100 text-left ${
+                              isTag ? 'text-2xs font-mono border border-line/80 bg-surface-2 ' : 'text-sm '
+                            }${
                               isCurrent
-                                ? 'bg-brand text-ink-1000 font-semibold'
+                                ? 'bg-brand text-ink-1000 font-semibold border-brand'
                                 : isPast
                                 ? 'text-content font-medium hover:underline'
+                                : isTag
+                                ? 'text-content-muted hover:text-content hover:bg-elevated'
                                 : 'text-content-secondary hover:text-content hover:bg-elevated'
                             }`}
                             title={`Jump to "${word}" (${(startRatio * teleprompterDuration).toFixed(1)}s)`}

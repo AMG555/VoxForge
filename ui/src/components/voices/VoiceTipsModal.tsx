@@ -322,9 +322,9 @@ export const VoiceTipsModal: React.FC<VoiceTipsModalProps> = ({
               <div className="p-4 rounded-lg bg-elevated border border-line flex items-start space-x-3">
                 <Smile className="w-4 h-4 text-content-muted shrink-0 mt-0.5" />
                 <div>
-                  <h4 className="font-semibold text-content text-sm">Paralinguistic emotional expression tags</h4>
+                  <h4 className="font-semibold text-content text-sm">Inline emotion &amp; cue tags</h4>
                   <p className="text-xs text-content-secondary mt-1 leading-relaxed">
-                    VoxForge includes a physiological biometric paralinguistic tag processor. Inserting these bracketed tags inline in your prompt instructs the acoustic synthesis pipeline to inject natural non-verbal human vocal inflections.
+                    Place the cursor anywhere between words or sentences and click a tag pill to insert it inline. On OmniVoice, supported tags run natively inside the cloned voice; unsupported tags are skipped with a notice instead of being read aloud.
                   </p>
                 </div>
               </div>
@@ -333,46 +333,46 @@ export const VoiceTipsModal: React.FC<VoiceTipsModalProps> = ({
                 <div className="p-3 rounded-lg bg-well border border-line space-y-1">
                   <div className="flex items-center space-x-2">
                     <span className="px-2 py-0.5 rounded font-mono font-semibold bg-elevated text-content border border-line">
-                      [whisper]
+                      [whisper]…[/whisper]
                     </span>
                     <span className="text-content font-medium">Hushed intimacy</span>
                   </div>
-                  <p className="text-content-secondary text-2xs">Reduces vocal fold phonation, increases breathy aspiration and softens high frequencies.</p>
+                  <p className="text-content-secondary text-2xs">Select text then click [whisper] to wrap. Uses native whisper instruct on OmniVoice and whisper styling on other engines.</p>
                 </div>
 
                 <div className="p-3 rounded-lg bg-well border border-line space-y-1">
                   <div className="flex items-center space-x-2">
                     <span className="px-2 py-0.5 rounded font-mono font-semibold bg-elevated text-content border border-line">
-                      [laugh] / [chuckle]
+                      [laugh] / [laughter]
                     </span>
-                    <span className="text-content font-medium">Playful warmth</span>
+                    <span className="text-content font-medium">Natural laughter</span>
                   </div>
-                  <p className="text-content-secondary text-2xs">Injects harmonic breath rhythm and pitch elevation representing amusement.</p>
+                  <p className="text-content-secondary text-2xs">[laugh] and [chuckle] map automatically to OmniVoice&apos;s native [laughter] token.</p>
                 </div>
 
                 <div className="p-3 rounded-lg bg-well border border-line space-y-1">
                   <div className="flex items-center space-x-2">
                     <span className="px-2 py-0.5 rounded font-mono font-semibold bg-elevated text-content border border-line">
-                      [sigh]
+                      [sigh] / [breath] / [sniff]
                     </span>
-                    <span className="text-content font-medium">Relief or weariness</span>
+                    <span className="text-content font-medium">Breath &amp; relief</span>
                   </div>
-                  <p className="text-content-secondary text-2xs">Generates an audible exhalation with declining pitch contour before the phrase.</p>
+                  <p className="text-content-secondary text-2xs">Supported natively by OmniVoice inline inside sentences. [gasp] maps to [breath].</p>
                 </div>
 
                 <div className="p-3 rounded-lg bg-well border border-line space-y-1">
                   <div className="flex items-center space-x-2">
                     <span className="px-2 py-0.5 rounded font-mono font-semibold bg-elevated text-content border border-line">
-                      [gasp]
+                      [pause:350ms]
                     </span>
-                    <span className="text-content font-medium">Sudden realization</span>
+                    <span className="text-content font-medium">Timed silence</span>
                   </div>
-                  <p className="text-content-secondary text-2xs">Injects a sharp pre-speech inhalation aspiration burst, conveying shock or urgency.</p>
+                  <p className="text-content-secondary text-2xs">Inserts exact silence between phrases (supports ms or s, e.g. [pause:1.2s]).</p>
                 </div>
               </div>
 
               <div className="p-3.5 rounded-lg bg-well border border-line text-xs font-mono text-content-secondary">
-                <span className="text-content font-semibold">Quick usage:</span> In the Text-to-Speech studio, click the quick-insert tag buttons right above the prompt box to place tags wherever you want emotional emphasis.
+                <span className="text-content font-semibold">Tip:</span> [cough], [groan], and [clear throat] are handled on DSP/non-OmniVoice engines; OmniVoice skips them with a warning.
               </div>
             </div>
           )}

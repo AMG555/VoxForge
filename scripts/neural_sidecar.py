@@ -6598,6 +6598,181 @@ def _stitch_audio_chunks(
     return np.concatenate(out)
 
 
+# Official k2-fsa/OmniVoice inline non-verbal symbols (anything outside this set
+# is literalized and spoken aloud by the model).
+_OMNIVOICE_NATIVE_TAGS = frozenset(
+    {
+        "laughter",
+        "sigh",
+        "breath",
+        "sniff",
+        "confirmation-en",
+        "question-en",
+        "question-ah",
+        "question-oh",
+        "question-ei",
+        "question-yi",
+        "surprise-ah",
+        "surprise-oh",
+        "surprise-wa",
+        "surprise-yo",
+        "dissatisfaction-hnn",
+    }
+)
+
+_OMNIVOICE_TAG_ALIASES: Dict[str, tuple[str, Optional[str]]] = {
+    "laugh": ("laughter", None),
+    "laughter": ("laughter", None),
+    "chuckle": ("laughter", "OmniVoice maps [chuckle] to native [laughter]."),
+    "gasp": ("breath", "OmniVoice maps [gasp] to native [breath]."),
+    "sigh": ("sigh", None),
+    "breath": ("breath", None),
+    "sniff": ("sniff", None),
+}
+
+_OMNIVOICE_UNSUPPORTED_TAGS = frozenset(
+    {
+        "cough",
+        "groan",
+        "clear throat",
+        "clearthroat",
+    }
+)
+
+_PAUSE_TAG_RE = re.compile(r"^pause\s*:\s*(\d+(?:\.\d+)?)\s*(ms|s)?$", re.IGNORECASE)
+_INLINE_BRACKET_RE = re.compile(r"\[([^\[\]]+)\]")
+# OmniVoice Issue #28 / #178: Qwen2Tokenizer splits " [sigh]" into " [" + "s" +
+# "igh" instead of "[s" + "igh", which weakens or skips non-verbal tags in
+# space-separated languages. Attaching native tags directly to the preceding
+# token matches training tokenization cleanly.
+_OMNIVOICE_TAG_LEAD_SPACE_RE = re.compile(
+    r"\s+(\[(?:" + "|".join(re.escape(t) for t in sorted(_OMNIVOICE_NATIVE_TAGS)) + r")\])"
+)
+
+
+def _parse_pause_tag_ms(tag_inner: str) -> Optional[int]:
+    m = _PAUSE_TAG_RE.match(tag_inner.strip())
+    if not m:
+        return None
+    val = float(m.group(1))
+    unit = (m.group(2) or "ms").lower()
+    ms = val * 1000.0 if unit == "s" else val
+    return max(0, min(10_000, int(round(ms))))
+
+
+def _merge_omnivoice_instruct_token(base_instruct: Optional[str], token: str) -> str:
+    if not base_instruct:
+        return token
+    parts = [p.strip() for p in str(base_instruct).split(",") if p.strip()]
+    if any(p.lower() == token.lower() for p in parts):
+        return ", ".join(parts)
+    parts.append(token)
+    return ", ".join(parts)
+
+
+def parse_omnivoice_segments(text: str) -> Tuple[List[Tuple[str, Any, bool]], List[str]]:
+    """Parse inline emotion/pause/whisper tags for OmniVoice.
+
+    Returns ``(segments, warnings)`` where each segment is either
+    ``("speech", segment_text, is_whispered)`` or ``("pause", pause_ms, False)``.
+    Native OmniVoice symbols stay inline inside speech text so the model blends
+    them naturally. ``[whisper]...[/whisper]`` splits into whispered spans using
+    OmniVoice's ``instruct="whisper"`` control, ``[pause:Xms]`` becomes silence,
+    and unsupported tags are stripped with warnings instead of spoken literally.
+    Unknown brackets (e.g. CMU pronunciation ``[B EY1 S]``) pass through intact.
+    """
+    segments: List[Tuple[str, Any, bool]] = []
+    warnings: List[str] = []
+    warned: set[str] = set()
+    whispered = False
+    buf: List[str] = []
+
+    def _warn_once(msg: str) -> None:
+        if msg not in warned:
+            warned.add(msg)
+            warnings.append(msg)
+
+    def _flush_speech() -> None:
+        joined = re.sub(r"\s+", " ", "".join(buf)).strip()
+        buf.clear()
+        if joined:
+            joined = _OMNIVOICE_TAG_LEAD_SPACE_RE.sub(r"\1", joined)
+            segments.append(("speech", joined, whispered))
+
+    cursor = 0
+    for match in _INLINE_BRACKET_RE.finditer(text or ""):
+        start, end = match.span()
+        if start > cursor:
+            buf.append(text[cursor:start])
+        inner = match.group(1).strip()
+        low = re.sub(r"\s+", " ", inner.lower())
+
+        if low in ("whisper", "whispered"):
+            _flush_speech()
+            whispered = True
+        elif low in ("/whisper", "/whispered"):
+            _flush_speech()
+            whispered = False
+        elif (pause_ms := _parse_pause_tag_ms(low)) is not None:
+            _flush_speech()
+            if pause_ms > 0:
+                segments.append(("pause", pause_ms, False))
+        elif low in _OMNIVOICE_TAG_ALIASES:
+            canonical, note = _OMNIVOICE_TAG_ALIASES[low]
+            buf.append(f" [{canonical}] ")
+            if note:
+                _warn_once(note)
+        elif low in _OMNIVOICE_NATIVE_TAGS:
+            buf.append(f" [{low}] ")
+        elif low in _OMNIVOICE_UNSUPPORTED_TAGS:
+            buf.append(" ")
+            _warn_once(
+                f"OmniVoice does not support [{low}]; skipped instead of reading it aloud."
+            )
+        else:
+            # Preserve unknown brackets verbatim (e.g. OmniVoice CMU overrides like [B EY1 S])
+            buf.append(match.group(0))
+        cursor = end
+
+    if cursor < len(text or ""):
+        buf.append(text[cursor:])
+    _flush_speech()
+    return segments, warnings
+
+
+def _join_omnivoice_segments(
+    parts: List[Tuple[str, np.ndarray]],
+    sample_rate: int,
+    boundary_pause_ms: int = 40,
+) -> np.ndarray:
+    """Concatenate OmniVoice speech/pause segments without trimming explicit pauses."""
+    if not parts:
+        return np.zeros(0, dtype=np.float32)
+    out: List[np.ndarray] = []
+    gap = np.zeros(max(0, int(sample_rate * max(0, boundary_pause_ms) / 1000.0)), dtype=np.float32)
+    prev_kind: Optional[str] = None
+    for kind, arr in parts:
+        if kind == "pause":
+            if arr.size > 0:
+                out.append(arr.astype(np.float32, copy=False))
+                prev_kind = "pause"
+            continue
+        cleaned = sanitize_audio(arr)
+        if cleaned.size == 0:
+            continue
+        if cleaned.size > int(sample_rate * 0.18):
+            cleaned = remove_silence_safe(
+                cleaned, sample_rate=sample_rate, thresholds_dbfs=(-48.0, -58.0, -68.0)
+            )
+        if cleaned.size == 0:
+            continue
+        if prev_kind == "speech" and gap.size > 0:
+            out.append(gap)
+        out.append(cleaned)
+        prev_kind = "speech"
+    return np.concatenate(out) if out else np.zeros(0, dtype=np.float32)
+
+
 def _estimate_omnivoice_fallback_duration(
     text: str, language: str, speed: float = 1.0
 ) -> float:
@@ -6608,15 +6783,23 @@ def _estimate_omnivoice_fallback_duration(
     cloned output collapse to a second or two of gibberish. Passing an explicit
     duration keeps the target length tied to the requested text instead.
     """
-    raw = " ".join(str(text or "").split())
+    raw_in = str(text or "")
+    inline_tags = sum(
+        1
+        for m in _INLINE_BRACKET_RE.finditer(raw_in)
+        if m.group(1).strip().lower() in _OMNIVOICE_NATIVE_TAGS
+    )
+    stripped = _MARKUP_TAG_RE.sub(" ", raw_in)
+    raw = " ".join(stripped.split())
     alpha_digits = sum(1 for ch in raw if ch.isalnum())
-    if not raw or alpha_digits == 0:
+    if (not raw or alpha_digits == 0) and inline_tags == 0:
         return 1.5
     char_based = _count_script_chars(raw, _CHAR_BASED_SCRIPTS)
     if char_based > 0 and char_based >= alpha_digits * 0.5:
         seconds = 0.2 + alpha_digits / 5.5
     else:
         seconds = 0.25 + alpha_digits / 13.5
+    seconds += inline_tags * 0.45
     safe_speed = max(0.25, min(4.0, float(speed or 1.0)))
     seconds = seconds / safe_speed
     return max(1.2, min(120.0, round(seconds, 2)))
@@ -6919,9 +7102,14 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                     base_kw["ref_text"] = cleaned_transcript if cleaned_transcript is not None else ""
 
                 sr_out = int(getattr(_tts_model, "sampling_rate", 24000))
-                text_chunks = split_text_for_inference(
-                    text, max_chars=240, per_sentence=split_sentences, min_chars=12
-                )
+                ov_segments, tag_warnings = parse_omnivoice_segments(text)
+                for tag_warn in tag_warnings:
+                    _meta_warn(tag_warn)
+                if not ov_segments:
+                    raise ValueError(
+                        "Input text contains no speakable content after processing emotion tags."
+                    )
+
                 # Audio-only clones have no aligned reference transcript, so
                 # OmniVoice's dummy duration heuristic collapses target audio to
                 # ~1s. Supply a text-derived duration per chunk instead. This
@@ -6933,8 +7121,10 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                 has_reference_prompt = cached_prompt is not None or bool(tmp_path)
                 audio_only_fallback = has_reference_prompt and cleaned_transcript is None
 
-                def _generate_chunk(chunk_txt: str) -> np.ndarray:
+                def _generate_chunk(chunk_txt: str, instruct_override: Optional[str] = None) -> np.ndarray:
                     gen_kw = dict(base_kw)
+                    if instruct_override is not None:
+                        gen_kw["instruct"] = instruct_override
                     if audio_only_fallback:
                         gen_kw["duration"] = _estimate_omnivoice_fallback_duration(
                             chunk_txt, language, speed
@@ -6968,16 +7158,44 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                             return arr
                     return arr
 
-                if len(text_chunks) <= 1:
-                    audio_f32 = _generate_chunk(text_chunks[0] if text_chunks else text)
-                else:
-                    chunk_waves = [
-                        _generate_chunk(chunk_txt) for chunk_txt in text_chunks
-                    ]
-                    audio_f32 = _stitch_audio_chunks(
-                        chunk_waves, sample_rate=sr_out, pause_ms=sentence_pause_ms
+                rendered_segments: List[Tuple[str, np.ndarray]] = []
+                for seg_kind, seg_payload, seg_whisper in ov_segments:
+                    if seg_kind == "pause":
+                        pause_samples = int(round(sr_out * (float(seg_payload) / 1000.0)))
+                        rendered_segments.append(
+                            ("pause", np.zeros(max(0, pause_samples), dtype=np.float32))
+                        )
+                        continue
+                    seg_instruct = (
+                        _merge_omnivoice_instruct_token(ov_instruct, "whisper")
+                        if seg_whisper
+                        else None
                     )
-                    _cleanup_vram_if_tight()
+                    text_chunks = split_text_for_inference(
+                        seg_payload, max_chars=240, per_sentence=split_sentences, min_chars=12
+                    )
+                    if len(text_chunks) <= 1:
+                        seg_wave = _generate_chunk(
+                            text_chunks[0] if text_chunks else seg_payload,
+                            instruct_override=seg_instruct,
+                        )
+                    else:
+                        chunk_waves = [
+                            _generate_chunk(chunk_txt, instruct_override=seg_instruct)
+                            for chunk_txt in text_chunks
+                        ]
+                        seg_wave = _stitch_audio_chunks(
+                            chunk_waves, sample_rate=sr_out, pause_ms=sentence_pause_ms
+                        )
+                        _cleanup_vram_if_tight()
+                    rendered_segments.append(("speech", seg_wave))
+
+                if len(rendered_segments) == 1 and rendered_segments[0][0] == "speech":
+                    audio_f32 = rendered_segments[0][1]
+                else:
+                    audio_f32 = _join_omnivoice_segments(
+                        rendered_segments, sample_rate=sr_out, boundary_pause_ms=40
+                    )
 
         elif ACTIVE_BACKEND == "indicf5":
             if tmp_path and cleaned_transcript is None:
