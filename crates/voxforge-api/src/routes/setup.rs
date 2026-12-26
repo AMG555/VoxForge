@@ -640,6 +640,7 @@ pub(crate) async fn read_python_version_detailed(exe: &str) -> Result<String, St
     Ok(ver)
 }
 
+#[cfg(windows)]
 async fn resolve_repair_base_python(
     py: &Path,
     hint: Option<&str>,
@@ -683,6 +684,7 @@ async fn resolve_repair_base_python(
     resolve_repair_base_from_scan(py, major_minor, uv_exe, wanted).await
 }
 
+#[cfg(windows)]
 async fn resolve_repair_base_from_scan(
     py: &Path,
     major_minor: Option<(u32, u32)>,
@@ -805,10 +807,10 @@ pub async fn repair_venv_python_if_needed(
     #[cfg(not(windows))]
     {
         let _ = uv_exe;
-        return Err(format!(
+        Err(format!(
             "Venv repair requested on unsupported platform ({reason}) for {}",
             py.display()
-        ));
+        ))
     }
     #[cfg(windows)]
     {
