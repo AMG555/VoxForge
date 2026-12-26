@@ -248,3 +248,13 @@ test('update UI does not falsely claim unconditional code signing', () => {
   assert.doesNotMatch(hwInspector, /Automatic signed updates/i);
   assert.match(updateCenter, /SHA-256/i);
 });
+
+test('AudioVisualizer never closes element-bound AudioContext on unmount', () => {
+  const visualizer = fs.readFileSync(
+    path.resolve('src/components/common/AudioVisualizer.tsx'),
+    'utf8'
+  );
+  assert.doesNotMatch(visualizer, /\.ctx\.close\(/);
+  assert.doesNotMatch(visualizer, /sourceMap\.delete\(/);
+  assert.match(visualizer, /createMediaElementSource\(audioElement\)/);
+});

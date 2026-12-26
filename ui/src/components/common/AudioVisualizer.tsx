@@ -11,16 +11,16 @@ interface AudioVisualizerProps {
 interface VisualizerEntry {
   analyser: AnalyserNode;
   ctx: AudioContext;
-  refs: number;
-  closeTimer: ReturnType<typeof setTimeout> | null;
   resumeCtx: () => void;
 }
 
 /**
- * One shared entry per <audio> element, because createMediaElementSource may only
- * be called once per element. Entries are reference-counted so a StrictMode
- * double-mount does not close a context that is about to be reused, while a real
- * unmount still closes the context cleanly.
+ * One persistent entry per <audio> element. Per the Web Audio spec,
+ * createMediaElementSource() permanently binds an HTMLMediaElement to that
+ * AudioContext for the element's entire DOM lifetime — closing the context on
+ * visualizer unmount leaves the <audio> element silently frozen at 00:00.00
+ * when the next take remounts the visualizer. Keeping the entry in a WeakMap
+ * ties cleanup to the <audio> element's own garbage collection.
  */
 const sourceMap = new WeakMap<HTMLAudioElement, VisualizerEntry>();
 
@@ -108,20 +108,12 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
     };
   }, [audioElement]);
 
-  // Attach MediaElementSource once per <audio>
+  // Attach MediaElementSource once per <audio> element lifetime (never close on unmount)
   useEffect(() => {
     if (!audioElement) return;
-    let acquired: VisualizerEntry | null = null;
     try {
-      const existing = sourceMap.get(audioElement);
-      if (existing) {
-        existing.refs += 1;
-        if (existing.closeTimer) {
-          clearTimeout(existing.closeTimer);
-          existing.closeTimer = null;
-        }
-        acquired = existing;
-      } else {
+      let entry = sourceMap.get(audioElement);
+      if (!entry) {
         const AudioCtxClass =
           window.AudioContext ||
           (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -141,29 +133,16 @@ export const AudioVisualizer: React.FC<AudioVisualizerProps> = ({
           audioElement.addEventListener('play', resumeCtx);
           audioElement.addEventListener('playing', resumeCtx);
 
-          const entry: VisualizerEntry = { analyser, ctx, refs: 1, closeTimer: null, resumeCtx };
+          entry = { analyser, ctx, resumeCtx };
           sourceMap.set(audioElement, entry);
-          acquired = entry;
         }
+      }
+      if (entry && entry.ctx.state === 'suspended' && !audioElement.paused) {
+        entry.resumeCtx();
       }
     } catch (e) {
       console.warn('Audio visualizer could not attach to the audio element', e);
     }
-
-    const entry = acquired;
-    return () => {
-      if (!entry) return;
-      entry.refs -= 1;
-      if (entry.refs > 0) return;
-      entry.closeTimer = setTimeout(() => {
-        if (entry.refs <= 0) {
-          audioElement.removeEventListener('play', entry.resumeCtx);
-          audioElement.removeEventListener('playing', entry.resumeCtx);
-          entry.ctx.close().catch((e) => console.warn('Failed to close audio context', e));
-          sourceMap.delete(audioElement);
-        }
-      }, 0);
-    };
   }, [audioElement]);
 
   useEffect(() => {

@@ -6,6 +6,16 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.12] — 2026-12-26
+
+### Fixed
+- **Audio playback frozen at `00:00.00` on Take 2+ / re-record**: fixed `AudioVisualizer.tsx` closing the element-bound `AudioContext` and deleting its `WeakMap` entry whenever `setAudioUrl(null)` unmounted the visualizer between takes (or across voice-changer/clone preview remounts). Per the Web Audio spec, `createMediaElementSource()` permanently binds an `<audio>` element to one `AudioContext` for its entire DOM lifetime — closing it left subsequent takes stuck showing the Pause icon at `00:00.00` with `InvalidStateError` and silence. The entry now persists in `WeakMap` until the `<audio>` element itself is garbage-collected.
+
+### Changed
+- Version `0.14.12` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.11] — 2026-12-26
 
 ### Fixed
