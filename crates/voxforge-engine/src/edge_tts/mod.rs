@@ -107,7 +107,7 @@ impl EdgeTtsEngine {
         let detail = last_err.unwrap_or_else(|| "no voice candidates available".to_string());
         if edge_script_needs_sidecar(script) {
             return Err(VoxForgeError::Engine(format!(
-                "Edge-TTS has no working voice for script '{script}'. Use the qwen3-tts engine with the neural sidecar (OmniVoice) installed, or choose a supported language. Last Edge error: {detail}"
+                "Edge-TTS has no working voice for script '{script}'. Use the VoxForge Studio Engine (legacy ID qwen3-tts) with a cloning-capable neural sidecar (e.g. OmniVoice) installed, or choose a supported language. Last Edge error: {detail}"
             )));
         }
         Err(VoxForgeError::Engine(format!(

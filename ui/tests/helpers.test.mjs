@@ -50,7 +50,7 @@ test('formatTimecode handles invalid, zero, and positive durations', () => {
 });
 
 test('compactEngineCode and formatDeviceLabel normalize labels', () => {
-  assert.equal(compactEngineCode('qwen3-tts'), 'QWEN3');
+  assert.equal(compactEngineCode('qwen3-tts'), 'STUDIO');
   assert.equal(compactEngineCode('piper-tts'), 'PIPER');
   assert.equal(compactEngineCode('edge-tts'), 'EDGE');
   assert.equal(compactEngineCode(''), 'LOCAL');

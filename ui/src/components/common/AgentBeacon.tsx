@@ -266,18 +266,7 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
               </div>
             </div>
 
-              <div className="pt-2 border-t border-line flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsSpeaking(!isSpeaking);
-                  if (!isSpeaking) setActiveClient('Cursor IDE');
-                }}
-                className="vf-btn h-7 px-2.5 text-2xs"
-              >
-                {isSpeaking ? 'Stop Test' : 'Test Speech Beacon'}
-              </button>
-
+              <div className="pt-2 border-t border-line flex items-center justify-end">
               <a
                 href={serverUrl ? `${serverUrl}/docs` : '/docs'}
                 target="_blank"

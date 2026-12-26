@@ -389,7 +389,7 @@ export const NodeCard: React.FC<NodeCardProps> = ({
             </div>
             <div className="flex items-center justify-between text-content-muted font-mono">
               <span>Pitch Mode:</span>
-              <span>{node.params.preserve_pitch !== false ? 'WSOLA Lock' : 'Resample'}</span>
+              <span>{node.params.preserve_pitch !== false ? 'Pitch Lock' : 'Resample'}</span>
             </div>
           </div>
         )}

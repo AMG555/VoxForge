@@ -69,9 +69,16 @@ pub async fn list_voices(
         let is_tone_match = p.metadata.get("cloning_mode").map(String::as_str)
             == Some("tone-match")
             || p.metadata.get("zero_shot").map(String::as_str) == Some("false");
+        let is_cloned = p.sample_count > 0
+            || p.reference_audio_path.is_some()
+            || p.reference_audio_base64.is_some();
         voices.push(Voice {
             id: p.id.clone(),
-            name: format!("{} (Cloned)", p.name),
+            name: if is_cloned {
+                format!("{} (Cloned)", p.name)
+            } else {
+                p.name.clone()
+            },
             engine_id: p.engine_id.clone(),
             language: p.language.clone(),
             gender: p.gender.unwrap_or(voxforge_core::models::Gender::Neutral),
@@ -82,14 +89,18 @@ pub async fn list_voices(
                     "tone-match".to_string(),
                     "non-neural".to_string(),
                 ]
-            } else {
+            } else if is_cloned {
                 vec!["cloned".to_string(), "reference-conditioned".to_string()]
+            } else {
+                vec!["studio".to_string(), "preset".to_string()]
             },
             description: p.description.clone().or_else(|| {
                 Some(if is_tone_match {
                     "Non-neural Tone Match voice profile (Edge-TTS + DSP)".to_string()
-                } else {
+                } else if is_cloned {
                     "Reference-conditioned cloned voice profile".to_string()
+                } else {
+                    "Built-in studio voice profile".to_string()
                 })
             }),
         });

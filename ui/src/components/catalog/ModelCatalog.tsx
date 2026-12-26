@@ -84,15 +84,21 @@ const licenseRiskOf = (item: { license_risk?: LicenseRisk }): LicenseRisk =>
 const requiresLicenseAcknowledgment = (item: { license_risk?: LicenseRisk }): boolean =>
   licenseRiskOf(item) !== 'permissive';
 
-const licenseRiskChipLabel = (risk: LicenseRisk): string => {
+const licenseRiskChipLabel = (risk: LicenseRisk, license?: string): string => {
   if (risk === 'restricted') return 'Restricted license';
-  if (risk === 'unknown') return 'License unverified';
+  if (risk === 'unknown') {
+    return license && /mirror/i.test(license) ? 'Community mirror' : 'Review license';
+  }
   return 'Permissive';
 };
 
-const licenseRiskDescription = (risk: LicenseRisk): string => {
+const licenseRiskDescription = (risk: LicenseRisk, license?: string): string => {
   if (risk === 'restricted') return 'Restricted / conditional upstream terms (may be non-commercial)';
-  if (risk === 'unknown') return 'Unverified / no license declared upstream';
+  if (risk === 'unknown') {
+    return license && /mirror/i.test(license)
+      ? 'Third-party community mirror — confirm upstream license terms before installing'
+      : 'Unverified / no license declared upstream';
+  }
   return 'Permissive';
 };
 
@@ -123,8 +129,8 @@ const RUNTIME_LICENSE_NOTICES: Record<
     licenseUrl: 'https://huggingface.co/k2-fsa/OmniVoice',
   },
   indicf5: {
-    name: 'IndicF5 (unverified Aditya02/IndicF5 mirror)',
-    license: 'Unverified community mirror; upstream AI4Bharat/IndicF5 is MIT and gated',
+    name: 'IndicF5 (Aditya02/IndicF5 community mirror)',
+    license: 'Upstream AI4Bharat/IndicF5 is MIT (gated on Hugging Face). This ungated copy is hosted by a third-party community account.',
     licenseUrl: 'https://huggingface.co/Aditya02/IndicF5',
   },
   kitten: {
@@ -834,25 +840,45 @@ export const ModelCatalog: React.FC = () => {
                 <div className="p-3.5 flex flex-col justify-between gap-3 min-w-0">
                   <div className="min-w-0">
                     <div className="flex items-center justify-between gap-2 min-w-0">
-                      <span className="font-medium text-content truncate">OmniVoice sidecar</span>
+                      <span className="font-medium text-content truncate">Neural cloning sidecar</span>
                       <span className="vf-status shrink-0">
                         <span
                           className={`vf-status-dot ${
-                            runtimes.neural_sidecar.running
+                            runtimes.neural_sidecar.running && runtimes.neural_sidecar.ready
                               ? 'bg-success'
-                              : runtimes.python_packages.omnivoice
+                              : runtimes.neural_sidecar.running && runtimes.neural_sidecar.error
+                              ? 'bg-danger'
+                              : runtimes.neural_sidecar.running || runtimes.python_packages.omnivoice
                               ? 'bg-caution'
                               : 'bg-content-muted'
                           }`}
                         />
                         <span className="font-mono vf-tnum">
-                          {runtimes.neural_sidecar.running ? 'Running :9000' : runtimes.python_packages.omnivoice ? 'Stopped' : 'Not installed'}
+                          {runtimes.neural_sidecar.running && runtimes.neural_sidecar.ready
+                            ? 'Running :9000'
+                            : runtimes.neural_sidecar.running && runtimes.neural_sidecar.error
+                            ? 'Error :9000'
+                            : runtimes.neural_sidecar.running
+                            ? 'Loading :9000'
+                            : runtimes.python_packages.omnivoice
+                            ? 'Stopped'
+                            : 'Not installed'}
                         </span>
                       </span>
                     </div>
                     <p className="text-2xs text-content-muted mt-1.5 leading-relaxed">
                       600+ language cloning with OmniVoice, refinement presets, and Whisper transcription.
                     </p>
+                    {runtimes.neural_sidecar.running &&
+                      !runtimes.neural_sidecar.ready &&
+                      runtimes.neural_sidecar.error && (
+                        <p className="text-2xs text-danger mt-1.5 leading-snug">
+                          {runtimes.neural_sidecar.error.toLowerCase().includes('model.safetensors') ||
+                          runtimes.neural_sidecar.error.toLowerCase().includes('pytorch_model.bin')
+                            ? 'Cached model weights are incomplete or empty — restart the sidecar to repair and re-download.'
+                            : runtimes.neural_sidecar.error}
+                        </p>
+                      )}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {!runtimes.neural_sidecar.running && runtimes.python_packages.omnivoice && (
@@ -1090,7 +1116,7 @@ export const ModelCatalog: React.FC = () => {
                     data-testid="max-setup-include-restricted"
                   >
                     <AlertTriangle className="w-3 h-3 text-caution" />
-                    <span>Include {skippedRestrictedIds.length} restricted…</span>
+                    <span>Include {skippedRestrictedIds.length} restricted</span>
                   </button>
                 )}
                 {maxSetupIncludeRestricted && (
@@ -1182,7 +1208,7 @@ export const ModelCatalog: React.FC = () => {
                               className="vf-chip vf-chip-amber shrink-0"
                               title={entry.license || 'No license declared'}
                             >
-                              {licenseRiskChipLabel(licenseRiskOf(entry))}
+                              {licenseRiskChipLabel(licenseRiskOf(entry), entry.license)}
                             </span>
                           )}
                         </div>
@@ -1432,9 +1458,9 @@ export const ModelCatalog: React.FC = () => {
                           {needsLicenseAck && (
                             <span
                               className="vf-chip vf-chip-amber shrink-0"
-                              title={`${licenseRiskDescription(risk)}${model.license ? ` — ${model.license}` : ''}`}
+                              title={`${licenseRiskDescription(risk, model.license)}${model.license ? ` — ${model.license}` : ''}`}
                             >
-                              {licenseRiskChipLabel(risk)}
+                              {licenseRiskChipLabel(risk, model.license)}
                             </span>
                           )}
                         </div>
@@ -1719,7 +1745,7 @@ export const ModelCatalog: React.FC = () => {
               <span className="font-semibold text-content">{licensePrompt.model.name}</span>{' '}
               is classified as{' '}
               <span className="text-caution font-semibold">
-                {licenseRiskDescription(licenseRiskOf(licensePrompt.model))}
+                {licenseRiskDescription(licenseRiskOf(licensePrompt.model), licensePrompt.model.license)}
               </span>
               .
             </p>
@@ -1799,7 +1825,7 @@ export const ModelCatalog: React.FC = () => {
                   <span className="text-content font-medium">{model.name}</span>
                   <span className="font-mono text-content-muted">
                     {model.id} · {model.license || 'No license declared upstream'} ·{' '}
-                    {licenseRiskChipLabel(licenseRiskOf(model))}
+                    {licenseRiskChipLabel(licenseRiskOf(model), model.license)}
                   </span>
                 </li>
               ))}

@@ -165,7 +165,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
       id: 'template-podcast',
       title: 'Multi-Speaker Podcast',
       description: 'Host & guest turn-taking, inter-speaker pauses, and DSP mastering.',
-      nodeCount: 6,
+      nodeCount: 7,
       action: () => {
         const found = workflows.find((w) => w.id === 'preset-podcast');
         if (found) onOpenWorkflow(found.id);
@@ -176,7 +176,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
       index: '03',
       id: 'template-video',
       title: 'Video Dubbing & Mux',
-      description: 'Whisper ASR, diarization, neural translation, time-stretch, and FFmpeg muxing.',
+      description: 'Whisper ASR, diarization, time-stretch, and FFmpeg muxing.',
       nodeCount: 8,
       action: () => {
         const found = workflows.find((w) => w.id === 'preset-dubbing');
@@ -504,7 +504,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
             <div className="p-4 flex-1 overflow-y-auto vf-scroll space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-content-secondary">
-                  Paste workflow DAG JSON or upload an exported <code className="text-content">.json</code> file.
+                  Paste workflow pipeline JSON or upload an exported <code className="text-content">.json</code> file.
                 </p>
                 <input
                   ref={importFileInputRef}

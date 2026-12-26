@@ -826,7 +826,7 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
           <div className="p-4 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <p className="text-xs text-content-secondary leading-relaxed max-w-xl">
-                Detect imperceptible 16-bit neural provenance signatures and check for post-synthesis audio tampering.
+                Detect imperceptible 16-bit spread-spectrum audio watermarks and check for post-synthesis audio tampering.
               </p>
               <label
                 className={`vf-btn h-8 px-3 cursor-pointer ${verifyingWatermark ? 'opacity-50 cursor-not-allowed' : ''}`}

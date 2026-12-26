@@ -1,6 +1,6 @@
 {
   "name": "voxforge",
-  "version": "0.14.5",
+  "version": "0.14.6",
   "description": "Rust-first speech workstation: Tauri studio, CLI/API server, and MCP server. No Python required for core synthesis — Python is optional and required only for neural sidecar backends; Pocket TTS runs CPU-only via the optional sidecar.",
   "main": "packages/voxforge/bin/voxforge.js",
   "bin": {

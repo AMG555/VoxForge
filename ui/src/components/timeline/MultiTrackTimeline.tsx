@@ -130,7 +130,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   const [tracks, setTracks] = useState<TimelineTrack[]>([
     {
       id: 'track-1',
-      name: 'Host (Julian Drake)',
+      name: 'Host',
       voiceId: defaultHostVoice,
       color: '#F5A524',
       volume: 0.9,
@@ -158,7 +158,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     },
     {
       id: 'track-2',
-      name: 'Guest (Dr. Aris Vance)',
+      name: 'Guest',
       voiceId: defaultGuestVoice,
       color: '#A1A1AA',
       volume: 0.85,
@@ -170,7 +170,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
           id: 'clip-2',
           startSec: 5.2,
           durationSec: 4.0,
-          text: 'Indeed, Julian. Low-latency local speech completely changes the ergonomics of interactive AI agents.',
+          text: 'Indeed. Low-latency local speech completely changes the ergonomics of interactive AI agents.',
           voiceId: defaultGuestVoice,
           isSynthesized: false,
         },

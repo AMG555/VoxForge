@@ -69,7 +69,7 @@ We welcome ideas for new engines, audio processing nodes, or UI workflows!
 ## Architecture Overview
 
 - `crates/voxforge-core`: Domain models, audio buffers, error taxonomy, `DataStore` trait.
-- `crates/voxforge-engine`: TTS engine adapters (Piper, Kokoro, Edge-TTS, Qwen3-TTS, OpenAI router).
+- `crates/voxforge-engine`: TTS engine adapters (Piper, Kokoro, Edge-TTS, VoxForge Studio Engine, OpenAI router).
 - `crates/voxforge-api`: Axum REST/WebSocket server, embedded Studio UI, OpenAPI, MCP HTTP bridge.
 - `crates/voxforge-audio`: DSP, mastering, watermarking, media demux/mux.
 - `crates/voxforge-catalog`: Curated model catalogue, checksum-verified downloads.

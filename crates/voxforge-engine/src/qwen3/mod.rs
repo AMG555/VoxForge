@@ -106,7 +106,10 @@ impl Qwen3TtsEngine {
                             match std::fs::read_to_string(&path) {
                                 Ok(content) => {
                                     match serde_json::from_str::<VoiceProfile>(&content) {
-                                        Ok(profile) => {
+                                        Ok(mut profile) => {
+                                            crate::profile_store::normalize_legacy_profile_name(
+                                                &mut profile,
+                                            );
                                             profiles_map.insert(profile.id.clone(), profile);
                                         }
                                         Err(e) => tracing::warn!(
@@ -296,7 +299,7 @@ impl Qwen3TtsEngine {
             });
         }
         Err(VoxForgeError::Engine(
-            "Voice cloning requires a ready, cloning-capable neural sidecar, but none is configured or detected. Start the neural sidecar (Runtime Setup → Full Cloning Studio), or explicitly opt in to non-neural Tone Match (Edge-TTS + DSP) with allow_tone_match=true."
+            "Voice cloning requires a ready, cloning-capable neural sidecar, but none is configured or detected. Start the neural sidecar (Runtime Setup → Full Voice Cloning), or explicitly opt in to non-neural Tone Match (Edge-TTS + DSP) with allow_tone_match=true."
                 .to_string(),
         ))
     }
@@ -803,9 +806,16 @@ impl TtsEngine for Qwen3TtsEngine {
             let is_tone_match = p.metadata.get("cloning_mode").map(String::as_str)
                 == Some("tone-match")
                 || p.metadata.get("zero_shot").map(String::as_str) == Some("false");
+            let is_cloned = p.sample_count > 0
+                || p.reference_audio_path.is_some()
+                || p.reference_audio_base64.is_some();
             list.push(Voice {
                 id: p.id.clone(),
-                name: format!("{} (Cloned)", p.name),
+                name: if is_cloned {
+                    format!("{} (Cloned)", p.name)
+                } else {
+                    p.name.clone()
+                },
                 engine_id: self.id().to_string(),
                 language: p.language.clone(),
                 gender: p.gender.clone().unwrap_or(Gender::Neutral),
@@ -816,14 +826,18 @@ impl TtsEngine for Qwen3TtsEngine {
                         "tone-match".to_string(),
                         "non-neural".to_string(),
                     ]
-                } else {
+                } else if is_cloned {
                     vec!["cloned".to_string(), "reference-conditioned".to_string()]
+                } else {
+                    vec!["studio".to_string(), "preset".to_string()]
                 },
                 description: p.description.clone().or_else(|| {
                     Some(if is_tone_match {
                         "Non-neural Tone Match voice profile (Edge-TTS + DSP)".to_string()
-                    } else {
+                    } else if is_cloned {
                         "Reference-conditioned cloned voice profile".to_string()
+                    } else {
+                        "Built-in studio voice profile".to_string()
                     })
                 }),
             });

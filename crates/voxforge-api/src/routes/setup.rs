@@ -378,8 +378,8 @@ pub fn runtime_profile_specs() -> Vec<RuntimeProfileSpec> {
     vec![
         RuntimeProfileSpec {
             id: "rust_core".to_string(),
-            title: "Instant Rust Core".to_string(),
-            subtitle: "No Python required for core synthesis. Edge-TTS 130+ languages, DSP mastering, and explicit Tone Match cloning ready now.".to_string(),
+            title: "Quick Start (No Setup)".to_string(),
+            subtitle: "Ready immediately with no Python or downloads. Online Edge-TTS (130+ languages), studio DSP mastering, and optional Tone Match.".to_string(),
             disk_estimate_gb: 0.0,
             requires_python: false,
             packages: Vec::new(),
@@ -389,7 +389,7 @@ pub fn runtime_profile_specs() -> Vec<RuntimeProfileSpec> {
         },
         RuntimeProfileSpec {
             id: "core_neural".to_string(),
-            title: "Core Neural Studio".to_string(),
+            title: "Offline Studio Voices".to_string(),
             subtitle: "Isolated Python 3.11 + Kokoro-82M + Piper ONNX + Whisper ASR for offline speech.".to_string(),
             disk_estimate_gb: 1.4,
             requires_python: true,
@@ -404,8 +404,8 @@ pub fn runtime_profile_specs() -> Vec<RuntimeProfileSpec> {
         },
         RuntimeProfileSpec {
             id: "full_cloning".to_string(),
-            title: "Full Cloning Studio".to_string(),
-            subtitle: "Everything in Core Neural plus PyTorch and OmniVoice 600+ language neural cloning. OmniVoice weights are CC-BY-NC (non-commercial) and require explicit acknowledgment.".to_string(),
+            title: "Full Voice Cloning".to_string(),
+            subtitle: "Everything in Offline Studio Voices plus PyTorch and OmniVoice 600+ language neural cloning. OmniVoice weights are CC-BY-NC (non-commercial) and require acknowledgment.".to_string(),
             disk_estimate_gb: 4.5,
             requires_python: true,
             packages: resolve_profile_packages("full_cloning")

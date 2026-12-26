@@ -105,8 +105,8 @@ const ENGINE_DESCRIPTORS: Record<string, EngineDescriptor> = {
   },
   'qwen3-tts': {
     name: 'VoxForge Studio Engine',
-    category: 'Fail-Closed Cloning + Optional Neural Sidecar',
-    description: 'Legacy ID qwen3-tts: 512-D acoustic feature extraction with fail-closed neural sidecar cloning or explicit non-neural Tone Match opt-in.',
+    category: 'Local Voice Cloning + Optional Tone Match',
+    description: 'Local voice cloning via optional neural sidecar (OmniVoice, Chatterbox, CosyVoice, F5-TTS) or explicit non-neural Tone Match opt-in.',
     statusBadge: {
       label: 'Sidecar-gated',
       dot: 'bg-caution',
@@ -248,6 +248,61 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
     runtimes?.installed_model_files.some((f) => f.endsWith('.onnx') && !f.includes('whisper') && !f.includes('silero'))
   );
 
+  const getEngineReadiness = (
+    engineId: string
+  ): { isReady: boolean; badge: { label: string; dot: string } } | null => {
+    if (!runtimes) return null;
+    if (engineId === 'kokoro') {
+      const isReady = runtimes.kokoro_sidecar.running;
+      return {
+        isReady,
+        badge: isReady
+          ? { label: 'Sidecar live (:8880)', dot: 'bg-success' }
+          : runtimes.python_packages.kokoro
+          ? { label: 'Installed (stopped)', dot: 'bg-caution' }
+          : { label: 'Not installed', dot: 'bg-danger' },
+      };
+    }
+    if (engineId === 'piper-tts') {
+      const isReady = runtimes.piper_cli_available && hasAnyPiperWeights;
+      return {
+        isReady,
+        badge: isReady
+          ? { label: 'Runtime & model ready', dot: 'bg-success' }
+          : !runtimes.piper_cli_available
+          ? { label: 'Piper CLI missing', dot: 'bg-danger' }
+          : { label: 'Weights missing', dot: 'bg-caution' },
+      };
+    }
+    if (engineId === 'qwen3-tts') {
+      const running = Boolean(runtimes.neural_sidecar.running);
+      const ready = Boolean(runtimes.neural_sidecar.ready);
+      const err = runtimes.neural_sidecar.error;
+      if (running && ready) {
+        return { isReady: true, badge: { label: 'Sidecar live (:9000)', dot: 'bg-success' } };
+      }
+      if (running && err) {
+        return { isReady: false, badge: { label: 'Sidecar error (:9000)', dot: 'bg-danger' } };
+      }
+      if (running) {
+        return { isReady: false, badge: { label: 'Loading weights (:9000)', dot: 'bg-caution' } };
+      }
+      return {
+        isReady: false,
+        badge: runtimes.python_packages.omnivoice
+          ? { label: 'OmniVoice ready (stopped)', dot: 'bg-caution' }
+          : { label: 'Sidecar offline · fail-closed', dot: 'bg-caution' },
+      };
+    }
+    return null;
+  };
+
+  const readyEngineCount = registeredEngines.filter((engineId) => {
+    const state = getEngineReadiness(engineId);
+    return state ? state.isReady : true;
+  }).length;
+  const setupNeededCount = Math.max(0, registeredEngines.length - readyEngineCount);
+
   return (
     <div className="flex-1 flex flex-col h-full bg-app overflow-y-auto vf-scroll">
       <ScreenHeader
@@ -307,7 +362,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
                 ? `${hardware.hardware_profile.cpu_logical_threads} threads · ${
                     hardware.hardware_profile.gpus?.[0]
                       ? `${hardware.hardware_profile.gpus[0].name} (${(hardware.hardware_profile.gpus[0].vram_mb / 1024).toFixed(1)} GB)`
-                      : 'CPU SIMD mode'
+                      : 'No GPU detected · CPU mode'
                   }`
                 : hardware
                 ? 'CPU profile unavailable'
@@ -321,10 +376,20 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
               <span>Registered engines</span>
             </div>
             <p className="text-base font-semibold font-mono vf-tnum text-content mt-1.5">
-              {registeredEngines.length} online
+              {!hardware
+                ? '0 ready'
+                : !runtimes
+                ? `${registeredEngines.length} registered`
+                : `${readyEngineCount} ready`}
             </p>
             <p className="text-2xs text-content-muted mt-0.5">
-              {hardware ? 'Multi-engine dispatch active' : 'Backend offline — engine list unavailable'}
+              {!hardware
+                ? 'Backend offline — engine list unavailable'
+                : !runtimes
+                ? 'Probing live engine readiness'
+                : setupNeededCount > 0
+                ? `${setupNeededCount} need setup · ${registeredEngines.length} registered`
+                : `All ${registeredEngines.length} engines ready`}
             </p>
           </div>
         </section>
@@ -397,30 +462,9 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
                 },
               };
 
-              let statusBadge = baseDesc.statusBadge;
-              let isReady = true;
-              if (engineId === 'kokoro' && runtimes) {
-                isReady = runtimes.kokoro_sidecar.running;
-                statusBadge = isReady
-                  ? { label: 'Sidecar live (:8880)', dot: 'bg-success' }
-                  : runtimes.python_packages.kokoro
-                  ? { label: 'Installed (stopped)', dot: 'bg-caution' }
-                  : { label: 'Not installed', dot: 'bg-danger' };
-              } else if (engineId === 'piper-tts' && runtimes) {
-                isReady = runtimes.piper_cli_available && hasAnyPiperWeights;
-                statusBadge = isReady
-                  ? { label: 'Runtime & model ready', dot: 'bg-success' }
-                  : !runtimes.piper_cli_available
-                  ? { label: 'Piper CLI missing', dot: 'bg-danger' }
-                  : { label: 'Weights missing', dot: 'bg-caution' };
-              } else if (engineId === 'qwen3-tts' && runtimes) {
-                isReady = true;
-                statusBadge = runtimes.neural_sidecar.running
-                  ? { label: 'Sidecar live (:9000)', dot: 'bg-success' }
-                  : runtimes.python_packages.omnivoice
-                  ? { label: 'OmniVoice ready (stopped)', dot: 'bg-caution' }
-                  : { label: 'Sidecar offline · fail-closed', dot: 'bg-caution' };
-              }
+              const liveState = getEngineReadiness(engineId);
+              const statusBadge = liveState?.badge ?? baseDesc.statusBadge;
+              const isReady = liveState?.isReady ?? true;
 
               const ref = ENGINE_REFERENCE_MAP[engineId];
               const fit = assessEngineSystemFit(engineId, hardware);
@@ -446,8 +490,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-content-muted mt-0.5">
                             <span>{ref?.category || baseDesc.category}</span>
                             {ref && <><span>·</span><span className="font-mono">{ref.footprint}</span></>}
-                            <span>·</span>
-                            <span className="inline-flex items-center gap-1">
+                            <span className="inline-flex items-center gap-1 ml-0.5">
                               <span className={`w-1.5 h-1.5 rounded-full ${fitDotColorLocal(fit.tier)}`} />
                               {fit.label}
                             </span>
@@ -530,6 +573,9 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
                       <div className="mt-2.5 ml-4 rounded-md bg-well border border-line p-3 text-2xs space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-content-secondary">
                           <span>System check: <span className="text-content">{fit.reason}</span></span>
+                          {engineId === 'qwen3-tts' && (
+                            <span className="text-content-muted">API ID: qwen3-tts (legacy compat) · 512-D acoustic features</span>
+                          )}
                           {ref.docsUrl && (
                             <a
                               href={ref.docsUrl}
@@ -582,9 +628,20 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
             })}
           </div>
           {actionNotice && (
-            <div className={`px-4 py-2.5 border-t border-line text-xs font-mono flex items-center gap-2 ${actionNotice.isError ? 'text-danger' : 'text-content-secondary'}`}>
-              <span className={`w-1.5 h-1.5 rounded-full ${actionNotice.isError ? 'bg-danger' : 'bg-success'}`} />
-              <span>{actionNotice.text}</span>
+            <div className={`px-4 py-2.5 border-t border-line text-xs flex flex-wrap items-center justify-between gap-2 ${actionNotice.isError ? 'text-danger' : 'text-content-secondary'}`}>
+              <div className="flex items-start gap-2 min-w-0 flex-1">
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 mt-1.5 ${actionNotice.isError ? 'bg-danger' : 'bg-success'}`} />
+                <span className={actionNotice.isError ? 'leading-relaxed' : 'font-mono'}>{actionNotice.text}</span>
+              </div>
+              {actionNotice.isError && onOpenRuntimeSetup && (
+                <button
+                  type="button"
+                  onClick={onOpenRuntimeSetup}
+                  className="vf-btn h-7 px-2.5 text-2xs shrink-0"
+                >
+                  Open Runtime Setup
+                </button>
+              )}
             </div>
           )}
         </section>

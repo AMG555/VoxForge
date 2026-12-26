@@ -78,7 +78,7 @@ export const VoiceBlendModal: React.FC<VoiceBlendModalProps> = ({
             <div>
               <h3 className="text-sm font-semibold text-content">Voice Blend Studio</h3>
               <p className="text-xs text-content-muted">
-                Interpolate 512-D acoustic embeddings between two custom voice profiles
+                Blend vocal characteristics between two custom voice profiles
               </p>
             </div>
           </div>

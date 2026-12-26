@@ -1742,6 +1742,67 @@ pub fn resolve_sidecar_launch_args(
     Ok((chosen_backend, chosen_port))
 }
 
+fn parse_python_minor_version(text: &str) -> Option<(u32, u32)> {
+    let trimmed = text.trim();
+    let token = trimmed
+        .split_whitespace()
+        .find(|part| part.chars().next().is_some_and(|c| c.is_ascii_digit()))?;
+    let mut parts = token.split('.');
+    let major: u32 = parts.next()?.parse().ok()?;
+    let minor: u32 = parts.next()?.parse().ok()?;
+    Some((major, minor))
+}
+
+fn check_package_python_compat(target: &str, version: (u32, u32)) -> Result<(), String> {
+    let (major, minor) = version;
+    if target.trim().eq_ignore_ascii_case("kokoro") && (major != 3 || !(10..=12).contains(&minor)) {
+        return Err(format!(
+            "Kokoro-82M requires Python 3.10–3.12, but your selected Python is {major}.{minor}. Open Runtime Setup → Offline Studio Voices to create an isolated Python 3.11 environment automatically (your system Python won't be changed)."
+        ));
+    }
+    Ok(())
+}
+
+fn format_runtime_install_error(package: &str, status_text: &str, stderr: &str) -> String {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .rev()
+        .take(4)
+        .collect();
+    let summary = if lines.is_empty() {
+        "No diagnostic output from pip.".to_string()
+    } else {
+        lines.into_iter().rev().collect::<Vec<_>>().join(" | ")
+    };
+    if summary.contains("Requires-Python") && package.trim().eq_ignore_ascii_case("kokoro") {
+        return "Kokoro-82M requires Python 3.10–3.12. Open Runtime Setup → Offline Studio Voices to create an isolated Python 3.11 environment automatically.".to_string();
+    }
+    format!(
+        "Could not install '{package}' ({status_text}): {summary}. Tip: Open Runtime Setup to install into an isolated Python 3.11 environment."
+    )
+}
+
+async fn probe_python_minor_version(python_exe: &str) -> Option<(u32, u32)> {
+    let out = tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::process::Command::new(python_exe)
+            .args([
+                "-c",
+                "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')",
+            ])
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    parse_python_minor_version(&String::from_utf8_lossy(&out.stdout))
+}
+
 pub fn resolve_runtime_install_packages(target: &str) -> Result<Vec<&'static str>, String> {
     match target.trim().to_ascii_lowercase().as_str() {
         "kokoro" => Ok(vec![
@@ -2378,6 +2439,22 @@ pub async fn install_runtime_package_handler(
         )
     })?;
 
+    if let Some(py_ver) = probe_python_minor_version(&python_exe).await {
+        if let Err(detail) = check_package_python_compat(&payload.package, py_ver) {
+            return Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/python-version-incompatible"
+                        .to_string(),
+                    title: "Incompatible Python Version".to_string(),
+                    status: StatusCode::UNPROCESSABLE_ENTITY.as_u16(),
+                    detail,
+                    instance: "/v1/system/runtimes/install".to_string(),
+                }),
+            ));
+        }
+    }
+
     let mut args = vec!["-m", "pip", "install", "--quiet"];
     args.extend(packages.iter().copied());
 
@@ -2426,11 +2503,10 @@ pub async fn install_runtime_package_handler(
                 problem_type: "https://voxforge.org/errors/runtime-install-failed".to_string(),
                 title: "Runtime Package Install Failed".to_string(),
                 status: StatusCode::BAD_GATEWAY.as_u16(),
-                detail: format!(
-                    "pip install for '{}' failed ({}): {}",
-                    payload.package,
-                    output.status,
-                    stderr.lines().rev().take(6).collect::<Vec<_>>().join(" | ")
+                detail: format_runtime_install_error(
+                    &payload.package,
+                    &output.status.to_string(),
+                    &stderr,
                 ),
                 instance: "/v1/system/runtimes/install".to_string(),
             }),
@@ -3604,6 +3680,24 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
         assert!(resolve_native_piper_archive_url("linux", "x86_64")
             .unwrap()
             .ends_with("piper_linux_x86_64.tar.gz"));
+    }
+
+    #[test]
+    fn test_kokoro_python_version_compat_and_error_formatting() {
+        assert_eq!(parse_python_minor_version("3.11.9\n"), Some((3, 11)));
+        assert_eq!(parse_python_minor_version("Python 3.13.2"), Some((3, 13)));
+        assert!(check_package_python_compat("kokoro", (3, 11)).is_ok());
+        assert!(check_package_python_compat("kokoro", (3, 12)).is_ok());
+        let err = check_package_python_compat("kokoro", (3, 13)).unwrap_err();
+        assert!(err.contains("3.10–3.12"));
+        assert!(err.contains("Offline Studio Voices"));
+        let msg = format_runtime_install_error(
+            "kokoro",
+            "exit code: 1",
+            "ERROR: Ignored versions Requires-Python >=3.10,<3.13",
+        );
+        assert!(msg.contains("Offline Studio Voices"));
+        assert!(!msg.contains("ERROR:"));
     }
 
     #[tokio::test]

@@ -198,7 +198,7 @@ const DEFAULT_PRESETS: StoredWorkflow[] = [
   },
   {
     id: 'preset-character-dialogue',
-    name: 'Multi-Character Voice DAG',
+    name: 'Multi-Character Voice Pipeline',
     category: 'Dialogue',
     tags: ['gaming', 'animation', 'character'],
     nodes: [

@@ -236,7 +236,16 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-1.5 text-2xs text-content-muted leading-tight">
-                      <span className="font-mono opacity-80">{engineTag}</span>
+                      <span
+                        className="font-mono opacity-80"
+                        title={
+                          engineTag === 'STUDIO'
+                            ? 'VoxForge Studio Engine (sidecar cloning or explicit Tone Match)'
+                            : voice.engine_id
+                        }
+                      >
+                        {engineTag}
+                      </span>
                       <span className="flex items-center gap-1.5 shrink-0">
                         {isLow && <span className="text-content-muted">compact</span>}
                         {custom && voice.similarity_score !== undefined && (

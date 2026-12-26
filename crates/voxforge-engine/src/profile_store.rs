@@ -42,6 +42,16 @@ impl Default for VoiceProfileStore {
     }
 }
 
+/// Upgrade untouched legacy seed display names without affecting IDs or any
+/// user-renamed profiles.
+pub(crate) fn normalize_legacy_profile_name(profile: &mut VoiceProfile) {
+    if profile.id == "qwen3-base-female" && profile.name == "Qwen3 Base Female" {
+        profile.name = "VoxForge Studio Female".to_string();
+    } else if profile.id == "qwen3-base-male" && profile.name == "Qwen3 Base Male" {
+        profile.name = "VoxForge Studio Male".to_string();
+    }
+}
+
 impl VoiceProfileStore {
     /// Create empty in-memory profile store.
     pub fn new() -> Self {
@@ -92,7 +102,8 @@ impl VoiceProfileStore {
                     }
                     if let Ok(content) = std::fs::read_to_string(&path) {
                         match serde_json::from_str::<VoiceProfile>(&content) {
-                            Ok(profile) => {
+                            Ok(mut profile) => {
+                                normalize_legacy_profile_name(&mut profile);
                                 map.insert(profile.id.clone(), profile);
                             }
                             Err(e) => {
@@ -113,7 +124,7 @@ impl VoiceProfileStore {
     fn seed_default_profiles(map: &mut HashMap<String, VoiceProfile>) {
         let p1 = VoiceProfile {
             id: "qwen3-base-female".to_string(),
-            name: "Qwen3 Base Female".to_string(),
+            name: "VoxForge Studio Female".to_string(),
             engine_id: "qwen3-tts".to_string(),
             description: Some("Base conversational female neural profile".to_string()),
             language: "en-US".to_string(),
@@ -133,7 +144,7 @@ impl VoiceProfileStore {
 
         let p2 = VoiceProfile {
             id: "qwen3-base-male".to_string(),
-            name: "Qwen3 Base Male".to_string(),
+            name: "VoxForge Studio Male".to_string(),
             engine_id: "qwen3-tts".to_string(),
             description: Some("Base studio narrator male neural profile".to_string()),
             language: "en-US".to_string(),
@@ -504,10 +515,10 @@ mod tests {
     async fn test_find_with_case_and_cloned_suffixes() {
         let store = VoiceProfileStore::in_memory_with_defaults();
         assert!(store.find("qwen3-base-female").await.is_some());
-        assert!(store.find("Qwen3 Base Female").await.is_some());
+        assert!(store.find("VoxForge Studio Female").await.is_some());
         assert!(store.find("qwen3-base-female (Cloned)").await.is_some());
         assert!(store.find("qwen3-base-female (cloned)").await.is_some());
-        assert!(store.find("Qwen3 Base Female(cloned)").await.is_some());
+        assert!(store.find("VoxForge Studio Female(cloned)").await.is_some());
         assert!(store.find("non-existent-profile").await.is_none());
     }
 

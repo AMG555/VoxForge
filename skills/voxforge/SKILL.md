@@ -106,8 +106,8 @@ Full parameter tables: `docs/mcp.md`.
    differ per engine (`en-US-AriaNeural`, `piper-en-lessac-medium`, or a cloned
    profile id).
 3. **Pick an engine you installed.** `list_models` shows what is on disk.
-   `edge-tts` needs network; `piper`/`kokoro` run offline; cloning needs the
-   Qwen3 weights or the optional Python sidecar.
+   `edge-tts` needs network; `piper`/`kokoro` run offline; cloning requires a
+   ready cloning-capable optional Python sidecar (or explicit `allow_tone_match` opt-in).
 4. **Check the length caps.** Text is bounded (50,000 chars HTTP, 100,000 MCP);
    oversized requests return RFC 7807 `ProblemDetails`, not a truncated file.
 5. **Do not silently retry a checksum failure.** A pinned SHA-256 mismatch means

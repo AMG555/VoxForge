@@ -956,7 +956,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               size="sm"
               checked={node.params.preserve_pitch ?? true}
               onChange={(on) => handleChange('preserve_pitch', on)}
-              label="Preserve Pitch (WSOLA)"
+              label="Preserve Pitch"
             />
           </div>
         )}

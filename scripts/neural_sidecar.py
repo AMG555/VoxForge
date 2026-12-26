@@ -2501,6 +2501,87 @@ def _pick_omnivoice_cuda_dtype(torch: Any) -> Any:
     return torch.bfloat16 if major >= 8 else torch.float16
 
 
+def _resolve_hf_hub_cache_dir() -> Path:
+    """Resolve the active HuggingFace hub cache directory."""
+    env_hub = os.environ.get("HF_HUB_CACHE", "").strip()
+    if env_hub:
+        return Path(env_hub)
+    env_home = os.environ.get("HF_HOME", "").strip()
+    if env_home:
+        return Path(env_home) / "hub"
+    try:
+        from huggingface_hub import constants as hf_constants
+
+        hub_cache = getattr(hf_constants, "HF_HUB_CACHE", None)
+        if hub_cache:
+            return Path(hub_cache)
+    except Exception as exc:
+        log.debug("Could not read huggingface_hub.constants.HF_HUB_CACHE: %s", exc)
+    return Path.home() / ".cache" / "huggingface" / "hub"
+
+
+def _repair_corrupt_hf_snapshot(repo_id: str) -> int:
+    """Remove only 0-byte blobs and broken/empty symlinks for a cached HF repo."""
+    if not repo_id or "/" not in repo_id:
+        return 0
+    hub_dir = _resolve_hf_hub_cache_dir()
+    repo_dir = hub_dir / f"models--{repo_id.replace('/', '--')}"
+    if not repo_dir.is_dir():
+        return 0
+
+    removed = 0
+    empty_blob_names = set()
+    blobs_dir = repo_dir / "blobs"
+    if blobs_dir.is_dir():
+        for blob in blobs_dir.iterdir():
+            try:
+                if blob.is_file() and not blob.is_symlink() and blob.stat().st_size == 0:
+                    empty_blob_names.add(blob.name)
+                    blob.unlink()
+                    removed += 1
+                    log.warning("Removed 0-byte cached HF blob: %s", blob)
+            except OSError as exc:
+                log.warning("Could not inspect/remove cached HF blob %s: %s", blob, exc)
+
+    snapshots_dir = repo_dir / "snapshots"
+    if snapshots_dir.is_dir():
+        for entry in snapshots_dir.rglob("*"):
+            try:
+                if entry.is_symlink():
+                    target = os.readlink(entry)
+                    target_name = Path(target).name
+                    if (
+                        target_name in empty_blob_names
+                        or not entry.exists()
+                        or entry.stat().st_size == 0
+                    ):
+                        entry.unlink()
+                        removed += 1
+                        log.warning("Removed broken/empty cached HF symlink: %s", entry)
+                elif entry.is_file() and entry.stat().st_size == 0:
+                    entry.unlink()
+                    removed += 1
+                    log.warning("Removed 0-byte cached HF snapshot file: %s", entry)
+            except OSError as exc:
+                log.warning("Could not inspect/remove snapshot entry %s: %s", entry, exc)
+
+    return removed
+
+
+def _is_incomplete_weight_error(message: str) -> bool:
+    low = (message or "").lower()
+    return any(
+        needle in low
+        for needle in (
+            "no file named model.safetensors",
+            "no file named pytorch_model.bin",
+            "safetensorserror",
+            "header too small",
+            "eof while parsing",
+        )
+    )
+
+
 def _load_omnivoice(device: str, _allow_cpu_fallback: bool = True) -> bool:
     """Load k2-fsa/OmniVoice with optimal half-precision dtype & CPU fallback."""
     global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE, _LOAD_ERROR, _DEVICE_FALLBACK_REASON
@@ -2581,6 +2662,7 @@ def _load_omnivoice(device: str, _allow_cpu_fallback: bool = True) -> bool:
             )
 
         last_exc: Optional[Exception] = None
+        repaired_cache_once = False
         for idx, load_kw in enumerate(attempts):
             try:
                 call_kw = dict(load_kw)
@@ -2589,7 +2671,27 @@ def _load_omnivoice(device: str, _allow_cpu_fallback: bool = True) -> bool:
                 call_kw = _pass_supported_kwargs(
                     OmniVoice.from_pretrained, call_kw, "OmniVoice"
                 )
-                _tts_model = OmniVoice.from_pretrained(checkpoint, **call_kw)
+                try:
+                    _tts_model = OmniVoice.from_pretrained(checkpoint, **call_kw)
+                except Exception as load_exc:
+                    if (
+                        not repaired_cache_once
+                        and not _is_local_model_path(checkpoint)
+                        and _is_incomplete_weight_error(str(load_exc))
+                    ):
+                        repaired_cache_once = True
+                        removed = _repair_corrupt_hf_snapshot(checkpoint)
+                        if removed > 0:
+                            log.warning(
+                                "Removed %d empty/broken cached files for %s; retrying load/download once...",
+                                removed,
+                                checkpoint,
+                            )
+                            _tts_model = OmniVoice.from_pretrained(checkpoint, **call_kw)
+                        else:
+                            raise
+                    else:
+                        raise
                 ACTIVE_BACKEND = "omnivoice"
                 ACTIVE_DEVICE = "cpu" if load_kw.get("device_map") == "cpu" else device
                 _ACTIVE_MODEL_TAG = (

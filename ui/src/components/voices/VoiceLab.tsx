@@ -153,6 +153,39 @@ const safeRemoveStorage = (key: string): void => {
 const hasEdgeTtsCloudAcknowledgment = (): boolean =>
   safeGetStorage(EDGE_TTS_CLOUD_ACK_KEY) === 'true';
 
+function formatFriendlyCloneError(raw: string): {
+  summary: string;
+  detail: string | null;
+  suggestSetup: boolean;
+} {
+  const low = raw.toLowerCase();
+  if (
+    low.includes('no file named model.safetensors') ||
+    low.includes('no file named pytorch_model.bin') ||
+    low.includes('safetensorserror')
+  ) {
+    return {
+      summary:
+        'Cached voice cloning weights appear incomplete or missing. Restart the sidecar to repair and re-download, or enable instant Tone Match below.',
+      detail: raw,
+      suggestSetup: true,
+    };
+  }
+  if (
+    low.includes('allow_tone_match') ||
+    low.includes('cloning-capable neural sidecar') ||
+    low.includes('neural sidecar at')
+  ) {
+    return {
+      summary:
+        'Voice cloning engine is not ready yet. Wait for loading to finish, open Runtime Setup to start or repair it, or turn on instant Tone Match below.',
+      detail: raw,
+      suggestSetup: true,
+    };
+  }
+  return { summary: raw, detail: null, suggestSetup: false };
+}
+
 interface VoiceLabProps {
   voices: Voice[];
   hardware?: HardwareInfo | null;
@@ -4263,11 +4296,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
                       <div className="p-2.5 bg-app rounded-lg border border-line">
-                      <div className="text-2xs text-content-muted font-mono">Neural Timbre</div>
+                      <div className="text-2xs text-content-muted font-mono">Acoustic Match</div>
                       <div className="text-sm font-bold text-content font-mono mt-0.5">
                         {(verificationResult.embedding_similarity * 100).toFixed(1)}%
                       </div>
-                        <div className="text-2xs text-content-secondary">512-D cosine, inspection only</div>
+                        <div className="text-2xs text-content-secondary">Feature cosine (inspection)</div>
                     </div>
 
                       <div className="p-2.5 bg-app rounded-lg border border-line">
@@ -5024,7 +5057,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-content">Voice Cloning Studio</h3>
-                    <p className="text-2xs text-content-secondary font-mono">512-D handcrafted acoustic features · neural sidecar required for cloning, or explicit non-neural Tone Match</p>
+                    <p className="text-2xs text-content-secondary font-mono">Neural sidecar required for cloning, or explicit non-neural Tone Match</p>
                 </div>
               </div>
               <div className="flex items-center space-x-2">
@@ -5192,11 +5225,33 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       {neuralSidecar?.device_name ? ` · ${formatDeviceLabel(neuralSidecar.device_name)}` : ''} · {neuralSidecar?.cloning_capable ? 'neural cloning ready' : 'cloning unsupported by current backend'}
                     </div>
                   )}
-                  {neuralRunning && !neuralReady && neuralSidecar?.error && (
-                    <div className="pt-1.5 border-t border-line/60 text-2xs text-danger">
-                      Sidecar running, backend failed to load: {neuralSidecar.error}
-                    </div>
-                  )}
+                  {neuralRunning && !neuralReady && neuralSidecar?.error && (() => {
+                    const friendly = formatFriendlyCloneError(neuralSidecar.error);
+                    return (
+                      <div className="pt-1.5 border-t border-line/60 text-2xs text-danger space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span>{friendly.summary}</span>
+                          {friendly.suggestSetup && (
+                            <button
+                              type="button"
+                              onClick={() => dispatch(setWizardOpen(true))}
+                              className="vf-btn h-6 px-2 text-2xs shrink-0"
+                            >
+                              Open Runtime Setup
+                            </button>
+                          )}
+                        </div>
+                        {friendly.detail && (
+                          <details className="text-content-muted">
+                            <summary className="cursor-pointer select-none hover:text-content-secondary">
+                              Technical details
+                            </summary>
+                            <p className="font-mono break-all pt-1">{friendly.detail}</p>
+                          </details>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Step 2: Reference Capture */}
@@ -6004,15 +6059,39 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     </span>
                   </div>
                 )}
-                {cloneError && (
-                  <div
-                    role="alert"
-                    className="mb-2.5 px-3 py-2 rounded-lg bg-danger/10 border border-danger/30 text-danger text-xs flex items-center space-x-2"
-                  >
-                    <AlertTriangle className="w-4 h-4 shrink-0 text-danger" />
-                    <span>{cloneError}</span>
-                  </div>
-                )}
+                {cloneError && (() => {
+                  const friendly = formatFriendlyCloneError(cloneError);
+                  return (
+                    <div
+                      role="alert"
+                      className="mb-2.5 px-3 py-2 rounded-lg bg-danger/10 border border-danger/30 text-danger text-xs space-y-1.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2 min-w-0">
+                          <AlertTriangle className="w-4 h-4 shrink-0 text-danger mt-0.5" />
+                          <span>{friendly.summary}</span>
+                        </div>
+                        {friendly.suggestSetup && (
+                          <button
+                            type="button"
+                            onClick={() => dispatch(setWizardOpen(true))}
+                            className="vf-btn h-7 px-2.5 text-2xs shrink-0 text-content"
+                          >
+                            Runtime Setup
+                          </button>
+                        )}
+                      </div>
+                      {friendly.detail && (
+                        <details className="pl-6 text-2xs text-content-muted">
+                          <summary className="cursor-pointer select-none hover:text-content-secondary">
+                            Technical details
+                          </summary>
+                          <p className="font-mono break-all pt-1">{friendly.detail}</p>
+                        </details>
+                      )}
+                    </div>
+                  );
+                })()}
                 {additionalSamples.length > 0 && (
                   <p className="text-2xs font-mono text-content mb-2 text-right">
                     Using {1 + additionalSamples.length} reference samples — embedding centroid will be averaged for higher accuracy.
@@ -6027,9 +6106,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       className="mt-0.5"
                     />
                     <span className="text-content-secondary">
-                      <strong className="text-content">Allow non-neural Tone Match if needed</strong> — when no
-                      cloning-capable neural sidecar is ready, use Edge-TTS + DSP heuristics instead of failing closed.
-                      Left off, cloning requires a ready neural sidecar.
+                      <strong className="text-content">Use instant Tone Match fallback (cloud Edge-TTS + tuning)</strong> — works immediately when the local voice cloning engine is not ready.
                     </span>
                   </label>
                   {cloneAllowToneMatch && (
@@ -6040,8 +6117,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     </p>
                   )}
                 </div>
-                <p className="text-2xs font-mono text-content-muted mb-2 text-right leading-snug">
-                  Cloning transfers timbre and measured prosody, not an exact reference emotion label. Background music stays in the saved reference by default; enable Demucs vocal isolation in Synthesis (neural sidecar only) or upload a clean clip.
+                <p className="text-2xs text-content-muted mb-2 text-right leading-snug">
+                  Record or upload clean speech without background music for best voice similarity. Enable vocal isolation in Synthesis if your clip has music.
                 </p>
                 <div className="flex items-center justify-end space-x-3">
                 <button

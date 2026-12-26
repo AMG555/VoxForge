@@ -32,7 +32,7 @@ export function formatTimecode(seconds: number): string {
 
 export function compactEngineCode(engineId?: string): string {
   const id = (engineId || '').toLowerCase();
-  if (id.includes('qwen')) return 'QWEN3';
+  if (id.includes('qwen')) return 'STUDIO';
   if (id.includes('edge')) return 'EDGE';
   if (id.includes('piper')) return 'PIPER';
   if (id.includes('kokoro')) return 'KOKORO';

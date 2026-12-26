@@ -74,6 +74,7 @@ export const FirstRunWizard: React.FC = () => {
   const [testRemote, { isLoading: isTestingRemote }] = useTestRemoteServerMutation();
 
   const [isEditingPath, setIsEditingPath] = useState(false);
+  const [showInstalledPath, setShowInstalledPath] = useState(false);
   const [nativePiperMsg, setNativePiperMsg] = useState<string | null>(null);
   const [pythonProbeMsg, setPythonProbeMsg] = useState<string | null>(null);
   const [remoteTestResult, setRemoteTestResult] = useState<{
@@ -381,12 +382,12 @@ export const FirstRunWizard: React.FC = () => {
                       : progress?.status === 'cancelled'
                         ? 'Runtime installation cancelled'
                         : 'Runtime installation interrupted'
-                  : 'VoxForge Runtime & Optional AI Extensions'}
+                  : 'Choose how you want to use VoxForge'}
               </h2>
                 <p className="text-xs text-content-secondary">
                 {showProgressScreen
                   ? 'Isolated Python 3.11 + PyTorch sidecar setup via uv.'
-                  : 'No Python required for core synthesis. Add native Piper or optional Python sidecars below; voice cloning requires a neural sidecar or explicit non-neural Tone Match.'}
+                  : 'Pick a setup option below. You can change or add extensions anytime in Runtime Setup.'}
               </p>
             </div>
           </div>
@@ -407,36 +408,36 @@ export const FirstRunWizard: React.FC = () => {
           {!showProgressScreen ? (
             <>
               {alreadyInstalled && (
-                <div className="bg-well border border-line rounded-lg p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="bg-well border border-line rounded-lg px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
                   <div className="space-y-0.5 min-w-0">
-                    <div className="text-xs font-semibold text-content flex items-center space-x-1.5">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-success" />
+                    <div className="text-xs font-medium text-content flex items-center space-x-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-success shrink-0" />
                       <span>
                         {status?.managed_venv_ready
-                          ? 'Python AI sidecar already installed'
+                          ? 'AI voice environment already installed'
                           : status?.piper_native_installed
-                            ? 'Native Piper already installed'
+                            ? 'Offline Piper runtime already installed'
                             : 'Model weights already installed'}
+                        {(status?.installed_packages.torch || status?.installed_packages.cuda_torch) && (
+                          <span className="text-content-muted font-normal">
+                            {' '}
+                            · PyTorch{status?.installed_packages.cuda_torch ? ' (CUDA)' : ''}
+                          </span>
+                        )}
                       </span>
                     </div>
-                    <p className="text-2xs text-content-secondary break-all">
-                      {status?.managed_venv_python || status?.config.runtime_dir}
-                    </p>
-                    {(status?.installed_packages.torch || status?.installed_packages.cuda_torch) && (
-                      <p className="text-2xs text-content-secondary">
-                        {status?.installed_packages.torch ? 'PyTorch detected' : ''}
-                        {status?.installed_packages.torch && status?.installed_packages.cuda_torch ? ' · ' : ''}
-                        {status?.installed_packages.cuda_torch ? 'CUDA' : ''}
+                    {showInstalledPath && (
+                      <p className="text-2xs font-mono text-content-muted break-all pt-0.5">
+                        {status?.managed_venv_python || status?.config.runtime_dir}
                       </p>
                     )}
                   </div>
                   <button
                     type="button"
-                    onClick={() => void handleFinishInstalled()}
-                    disabled={isSavingConfig}
-                    className="vf-btn h-8 px-3 text-xs shrink-0 disabled:opacity-50"
+                    onClick={() => setShowInstalledPath((v) => !v)}
+                    className="vf-btn-quiet h-7 px-2 rounded text-2xs shrink-0"
                   >
-                    Finish setup
+                    {showInstalledPath ? 'Hide path' : 'Show path'}
                   </button>
                 </div>
               )}
@@ -487,25 +488,25 @@ export const FirstRunWizard: React.FC = () => {
                 {[
                   {
                     id: 'rust_core' as const,
-                    title: 'Native Rust Core',
-                    badge: '0 GB · Native',
-                    desc: 'No Python required for core synthesis: Edge-TTS (130+ langs), native Piper ONNX & DSP mastering. Cloning needs a neural sidecar or explicit non-neural Tone Match.',
+                    title: 'Quick Start (No Setup)',
+                    badge: '0 GB · Built-in',
+                    desc: 'Ready right away with no downloads: 130+ online voices, mastering DSP, and optional Tone Match. Offline cloning needs a Python sidecar.',
                     icon: Zap,
                     accent: 'text-content',
                   },
                   {
                     id: 'core_neural' as const,
-                    title: 'Optional Kokoro + Whisper',
-                    badge: '~1.4 GB · Python',
-                    desc: 'Optional uv Python 3.11 + Kokoro-82M + Whisper ASR + KittenTTS / Canto-TTS support.',
+                    title: 'Offline Studio Voices',
+                    badge: '~1.4 GB · Py 3.11',
+                    desc: 'Isolated Python 3.11 environment with Kokoro-82M offline voices, Piper ONNX, and Whisper transcription.',
                     icon: Terminal,
                     accent: 'text-content-secondary',
                   },
                   {
                     id: 'full_cloning' as const,
-                    title: 'Full PyTorch Sidecar',
+                    title: 'Full Voice Cloning',
                     badge: '~4.5 GB · PyTorch',
-                    desc: 'Optional PyTorch stack for OmniVoice 600+ Lang, Demucs vocal isolation, and heavy GPU cloning. OmniVoice weights are CC-BY-NC (non-commercial) and require acknowledgment.',
+                    desc: 'Everything in Offline Studio Voices plus OmniVoice 600+ language voice cloning and Demucs vocal isolation.',
                     icon: Cpu,
                     accent: 'text-content-muted',
                   },
@@ -529,7 +530,7 @@ export const FirstRunWizard: React.FC = () => {
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
                           <Icon className={`w-4 h-4 ${active ? 'text-brand' : opt.accent}`} />
-                          <span className="text-2xs font-mono text-content-muted">
+                          <span className="text-2xs font-mono text-content-muted whitespace-nowrap">
                             {opt.badge}
                           </span>
                         </div>
@@ -541,7 +542,8 @@ export const FirstRunWizard: React.FC = () => {
                 })}
               </div>
 
-              {selectedProfile === 'full_cloning' && (
+              {selectedProfile === 'full_cloning' &&
+                !(alreadyInstalled && status?.config.runtime_profile === 'full_cloning') && (
                 <div className="p-3.5 rounded-lg bg-caution/10 border border-caution/30 space-y-2 text-xs">
                   <div className="flex items-start gap-2">
                     <AlertTriangle className="w-4 h-4 text-caution shrink-0 mt-0.5" />
@@ -549,7 +551,7 @@ export const FirstRunWizard: React.FC = () => {
                       <div className="font-semibold text-content">OmniVoice weight license</div>
                       <p className="text-2xs text-content-secondary leading-relaxed">
                         {status?.profiles.find((p) => p.id === 'full_cloning')?.license_notice ||
-                          'Full Cloning installs omnivoice==0.2.1. OmniVoice code is Apache-2.0 but its model weights are CC-BY-NC (non-commercial). VoxForge does not bundle the weights; downloading and using them is governed by the upstream terms at https://huggingface.co/k2-fsa/OmniVoice.'}
+                          'Full Voice Cloning installs omnivoice==0.2.1. OmniVoice code is Apache-2.0 but its model weights are CC-BY-NC (non-commercial). VoxForge does not bundle the weights; downloading and using them is governed by the upstream terms at https://huggingface.co/k2-fsa/OmniVoice.'}
                       </p>
                     </div>
                   </div>
@@ -568,6 +570,14 @@ export const FirstRunWizard: React.FC = () => {
                   </label>
                 </div>
               )}
+
+              {selectedProfile === 'full_cloning' &&
+                alreadyInstalled &&
+                status?.config.runtime_profile === 'full_cloning' && (
+                  <p className="text-2xs text-content-muted px-1">
+                    OmniVoice weights use a non-commercial CC-BY-NC license. To reinstall, open Options below and confirm the license.
+                  </p>
+                )}
 
               {/* App Environment & Hardware Summary Card */}
               <div className="bg-elevated border border-line rounded-lg p-4 space-y-2.5">
@@ -647,33 +657,23 @@ export const FirstRunWizard: React.FC = () => {
                   )}
                   <span>
                     {selectedProfile === 'rust_core'
-                      ? 'Continue with Native Rust Core'
+                      ? 'Continue with Quick Start'
                       : alreadyInstalled && selectedProfile === status?.config.runtime_profile
                         ? 'Finish setup'
-                        : alreadyInstalled
-                          ? `Install ${selectedProfile === 'full_cloning' ? 'PyTorch' : 'Python'} profile`
-                          : 'Install Optional Python Sidecar'}
+                        : selectedProfile === 'full_cloning'
+                          ? 'Install Full Voice Cloning'
+                          : 'Install Offline Studio Voices'}
                   </span>
                 </button>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {alreadyInstalled && selectedProfile !== 'rust_core' && (
-                    <button
-                      type="button"
-                      onClick={handleStartInstall}
-                      disabled={isSavingConfig || isStartingInstall}
-                      className="vf-btn h-9 px-3 text-xs disabled:opacity-50"
-                    >
-                      Reinstall sidecar
-                    </button>
-                  )}
                   {selectedProfile !== 'rust_core' && (
                     <button
                       type="button"
                       onClick={handleLaunchRustCore}
                       className="vf-btn h-9 px-3 text-xs"
                     >
-                      Skip for now (Rust Core)
+                      Skip for now
                     </button>
                   )}
                   <button
@@ -759,13 +759,50 @@ export const FirstRunWizard: React.FC = () => {
                     </div>
                   )}
 
-                  <div className="pt-1">
+                  <div className="pt-1 space-y-2.5">
                     <StudioSwitch
                       size="sm"
                       checked={telemetryOptIn}
                       onChange={(checked) => dispatch(setTelemetryOptIn(checked))}
                       label="Save local hardware & setup failure diagnostics for troubleshooting"
                     />
+                    {alreadyInstalled && selectedProfile !== 'rust_core' && (
+                      <div className="pt-2 border-t border-line flex flex-wrap items-center justify-between gap-2.5">
+                        {selectedProfile === 'full_cloning' &&
+                          status?.config.runtime_profile === 'full_cloning' && (
+                            <label className="flex items-start gap-2 text-2xs text-content-secondary cursor-pointer select-none min-w-0 flex-1">
+                              <input
+                                type="checkbox"
+                                checked={licenseAcknowledged}
+                                onChange={(event) => setLicenseAcknowledged(event.target.checked)}
+                                className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                                style={{ accentColor: 'var(--vf-amber)' }}
+                                data-testid="full-cloning-reinstall-license-ack"
+                              />
+                              <span>
+                                Confirm OmniVoice CC-BY-NC (non-commercial) license to reinstall.
+                              </span>
+                            </label>
+                          )}
+                        <button
+                          type="button"
+                          onClick={handleStartInstall}
+                          disabled={
+                            isSavingConfig ||
+                            isStartingInstall ||
+                            (selectedProfile === 'full_cloning' && !licenseAcknowledged)
+                          }
+                          title={
+                            selectedProfile === 'full_cloning' && !licenseAcknowledged
+                              ? 'Confirm the OmniVoice license before reinstalling'
+                              : undefined
+                          }
+                          className="vf-btn h-8 px-3 text-xs disabled:opacity-50 shrink-0"
+                        >
+                          Reinstall sidecar
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

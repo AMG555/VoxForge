@@ -6,6 +6,22 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.6] — 2026-12-26
+
+### Added
+- **Offline audio proofs & local-first framing**: added real offline `assets/audio/kokoro-af-heart.mp3` and `assets/audio/omnivoice-cloned-en.mp3` samples, removed `assets/audio/edge-en-us-aria.mp3`, and reframed `README.md` / `assets/banner.svg` with Edge-TTS marked as optional cloud fallback (no cloning).
+- **Python version guard for runtime installs**: `POST /v1/system/runtimes/install` now probes the target Python version before invoking `pip` and returns an actionable HTTP `422` for `kokoro` on Python `<3.10` or `>=3.13` pointing to `Runtime Setup → Offline Studio Voices` (isolated Python 3.11), plus deduplicated pip error formatting.
+- **Auto-repair for incomplete/corrupt HF cache**: `neural_sidecar.py` detects missing/empty cached weight errors, removes only non-symlink 0-byte blobs and broken/empty symlinks, and retries `OmniVoice.from_pretrained` once cleanly.
+
+### Changed
+- **Honest Studio labels & seed profiles**: renamed `qwen3-tts` display chip `'QWEN3'` → `'STUDIO'`, renamed default seeds to `"VoxForge Studio Female"` / `"VoxForge Studio Male"` with legacy-name migration in both `profile_store.rs` and `qwen3/mod.rs`, and only append ` (Cloned)` / `cloned` tags when a profile has reference audio (`sample_count > 0` or reference path/base64).
+- **Enterprise UI/UX & leftover cleanup**: removed fake `Test Speech Beacon` button from MCP popover; reported live ready-engine count & `Sidecar error (:9000)` / `Loading weights (:9000)` accurately in Hardware and Catalog (instead of hardcoded `5 online` / green dot on failed sidecar); fixed duplicate `· •` separator, duplicate Piper `No Python required`, `Neural cloning sidecar` header, `Multi-Speaker Podcast` `nodeCount: 6` → `7`, inaccurate `neural translation` copy, `Host`/`Guest` Timeline tracks, `spread-spectrum audio watermarks` QA copy, and softened user-facing `DAG`/`WSOLA`/`512-D` jargon.
+- **Clearer onboarding & cloning errors**: streamlined `FirstRunWizard` (removed duplicate top `Finish setup` button, tucked raw venv path under `Show path`, moved `Reinstall sidecar` + reinstall license ack into `Options`, unified profile titles `Quick Start (No Setup)` / `Offline Studio Voices` / `Full Voice Cloning`, fixed `~1.4 GB · Py 3.11` badge wrap); added plain-English `formatFriendlyCloneError()` with `Open Runtime Setup` button and collapsible `Technical details` in Voice Cloning Studio; clarified `IndicF5` badge to `Community mirror` (upstream `AI4Bharat/IndicF5` MIT, third-party host — acknowledgment gate retained).
+- **Assets**: refreshed `assets/screenshots/voice-lab.png`.
+- Version `0.14.6` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.5] — 2026-12-25
 
 ### Fixed

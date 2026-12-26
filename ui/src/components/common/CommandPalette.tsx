@@ -92,7 +92,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: 'nav-canvas',
         group: 'Navigate',
         label: 'Pipeline Canvas',
-        subtitle: 'Visual DSP DAG node graph editor',
+        subtitle: 'Visual DSP pipeline graph editor',
         icon: GitFork,
         onSelect: () => onNavigate('canvas'),
       },

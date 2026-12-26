@@ -3258,3 +3258,34 @@ def test_sidecar_http_server_disables_windows_dual_bind():
     # Rebinding after close succeeds cleanly.
     s3 = sidecar.SidecarHTTPServer(("127.0.0.1", port), sidecar.SidecarHandler)
     s3.server_close()
+
+
+def test_repair_corrupt_hf_snapshot_removes_only_empty_and_broken_entries(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
+    repo_dir = tmp_path / "models--k2-fsa--OmniVoice"
+    blobs = repo_dir / "blobs"
+    snap = repo_dir / "snapshots" / "rev123"
+    blobs.mkdir(parents=True)
+    snap.mkdir(parents=True)
+
+    empty_blob = blobs / "empty_sha"
+    empty_blob.write_bytes(b"")
+    valid_blob = blobs / "valid_sha"
+    valid_blob.write_bytes(b"ok-weights")
+
+    empty_file_in_snap = snap / "model.safetensors"
+    empty_file_in_snap.write_bytes(b"")
+    valid_file_in_snap = snap / "config.json"
+    valid_file_in_snap.write_bytes(b"{}")
+
+    removed = sidecar._repair_corrupt_hf_snapshot("k2-fsa/OmniVoice")
+    assert removed == 2
+    assert not empty_blob.exists()
+    assert not empty_file_in_snap.exists()
+    assert valid_blob.exists()
+    assert valid_file_in_snap.exists()
+    assert sidecar._is_incomplete_weight_error(
+        "Error no file named model.safetensors, or pytorch_model.bin, found in directory X"
+    )

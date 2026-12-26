@@ -161,7 +161,7 @@ const NODE_TEMPLATES = [
     type: 'voice_conversion' as NodeType,
     name: 'Voice Morph / Pitch',
     category: 'Voice Morph',
-    description: 'Shift pitch (WSOLA) and dial vocal harmonic warmth',
+    description: 'Shift pitch (pitch lock) and dial vocal harmonic warmth',
     icon: <ArrowRightLeft className="w-3.5 h-3.5 text-content-muted" />,
     defaultParams: { pitch_shift_semitones: 0, timbre_warmth: 0.45 },
   },
@@ -2315,7 +2315,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                     </div>
 
                     <div className="px-2 py-1 text-2xs font-semibold text-content-muted tracking-wider border-b border-line flex items-center justify-between shrink-0">
-                      <span>Studio DAG Nodes</span>
+                      <span>Studio Pipeline Nodes</span>
                       <span className="text-2xs text-content-muted">/ to open</span>
                     </div>
 
@@ -3014,7 +3014,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                     <HelpCircle className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold text-content">DAG Canvas Gestures & Shortcuts</h3>
+                    <h3 className="text-sm font-bold text-content">Canvas Gestures & Shortcuts</h3>
                       <p className="text-2xs text-content-secondary">Fast studio navigation and editing</p>
                   </div>
                 </div>
@@ -3095,7 +3095,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                       <span className="text-content font-semibold">Ctrl + V</span>
                     </div>
                       <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
-                        <span className="text-content-secondary">Auto-Layout DAG</span>
+                        <span className="text-content-secondary">Auto-Layout Graph</span>
                       <span className="text-content font-semibold">Shift + Alt + L</span>
                     </div>
                   </div>

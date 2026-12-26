@@ -54,7 +54,7 @@ export const ENGINE_REFERENCE_MAP: Record<string, EngineReferenceInfo> = {
     docsUrl: 'https://github.com/rhasspy/piper',
     docsLabel: 'Piper Official Repo',
     license: 'MIT (Binary) / Per-Voice',
-    footprint: '~22 MB CLI + ~60 MB/voice · No Python required',
+    footprint: '~22 MB CLI + ~60 MB/voice',
     minRamMb: 512,
     minVramMb: 0,
     pros: [
@@ -148,9 +148,9 @@ export const ENGINE_REFERENCE_MAP: Record<string, EngineReferenceInfo> = {
   'qwen3-tts': {
     id: 'qwen3-tts',
     name: 'VoxForge Studio Engine',
-    category: 'Fail-Closed Cloning + Optional Neural Sidecar',
+    category: 'Local Voice Cloning + Optional Tone Match',
     description:
-      'Legacy engine ID qwen3-tts (kept for API and profile compatibility). Reference cloning extracts a 512-D handcrafted acoustic feature vector and requires a ready, cloning-capable neural sidecar (OmniVoice, opt-in IndicF5, Chatterbox-Turbo, CosyVoice 2/3, F5-TTS, gated Pocket TTS, optional isolated VoxCPM2). The sidecar also serves synthesis-only backends (Kokoro, KittenTTS 2, Canto-TTS). Without a cloning-capable sidecar, only explicit Tone Match opt-in selects non-neural Edge-TTS + DSP heuristics; otherwise cloning fails closed.',
+      'Local voice cloning via optional neural sidecar (OmniVoice, opt-in IndicF5, Chatterbox-Turbo, CosyVoice 2/3, F5-TTS, gated Pocket TTS, isolated VoxCPM2) or explicit non-neural Tone Match opt-in. Without a ready sidecar, cloning fails closed instead of silently degrading.',
     docsUrl: 'https://huggingface.co/k2-fsa/OmniVoice',
     docsLabel: 'OmniVoice / Neural Sidecar Docs',
     license: 'AGPL-3.0-only (VoxForge) · per-model sidecar licenses (OmniVoice/F5 CC-BY-NC)',

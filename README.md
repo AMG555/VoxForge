@@ -4,34 +4,28 @@
 
 # VoxForge
 
-**Rust-first Tauri studio for local speech synthesis, optional neural sidecar cloning & 130+ Edge-TTS locales**
+**Rust-first local speech studio: offline Piper ONNX, Kokoro-82M & optional local neural voice cloning**
 
-[![Download VoxForge](https://img.shields.io/badge/⬇️_Download-VoxForge_v0.14.5-20bf6b?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyem0tMiAxNWwtNS01IDEuNDEtMS40MUwxMCAxNC4xN2w3LjU5LTcuNTlMMTkgOGwtOSA5eiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/AMG555/VoxForge/releases/latest)
-[![Release](https://img.shields.io/badge/Release-v0.14.5-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
+[![Download VoxForge](https://img.shields.io/badge/⬇️_Download-VoxForge_v0.14.6-20bf6b?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyem0tMiAxNWwtNS01IDEuNDEtMS40MUwxMCAxNC4xN2w3LjU5LTcuNTlMMTkgOGwtOSA5eiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/AMG555/VoxForge/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.14.6-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
 
-[![Status](https://img.shields.io/badge/Status-Public_Beta_v0.14.5-orange.svg)](docs/architecture.md)
+[![Status](https://img.shields.io/badge/Status-Public_Beta_v0.14.6-orange.svg)](docs/architecture.md)
 [![License](https://img.shields.io/badge/License-AGPL_3.0-blue.svg)](#license)
 [![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange.svg)](https://www.rust-lang.org)
 [![Desktop](https://img.shields.io/badge/Desktop-Tauri_v2_%2B_React_19-61dafb.svg)](https://v2.tauri.app)
 [![API](https://img.shields.io/badge/API-OpenAI_TTS_Compatible-green.svg)](docs/api.md)
 [![Platform](https://img.shields.io/badge/Platform-Linux_%7C_macOS_%7C_Windows-lightgrey.svg)](docs/architecture.md)
 
-*Local-first speech studio in Rust + Tauri v2: native offline Piper ONNX (0.97 s median / RTF 0.151 on laptop CPU, zero Python), optional neural sidecar cloning, 130+ Edge-TTS locales, broadcast DSP mastering, and a 19-tool MCP server.*
+*Local-first speech studio in Rust + Tauri v2: native offline Piper ONNX (0.97 s median / RTF 0.151 on laptop CPU, zero Python), Kokoro-82M, optional neural sidecar cloning (OmniVoice, CosyVoice, F5-TTS), broadcast DSP mastering, a 19-tool MCP server, and optional Edge-TTS cloud fallback (no cloning).*
 
-| Listen: What VoxForge actually outputs | Engine | Mode | Length / Size |
-| :--- | :--- | :--- | :--- |
-| [**Piper Lessac (English US)**](assets/audio/piper-en-lessac-medium.mp3) | `piper-tts` (native C++) | Offline CPU · zero Python | `5.3 s` · `43 KB` |
-| [**Edge-TTS Aria (English US)**](assets/audio/edge-en-us-aria.mp3) | `edge-tts` | Cloud relay | `7.6 s` · `61 KB` |
-| [**Edge-TTS Midhun (Malayalam മലയാളം)**](assets/audio/edge-ml-in-midhun.mp3) | `edge-tts` | Cloud relay · native script | `4.6 s` · `37 KB` |
-
-[Quick Start](#-quick-start--run-in-1-step) • [Downloads](#-direct-downloads--instant-setup) • [Benchmarks](docs/benchmarks.md) • [Docs Hub](docs/README.md) • [TTS Engines](docs/tts-engines.md) • [API Spec](docs/api.md) • [MCP](docs/mcp.md)
+[Quick Start](#-quick-start--run-in-1-step) • [Downloads](#-direct-downloads--instant-setup) • [Proof & Audio](#-proof-what-actually-runs) • [Benchmarks](docs/benchmarks.md) • [Docs Hub](docs/README.md) • [TTS Engines](docs/tts-engines.md) • [API Spec](docs/api.md) • [MCP](docs/mcp.md)
 
 </div>
 
 ---
 
 > [!NOTE]
-> **Public Beta v0.14.5 — Know what runs locally vs cloud**  
+> **Public Beta v0.14.6 — Know what runs locally vs cloud**  
 > Core runtime needs no Python (`Native Rust Core` + resident native Piper C++ worker). **Edge-TTS** relays text to Microsoft online (first-use disclosure shown in UI). **Neural cloning** requires a ready, cloning-capable optional Python sidecar (OmniVoice, Chatterbox-Turbo, CosyVoice, F5-TTS, gated Pocket TTS, or isolated VoxCPM2) — requests fail closed otherwise unless `allow_tone_match: true` opts into non-neural Tone Match. Restricted/non-commercial weights and IndicF5 (`VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1`) are never bundled and require explicit license acknowledgment; IndicF5 runs a sidecar-owned inline runtime (never mirror Python code). Legacy ID `qwen3-tts` displays as **VoxForge Studio Engine**. Auto-updater checks GitHub Releases unless `VOXFORGE_DISABLE_UPDATE_CHECK=1`. No telemetry, no tracking.
 
 ---
@@ -86,6 +80,13 @@ bar, and single primary action; the right panel shows Model Catalog with local r
 telemetry, quality/hardware filters, and digest-backed `Verified` badges. Measured
 latency and the reproduction commands: [docs/benchmarks.md](docs/benchmarks.md).
 
+| Listen: Actual audio outputs | Engine | Mode | Length / Size |
+| :--- | :--- | :--- | :--- |
+| [**Piper Lessac (English US)**](assets/audio/piper-en-lessac-medium.mp3) | `piper-tts` (native C++) | **Local offline CPU** · zero Python | `5.3 s` · `43 KB` |
+| [**Kokoro Heart (English US)**](assets/audio/kokoro-af-heart.mp3) | `kokoro-82m` | **Local offline neural** · Apache-2.0 | `6.6 s` · `52 KB` |
+| [**OmniVoice Clone (English US)**](assets/audio/omnivoice-cloned-en.mp3) | `omnivoice` (optional sidecar) | **Local offline clone** from Piper ref · `CC-BY-NC` | `5.2 s` · `41 KB` |
+| [**Edge-TTS Midhun (Malayalam മലയാളം)**](assets/audio/edge-ml-in-midhun.mp3) | `edge-tts` (no cloning) | Optional cloud fallback · text leaves device | `4.6 s` · `37 KB` |
+
 ---
 
 ## 📦 System Install & 🗑️ Clean Uninstall
@@ -116,7 +117,7 @@ Factual comparison against common cloud and self-hosted TTS workflows:
 | **OpenAI-Compatible TTS API** | Built-in (`/v1/audio/speech`, stream, WS) | Own API schema | Requires wrapper | Requires wrapper |
 | **AI Agent / MCP Server** | Built-in 19-tool MCP (`stdio` + HTTP) | Separate MCP packages | No | No |
 | **Voice Cloning** | Optional neural sidecar (fail-closed) | Built-in (cloud) | Built-in (unmaintained) | No (preset voices) |
-| **Multilingual Coverage** | 130+ Edge-TTS locales + 23-script routing | 30+ languages | 17 languages | Limited per voicepack |
+| **Multilingual Coverage** | Local weights + 23-script routing (130+ optional cloud Edge-TTS) | 30+ languages | 17 languages | Limited per voicepack |
 | **DSP Mastering & Timeline** | LUFS norm, limiter, multi-track & DAG canvas | Basic editor | No | No |
 | **Cost / License** | Free · `AGPL-3.0-only` | Paid subscription | Unmaintained repo (CPML) | MIT / Apache-2.0 |
 
