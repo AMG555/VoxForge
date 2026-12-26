@@ -3471,3 +3471,169 @@ def test_load_omnivoice_uses_materialized_dir_and_drops_revision(monkeypatch, tm
     assert calls[1][0] == str(local_dir)
     assert "revision" not in calls[1][1]
     assert sidecar._ACTIVE_MODEL_TAG.startswith("omnivoice:k2-fsa/OmniVoice:")
+
+
+def test_resolve_downloaded_hf_path_materializes_blocked_symlink(tmp_path, monkeypatch):
+    hub_dir = tmp_path / "hf" / "hub"
+    monkeypatch.setenv("HF_HUB_CACHE", str(hub_dir))
+    real_blob = hub_dir / "blobs" / "aa" / "real_tok"
+    real_blob.parent.mkdir(parents=True)
+    real_blob.write_bytes(b'{"ok":true}')
+
+    snap_tok = hub_dir / "models--Systran--faster-whisper-base" / "snapshots" / "rev1" / "tokenizer.json"
+    snap_tok.parent.mkdir(parents=True)
+    snap_tok.write_bytes(b"stub")
+
+    real_stat = os.stat
+    real_islink = os.path.islink
+    real_readlink = os.readlink
+    target_key = os.path.normcase(os.path.abspath(str(snap_tok)))
+
+    monkeypatch.setattr(
+        sidecar.os.path,
+        "islink",
+        lambda p: os.path.normcase(os.path.abspath(str(p))) == target_key or real_islink(p),
+    )
+    monkeypatch.setattr(
+        sidecar.os,
+        "readlink",
+        lambda p: str(real_blob)
+        if os.path.normcase(os.path.abspath(str(p))) == target_key
+        else real_readlink(p),
+    )
+
+    def fake_stat(p, *args, **kwargs):
+        if os.path.normcase(os.path.abspath(str(p))) == target_key:
+            raise _make_winerror_448(str(p))
+        return real_stat(p, *args, **kwargs)
+
+    monkeypatch.setattr(sidecar.os, "stat", fake_stat)
+    resolved = sidecar._resolve_downloaded_hf_path(
+        str(snap_tok), "Systran/faster-whisper-base", "rev1", "tokenizer.json"
+    )
+    assert "voxforge_resolved" in resolved
+    assert Path(resolved).read_bytes() == b'{"ok":true}'
+
+
+def test_secondary_hf_loaders_retry_with_symlink_free_dir(tmp_path, monkeypatch):
+    # 1. Kokoro KModel switches to local config + model when snapshot is symlink-free
+    kokoro_dir = tmp_path / "kokoro_resolved"
+    kokoro_dir.mkdir()
+    (kokoro_dir / "config.json").write_text("{}", encoding="utf-8")
+    (kokoro_dir / "kokoro-v1_0.pth").write_bytes(b"weights")
+    kokoro_calls = []
+
+    class _FakeKModel:
+        def __init__(self, repo_id=None, config=None, model=None):
+            kokoro_calls.append({"repo_id": repo_id, "config": config, "model": model})
+
+        def to(self, _dev):
+            return self
+
+        def eval(self):
+            return self
+
+    monkeypatch.setitem(sys.modules, "kokoro", types.SimpleNamespace(KModel=_FakeKModel))
+    monkeypatch.setattr(
+        sidecar,
+        "_materialize_hf_snapshot_without_symlinks",
+        lambda repo, _rev=None: str(kokoro_dir) if repo == "hexgrad/Kokoro-82M" else None,
+    )
+    eng = sidecar._KokoroEngine("cpu")
+    eng._ensure_model()
+    assert kokoro_calls == [
+        {
+            "repo_id": None,
+            "config": str(kokoro_dir / "config.json"),
+            "model": str(kokoro_dir / "kokoro-v1_0.pth"),
+        }
+    ]
+
+    # 2. Chatterbox falls back to from_local on WinError 448
+    cb_dir = tmp_path / "cb_resolved"
+    cb_dir.mkdir()
+    cb_calls = []
+
+    class _FakeCB:
+        @staticmethod
+        def from_pretrained(device="cpu"):
+            cb_calls.append(("from_pretrained", device))
+            raise _make_winerror_448("cb")
+
+        @staticmethod
+        def from_local(path, device="cpu"):
+            cb_calls.append(("from_local", path, device))
+            return object()
+
+    monkeypatch.setitem(
+        sys.modules, "chatterbox.tts_turbo", types.SimpleNamespace(ChatterboxTurboTTS=_FakeCB)
+    )
+    monkeypatch.setattr(
+        sidecar,
+        "_materialize_hf_snapshot_without_symlinks",
+        lambda repo, _rev=None: str(cb_dir) if "chatterbox" in repo else None,
+    )
+    assert sidecar._load_chatterbox("cpu") is True
+    assert cb_calls == [("from_pretrained", "cpu"), ("from_local", str(cb_dir), "cpu")]
+
+    # 3. KittenTTS and VoxCPM load from symlink-free snapshot without revision
+    kit_dir = tmp_path / "kit_resolved"
+    kit_dir.mkdir()
+    kit_calls = []
+
+    class _FakeKitten:
+        def __init__(self, model_id, revision=None):
+            kit_calls.append((model_id, revision))
+
+    monkeypatch.setitem(sys.modules, "kittenml", types.SimpleNamespace(KittenTTS=_FakeKitten))
+    monkeypatch.setattr(
+        sidecar,
+        "_materialize_hf_snapshot_without_symlinks",
+        lambda repo, _rev=None: str(kit_dir) if "kitten" in repo.lower() else None,
+    )
+    monkeypatch.setattr(sidecar, "_is_local_model_path", lambda p: p == str(kit_dir))
+    assert sidecar._load_kitten("cpu") is True
+    assert kit_calls == [(str(kit_dir), None)]
+
+    vox_dir = tmp_path / "vox_resolved"
+    vox_dir.mkdir()
+    vox_calls = []
+
+    class _FakeVoxCPM:
+        @staticmethod
+        def from_pretrained(repo, **kwargs):
+            vox_calls.append((repo, kwargs))
+            return types.SimpleNamespace(tts_model=types.SimpleNamespace(device="cpu"))
+
+    monkeypatch.setitem(sys.modules, "voxcpm", types.SimpleNamespace(VoxCPM=_FakeVoxCPM))
+    monkeypatch.setattr(
+        sidecar,
+        "_materialize_hf_snapshot_without_symlinks",
+        lambda repo, _rev=None: str(vox_dir) if "VoxCPM" in repo else None,
+    )
+    assert sidecar._load_voxcpm("cpu") is True
+    assert vox_calls[0][0] == str(vox_dir)
+
+    # 4. faster-whisper retries with symlink-free snapshot dir on WinError 448
+    fw_dir = tmp_path / "fw_resolved"
+    fw_dir.mkdir()
+    fw_calls = []
+
+    class _FakeWhisper:
+        def __init__(self, target, device="cpu", compute_type="int8", local_files_only=False):
+            fw_calls.append((target, local_files_only))
+            if target == "base":
+                raise _make_winerror_448("fw")
+
+    monkeypatch.setitem(
+        sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=_FakeWhisper)
+    )
+    seq = iter([None, str(fw_dir)])
+    monkeypatch.setattr(
+        sidecar, "_materialize_hf_snapshot_without_symlinks", lambda *_a, **_kw: next(seq)
+    )
+    monkeypatch.setattr(sidecar, "_asr_model", None)
+    monkeypatch.setattr(sidecar, "_asr_model_size", None)
+    res = sidecar._load_whisper_asr("base", local_files_only=False)
+    assert res is not None and res[0] == "faster_whisper"
+    assert fw_calls == [("base", False), (str(fw_dir), True)]

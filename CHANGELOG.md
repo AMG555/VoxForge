@@ -6,6 +6,17 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.11] — 2026-12-26
+
+### Fixed
+- **Windows RedirectionTrust (`WinError 448`) across all remaining HF loaders**: extended the symlink-free hardlink resolver in `scripts/neural_sidecar.py` to `faster-whisper` (`WhisperModel`, base prefetch, and cached tokenizer lookup across all `HF_HOME` / `HF_HUB_CACHE` / `HUGGINGFACE_HUB_CACHE` roots), `hf_hub_download` results (IndicF5 pinned downloads & Whisper tokenizer fallback), `Kokoro-82M` (`KModel` local `config`/`model` + blocked voice `.pt` resolution), `Chatterbox` (`from_local` fallback), `KittenTTS`, and `VoxCPM`.
+- **Truthful live `python_executable` reporting**: `/health` from `neural_sidecar.py` now reports `sys.executable`, forwarded through `health.rs`, `system.rs`, and `VoiceLab.tsx` so CPU warnings distinguish `Sidecar Python:` from `Host Python:` instead of mislabeling the host probe as the live sidecar interpreter.
+
+### Changed
+- Version `0.14.11` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.10] — 2026-12-26
 
 ### Fixed

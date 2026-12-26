@@ -1363,21 +1363,47 @@ def _load_whisper_asr(model_size: Optional[str] = None, local_files_only: bool =
         from faster_whisper import WhisperModel
 
         compute_type = "float16" if device == "cuda" else "int8"
+        whisper_repo = desired if "/" in desired else f"Systran/faster-whisper-{desired}"
+        whisper_target = desired
+        if not Path(desired).expanduser().is_dir():
+            resolved_asr = _materialize_hf_snapshot_without_symlinks(whisper_repo)
+            if resolved_asr:
+                whisper_target = resolved_asr
         log.info(
             "Loading faster-whisper (%s) on %s (%s) for reference audio ASR...",
             desired,
             device,
             compute_type,
         )
-        _asr_model = (
-            "faster_whisper",
-            WhisperModel(
-                desired,
+        try:
+            loaded_asr = WhisperModel(
+                whisper_target,
                 device=device,
                 compute_type=compute_type,
                 local_files_only=local_files_only,
-            ),
-        )
+            )
+        except Exception as asr_exc:
+            if (
+                whisper_target == desired
+                and not Path(desired).expanduser().is_dir()
+                and (
+                    _is_untrusted_mount_point_error(asr_exc)
+                    or "model.bin" in str(asr_exc).lower()
+                )
+            ):
+                resolved_asr = _materialize_hf_snapshot_without_symlinks(whisper_repo)
+                if resolved_asr:
+                    loaded_asr = WhisperModel(
+                        resolved_asr,
+                        device=device,
+                        compute_type=compute_type,
+                        local_files_only=True,
+                    )
+                else:
+                    raise
+            else:
+                raise
+        _asr_model = ("faster_whisper", loaded_asr)
         _asr_model_size = desired
         log.info("faster-whisper ASR (%s) loaded successfully", desired)
         return _asr_model
@@ -1444,16 +1470,23 @@ def _find_cached_whisper_tokenizer() -> Optional[Path]:
         candidate = Path(env_tok)
         if candidate.is_file():
             return candidate
-    hub = Path.home() / ".cache" / "huggingface" / "hub"
-    if hub.is_dir():
+    for hub in _hf_cache_roots():
+        try:
+            if not hub.is_dir():
+                continue
+        except OSError:
+            continue
         for repo in sorted(hub.glob("models--Systran--faster-whisper-*")):
             snapshots = repo / "snapshots"
-            if not snapshots.is_dir():
+            try:
+                if not snapshots.is_dir():
+                    continue
+            except OSError:
                 continue
             for snapshot in snapshots.iterdir():
-                candidate = snapshot / "tokenizer.json"
-                if candidate.is_file():
-                    return candidate
+                hit = _probe_cached_snapshot_file(hub, repo.name, snapshot.name, "tokenizer.json")
+                if hit is not None:
+                    return hit
     # Local development/model directories checked only when explicitly configured.
     for raw in (
         os.environ.get("VOXFORGE_WHISPER_BASE_DIR", "").strip(),
@@ -1501,12 +1534,21 @@ def _ensure_whisper_tokenizer_files(model_dir: Path, local_files_only: bool) -> 
         downloaded = hf_hub_download(
             "Systran/faster-whisper-base", "tokenizer.json", revision=tokenizer_revision
         )
+        downloaded = _resolve_downloaded_hf_path(
+            downloaded, "Systran/faster-whisper-base", tokenizer_revision, "tokenizer.json"
+        )
         shutil.copyfile(downloaded, tokenizer)
         try:
             pre = hf_hub_download(
                 "Systran/faster-whisper-base",
                 "preprocessor_config.json",
                 revision=tokenizer_revision,
+            )
+            pre = _resolve_downloaded_hf_path(
+                pre,
+                "Systran/faster-whisper-base",
+                tokenizer_revision,
+                "preprocessor_config.json",
             )
             shutil.copyfile(pre, model_dir / "preprocessor_config.json")
         except Exception as exc:
@@ -1696,14 +1738,16 @@ def _prefetch_general_asr_async() -> None:
         try:
             from huggingface_hub import snapshot_download
 
+            rev = _pinned_revision(
+                "VOXFORGE_WHISPER_REVISION", PINNED_WHISPER_BASE_REVISION
+            )
             snapshot_download(
                 repo_id="Systran/faster-whisper-base",
-                revision=_pinned_revision(
-                    "VOXFORGE_WHISPER_REVISION", PINNED_WHISPER_BASE_REVISION
-                ),
+                revision=rev,
                 local_files_only=False,
                 allow_patterns=["*.json", "*.txt", "*.bin"],
             )
+            _materialize_hf_snapshot_without_symlinks("Systran/faster-whisper-base", rev)
             log.info("General faster-whisper base prefetch complete")
         except Exception as exc:
             log.warning("General faster-whisper base prefetch failed: %s", exc)
@@ -2708,6 +2752,37 @@ def _materialize_hf_snapshot_without_symlinks(
     return str(dst_root)
 
 
+def _resolve_downloaded_hf_path(
+    downloaded_path: str,
+    repo_id: str,
+    revision: Optional[str],
+    filename: str,
+) -> str:
+    """If hf_hub_download returned a symlink blocked by WinError 448, materialize a real file."""
+    path = Path(downloaded_path)
+    try:
+        if os.path.islink(path):
+            os.stat(path)
+        return downloaded_path
+    except OSError as exc:
+        if not _is_untrusted_mount_point_error(exc):
+            return downloaded_path
+    rev_name = revision or path.parent.name or "main"
+    hub_dir = _resolve_hf_hub_cache_dir()
+    repo_dir_name = f"models--{repo_id.replace('/', '--')}"
+    dst = _hf_resolved_cache_root(hub_dir) / repo_dir_name / rev_name / filename
+    resolved = _materialize_file_without_symlink(path, dst)
+    if resolved is not None:
+        log.info(
+            "Detected Windows RedirectionTrust (WinError 448) on %s/%s; materialized %s",
+            repo_id,
+            filename,
+            resolved,
+        )
+        return str(resolved)
+    return downloaded_path
+
+
 def _repair_corrupt_hf_snapshot(repo_id: str) -> int:
     """Remove only 0-byte blobs and broken/empty symlinks for a cached HF repo."""
     if not repo_id or "/" not in repo_id:
@@ -3114,12 +3189,49 @@ class _KokoroEngine:
         if self._model is None:
             from kokoro import KModel
 
+            repo_id = "hexgrad/Kokoro-82M"
             revision = _pinned_revision("KOKORO_REVISION", PINNED_KOKORO_REVISION)
-            kwargs = {"repo_id": "hexgrad/Kokoro-82M"}
-            if not _is_local_model_path(kwargs["repo_id"]):
-                kwargs["revision"] = revision
+            resolved_dir = _materialize_hf_snapshot_without_symlinks(repo_id, revision)
+            if (
+                resolved_dir
+                and (Path(resolved_dir) / "config.json").is_file()
+                and (Path(resolved_dir) / "kokoro-v1_0.pth").is_file()
+            ):
+                kwargs: Dict[str, Any] = {
+                    "config": str(Path(resolved_dir) / "config.json"),
+                    "model": str(Path(resolved_dir) / "kokoro-v1_0.pth"),
+                }
+            else:
+                kwargs = {"repo_id": repo_id}
+                if not _is_local_model_path(repo_id):
+                    kwargs["revision"] = revision
             kwargs = _pass_supported_kwargs(KModel, kwargs, "Kokoro KModel")
-            self._model = KModel(**kwargs).to(self.device).eval()
+            try:
+                self._model = KModel(**kwargs).to(self.device).eval()
+            except Exception as exc:
+                if "model" not in kwargs and (
+                    _is_untrusted_mount_point_error(exc)
+                    or _is_incomplete_weight_error(str(exc))
+                ):
+                    retry_dir = _materialize_hf_snapshot_without_symlinks(repo_id, revision)
+                    if (
+                        retry_dir
+                        and (Path(retry_dir) / "config.json").is_file()
+                        and (Path(retry_dir) / "kokoro-v1_0.pth").is_file()
+                    ):
+                        retry_kw = _pass_supported_kwargs(
+                            KModel,
+                            {
+                                "config": str(Path(retry_dir) / "config.json"),
+                                "model": str(Path(retry_dir) / "kokoro-v1_0.pth"),
+                            },
+                            "Kokoro KModel",
+                        )
+                        self._model = KModel(**retry_kw).to(self.device).eval()
+                    else:
+                        raise
+                else:
+                    raise
         return self._model
 
     def pipeline_for(self, lang_code: str) -> Any:
@@ -3149,7 +3261,31 @@ class _KokoroEngine:
         chosen_voice = str(voice or "af_heart").strip() or "af_heart"
         lang_code = resolve_kokoro_lang_code(chosen_voice, language)
         pipeline = self.pipeline_for(lang_code)
-        return pipeline(text, voice=chosen_voice, speed=speed)
+        voice_arg = chosen_voice
+        if not chosen_voice.endswith(".pt"):
+            revision = _pinned_revision("KOKORO_REVISION", PINNED_KOKORO_REVISION)
+            for root in _hf_cache_roots():
+                hit = _probe_cached_snapshot_file(
+                    root, "models--hexgrad--Kokoro-82M", revision, f"voices/{chosen_voice}.pt"
+                )
+                if hit is not None and "voxforge_resolved" in str(hit):
+                    voice_arg = str(hit)
+                    break
+        try:
+            return pipeline(text, voice=voice_arg, speed=speed)
+        except Exception as exc:
+            if not chosen_voice.endswith(".pt") and _is_untrusted_mount_point_error(exc):
+                from huggingface_hub import hf_hub_download
+
+                revision = _pinned_revision("KOKORO_REVISION", PINNED_KOKORO_REVISION)
+                downloaded = hf_hub_download(
+                    "hexgrad/Kokoro-82M", f"voices/{chosen_voice}.pt", revision=revision
+                )
+                resolved_voice = _resolve_downloaded_hf_path(
+                    downloaded, "hexgrad/Kokoro-82M", revision, f"voices/{chosen_voice}.pt"
+                )
+                return pipeline(text, voice=resolved_voice, speed=speed)
+            raise
 
 
 def _load_kokoro(device: str) -> bool:
@@ -3182,7 +3318,25 @@ def _load_chatterbox(device: str) -> bool:
             from chatterbox.tts import ChatterboxTTS as CBCls
 
         log.info("Loading Chatterbox TTS on %s...", device)
-        _tts_model = CBCls.from_pretrained(device=device)
+        cb_repo = (
+            "ResembleAI/chatterbox-turbo"
+            if "Turbo" in getattr(CBCls, "__name__", "")
+            else "ResembleAI/chatterbox"
+        )
+        try:
+            _tts_model = CBCls.from_pretrained(device=device)
+        except Exception as cb_exc:
+            if hasattr(CBCls, "from_local") and (
+                _is_untrusted_mount_point_error(cb_exc)
+                or _is_incomplete_weight_error(str(cb_exc))
+            ):
+                resolved_cb = _materialize_hf_snapshot_without_symlinks(cb_repo)
+                if resolved_cb:
+                    _tts_model = CBCls.from_local(resolved_cb, device=device)
+                else:
+                    raise
+            else:
+                raise
         ACTIVE_BACKEND = "chatterbox"
         ACTIVE_DEVICE = device
         _LOAD_ERROR = None
@@ -3203,11 +3357,37 @@ def _load_kitten(device: str) -> bool:
         model_id = os.environ.get("KITTEN_TTS_MODEL", "KittenML/kitten-tts-mini-0.8")
         revision = _pinned_revision("KITTEN_REVISION", PINNED_KITTEN_REVISION)
         log.info("Loading KittenTTS (%s)...", model_id)
-        load_kw: Dict[str, Any] = {}
+        resolved_local_dir: Optional[str] = None
         if not _is_local_model_path(model_id):
+            resolved_local_dir = _materialize_hf_snapshot_without_symlinks(model_id, revision)
+        load_target = resolved_local_dir or model_id
+        load_kw: Dict[str, Any] = {}
+        if not resolved_local_dir and not _is_local_model_path(model_id):
             load_kw["revision"] = revision
         load_kw = _pass_supported_kwargs(KittenTTS, load_kw, "KittenTTS")
-        _tts_model = KittenTTS(model_id, **load_kw) if load_kw else KittenTTS(model_id)
+        try:
+            _tts_model = KittenTTS(load_target, **load_kw) if load_kw else KittenTTS(load_target)
+        except Exception as k_exc:
+            if (
+                not resolved_local_dir
+                and not _is_local_model_path(model_id)
+                and (
+                    _is_untrusted_mount_point_error(k_exc)
+                    or _is_incomplete_weight_error(str(k_exc))
+                )
+            ):
+                resolved_local_dir = _materialize_hf_snapshot_without_symlinks(model_id, revision)
+                if resolved_local_dir:
+                    retry_kw = {k: v for k, v in load_kw.items() if k != "revision"}
+                    _tts_model = (
+                        KittenTTS(resolved_local_dir, **retry_kw)
+                        if retry_kw
+                        else KittenTTS(resolved_local_dir)
+                    )
+                else:
+                    raise
+            else:
+                raise
         ACTIVE_BACKEND = "kitten"
         ACTIVE_DEVICE = device
         log.info("KittenTTS loaded on %s", device)
@@ -3368,6 +3548,7 @@ def _resolve_pinned_hf_file(
             filename=filename,
             revision=revision,
         )
+        downloaded = _resolve_downloaded_hf_path(downloaded, repo_id, revision, filename)
     except Exception as exc:
         raise RuntimeError(
             f"Unable to download pinned {repo_id}/{filename} at revision {revision}: {exc}"
@@ -4944,12 +5125,38 @@ def _load_voxcpm(device: str) -> bool:
         repo = os.environ.get("VOXCPM_MODEL", "openbmb/VoxCPM2").strip() or "openbmb/VoxCPM2"
         target_device = "cuda" if device == "cuda" else ("mps" if device == "mps" else "cpu")
         log.info("Loading VoxCPM (%s) on %s (denoiser off, compile off)...", repo, target_device)
-        model = VoxCPM.from_pretrained(
-            repo,
-            load_denoiser=False,
-            optimize=False,
-            device=target_device,
-        )
+        resolved_local_dir: Optional[str] = None
+        if not _is_local_model_path(repo):
+            resolved_local_dir = _materialize_hf_snapshot_without_symlinks(repo)
+        load_target = resolved_local_dir or repo
+        try:
+            model = VoxCPM.from_pretrained(
+                load_target,
+                load_denoiser=False,
+                optimize=False,
+                device=target_device,
+            )
+        except Exception as v_exc:
+            if (
+                not resolved_local_dir
+                and not _is_local_model_path(repo)
+                and (
+                    _is_untrusted_mount_point_error(v_exc)
+                    or _is_incomplete_weight_error(str(v_exc))
+                )
+            ):
+                resolved_local_dir = _materialize_hf_snapshot_without_symlinks(repo)
+                if resolved_local_dir:
+                    model = VoxCPM.from_pretrained(
+                        resolved_local_dir,
+                        load_denoiser=False,
+                        optimize=False,
+                        device=target_device,
+                    )
+                else:
+                    raise
+            else:
+                raise
         actual_device = str(getattr(getattr(model, "tts_model", None), "device", target_device))
         _tts_model = model
         ACTIVE_BACKEND = "voxcpm"
