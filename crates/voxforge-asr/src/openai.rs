@@ -86,11 +86,64 @@ impl OpenAiAsrEngine {
     }
 }
 
+fn is_openai_models_response(http_response: &str) -> bool {
+    let Some((headers, body)) = http_response
+        .split_once("\r\n\r\n")
+        .or_else(|| http_response.split_once("\n\n"))
+    else {
+        return false;
+    };
+    let status_line = headers.lines().next().unwrap_or_default().trim();
+    let mut parts = status_line.split_whitespace();
+    let proto_ok = parts
+        .next()
+        .is_some_and(|p| p.starts_with("HTTP/1.") || p.starts_with("HTTP/2"));
+    let code_ok = parts.next().is_some_and(|c| c == "200");
+    if !proto_ok || !code_ok {
+        return false;
+    }
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
+        return false;
+    };
+    let Some(obj) = val.as_object() else {
+        return false;
+    };
+    obj.get("object").and_then(|v| v.as_str()) == Some("list")
+        && obj.get("data").and_then(|v| v.as_array()).is_some()
+}
+
 fn auto_detect_local_port(port: u16) -> bool {
+    use std::io::{Read, Write};
     use std::net::{SocketAddr, TcpStream};
     use std::time::Duration;
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    TcpStream::connect_timeout(&addr, Duration::from_millis(50)).is_ok()
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(25)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(100)));
+    if stream
+        .write_all(b"GET /v1/models HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        .is_err()
+    {
+        return false;
+    }
+    let mut buf = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 1024];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.len() >= 8192 {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let text = String::from_utf8_lossy(&buf);
+    is_openai_models_response(&text)
 }
 
 #[async_trait]
@@ -417,5 +470,21 @@ mod tests {
                 .contains("Cannot reach upstream ASR endpoint"),
             "got: {err}"
         );
+    }
+
+    #[test]
+    fn test_is_openai_models_response_rejects_unrelated_servers() {
+        let html = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<!doctype html><title>VoxPilot</title>";
+        assert!(!is_openai_models_response(html));
+
+        let non_list =
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"status\":\"ok\"}";
+        assert!(!is_openai_models_response(non_list));
+
+        let not_found = "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\n\r\n{\"object\":\"list\",\"data\":[]}";
+        assert!(!is_openai_models_response(not_found));
+
+        let valid = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"object\":\"list\",\"data\":[{\"id\":\"whisper-1\"}]}";
+        assert!(is_openai_models_response(valid));
     }
 }

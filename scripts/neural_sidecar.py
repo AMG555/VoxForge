@@ -77,7 +77,7 @@ import wave
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
@@ -2503,9 +2503,10 @@ def _pick_omnivoice_cuda_dtype(torch: Any) -> Any:
 
 def _resolve_hf_hub_cache_dir() -> Path:
     """Resolve the active HuggingFace hub cache directory."""
-    env_hub = os.environ.get("HF_HUB_CACHE", "").strip()
-    if env_hub:
-        return Path(env_hub)
+    for env_name in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"):
+        env_hub = os.environ.get(env_name, "").strip()
+        if env_hub:
+            return Path(env_hub)
     env_home = os.environ.get("HF_HOME", "").strip()
     if env_home:
         return Path(env_home) / "hub"
@@ -2518,6 +2519,185 @@ def _resolve_hf_hub_cache_dir() -> Path:
     except Exception as exc:
         log.debug("Could not read huggingface_hub.constants.HF_HUB_CACHE: %s", exc)
     return Path.home() / ".cache" / "huggingface" / "hub"
+
+
+def _is_untrusted_mount_point_error(exc: Union[BaseException, str]) -> bool:
+    """Return True for Windows RedirectionTrust symlink traversal failures (WinError 448)."""
+    if isinstance(exc, BaseException) and getattr(exc, "winerror", None) == 448:
+        return True
+    low = str(exc or "").lower()
+    return "winerror 448" in low or "untrusted mount point" in low
+
+
+def _resolve_symlink_no_traverse(path: Path, max_hops: int = 16) -> Path:
+    """Follow symlink targets purely via os.readlink + normpath without OS traversal."""
+    cur = path
+    for _ in range(max_hops):
+        try:
+            target = os.readlink(cur)
+        except OSError:
+            return cur
+        if os.path.isabs(target):
+            cur = Path(os.path.normpath(target))
+        else:
+            cur = Path(os.path.normpath(os.path.join(str(cur.parent), target)))
+    return cur
+
+
+def _hf_resolved_cache_root(hub_dir: Path) -> Path:
+    """Return a symlink-free mirror root, preferring the same volume for NTFS hardlinks."""
+    candidate = hub_dir.parent / "voxforge_resolved"
+    try:
+        candidate.mkdir(parents=True, exist_ok=True)
+        return candidate
+    except OSError as exc:
+        log.debug("Resolved HF cache dir %s unavailable (%s); using user cache", candidate, exc)
+    fallback = Path.home() / ".cache" / "voxforge_resolved"
+    fallback.mkdir(parents=True, exist_ok=True)
+    return fallback
+
+
+def _locate_hf_snapshot_dir(
+    repo_id: str, revision: Optional[str] = None
+) -> Optional[Tuple[Path, str, Path]]:
+    """Locate (hub_dir, repo_dir_name, snapshot_dir) for a cached HF repo."""
+    if not repo_id or "/" not in repo_id:
+        return None
+    repo_dir_name = f"models--{repo_id.replace('/', '--')}"
+    roots: List[Path] = [_resolve_hf_hub_cache_dir()]
+    for root in _hf_cache_roots():
+        if root not in roots:
+            roots.append(root)
+    for hub_dir in roots:
+        repo_dir = hub_dir / repo_dir_name
+        snapshots_dir = repo_dir / "snapshots"
+        try:
+            if not snapshots_dir.is_dir():
+                continue
+        except OSError:
+            continue
+        candidates: List[Path] = []
+        if revision:
+            candidates.append(snapshots_dir / revision)
+        ref_main = repo_dir / "refs" / "main"
+        try:
+            if ref_main.is_file():
+                ref_rev = ref_main.read_text(encoding="utf-8").strip()
+                if ref_rev:
+                    candidates.append(snapshots_dir / ref_rev)
+        except OSError:
+            pass
+        for cand in candidates:
+            try:
+                if cand.is_dir():
+                    return (hub_dir, repo_dir_name, cand)
+            except OSError:
+                continue
+        try:
+            dirs = [
+                p
+                for p in snapshots_dir.iterdir()
+                if os.path.isdir(os.fspath(p))
+            ]
+        except OSError:
+            dirs = []
+        if dirs:
+            dirs.sort(key=lambda p: os.lstat(p).st_mtime, reverse=True)
+            return (hub_dir, repo_dir_name, dirs[0])
+    return None
+
+
+def _snapshot_has_untrusted_mount_point(snapshot_dir: Path) -> bool:
+    """Detect whether any symlink inside snapshot_dir fails stat() with WinError 448."""
+    for dirpath, _dirnames, filenames in os.walk(snapshot_dir, followlinks=False):
+        for fn in filenames:
+            entry = os.path.join(dirpath, fn)
+            try:
+                if not os.path.islink(entry):
+                    continue
+                os.stat(entry)
+            except OSError as exc:
+                if _is_untrusted_mount_point_error(exc):
+                    return True
+    return False
+
+
+def _materialize_file_without_symlink(src: Path, dst: Path) -> Optional[Path]:
+    """Link (or copy across volumes) a real blob file to dst without symlinks."""
+    real = _resolve_symlink_no_traverse(src)
+    try:
+        real_stat = os.stat(real)
+    except OSError as exc:
+        log.warning("Could not stat resolved HF blob %s (from %s): %s", real, src, exc)
+        return None
+    if real_stat.st_size <= 0:
+        return None
+    try:
+        if dst.exists() and not os.path.islink(dst) and os.stat(dst).st_size == real_stat.st_size:
+            return dst
+    except OSError:
+        pass
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if os.path.lexists(dst):
+            os.unlink(dst)
+        os.link(real, dst)
+        return dst
+    except OSError as link_exc:
+        log.debug("Hardlink %s -> %s failed (%s); falling back to copy", real, dst, link_exc)
+    tmp_dst = dst.with_name(f".{dst.name}.tmp.{os.getpid()}")
+    try:
+        shutil.copy2(real, tmp_dst)
+        os.replace(tmp_dst, dst)
+        return dst
+    except OSError as copy_exc:
+        log.warning("Could not materialize HF file %s -> %s: %s", real, dst, copy_exc)
+        try:
+            if tmp_dst.exists():
+                tmp_dst.unlink()
+        except OSError:
+            pass
+        return None
+
+
+def _materialize_hf_snapshot_without_symlinks(
+    repo_id: str, revision: Optional[str] = None
+) -> Optional[str]:
+    """When Windows RedirectionTrust blocks HF symlinks (WinError 448), materialize a
+    symlink-free hardlink snapshot pointing straight to the real cached blobs.
+    """
+    located = _locate_hf_snapshot_dir(repo_id, revision)
+    if not located:
+        return None
+    hub_dir, repo_dir_name, snapshot_dir = located
+    if not _snapshot_has_untrusted_mount_point(snapshot_dir):
+        return None
+    dst_root = _hf_resolved_cache_root(hub_dir) / repo_dir_name / snapshot_dir.name
+    dst_root.mkdir(parents=True, exist_ok=True)
+    count = 0
+    for dirpath, _dirnames, filenames in os.walk(snapshot_dir, followlinks=False):
+        for fn in filenames:
+            src = Path(dirpath) / fn
+            rel = src.relative_to(snapshot_dir)
+            if _materialize_file_without_symlink(src, dst_root / rel) is None:
+                log.warning(
+                    "Incomplete or unreadable HF blob while resolving %s/%s (%s)",
+                    repo_id,
+                    snapshot_dir.name,
+                    rel,
+                )
+                return None
+            count += 1
+    if count == 0:
+        return None
+    log.info(
+        "Detected Windows RedirectionTrust (WinError 448) blocking HF cache symlinks; "
+        "materialized %d-file symlink-free snapshot for %s at %s",
+        count,
+        repo_id,
+        dst_root,
+    )
+    return str(dst_root)
 
 
 def _repair_corrupt_hf_snapshot(repo_id: str) -> int:
@@ -2535,35 +2715,54 @@ def _repair_corrupt_hf_snapshot(repo_id: str) -> int:
     if blobs_dir.is_dir():
         for blob in blobs_dir.iterdir():
             try:
-                if blob.is_file() and not blob.is_symlink() and blob.stat().st_size == 0:
+                if os.path.islink(blob):
+                    continue
+                if blob.is_file() and blob.stat().st_size == 0:
                     empty_blob_names.add(blob.name)
                     blob.unlink()
                     removed += 1
                     log.warning("Removed 0-byte cached HF blob: %s", blob)
             except OSError as exc:
+                if _is_untrusted_mount_point_error(exc):
+                    log.debug("Skipping HF blob blocked by RedirectionTrust: %s", blob)
+                    continue
                 log.warning("Could not inspect/remove cached HF blob %s: %s", blob, exc)
 
     snapshots_dir = repo_dir / "snapshots"
     if snapshots_dir.is_dir():
-        for entry in snapshots_dir.rglob("*"):
-            try:
-                if entry.is_symlink():
-                    target = os.readlink(entry)
-                    target_name = Path(target).name
-                    if (
-                        target_name in empty_blob_names
-                        or not entry.exists()
-                        or entry.stat().st_size == 0
-                    ):
+        for dirpath, _dirnames, filenames in os.walk(snapshots_dir, followlinks=False):
+            for fn in filenames:
+                entry = Path(dirpath) / fn
+                try:
+                    if os.path.islink(entry):
+                        target = os.readlink(entry)
+                        target_name = Path(target).name
+                        try:
+                            st = os.stat(entry)
+                            is_broken = st.st_size == 0
+                        except OSError as stat_exc:
+                            if _is_untrusted_mount_point_error(stat_exc):
+                                log.debug(
+                                    "Skipping HF snapshot symlink blocked by RedirectionTrust: %s",
+                                    entry,
+                                )
+                                continue
+                            is_broken = True
+                        if target_name in empty_blob_names or is_broken:
+                            entry.unlink()
+                            removed += 1
+                            log.warning("Removed broken/empty cached HF symlink: %s", entry)
+                    elif entry.is_file() and entry.stat().st_size == 0:
                         entry.unlink()
                         removed += 1
-                        log.warning("Removed broken/empty cached HF symlink: %s", entry)
-                elif entry.is_file() and entry.stat().st_size == 0:
-                    entry.unlink()
-                    removed += 1
-                    log.warning("Removed 0-byte cached HF snapshot file: %s", entry)
-            except OSError as exc:
-                log.warning("Could not inspect/remove snapshot entry %s: %s", entry, exc)
+                        log.warning("Removed 0-byte cached HF snapshot file: %s", entry)
+                except OSError as exc:
+                    if _is_untrusted_mount_point_error(exc):
+                        log.debug(
+                            "Skipping HF snapshot entry blocked by RedirectionTrust: %s", entry
+                        )
+                        continue
+                    log.warning("Could not inspect/remove snapshot entry %s: %s", entry, exc)
 
     return removed
 
@@ -2663,31 +2862,47 @@ def _load_omnivoice(device: str, _allow_cpu_fallback: bool = True) -> bool:
 
         last_exc: Optional[Exception] = None
         repaired_cache_once = False
+        resolved_local_dir: Optional[str] = None
+        if not _is_local_model_path(checkpoint):
+            resolved_local_dir = _materialize_hf_snapshot_without_symlinks(checkpoint, revision)
         for idx, load_kw in enumerate(attempts):
             try:
                 call_kw = dict(load_kw)
-                if not _is_local_model_path(checkpoint):
+                load_target = resolved_local_dir or checkpoint
+                if not resolved_local_dir and not _is_local_model_path(checkpoint):
                     call_kw["revision"] = revision
                 call_kw = _pass_supported_kwargs(
                     OmniVoice.from_pretrained, call_kw, "OmniVoice"
                 )
                 try:
-                    _tts_model = OmniVoice.from_pretrained(checkpoint, **call_kw)
+                    _tts_model = OmniVoice.from_pretrained(load_target, **call_kw)
                 except Exception as load_exc:
                     if (
-                        not repaired_cache_once
+                        not resolved_local_dir
                         and not _is_local_model_path(checkpoint)
-                        and _is_incomplete_weight_error(str(load_exc))
+                        and (
+                            _is_incomplete_weight_error(str(load_exc))
+                            or _is_untrusted_mount_point_error(load_exc)
+                        )
                     ):
-                        repaired_cache_once = True
-                        removed = _repair_corrupt_hf_snapshot(checkpoint)
-                        if removed > 0:
-                            log.warning(
-                                "Removed %d empty/broken cached files for %s; retrying load/download once...",
-                                removed,
-                                checkpoint,
-                            )
-                            _tts_model = OmniVoice.from_pretrained(checkpoint, **call_kw)
+                        resolved_local_dir = _materialize_hf_snapshot_without_symlinks(
+                            checkpoint, revision
+                        )
+                        if resolved_local_dir:
+                            retry_kw = {k: v for k, v in call_kw.items() if k != "revision"}
+                            _tts_model = OmniVoice.from_pretrained(resolved_local_dir, **retry_kw)
+                        elif not repaired_cache_once:
+                            repaired_cache_once = True
+                            removed = _repair_corrupt_hf_snapshot(checkpoint)
+                            if removed > 0:
+                                log.warning(
+                                    "Removed %d empty/broken cached files for %s; retrying load/download once...",
+                                    removed,
+                                    checkpoint,
+                                )
+                                _tts_model = OmniVoice.from_pretrained(checkpoint, **call_kw)
+                            else:
+                                raise
                         else:
                             raise
                     else:
@@ -3044,6 +3259,20 @@ def _hf_cache_roots() -> List[Path]:
     return unique
 
 
+def _probe_cached_snapshot_file(
+    root: Path, repo_dir_name: str, rev: str, filename: str
+) -> Optional[Path]:
+    candidate = root / repo_dir_name / "snapshots" / rev / filename
+    try:
+        if candidate.is_file():
+            return candidate
+    except OSError as exc:
+        if _is_untrusted_mount_point_error(exc):
+            dst = _hf_resolved_cache_root(root) / repo_dir_name / rev / filename
+            return _materialize_file_without_symlink(candidate, dst)
+    return None
+
+
 def _find_cached_pinned_hf_file(
     repo_id: str,
     filename: str,
@@ -3061,13 +3290,16 @@ def _find_cached_pinned_hf_file(
     fallback_hits: List[Path] = []
     for root in _hf_cache_roots():
         snapshots = root / repo_dir_name / "snapshots"
-        if not snapshots.is_dir():
+        try:
+            if not snapshots.is_dir():
+                continue
+        except OSError:
             continue
-        exact = snapshots / revision / filename
-        if exact.is_file():
+        exact = _probe_cached_snapshot_file(root, repo_dir_name, revision, filename)
+        if exact is not None:
             exact_hits.append(exact)
-        fallback = snapshots / "main" / filename
-        if fallback.is_file():
+        fallback = _probe_cached_snapshot_file(root, repo_dir_name, "main", filename)
+        if fallback is not None:
             fallback_hits.append(fallback)
 
     for hit in exact_hits:

@@ -3297,3 +3297,105 @@ def test_hidden_subprocess_kwargs_matches_platform(monkeypatch):
     assert kw.get("creationflags", 0) & 0x08000000
     monkeypatch.setattr(sidecar.os, "name", "posix")
     assert sidecar._hidden_subprocess_kwargs() == {}
+
+
+def _make_winerror_448(path_str: str) -> OSError:
+    err = OSError(22, "The path cannot be traversed because it contains an untrusted mount point", path_str)
+    err.winerror = 448  # type: ignore[attr-defined]
+    return err
+
+
+def test_materialize_hf_snapshot_without_symlinks_resolves_winerror_448(
+    tmp_path, monkeypatch
+):
+    hub_dir = tmp_path / "hf" / "hub"
+    monkeypatch.setenv("HF_HUB_CACHE", str(hub_dir))
+    repo_dir = hub_dir / "models--k2-fsa--OmniVoice"
+    shared_blob = hub_dir / "blobs" / "21" / "real_weights_blob"
+    shared_blob.parent.mkdir(parents=True)
+    shared_blob.write_bytes(b"real-safetensors-data")
+
+    repo_blob = repo_dir / "blobs" / "sha_link"
+    repo_blob.parent.mkdir(parents=True)
+    snap_dir = repo_dir / "snapshots" / "rev_abc"
+    snap_dir.mkdir(parents=True)
+    snap_weight = snap_dir / "model.safetensors"
+
+    # Simulate chained relative symlinks without needing Windows symlink privilege in CI.
+    fake_links = {
+        os.path.normcase(os.path.abspath(str(snap_weight))): os.path.join("..", "..", "blobs", "sha_link"),
+        os.path.normcase(os.path.abspath(str(repo_blob))): os.path.join("..", "..", "blobs", "21", "real_weights_blob"),
+    }
+    real_stat = os.stat
+    real_islink = os.path.islink
+    real_readlink = os.readlink
+
+    def fake_islink(p):
+        return os.path.normcase(os.path.abspath(str(p))) in fake_links or real_islink(p)
+
+    def fake_readlink(p):
+        key = os.path.normcase(os.path.abspath(str(p)))
+        if key in fake_links:
+            return fake_links[key]
+        return real_readlink(p)
+
+    def fake_stat(p, *args, **kwargs):
+        key = os.path.normcase(os.path.abspath(str(p)))
+        if key in fake_links:
+            raise _make_winerror_448(str(p))
+        return real_stat(p, *args, **kwargs)
+
+    # Ensure os.walk sees snap_weight as a file entry.
+    snap_weight.write_bytes(b"stub")
+    monkeypatch.setattr(sidecar.os.path, "islink", fake_islink)
+    monkeypatch.setattr(sidecar.os, "readlink", fake_readlink)
+    monkeypatch.setattr(sidecar.os, "stat", fake_stat)
+
+    resolved = sidecar._materialize_hf_snapshot_without_symlinks("k2-fsa/OmniVoice", "rev_abc")
+    assert resolved is not None
+    out_file = Path(resolved) / "model.safetensors"
+    assert out_file.read_bytes() == b"real-safetensors-data"
+    assert "voxforge_resolved" in resolved
+
+    # _repair_corrupt_hf_snapshot must NOT delete symlinks blocked by WinError 448.
+    removed = sidecar._repair_corrupt_hf_snapshot("k2-fsa/OmniVoice")
+    assert removed == 0
+    assert real_stat(snap_weight).st_size == len(b"stub")
+
+
+def test_load_omnivoice_uses_materialized_dir_and_drops_revision(monkeypatch, tmp_path):
+    calls = []
+    local_dir = tmp_path / "voxforge_resolved" / "models--k2-fsa--OmniVoice" / "rev_abc"
+    local_dir.mkdir(parents=True)
+
+    class _FakeOmniVoice:
+        @staticmethod
+        def from_pretrained(model_path, **kwargs):
+            calls.append((model_path, dict(kwargs)))
+            if model_path == "k2-fsa/OmniVoice":
+                raise OSError(
+                    "Error no file named model.safetensors, or pytorch_model.bin, found in directory X"
+                )
+            return object()
+
+    fake_omnivoice = types.SimpleNamespace(OmniVoice=_FakeOmniVoice)
+    monkeypatch.setitem(sys.modules, "omnivoice", fake_omnivoice)
+    monkeypatch.setitem(
+        sys.modules,
+        "torch",
+        types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=lambda: False)),
+    )
+    monkeypatch.setattr(sidecar, "_is_local_model_path", lambda p: p == str(local_dir))
+    seq = iter([None, str(local_dir)])
+    monkeypatch.setattr(
+        sidecar, "_materialize_hf_snapshot_without_symlinks", lambda *_a, **_kw: next(seq)
+    )
+    monkeypatch.setattr(sidecar, "_repair_corrupt_hf_snapshot", lambda _r: 0)
+    monkeypatch.setenv("OMNIVOICE_CHECKPOINT", "k2-fsa/OmniVoice")
+
+    assert sidecar._load_omnivoice("cpu", _allow_cpu_fallback=False) is True
+    assert calls[0][0] == "k2-fsa/OmniVoice"
+    assert "revision" in calls[0][1]
+    assert calls[1][0] == str(local_dir)
+    assert "revision" not in calls[1][1]
+    assert sidecar._ACTIVE_MODEL_TAG.startswith("omnivoice:k2-fsa/OmniVoice:")

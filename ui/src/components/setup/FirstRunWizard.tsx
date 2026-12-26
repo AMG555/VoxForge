@@ -232,7 +232,7 @@ export const FirstRunWizard: React.FC = () => {
     }
     if (selectedProfile === 'full_cloning' && !licenseAcknowledged) {
       setInstallError(
-        'Acknowledge OmniVoice\u2019s CC-BY-NC (non-commercial) weight license terms before installing the Full PyTorch Sidecar profile.'
+        'Acknowledge OmniVoice\u2019s CC-BY-NC (non-commercial) weight license terms before installing Full Voice Cloning.'
       );
       return;
     }

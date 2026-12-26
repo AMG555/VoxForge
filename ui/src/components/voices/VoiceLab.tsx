@@ -161,6 +161,17 @@ function formatFriendlyCloneError(raw: string): {
 } {
   const low = raw.toLowerCase();
   if (
+    low.includes('winerror 448') ||
+    low.includes('untrusted mount point')
+  ) {
+    return {
+      summary:
+        'Windows blocked reading a cached model symlink. Restart the updated app so VoxForge can load the weights without symlinks, or enable instant Tone Match below.',
+      detail: raw,
+      suggestSetup: true,
+    };
+  }
+  if (
     low.includes('no file named model.safetensors') ||
     low.includes('no file named pytorch_model.bin') ||
     low.includes('safetensorserror')
@@ -333,6 +344,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const neuralBackendLabel = neuralSidecar?.backend
     ? `${neuralSidecar.backend}${neuralSidecar.device ? ` · ${String(neuralSidecar.device).toUpperCase()}` : ''}`
     : '';
+  const neuralDeviceDetail = (() => {
+    const formatted = neuralSidecar?.device_name ? formatDeviceLabel(neuralSidecar.device_name) : '';
+    if (!formatted) return '';
+    if (formatted.toLowerCase() === String(neuralSidecar?.device || '').toLowerCase()) return '';
+    return formatted;
+  })();
 
   useEffect(() => {
     refreshRuntimeStatus();
@@ -3684,7 +3701,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 const canStartIndic = Boolean(isIndicPrompt && runtimeStatus?.python_packages?.indicf5);
                 const canStartOmni = Boolean(runtimeStatus?.python_packages?.omnivoice);
                 const backendLabel = neuralBackendLabel || neuralSidecar?.backend || '';
-                const deviceName = neuralSidecar?.device_name ? ` (${formatDeviceLabel(neuralSidecar.device_name)})` : '';
+                const deviceName = neuralDeviceDetail ? ` (${neuralDeviceDetail})` : '';
                 if (neuralStarting) {
                   return (
                     <div className="px-3.5 py-2.5 rounded-lg bg-elevated border border-line text-xs flex flex-wrap items-center justify-between gap-2">
@@ -4961,7 +4978,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               {selectedVoice?.name} · {selectedVoice?.sample_rate_hz || 24000} Hz · {audioPrecision}-bit
               {selectedVoice?.engine_id === 'qwen3-tts'
                 ? neuralRunning && neuralReady
-                  ? ` · ${neuralBackendLabel || 'Neural'} Sidecar${neuralSidecar?.device_name ? ` (${formatDeviceLabel(neuralSidecar.device_name)})` : ''}`
+                  ? ` · ${neuralBackendLabel || 'Neural'} Sidecar${neuralDeviceDetail ? ` (${neuralDeviceDetail})` : ''}`
                   : neuralStarting
                   ? ' · Sidecar loading…'
                   : ' · Sidecar offline (fail-closed)'
@@ -5244,11 +5261,17 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   {neuralRunning && neuralReady && (
                     <div className="pt-1.5 border-t border-line/60 text-2xs font-mono text-content-secondary">
                       Neural sidecar ready: {neuralBackendLabel || neuralSidecar?.backend || 'unknown backend'}
-                      {neuralSidecar?.device_name ? ` · ${formatDeviceLabel(neuralSidecar.device_name)}` : ''} · {neuralSidecar?.cloning_capable ? 'neural cloning ready' : 'cloning unsupported by current backend'}
+                      {neuralDeviceDetail ? ` · ${neuralDeviceDetail}` : ''} · {neuralSidecar?.cloning_capable ? 'neural cloning ready' : 'cloning unsupported by current backend'}
                     </div>
                   )}
                   {neuralRunning && !neuralReady && neuralSidecar?.error && (() => {
                     const friendly = formatFriendlyCloneError(neuralSidecar.error);
+                    if (
+                      cloneError &&
+                      formatFriendlyCloneError(cloneError).summary === friendly.summary
+                    ) {
+                      return null;
+                    }
                     return (
                       <div className="pt-1.5 border-t border-line/60 text-2xs text-danger space-y-1">
                         <div className="flex flex-wrap items-center justify-between gap-2">

@@ -6,6 +6,19 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.8] — 2026-12-26
+
+### Fixed
+- **Windows RedirectionTrust (`WinError 448`) HuggingFace cache loading**: added pure `os.readlink`/`normpath` symlink resolution and zero-extra-byte NTFS hardlink snapshot materialization (`<hf_home>/voxforge_resolved/models--<org>--<repo>/<rev>/`, cross-volume copy fallback) in `scripts/neural_sidecar.py` so `k2-fsa/OmniVoice` and pinned single-file downloads (IndicF5) load cleanly when Windows enforces `ProcessRedirectionTrustPolicy = 1` on the desktop process and its child Python sidecar (without weakening OS security mitigations or deleting healthy cached symlinks).
+- **Non-destructive HF repair & legacy cache env var**: updated `_repair_corrupt_hf_snapshot()` to walk snapshots with `followlinks=False` and skip `WinError 448` entries; `_resolve_hf_hub_cache_dir()` now honors `HUGGINGFACE_HUB_CACHE` alongside `HF_HUB_CACHE` / `HF_HOME`.
+- **OpenAI ASR port auto-discovery hijack**: updated `crates/voxforge-asr/src/openai.rs` to verify HTTP `200` `GET /v1/models` JSON (`object == "list"` + `data` array) instead of bare TCP connect on `:8000`, preventing unrelated local servers from being adopted as `openai-asr`.
+- **Setup & Clone Studio polish**: replaced remaining `"Full PyTorch Sidecar profile"` validation text with `"Full Voice Cloning"` (`FirstRunWizard.tsx`), suppressed duplicate red error banner when `cloneError` matches the sidecar error summary, added friendly `WinError 448` guidance, and removed duplicate `CPU · CPU` device label in `VoiceLab.tsx`.
+
+### Changed
+- Version `0.14.8` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.7] — 2026-12-26
 
 ### Fixed
