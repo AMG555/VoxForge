@@ -16,12 +16,14 @@ use crate::routes::license_gate::{
     runtime_license_acknowledgment_problem, runtime_profile_license,
 };
 use crate::routes::system::{
-    check_command_exists, probe_python_executable, probe_python_packages, suppress_console_window,
-    PythonPackagesStatus,
+    check_command_exists, probe_python_executable_detailed, probe_python_packages,
+    suppress_console_window, PythonPackagesStatus,
 };
 use crate::state::AppState;
 
 const MAX_LOG_LINES: usize = 250;
+static UV_PYTHON_DIR_CACHE: OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+    OnceLock::new();
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DesktopConfig {
@@ -80,6 +82,10 @@ pub struct SetupStatusResponse {
     pub default_runtime_dir: String,
     pub managed_venv_python: Option<String>,
     pub managed_venv_ready: bool,
+    /// Actionable diagnostic when a managed runtime Python existed but could
+    /// not be repaired/started and resolution fell back to another interpreter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub python_warning: Option<String>,
     pub uv_available: bool,
     pub uv_path: Option<String>,
     pub disk_available_bytes: u64,
@@ -294,6 +300,617 @@ pub fn resolve_managed_python(cfg: &DesktopConfig) -> Option<PathBuf> {
         }
     }
     None
+}
+
+fn find_version_in_text(text: &str) -> Option<(u32, u32, Option<u32>)> {
+    let mut token = String::new();
+    let mut tokens = Vec::new();
+    for ch in text.chars() {
+        if ch.is_ascii_digit() || ch == '.' {
+            token.push(ch);
+        } else if !token.is_empty() {
+            tokens.push(std::mem::take(&mut token));
+        }
+    }
+    if !token.is_empty() {
+        tokens.push(token);
+    }
+    for token in tokens {
+        let parts: Vec<&str> = token.trim_matches('.').split('.').collect();
+        if parts.len() >= 2 {
+            if let (Ok(major), Ok(minor)) = (parts[0].parse::<u32>(), parts[1].parse::<u32>()) {
+                let patch = parts.get(2).and_then(|p| p.parse::<u32>().ok());
+                return Some((major, minor, patch));
+            }
+        }
+    }
+    None
+}
+
+fn normalize_path_for_compare(path: &Path) -> String {
+    strip_windows_verbatim_prefix(&path.to_string_lossy())
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
+#[cfg(windows)]
+fn path_is_reparse_point(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    std::fs::symlink_metadata(path)
+        .map(|meta| meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn path_is_reparse_point(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+/// True when `path` itself or one of its ancestors is a junction/symlink.
+/// Under Windows RedirectionTrust, junctions such as uv's
+/// `cpython-X.Y-windows-x86_64-none` aliases are untraversable. Short-name
+/// (8.3) aliases can make `canonicalize()` differ without any reparse point,
+/// so callers must not treat a canonical-path mismatch as a junction.
+fn path_has_reparse_in_chain(path: &Path) -> bool {
+    let mut current = Some(path);
+    while let Some(candidate) = current {
+        if path_is_reparse_point(candidate) {
+            return true;
+        }
+        current = candidate.parent();
+    }
+    false
+}
+
+fn parse_pyvenv_cfg(raw: &str) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some((key, value)) = trimmed.split_once('=') {
+            map.insert(key.trim().to_ascii_lowercase(), value.trim().to_string());
+        }
+    }
+    map
+}
+
+fn venv_dir_for_python(py: &Path) -> Option<&Path> {
+    let scripts = py.parent()?;
+    scripts.parent()
+}
+
+/// Detect a venv that was created by uv and will fail inside a Windows
+/// RedirectionTrust process. The uv `python.exe` is a small trampoline with a
+/// junction path baked in; CPython's own venv launcher does not have this
+/// problem.
+pub fn detect_venv_repair_reason(py: &Path) -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let venv_dir = venv_dir_for_python(py)?;
+    let cfg_path = venv_dir.join("pyvenv.cfg");
+    let raw = std::fs::read_to_string(&cfg_path).ok()?;
+    let cfg = parse_pyvenv_cfg(&raw);
+    let mut reasons = Vec::new();
+    if let Some(uv) = cfg.get("uv").filter(|v| !v.is_empty()) {
+        reasons.push(format!("uv-created venv (uv {uv})"));
+    }
+    if let Some(home) = cfg.get("home").filter(|v| !v.is_empty()) {
+        if path_has_reparse_in_chain(Path::new(home)) {
+            reasons.push(format!("base home '{home}' is a junction/reparse point"));
+        }
+    }
+    if cfg.contains_key("version_info") && !cfg.contains_key("version") {
+        reasons.push("uv-style pyvenv.cfg".to_string());
+    }
+    if let Ok(meta) = std::fs::metadata(py) {
+        let home_has_uv = cfg
+            .get("home")
+            .map(|h| h.to_ascii_lowercase().contains("\\uv\\") || h.contains("/uv/"))
+            .unwrap_or(false);
+        if home_has_uv && meta.len() < 64 * 1024 {
+            reasons.push(format!(
+                "launcher {} is a {} byte uv trampoline",
+                py.display(),
+                meta.len()
+            ));
+        }
+    }
+    if reasons.is_empty() {
+        None
+    } else {
+        Some(reasons.join("; "))
+    }
+}
+
+async fn uv_python_install_dirs(uv_exe: Option<&str>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(v) = std::env::var("UV_PYTHON_INSTALL_DIR") {
+        let trimmed = v.trim();
+        if !trimmed.is_empty() {
+            dirs.push(PathBuf::from(trimmed));
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            if !appdata.trim().is_empty() {
+                dirs.push(PathBuf::from(appdata).join("uv").join("python"));
+            }
+        }
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            if !local.trim().is_empty() {
+                dirs.push(PathBuf::from(local).join("uv").join("python"));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+            if !xdg.trim().is_empty() {
+                dirs.push(PathBuf::from(xdg).join("uv").join("python"));
+            }
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            if !home.trim().is_empty() {
+                dirs.push(
+                    PathBuf::from(home)
+                        .join(".local")
+                        .join("share")
+                        .join("uv")
+                        .join("python"),
+                );
+            }
+        }
+    }
+    if let Some(uv) = uv_exe {
+        let uv_cache = UV_PYTHON_DIR_CACHE
+            .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+        let cached = uv_cache
+            .lock()
+            .ok()
+            .and_then(|guard| guard.get(uv).cloned());
+        if let Some(path) = cached {
+            dirs.push(PathBuf::from(path));
+        } else {
+            let mut cmd = tokio::process::Command::new(uv);
+            suppress_console_window(&mut cmd);
+            if let Ok(Ok(out)) =
+                tokio::time::timeout(Duration::from_secs(3), cmd.args(["python", "dir"]).output())
+                    .await
+            {
+                if out.status.success() {
+                    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if !path.is_empty() {
+                        if let Ok(mut guard) = uv_cache.lock() {
+                            guard.insert(uv.to_string(), path.clone());
+                        }
+                        dirs.push(PathBuf::from(path));
+                    }
+                }
+            }
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    dirs.retain(|d| seen.insert(normalize_path_for_compare(d)));
+    dirs
+}
+
+fn canonical_python_in_dir(dir: &Path) -> Option<PathBuf> {
+    if cfg!(windows) {
+        let exe = dir.join("python.exe");
+        exe.is_file().then_some(exe)
+    } else {
+        for name in ["bin/python3", "bin/python"] {
+            let exe = dir.join(name);
+            if exe.is_file() {
+                return Some(exe);
+            }
+        }
+        None
+    }
+}
+
+/// `(python executable, (major, minor, patch))` for a canonical CPython base install.
+type CanonicalPythonBase = (PathBuf, (u32, u32, Option<u32>));
+
+fn scan_canonical_python_bases(
+    dirs: &[PathBuf],
+    wanted: Option<(u32, u32)>,
+) -> Vec<CanonicalPythonBase> {
+    let mut found: Vec<CanonicalPythonBase> = Vec::new();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() || path_is_reparse_point(&path) {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !name.starts_with("cpython-") {
+                continue;
+            }
+            let Some(version) = find_version_in_text(name) else {
+                continue;
+            };
+            if let Some((maj, min)) = wanted {
+                if version.0 != maj || version.1 != min {
+                    continue;
+                }
+            }
+            let Some(exe) = canonical_python_in_dir(&path) else {
+                continue;
+            };
+            if cfg!(windows)
+                && !path
+                    .join("Lib")
+                    .join("venv")
+                    .join("scripts")
+                    .join("nt")
+                    .join("python.exe")
+                    .is_file()
+            {
+                continue;
+            }
+            if !path_has_reparse_in_chain(&exe) {
+                found.push((exe, version));
+            }
+        }
+    }
+    // Prefer exact/highest patch versions.
+    found.sort_by_key(|a| std::cmp::Reverse(a.1));
+    found.dedup_by(|a, b| normalize_path_for_compare(&a.0) == normalize_path_for_compare(&b.0));
+    found
+}
+
+async fn probe_base_python_candidate(exe: &str) -> Result<PathBuf, String> {
+    let mut cmd = tokio::process::Command::new(exe);
+    suppress_console_window(&mut cmd);
+    let out = tokio::time::timeout(
+        Duration::from_secs(5),
+        cmd.args([
+            "-c",
+            "import sys; print(getattr(sys, '_base_executable', sys.executable))",
+        ])
+        .output(),
+    )
+    .await
+    .map_err(|_| format!("Timed out querying base interpreter from '{exe}'"))?
+    .map_err(|e| format!("Failed to launch '{exe}': {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "'{exe}' failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let line = raw
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .ok_or_else(|| format!("'{exe}' did not report a base interpreter path"))?;
+    let path = PathBuf::from(strip_windows_verbatim_prefix(line));
+    if !path.is_file() {
+        return Err(format!(
+            "Reported base interpreter '{}' does not exist.",
+            path.display()
+        ));
+    }
+    let resolved = std::fs::canonicalize(&path).unwrap_or(path);
+    Ok(PathBuf::from(strip_windows_verbatim_prefix(
+        &resolved.to_string_lossy(),
+    )))
+}
+
+pub(crate) async fn read_python_version_detailed(exe: &str) -> Result<String, String> {
+    let mut cmd = tokio::process::Command::new(exe);
+    suppress_console_window(&mut cmd);
+    let out = tokio::time::timeout(Duration::from_secs(3), cmd.arg("--version").output())
+        .await
+        .map_err(|_| format!("Timed out waiting for '{exe} --version' to start"))?
+        .map_err(|e| format!("Failed to launch '{exe}': {e}"))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if !out.status.success() {
+        let detail = if !stderr.is_empty() { stderr } else { stdout };
+        return Err(format!(
+            "'{exe} --version' exited with {}{}",
+            out.status,
+            if detail.is_empty() {
+                String::new()
+            } else {
+                format!(": {detail}")
+            }
+        ));
+    }
+    let ver = if stdout.is_empty() { stderr } else { stdout };
+    if ver.is_empty() {
+        return Err(format!("'{exe} --version' produced no output"));
+    }
+    Ok(ver)
+}
+
+async fn resolve_repair_base_python(
+    py: &Path,
+    hint: Option<&str>,
+    uv_exe: Option<&str>,
+) -> Result<PathBuf, String> {
+    let wanted = hint.and_then(find_version_in_text);
+    let major_minor = wanted.map(|(a, b, _)| (a, b));
+
+    if let Some(cfg_home) = venv_dir_for_python(py)
+        .and_then(|dir| std::fs::read_to_string(dir.join("pyvenv.cfg")).ok())
+        .and_then(|raw| parse_pyvenv_cfg(&raw).get("home").cloned())
+    {
+        let home_path = PathBuf::from(strip_windows_verbatim_prefix(&cfg_home));
+        if !path_has_reparse_in_chain(&home_path) {
+            let Some(version) = find_version_in_text(&cfg_home) else {
+                // fall through to directory scan
+                return resolve_repair_base_from_scan(py, major_minor, uv_exe, wanted).await;
+            };
+            let matches = major_minor
+                .map(|(a, b)| version.0 == a && version.1 == b)
+                .unwrap_or(true);
+            if matches {
+                let Some(exe) = canonical_python_in_dir(&home_path) else {
+                    return resolve_repair_base_from_scan(py, major_minor, uv_exe, wanted).await;
+                };
+                if cfg!(windows)
+                    && !home_path
+                        .join("Lib")
+                        .join("venv")
+                        .join("scripts")
+                        .join("nt")
+                        .join("python.exe")
+                        .is_file()
+                {
+                    return resolve_repair_base_from_scan(py, major_minor, uv_exe, wanted).await;
+                }
+                return Ok(exe);
+            }
+        }
+    }
+    resolve_repair_base_from_scan(py, major_minor, uv_exe, wanted).await
+}
+
+async fn resolve_repair_base_from_scan(
+    py: &Path,
+    major_minor: Option<(u32, u32)>,
+    uv_exe: Option<&str>,
+    exact_hint: Option<(u32, u32, Option<u32>)>,
+) -> Result<PathBuf, String> {
+    let mut dirs = uv_python_install_dirs(uv_exe).await;
+    if let Some(parent) = venv_dir_for_python(py)
+        .and_then(|dir| std::fs::read_to_string(dir.join("pyvenv.cfg")).ok())
+        .and_then(|raw| parse_pyvenv_cfg(&raw).get("home").cloned())
+        .and_then(|h| {
+            PathBuf::from(strip_windows_verbatim_prefix(&h))
+                .parent()
+                .map(Path::to_path_buf)
+        })
+    {
+        dirs.push(parent);
+    }
+    let candidates = scan_canonical_python_bases(&dirs, major_minor);
+    if let Some((exe, _)) = candidates
+        .iter()
+        .find(|(_, version)| {
+            exact_hint
+                .map(|(a, b, c)| {
+                    version.0 == a && version.1 == b && (c.is_none() || version.2 == c)
+                })
+                .unwrap_or(true)
+        })
+        .or_else(|| candidates.first())
+    {
+        return Ok(exe.clone());
+    }
+    Err(format!(
+        "No canonical CPython {} base interpreter was found to repair {}; install Python 3.11 or run uv python install 3.11 outside VoxForge, then retry.",
+        major_minor
+            .map(|(a, b)| format!("{a}.{b}"))
+            .unwrap_or_else(|| "3.11".to_string()),
+        py.display()
+    ))
+}
+
+#[cfg(windows)]
+fn apply_windows_venv_repair_sync(
+    py: &Path,
+    base_py: &Path,
+    hint: Option<&str>,
+    cfg: &std::collections::HashMap<String, String>,
+) -> Result<(PathBuf, String), String> {
+    let venv_dir = venv_dir_for_python(py)
+        .ok_or_else(|| format!("Cannot locate venv directory for {}", py.display()))?;
+    let cfg_path = venv_dir.join("pyvenv.cfg");
+    let base_dir = base_py
+        .parent()
+        .ok_or_else(|| format!("Base Python has no parent directory: {}", base_py.display()))?;
+    let launcher_src = base_dir
+        .join("Lib")
+        .join("venv")
+        .join("scripts")
+        .join("nt")
+        .join("python.exe");
+    if !launcher_src.is_file() {
+        return Err(format!(
+            "CPython venv launcher template not found at {}; cannot repair {}.",
+            launcher_src.display(),
+            py.display()
+        ));
+    }
+    let launcher_w_src = launcher_src.with_file_name("pythonw.exe");
+    std::fs::copy(&launcher_src, py).map_err(|e| {
+        format!(
+            "Failed copying CPython venv launcher {} -> {}: {e}",
+            launcher_src.display(),
+            py.display()
+        )
+    })?;
+    if launcher_w_src.is_file() {
+        if let Some(parent) = py.parent() {
+            let target_w = parent.join("pythonw.exe");
+            if let Err(e) = std::fs::copy(&launcher_w_src, &target_w) {
+                return Err(format!(
+                    "Failed copying CPython venv launcher {} -> {}: {e}",
+                    launcher_w_src.display(),
+                    target_w.display()
+                ));
+            }
+        }
+    }
+    let version_text = hint
+        .map(str::to_string)
+        .or_else(|| {
+            find_version_in_text(&base_py.to_string_lossy()).map(|(a, b, c)| match c {
+                Some(c) => format!("{a}.{b}.{c}"),
+                None => format!("{a}.{b}"),
+            })
+        })
+        .unwrap_or_else(|| "3.11".to_string());
+    let include_site = cfg
+        .get("include-system-site-packages")
+        .cloned()
+        .unwrap_or_else(|| "false".to_string());
+    let base_text = strip_windows_verbatim_prefix(&base_dir.to_string_lossy());
+    let cfg_text = format!(
+        "home = {base_text}\r\nimplementation = CPython\r\nversion = {version_text}\r\ninclude-system-site-packages = {include_site}\r\n"
+    );
+    std::fs::write(&cfg_path, cfg_text)
+        .map_err(|e| format!("Failed writing repaired {}: {e}", cfg_path.display()))?;
+    Ok((base_dir.to_path_buf(), version_text))
+}
+
+/// Replace a uv-created Windows venv launcher with CPython's own launcher and
+/// repoint `pyvenv.cfg` at the real (non-junction) base interpreter. Existing
+/// installed packages under `.venv/Lib/site-packages` are preserved.
+pub async fn repair_venv_python_if_needed(
+    py: &Path,
+    uv_exe: Option<&str>,
+) -> Result<Option<String>, String> {
+    let Some(reason) = detect_venv_repair_reason(py) else {
+        return Ok(None);
+    };
+    #[cfg(not(windows))]
+    {
+        let _ = uv_exe;
+        return Err(format!(
+            "Venv repair requested on unsupported platform ({reason}) for {}",
+            py.display()
+        ));
+    }
+    #[cfg(windows)]
+    {
+        let venv_dir = venv_dir_for_python(py)
+            .ok_or_else(|| format!("Cannot locate venv directory for {}", py.display()))?;
+        let cfg_path = venv_dir.join("pyvenv.cfg");
+        let raw = std::fs::read_to_string(&cfg_path)
+            .map_err(|e| format!("Failed reading {}: {e}", cfg_path.display()))?;
+        let cfg = parse_pyvenv_cfg(&raw);
+        let hint = cfg
+            .get("version_info")
+            .or_else(|| cfg.get("version"))
+            .cloned()
+            .or_else(|| {
+                find_version_in_text(&raw).map(|(a, b, c)| match c {
+                    Some(c) => format!("{a}.{b}.{c}"),
+                    None => format!("{a}.{b}"),
+                })
+            });
+        let base_py = resolve_repair_base_python(py, hint.as_deref(), uv_exe).await?;
+        let (base_dir, _) = apply_windows_venv_repair_sync(py, &base_py, hint.as_deref(), &cfg)?;
+        let py_str = py.to_string_lossy().to_string();
+        match read_python_version_detailed(&py_str).await {
+            Ok(version) => Ok(Some(format!(
+                "repaired {reason} using canonical CPython base {} ({version})",
+                base_dir.display()
+            ))),
+            Err(err) => Err(format!(
+                "Replaced {reason} with CPython launcher for {}, but '{}' still failed: {err}",
+                base_dir.display(),
+                py.display()
+            )),
+        }
+    }
+}
+
+async fn resolve_provision_base_python(
+    uv_exe: Option<&str>,
+    custom_python: Option<&str>,
+) -> Result<PathBuf, String> {
+    if let Some(custom) = custom_python.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Ok(base) = probe_base_python_candidate(custom).await {
+            append_log(format!(
+                "Using requested Python base interpreter: {}",
+                base.display()
+            ))
+            .await;
+            return Ok(base);
+        }
+    }
+    let wanted = Some((3u32, 11u32));
+    let dirs = uv_python_install_dirs(uv_exe).await;
+    let candidates = scan_canonical_python_bases(&dirs, wanted);
+    if let Some((exe, version)) = candidates.first() {
+        append_log(format!(
+            "Found real CPython {}.{}{} base interpreter at {}",
+            version.0,
+            version.1,
+            version.2.map(|p| format!(".{p}")).unwrap_or_default(),
+            exe.display()
+        ))
+        .await;
+        return Ok(exe.clone());
+    }
+    if let Some(uv) = uv_exe {
+        append_log("No real Python 3.11 base found; running 'uv python install 3.11'...").await;
+        if let Err(err) = run_logged_command(uv, &["python", "install", "3.11"], &[]).await {
+            append_log(format!(
+                "uv python install reported an error ({err}); scanning for a downloaded real CPython directory anyway..."
+            ))
+            .await;
+        }
+        let dirs = uv_python_install_dirs(uv_exe).await;
+        let candidates = scan_canonical_python_bases(&dirs, wanted);
+        if let Some((exe, version)) = candidates.first() {
+            append_log(format!(
+                "Using downloaded real CPython {}.{}{} base interpreter at {}",
+                version.0,
+                version.1,
+                version.2.map(|p| format!(".{p}")).unwrap_or_default(),
+                exe.display()
+            ))
+            .await;
+            return Ok(exe.clone());
+        }
+    }
+    let fallback_candidates: &[&str] = if cfg!(windows) {
+        &["python", "python3", "py"]
+    } else {
+        &["python3", "python"]
+    };
+    for cand in fallback_candidates {
+        if let Ok(base) = probe_base_python_candidate(cand).await {
+            append_log(format!(
+                "Falling back to system Python base interpreter at {}",
+                base.display()
+            ))
+            .await;
+            return Ok(base);
+        }
+    }
+    Err("No usable Python base interpreter found. Install Python 3.11 (or let uv download it) and retry setup.".to_string())
 }
 
 /// Apply persisted managed Python path so all Rust engines (`Piper`, sidecars, Whisper) pick it up automatically.
@@ -583,13 +1200,22 @@ pub async fn get_setup_status(State(state): State<AppState>) -> Json<SetupStatus
     let cfg = load_desktop_config();
     let rt_dir = PathBuf::from(&cfg.runtime_dir);
     let venv_py = venv_python_path(&rt_dir);
-    let managed_venv_ready = venv_py.is_file();
 
-    let (uv_path, active_py, discovered_pythons) = tokio::join!(
-        find_uv_executable(),
-        probe_python_executable(),
-        discover_python_interpreters(&rt_dir),
-    );
+    // Resolve (and if needed repair) the active interpreter before probing
+    // packages so a broken uv trampoline never makes setup look complete while
+    // silently reporting packages from a CPU-only system Python.
+    let python_resolution = probe_python_executable_detailed().await;
+    let active_py = python_resolution.executable.clone();
+    let python_warning = python_resolution.warning.clone();
+    let managed_venv_ready = if venv_py.is_file() {
+        read_python_version_detailed(&venv_py.to_string_lossy())
+            .await
+            .is_ok()
+    } else {
+        false
+    };
+    let (uv_path, discovered_pythons) =
+        tokio::join!(find_uv_executable(), discover_python_interpreters(&rt_dir),);
     let installed_packages = probe_python_packages(active_py.as_deref()).await;
     let installed_model_files = state.model_catalog.list_installed_ids().await;
     let (disk_available_bytes, disk_total_bytes) = query_disk_space_for_path(&rt_dir);
@@ -599,6 +1225,7 @@ pub async fn get_setup_status(State(state): State<AppState>) -> Json<SetupStatus
         default_runtime_dir: default_runtime_dir().to_string_lossy().to_string(),
         managed_venv_python: managed_venv_ready.then(|| venv_py.to_string_lossy().to_string()),
         managed_venv_ready,
+        python_warning,
         uv_available: uv_path.is_some(),
         uv_path,
         disk_available_bytes,
@@ -743,20 +1370,51 @@ pub async fn probe_python_handler(Json(req): Json<ProbePythonRequest>) -> Json<V
         }));
     }
 
-    match read_python_version(trimmed).await {
-        Some(version) => {
+    let repair_reason = detect_venv_repair_reason(Path::new(trimmed));
+    let mut repaired: Option<String> = None;
+    let mut version_result = read_python_version_detailed(trimmed).await;
+    if version_result.is_err() || repair_reason.is_some() {
+        match repair_venv_python_if_needed(Path::new(trimmed), None).await {
+            Ok(Some(detail)) => {
+                repaired = Some(detail);
+                if version_result.is_err() {
+                    version_result = read_python_version_detailed(trimmed).await;
+                }
+            }
+            Ok(None) => {}
+            Err(err) => {
+                if let Err(base_error) = &version_result {
+                    return Json(json!({
+                        "valid": false,
+                        "path": trimmed,
+                        "error": format!(
+                            "Selected Python could not run and automatic venv repair failed. {err} (probe error: {base_error})"
+                        ),
+                    }));
+                }
+                repaired = Some(format!(
+                    "Interpreter works but automatic Windows venv hardening failed: {err}"
+                ));
+            }
+        }
+    }
+    match version_result {
+        Ok(version) => {
             let packages = probe_python_packages(Some(trimmed)).await;
             Json(json!({
                 "valid": true,
                 "path": trimmed,
                 "version": version,
                 "packages": packages,
+                "repaired": repaired,
             }))
         }
-        None => Json(json!({
+        Err(probe_error) => Json(json!({
             "valid": false,
             "path": trimmed,
-            "error": "Selected file did not respond as a valid Python interpreter."
+            "error": format!(
+                "Selected file did not respond as a valid Python interpreter: {probe_error}"
+            ),
         })),
     }
 }
@@ -1189,37 +1847,49 @@ async fn execute_install_pipeline(
             return Err("Installation cancelled by user.".to_string());
         }
 
-        // Step 3: Create isolated Python 3.11 virtual environment
+        // Step 3: Create/repair isolated Python 3.11 virtual environment.
+        // Always create new venvs with CPython's `-m venv` from a canonical
+        // (non-junction) base interpreter. uv's Windows venv trampolines embed a
+        // junction alias that Windows RedirectionTrust blocks in desktop apps.
         update_step("creating_venv", "running", None, 44).await;
         let venv_dir = runtime_dir.join(".venv");
         let venv_py = venv_python_path(&runtime_dir);
+        if venv_py.is_file() {
+            match repair_venv_python_if_needed(&venv_py, uv_exe.as_deref()).await {
+                Ok(Some(detail)) => {
+                    append_log(format!(
+                        "Repaired existing managed venv Python ({}).",
+                        detail
+                    ))
+                    .await;
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    append_log(format!(
+                        "Existing managed venv could not be repaired automatically: {err}"
+                    ))
+                    .await;
+                    return Err(format!(
+                        "Existing virtual environment at {} is not usable: {err}",
+                        venv_py.display()
+                    ));
+                }
+            }
+        }
         if !venv_py.is_file() {
             let venv_str = venv_dir.to_string_lossy().to_string();
-            if let Some(ref uv) = uv_exe {
-                let py_spec = custom_python
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or("3.11");
-                append_log(format!(
-                    "Creating isolated venv at {venv_str} (Python {py_spec})..."
-                ))
-                .await;
-                run_logged_command(uv, &["venv", &venv_str, "--python", py_spec, "--seed"], &[])
-                    .await?;
-            } else {
-                let fallback_py = custom_python
-                    .clone()
-                    .or_else(|| {
-                        if cfg!(windows) {
-                            Some("python".to_string())
-                        } else {
-                            Some("python3".to_string())
-                        }
-                    })
-                    .unwrap_or_else(|| "python".to_string());
-                append_log(format!("Creating Python venv using {fallback_py}...")).await;
-                run_logged_command(&fallback_py, &["-m", "venv", &venv_str], &[]).await?;
-            }
+            let base_py = resolve_provision_base_python(uv_exe.as_deref(), custom_python.as_deref())
+                .await
+                .map_err(|err| {
+                    format!("Failed locating canonical Python 3.11 base interpreter: {err}")
+                })?;
+            let base_py_str = base_py.to_string_lossy().to_string();
+            append_log(format!(
+                "Creating isolated CPython venv at {venv_str} using real base interpreter {}...",
+                base_py.display()
+            ))
+            .await;
+            run_logged_command(&base_py_str, &["-m", "venv", &venv_str], &[]).await?;
         } else {
             append_log(format!(
                 "Reusing existing venv Python: {}",
@@ -1230,6 +1900,13 @@ async fn execute_install_pipeline(
         if !venv_py.is_file() {
             return Err(format!(
                 "Virtual environment Python missing after creation: {}",
+                venv_py.display()
+            ));
+        }
+        if let Err(err) = read_python_version_detailed(venv_py.to_string_lossy().as_ref()).await
+        {
+            return Err(format!(
+                "Managed virtual environment Python at {} failed to launch after provisioning: {err}",
                 venv_py.display()
             ));
         }
@@ -1635,6 +2312,226 @@ mod tests {
         assert!(!runtime_dir_has_traversal("C:/data/voxforge/runtime"));
         assert!(!runtime_dir_has_traversal("./runtime"));
         assert!(!runtime_dir_has_traversal("runtime"));
+    }
+
+    #[test]
+    fn test_find_version_and_pyvenv_cfg_parsing() {
+        assert_eq!(find_version_in_text("3.11.15"), Some((3, 11, Some(15))));
+        assert_eq!(
+            find_version_in_text("Python 3.12.13\n"),
+            Some((3, 12, Some(13)))
+        );
+        assert_eq!(
+            find_version_in_text("cpython-3.11-windows-x86_64-none"),
+            Some((3, 11, None))
+        );
+        assert_eq!(find_version_in_text("no digits here"), None);
+
+        let cfg = parse_pyvenv_cfg(
+            "home = C:\\Python311\r\nuv = 0.11.21\r\n# comment\r\nversion_info = 3.11.15\n",
+        );
+        assert_eq!(cfg.get("home").map(String::as_str), Some("C:\\Python311"));
+        assert_eq!(cfg.get("uv").map(String::as_str), Some("0.11.21"));
+        assert_eq!(cfg.get("version_info").map(String::as_str), Some("3.11.15"));
+    }
+
+    #[test]
+    fn test_detect_venv_repair_reason_flags_uv_and_accepts_cpython_venv() {
+        let tmp = std::env::temp_dir().join(format!(
+            "voxforge_venv_reason_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let uv_venv = tmp.join("uv-venv");
+        let uv_scripts = uv_venv.join("Scripts");
+        std::fs::create_dir_all(&uv_scripts).unwrap();
+        let uv_py = uv_scripts.join(if cfg!(windows) {
+            "python.exe"
+        } else {
+            "python"
+        });
+        std::fs::write(&uv_py, b"stub").unwrap();
+        let fake_home = tmp
+            .join("uv")
+            .join("python")
+            .join("cpython-3.11-windows-x86_64-none");
+        std::fs::write(
+            uv_venv.join("pyvenv.cfg"),
+            format!(
+                "home = {}\r\nimplementation = CPython\r\nuv = 0.11.21\r\nversion_info = 3.11.15\r\n",
+                fake_home.display()
+            ),
+        )
+        .unwrap();
+
+        let reason = detect_venv_repair_reason(&uv_py);
+        if cfg!(windows) {
+            let reason = reason.expect("uv venv must be flagged for repair");
+            assert!(reason.contains("uv-created venv"), "{reason}");
+            assert!(reason.contains("uv-style pyvenv.cfg"), "{reason}");
+        } else {
+            assert!(reason.is_none());
+        }
+
+        let cpython_venv = tmp.join("cpython-venv");
+        let cpython_scripts = cpython_venv.join(if cfg!(windows) { "Scripts" } else { "bin" });
+        std::fs::create_dir_all(&cpython_scripts).unwrap();
+        let cpython_py = cpython_scripts.join(if cfg!(windows) {
+            "python.exe"
+        } else {
+            "python"
+        });
+        std::fs::write(&cpython_py, b"stub").unwrap();
+        let real_home = tmp.join("cpython-base");
+        std::fs::create_dir_all(&real_home).unwrap();
+        std::fs::write(
+            cpython_venv.join("pyvenv.cfg"),
+            format!(
+                "home = {}\r\nimplementation = CPython\r\nversion = 3.11.15\r\ninclude-system-site-packages = false\r\n",
+                real_home.display()
+            ),
+        )
+        .unwrap();
+        assert!(
+            detect_venv_repair_reason(&cpython_py).is_none(),
+            "standard CPython venv must not be rewritten"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_scan_canonical_python_bases_picks_real_requested_version() {
+        let tmp = std::env::temp_dir().join(format!(
+            "voxforge_pybase_scan_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let install_dir = tmp.join("python");
+        let make_base = |dir_name: &str, exe_rel: &str| {
+            let base = install_dir.join(dir_name);
+            let exe = base.join(exe_rel);
+            std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            std::fs::write(&exe, b"stub").unwrap();
+            if cfg!(windows) {
+                let launcher = base
+                    .join("Lib")
+                    .join("venv")
+                    .join("scripts")
+                    .join("nt")
+                    .join("python.exe");
+                std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+                std::fs::write(&launcher, b"launcher").unwrap();
+            }
+        };
+        let exe_rel = if cfg!(windows) {
+            "python.exe"
+        } else {
+            "bin/python3"
+        };
+        make_base("cpython-3.11.15-windows-x86_64-none", exe_rel);
+        make_base("cpython-3.12.13-windows-x86_64-none", exe_rel);
+        if cfg!(windows) {
+            let incomplete = install_dir.join("cpython-3.11.2-windows-x86_64-none");
+            std::fs::create_dir_all(&incomplete).unwrap();
+            std::fs::write(incomplete.join("python.exe"), b"stub").unwrap();
+        }
+
+        let found = scan_canonical_python_bases(std::slice::from_ref(&install_dir), Some((3, 11)));
+        assert_eq!(
+            found.len(),
+            1,
+            "expected only the complete 3.11 base: {found:?}"
+        );
+        assert_eq!(found[0].1, (3, 11, Some(15)));
+        assert!(found[0].0.ends_with(exe_rel));
+
+        let any = scan_canonical_python_bases(&[install_dir], None);
+        assert_eq!(any.len(), 2);
+        assert_eq!(any[0].1 .0, 3);
+        assert!(any.iter().any(|(_, v)| (v.0, v.1) == (3, 12)));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_windows_venv_repair_rewrites_launchers_and_cfg_preserves_packages() {
+        let tmp = std::env::temp_dir().join(format!(
+            "voxforge_venv_repair_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let base = tmp.join("cpython-3.11.15-windows-x86_64-none");
+        let base_launcher = base.join("Lib").join("venv").join("scripts").join("nt");
+        std::fs::create_dir_all(&base_launcher).unwrap();
+        std::fs::write(base.join("python.exe"), b"base-python").unwrap();
+        std::fs::write(base_launcher.join("python.exe"), b"cpython-venv-launcher").unwrap();
+        std::fs::write(base_launcher.join("pythonw.exe"), b"cpython-venv-launcherw").unwrap();
+
+        let venv = tmp.join("runtime").join(".venv");
+        let scripts = venv.join("Scripts");
+        let site_packages = venv.join("Lib").join("site-packages");
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::create_dir_all(&site_packages).unwrap();
+        let py = scripts.join("python.exe");
+        std::fs::write(&py, b"uv-trampoline").unwrap();
+        std::fs::write(scripts.join("pythonw.exe"), b"uv-trampolinew").unwrap();
+        std::fs::write(site_packages.join("torch_marker.py"), b"# keep me").unwrap();
+        let fake_home = tmp
+            .join("uv")
+            .join("python")
+            .join("cpython-3.11-windows-x86_64-none");
+        std::fs::create_dir_all(&fake_home).unwrap();
+        std::fs::write(
+            venv.join("pyvenv.cfg"),
+            format!(
+                "home = {}\r\nimplementation = CPython\r\nuv = 0.11.21\r\nversion_info = 3.11.15\r\ninclude-system-site-packages = false\r\nseed = true\r\n",
+                fake_home.display()
+            ),
+        )
+        .unwrap();
+
+        let raw = std::fs::read_to_string(venv.join("pyvenv.cfg")).unwrap();
+        let cfg = parse_pyvenv_cfg(&raw);
+        let reason = detect_venv_repair_reason(&py).expect("uv venv flagged");
+        assert!(reason.contains("uv-created venv"));
+        let (base_dir, version) =
+            apply_windows_venv_repair_sync(&py, &base.join("python.exe"), Some("3.11.15"), &cfg)
+                .expect("repair should succeed with canonical base");
+        assert_eq!(base_dir, base);
+        assert_eq!(version, "3.11.15");
+        assert_eq!(std::fs::read(&py).unwrap(), b"cpython-venv-launcher");
+        assert_eq!(
+            std::fs::read(scripts.join("pythonw.exe")).unwrap(),
+            b"cpython-venv-launcherw"
+        );
+        let repaired = std::fs::read_to_string(venv.join("pyvenv.cfg")).unwrap();
+        assert!(repaired.contains(&format!("home = {}", base.display())));
+        assert!(repaired.contains("version = 3.11.15"));
+        assert!(!repaired.contains("uv ="));
+        assert!(!repaired.contains("version_info"));
+        assert_eq!(
+            std::fs::read_to_string(site_packages.join("torch_marker.py")).unwrap(),
+            "# keep me"
+        );
+        assert!(detect_venv_repair_reason(&py).is_none());
+
+        let missing_base = tmp.join("missing-base");
+        std::fs::create_dir_all(&missing_base).unwrap();
+        std::fs::write(missing_base.join("python.exe"), b"x").unwrap();
+        let before = std::fs::read_to_string(venv.join("pyvenv.cfg")).unwrap();
+        let err = apply_windows_venv_repair_sync(
+            &py,
+            &missing_base.join("python.exe"),
+            Some("3.11.15"),
+            &cfg,
+        )
+        .unwrap_err();
+        assert!(err.contains("launcher template not found"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(venv.join("pyvenv.cfg")).unwrap(),
+            before
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[tokio::test]

@@ -174,11 +174,43 @@ function formatFriendlyCloneError(raw: string): {
   if (
     low.includes('no file named model.safetensors') ||
     low.includes('no file named pytorch_model.bin') ||
-    low.includes('safetensorserror')
+    low.includes('safetensorserror') ||
+    low.includes('header too small') ||
+    low.includes('eof while parsing')
   ) {
     return {
       summary:
         'Cached voice cloning weights appear incomplete or missing. Restart the sidecar to repair and re-download, or enable instant Tone Match below.',
+      detail: raw,
+      suggestSetup: true,
+    };
+  }
+  if (
+    low.includes('timed out after') ||
+    low.includes('operation timed out') ||
+    low.includes('request timed out') ||
+    low.includes('timed out waiting')
+  ) {
+    return {
+      summary:
+        'Voice cloning timed out before the neural sidecar returned audio. CPU cloning can take over 30 minutes — re-run Runtime Setup to enable CUDA, retry with a shorter clip, or enable instant Tone Match below.',
+      detail: raw,
+      suggestSetup: true,
+    };
+  }
+  if (
+    low.includes('winerror 10053') ||
+    low.includes('os error 10053') ||
+    low.includes('connectionabortederror') ||
+    low.includes('connection aborted') ||
+    low.includes('connection reset') ||
+    low.includes('broken pipe') ||
+    low.includes('connection closed before message completed') ||
+    low.includes('unexpected eof')
+  ) {
+    return {
+      summary:
+        'Connection to the neural sidecar dropped before cloning finished. The sidecar may still be busy or crashed — check its status/log, restart it from Runtime Setup, or enable instant Tone Match below.',
       detail: raw,
       suggestSetup: true,
     };
@@ -2839,11 +2871,18 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       neuralSidecar?.device &&
       !['cpu', 'unknown'].includes(String(neuralSidecar.device).toLowerCase())
   );
+  const sidecarCpuOnlyOnCudaGpu = Boolean(
+    cudaGpu &&
+      neuralRunning &&
+      neuralReady &&
+      String(neuralSidecar?.device || '').toLowerCase() === 'cpu'
+  );
   const cpuOnlyOnCudaGpu = Boolean(
     cudaGpu &&
-      runtimeStatus?.python_packages?.torch &&
-      runtimeStatus?.python_packages?.cuda_torch === false &&
-      !sidecarOnGpu
+      !sidecarOnGpu &&
+      ((runtimeStatus?.python_packages?.torch &&
+        runtimeStatus?.python_packages?.cuda_torch === false) ||
+        sidecarCpuOnlyOnCudaGpu)
   );
 
   return (
@@ -2910,7 +2949,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               <div className="flex items-center gap-2 text-2xs text-content-muted font-mono vf-tnum mt-0.5">
                 <span>{languageLabel(selectedVoice?.language)} · {selectedVoice?.sample_rate_hz} Hz</span>
                 {selectedVoice && ENGINE_REFERENCE_MAP[selectedVoice.engine_id] && (() => {
-                  const fit = assessEngineSystemFit(selectedVoice.engine_id, hardware);
+                  const fit = assessEngineSystemFit(selectedVoice.engine_id, hardware, runtimeStatus);
                   return (
                     <button
                       type="button"
@@ -3025,6 +3064,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           <VoiceEngineGuideDrawer
             engineId={selectedVoice.engine_id}
             hardware={hardware}
+            runtimeStatus={runtimeStatus}
             onClose={() => setShowEngineGuide(false)}
           />
         )}
@@ -3677,12 +3717,18 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     <div className="flex items-center gap-2 text-content-secondary min-w-0">
                       <AlertTriangle className="w-4 h-4 text-content shrink-0" />
                       <span>
-                        <strong className="text-content">CPU-only PyTorch detected</strong> while {cudaGpu?.name} is present — enable CUDA wheels for ~10× faster cloning.
-                        {neuralRunning && neuralReady && (
+                        {sidecarCpuOnlyOnCudaGpu ? (
                           <>
-                            {' '}
-                            Neural sidecar is active on {neuralBackendLabel || neuralSidecar?.backend}.
+                            <strong className="text-content">Neural sidecar running on CPU</strong> while {cudaGpu?.name} is present
+                            {neuralSidecar?.torch_version ? ` (PyTorch ${neuralSidecar.torch_version})` : ''} — re-run Runtime Setup to use the managed CUDA environment.
                           </>
+                        ) : (
+                          <>
+                            <strong className="text-content">CPU-only PyTorch detected</strong> while {cudaGpu?.name} is present — re-run Runtime Setup so the managed CUDA environment powers cloning (~10× faster).
+                          </>
+                        )}
+                        {runtimeStatus?.python_executable && (
+                          <> Active Python: <span className="font-mono">{runtimeStatus.python_executable}</span>.</>
                         )}
                       </span>
                     </div>
@@ -5236,6 +5282,24 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       className="pt-1.5 border-t border-line/60 text-2xs font-mono text-danger"
                     >
                       Runtime status unavailable: {runtimeStatusError}. Retrying…
+                    </div>
+                  )}
+
+                  {runtimeStatus?.python_warning && (
+                    <div
+                      role="alert"
+                      className="pt-1.5 border-t border-line/60 text-2xs text-danger space-y-1"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span>{runtimeStatus.python_warning}</span>
+                        <button
+                          type="button"
+                          onClick={() => dispatch(setWizardOpen(true))}
+                          className="vf-btn h-6 px-2 text-2xs shrink-0 text-content"
+                        >
+                          Open Runtime Setup
+                        </button>
+                      </div>
                     </div>
                   )}
 

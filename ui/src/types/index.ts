@@ -414,6 +414,8 @@ export interface RuntimeEndpointStatus {
   backend?: string;
   device?: string;
   device_name?: string;
+  torch_version?: string;
+  cuda_available?: boolean;
   cloning_capable?: boolean;
   starting?: boolean;
   pid?: number;
@@ -451,6 +453,7 @@ export interface RuntimeStatusResponse {
   rust_core_ready?: boolean;
   python_available: boolean;
   python_executable?: string;
+  python_warning?: string | null;
   sidecar_script_available: boolean;
   sidecar_script_path?: string;
   neural_sidecar: RuntimeEndpointStatus;
@@ -517,6 +520,7 @@ export interface SetupStatusResponse {
   default_runtime_dir: string;
   managed_venv_python?: string | null;
   managed_venv_ready: boolean;
+  python_warning?: string | null;
   uv_available: boolean;
   uv_path?: string | null;
   disk_available_bytes: number;

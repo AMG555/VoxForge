@@ -794,12 +794,29 @@ export const ModelCatalog: React.FC = () => {
               sidecar.device &&
               !['cpu', 'unknown'].includes(String(sidecar.device).toLowerCase())
           );
+          const sidecarCpuOnlyOnCudaHost = Boolean(
+            cudaGpu &&
+              sidecar.running &&
+              sidecar.ready &&
+              String(sidecar.device || '').toLowerCase() === 'cpu'
+          );
+          const sidecarPort = (() => {
+            const rawUrl = sidecar.url;
+            if (!rawUrl) return '9000';
+            try {
+              const parsed = new URL(rawUrl);
+              return parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
+            } catch {
+              return '9000';
+            }
+          })();
           const cpuOnlyTorch = Boolean(
             cudaGpu &&
               runtimes.python_packages.torch &&
               !runtimes.python_packages.cuda_torch &&
               !sidecarOnGpu
           );
+          const cpuRuntimeWarning = cpuOnlyTorch || sidecarCpuOnlyOnCudaHost;
           return (
             <section className="vf-panel overflow-hidden text-xs">
               <div className="vf-panel-header">
@@ -817,12 +834,20 @@ export const ModelCatalog: React.FC = () => {
                 </span>
               </div>
 
-              {cpuOnlyTorch && (
+              {cpuRuntimeWarning && (
                 <div className="px-4 py-2.5 bg-elevated border-b border-line flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2 text-content-secondary min-w-0">
                     <AlertTriangle className="w-3.5 h-3.5 text-caution shrink-0" />
                     <span>
-                      <strong className="text-content font-medium">CPU-only PyTorch detected</strong> while {cudaGpu?.name} is present — sidecar inference runs ~10× slower until CUDA wheels are installed.
+                      {sidecarCpuOnlyOnCudaHost && !cpuOnlyTorch ? (
+                        <>
+                          <strong className="text-content font-medium">Neural sidecar running on CPU</strong> while {cudaGpu?.name} is present (PyTorch {sidecar.torch_version || 'CPU build'}) — re-run Runtime Setup so the managed CUDA environment is used.
+                        </>
+                      ) : (
+                        <>
+                          <strong className="text-content font-medium">CPU-only PyTorch detected</strong> while {cudaGpu?.name} is present — sidecar inference runs ~10× slower until CUDA wheels are installed in the managed runtime.
+                        </>
+                      )}
                     </span>
                   </div>
                   <button
@@ -855,11 +880,11 @@ export const ModelCatalog: React.FC = () => {
                         />
                         <span className="font-mono vf-tnum">
                           {runtimes.neural_sidecar.running && runtimes.neural_sidecar.ready
-                            ? 'Running :9000'
+                            ? `Running :${sidecarPort}`
                             : runtimes.neural_sidecar.running && runtimes.neural_sidecar.error
-                            ? 'Error :9000'
+                            ? `Error :${sidecarPort}`
                             : runtimes.neural_sidecar.running
-                            ? 'Loading :9000'
+                            ? `Loading :${sidecarPort}`
                             : runtimes.python_packages.omnivoice
                             ? 'Stopped'
                             : 'Not installed'}
@@ -868,6 +893,24 @@ export const ModelCatalog: React.FC = () => {
                     </div>
                     <p className="text-2xs text-content-muted mt-1.5 leading-relaxed">
                       600+ language cloning with OmniVoice, refinement presets, and Whisper transcription.
+                      {runtimes.neural_sidecar.running && runtimes.neural_sidecar.ready && (
+                        <span className="block font-mono text-content-secondary mt-1">
+                          {runtimes.neural_sidecar.device
+                            ? `Device: ${String(runtimes.neural_sidecar.device).toUpperCase()}`
+                            : 'Device: unknown'}
+                          {runtimes.neural_sidecar.device_name
+                            ? ` · ${runtimes.neural_sidecar.device_name}`
+                            : ''}
+                          {runtimes.neural_sidecar.torch_version
+                            ? ` · PyTorch ${runtimes.neural_sidecar.torch_version}`
+                            : ''}
+                          {runtimes.neural_sidecar.cuda_available === true
+                            ? ' · CUDA available'
+                            : runtimes.neural_sidecar.cuda_available === false
+                            ? ' · CPU-only'
+                            : ''}
+                        </span>
+                      )}
                     </p>
                     {runtimes.neural_sidecar.running &&
                       !runtimes.neural_sidecar.ready &&
@@ -1065,9 +1108,41 @@ export const ModelCatalog: React.FC = () => {
               <span className="vf-chip ml-auto">{hostHardware.assigned_tier.replace(/_/g, ' ').replace(/TIER(\d)/i, 'TIER $1')}</span>
             </div>
             <p className="text-2xs text-content-muted leading-snug">
-              {hostHardware.gpus.some((g) => g.has_cuda || g.has_mps)
-                ? 'GPU acceleration detected: OmniVoice 600+ (FP16, CC-BY-NC acknowledgment required), explicit opt-in IndicF5, and Kokoro-82M deliver strong cloning/synthesis options.'
-                : 'CPU host: Kokoro-82M (EN/CJK), Pocket TTS (fast English), and Piper Medium provide highest natural clarity; neural cloning needs a sidecar (OmniVoice etc.) or explicit non-neural Tone Match.'}
+              {(() => {
+                const hasAccelGpu = hostHardware.gpus.some((g) => g.has_cuda || g.has_mps);
+                if (!hasAccelGpu) {
+                  return 'CPU host: Kokoro-82M (EN/CJK), Pocket TTS (fast English), and Piper Medium provide highest natural clarity; neural cloning needs a sidecar (OmniVoice etc.) or explicit non-neural Tone Match.';
+                }
+                const gpuLabel =
+                  hostHardware.gpus.find((g) => g.has_cuda || g.has_mps)?.name || 'GPU';
+                if (!runtimes) {
+                  return `${gpuLabel} detected; checking the active Python runtime for CUDA support.`;
+                }
+                const sidecar = runtimes.neural_sidecar;
+                const sidecarReady = sidecar.running && sidecar.ready;
+                const sidecarDevice = String(sidecar.device || '').toLowerCase();
+                const sidecarOnGpu =
+                  sidecarReady && Boolean(sidecarDevice) && !['cpu', 'unknown'].includes(sidecarDevice);
+                if (sidecarOnGpu) {
+                  return 'GPU acceleration ready in the active runtime: OmniVoice 600+ (FP16, CC-BY-NC acknowledgment required), explicit opt-in IndicF5, and Kokoro-82M deliver strong cloning/synthesis options.';
+                }
+                if (
+                  sidecarReady &&
+                  sidecarDevice === 'cpu'
+                ) {
+                  return 'Host GPU detected, but the neural sidecar is running on CPU with CPU-only PyTorch. Re-run Runtime Setup so Full Voice Cloning uses the isolated CUDA environment.';
+                }
+                if (
+                  runtimes.python_packages.torch &&
+                  !runtimes.python_packages.cuda_torch
+                ) {
+                  return 'Host GPU detected, but the active Python runtime uses CPU-only PyTorch. Re-run Runtime Setup so Full Voice Cloning uses the isolated CUDA environment.';
+                }
+                if (runtimes.python_packages.cuda_torch) {
+                  return 'CUDA-enabled PyTorch is installed; start the neural sidecar to use GPU acceleration for cloning.';
+                }
+                return 'Host GPU detected, but no PyTorch runtime was found. Run Runtime Setup (Full Voice Cloning) to install the isolated CUDA sidecar environment.';
+              })()}
             </p>
           </section>
         )}

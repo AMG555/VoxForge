@@ -6,6 +6,19 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.9] — 2026-12-26
+
+### Fixed
+- **Windows RedirectionTrust managed-venv repair**: `setup.rs` / `system.rs` now detect uv-trampoline launchers, junction-backed `pyvenv.cfg` homes, and uv-style venv configs, repair the launcher from the canonical CPython base, and provision new venvs with canonical `python -m venv` instead of `uv venv`. Managed runtime failures surface an actionable `python_warning` in `/v1/system/runtimes` and `/v1/system/setup-status` instead of silently reporting a ready venv.
+- **No CPU fallback on a broken managed runtime**: `/v1/system/sidecar/start` and sidecar autostart return HTTP `424` (`managed-python-unusable`) when the managed venv exists but cannot be repaired/started in the `full_cloning` runtime profile.
+- **Truthful sidecar device reporting**: sidecar `/health` returns `torch_version` and `cuda_available`; runtime status exposes them and the Studio (Voice Cloning Studio, Model Catalog, Runtime Setup, Engine Guide, hardware fit) prefers the live sidecar's device over the host package probe. CPU-only PyTorch and CPU-running sidecars on CUDA hosts now show clear warnings instead of contradictory “GPU Accelerated” labels.
+- **Clone resilience**: the sidecar ignores client disconnects while sending WAV/error responses, and Voice Cloning Studio maps timeouts, client aborts/resets, and corrupted/incomplete weight errors to actionable messages; catalog sidecar ports reflect the live URL instead of a hardcoded `:9000`.
+
+### Changed
+- Version `0.14.9` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.8] — 2026-12-26
 
 ### Fixed

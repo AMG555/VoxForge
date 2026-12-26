@@ -7151,7 +7151,6 @@ class SidecarHandler(BaseHTTPRequestHandler):
         with _lock:
             try:
                 wav_bytes, _ = synthesize(body)
-                self._send_wav(wav_bytes, dict(_LAST_SYNTH_META))
             except ValueError as exc:
                 warnings = list(_LAST_SYNTH_META.get("warnings", []))
                 self._send_json(
@@ -7161,15 +7160,33 @@ class SidecarHandler(BaseHTTPRequestHandler):
                         **({"warnings": warnings} if warnings else {}),
                     },
                 )
+                return
             except Exception as exc:
                 log.exception("Synthesis error")
                 warnings = list(_LAST_SYNTH_META.get("warnings", []))
-                self._send_json(
-                    500,
-                    {
-                        "error": str(exc),
-                        **({"warnings": warnings} if warnings else {}),
-                    },
+                try:
+                    self._send_json(
+                        500,
+                        {
+                            "error": str(exc),
+                            **({"warnings": warnings} if warnings else {}),
+                        },
+                    )
+                except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError) as send_exc:
+                    log.info(
+                        "Client disconnected before receiving synthesis error response: %s",
+                        send_exc,
+                    )
+                return
+            try:
+                self._send_wav(wav_bytes, dict(_LAST_SYNTH_META))
+            except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError) as exc:
+                # The client timed out or cancelled after synthesis finished
+                # (common on slow CPU runs). This is not a synthesis failure.
+                log.info(
+                    "Client disconnected before receiving synthesis audio (%d bytes): %s",
+                    len(wav_bytes),
+                    exc,
                 )
 
 

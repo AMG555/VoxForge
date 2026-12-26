@@ -2838,6 +2838,38 @@ def test_kokoro_empty_audio_returns_error_instead_of_silent_tone(monkeypatch):
     assert "produced no audio" in payload["error"].lower()
 
 
+def test_do_post_handles_client_disconnect_during_synthesis_response(monkeypatch):
+    # Synthesis succeeded but the caller timed out/closed the socket before
+    # reading the WAV: must log and return cleanly instead of raising inside
+    # the HTTP handler and triggering a second broken write.
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
+    monkeypatch.setattr(sidecar, "_LAST_SYNTH_META", {}, raising=False)
+    monkeypatch.setattr(sidecar, "synthesize", lambda _body: (b"RIFFfakewav", 24000))
+
+    handler = _SynthPostHandler("/", {"text": "Hello"})
+
+    def abort(_wav_bytes, _meta=None):
+        raise ConnectionAbortedError("[WinError 10053] An established connection was aborted")
+
+    monkeypatch.setattr(handler, "_send_wav", abort)
+    handler.do_POST()
+    assert handler.recorded is None
+
+    # If synth raises and the 500 response itself cannot be sent because the
+    # client already left, swallow that send error too.
+    def synth_error(_body):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(sidecar, "synthesize", synth_error)
+    error_handler = _SynthPostHandler("/", {"text": "Hello"})
+
+    def abort_json(_code, _data):
+        raise ConnectionAbortedError("client gone")
+
+    monkeypatch.setattr(error_handler, "_send_json", abort_json)
+    error_handler.do_POST()
+    assert error_handler.recorded is None
+
 
 def test_pocket_loader_tracks_model_cloning_capability(monkeypatch):
     fake_model = types.SimpleNamespace(

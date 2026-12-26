@@ -85,6 +85,92 @@ test('assessEngineSystemFit scores CPU-only vs CUDA hardware accurately', () => 
   assert.match(getFitBadgeClasses(piperFit.tier), /success/);
 });
 
+test('assessEngineSystemFit reflects live sidecar CPU/CUDA state over host GPU', () => {
+  const cudaHost = {
+    total_memory_mb: 32768,
+    cpu_logical_threads: 16,
+    simd: { avx2: true, neon: false },
+    gpus: [
+      {
+        name: 'NVIDIA GeForce RTX 3060',
+        vram_mb: 6144,
+        has_cuda: true,
+        has_mps: false,
+      },
+    ],
+  };
+  const baseRuntime = {
+    python_available: true,
+    sidecar_script_available: true,
+    neural_sidecar: { running: false },
+  };
+
+  const cpuSidecarRuntime = {
+    ...baseRuntime,
+    python_executable: 'python',
+    python_packages: { torch: true, cuda_torch: true },
+    neural_sidecar: {
+      running: true,
+      ready: true,
+      backend: 'omnivoice',
+      device: 'cpu',
+      device_name: 'AMD64 Family 23',
+      torch_version: '2.15.0+cpu',
+      cuda_available: false,
+      cloning_capable: true,
+    },
+  };
+  const cpuFit = assessEngineSystemFit('qwen3-tts', cudaHost, cpuSidecarRuntime);
+  assert.equal(cpuFit.tier, 'cpu_slow');
+  assert.match(cpuFit.label, /CPU-only Runtime/i);
+  assert.match(cpuFit.reason, /Re-run Runtime Setup/);
+  assert.match(cpuFit.reason, /sidecar is running on CPU/);
+  assert.match(cpuFit.reason, /PyTorch 2\.15\.0\+cpu/);
+
+  // Ready sidecar on CPU also wins over a stale CUDA package probe.
+  const noSidecarCpuTorch = {
+    ...baseRuntime,
+    python_packages: { torch: true, cuda_torch: false },
+    neural_sidecar: { running: false },
+  };
+  const pythonCpuFit = assessEngineSystemFit('qwen3-tts', cudaHost, noSidecarCpuTorch);
+  assert.equal(pythonCpuFit.tier, 'cpu_slow');
+  assert.match(pythonCpuFit.label, /CPU-only PyTorch/i);
+
+  const cudaSidecarRuntime = {
+    ...baseRuntime,
+    python_executable: 'runtime/.venv/Scripts/python.exe',
+    python_packages: { torch: true, cuda_torch: true },
+    neural_sidecar: {
+      running: true,
+      ready: true,
+      backend: 'omnivoice',
+      device: 'cuda:0',
+      device_name: 'NVIDIA GeForce GTX 1650',
+      torch_version: '2.6.0+cu124',
+      cuda_available: true,
+      cloning_capable: true,
+    },
+  };
+  const cudaFit = assessEngineSystemFit('qwen3-tts', cudaHost, cudaSidecarRuntime);
+  assert.equal(cudaFit.tier, 'optimal');
+  assert.equal(cudaFit.label, 'GPU Accelerated');
+  assert.match(cudaFit.reason, /Neural sidecar \(omnivoice\) is running on NVIDIA GeForce GTX 1650/);
+  assert.match(cudaFit.reason, /PyTorch 2\.6\.0\+cu124/);
+
+  const noRuntimeFit = assessEngineSystemFit('qwen3-tts', cudaHost);
+  assert.match(noRuntimeFit.label, /Runtime Pending/);
+
+  const noTorchRuntime = {
+    ...baseRuntime,
+    python_packages: { torch: false, cuda_torch: false },
+    neural_sidecar: { running: false },
+  };
+  const noTorchFit = assessEngineSystemFit('qwen3-tts', cudaHost, noTorchRuntime);
+  assert.equal(noTorchFit.tier, 'cpu_slow');
+  assert.match(noTorchFit.label, /CUDA Runtime Not Installed/);
+});
+
 test('update UI does not falsely claim unconditional code signing', () => {
   const updateCenter = fs.readFileSync(
     path.resolve('src/components/common/UpdateCenter.tsx'),

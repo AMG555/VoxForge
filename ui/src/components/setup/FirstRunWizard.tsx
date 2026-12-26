@@ -156,11 +156,22 @@ export const FirstRunWizard: React.FC = () => {
     !progressDismissed &&
     (hasTrackedJob || isRunning || progress?.status === 'completed');
 
-  const gpuDesc =
-    status?.hardware.gpus?.[0]?.name ||
-    (status?.hardware.cpu_brand
+  const pytorchLabel = status?.installed_packages.cuda_torch
+    ? 'PyTorch (CUDA)'
+    : status?.installed_packages.torch
+    ? 'PyTorch (CPU-only)'
+    : null;
+  const gpuDesc = (() => {
+    const gpuName = status?.hardware.gpus?.[0]?.name;
+    if (gpuName) {
+      return status?.installed_packages.torch && !status?.installed_packages.cuda_torch
+        ? `${gpuName} (host GPU · CPU-only PyTorch active)`
+        : gpuName;
+    }
+    return status?.hardware.cpu_brand
       ? `${status.hardware.cpu_brand} (${status.hardware.cpu_logical_threads} threads)`
-      : 'Native Rust Hardware Engine');
+      : 'Native Rust Hardware Engine';
+  })();
 
   const handleChooseRuntimeFolder = async () => {
     if (isTauriRuntime()) {
@@ -389,7 +400,7 @@ export const FirstRunWizard: React.FC = () => {
               </h2>
                 <p className="text-xs text-content-secondary">
                 {showProgressScreen
-                  ? 'Isolated Python 3.11 + PyTorch sidecar setup via uv.'
+                  ? 'Isolated Python 3.11 + PyTorch sidecar environment (local, no global installs).'
                   : 'Pick a setup option below. You can change or add extensions anytime in Runtime Setup.'}
               </p>
             </div>
@@ -410,6 +421,19 @@ export const FirstRunWizard: React.FC = () => {
         <div className="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
           {!showProgressScreen ? (
             <>
+              {status?.python_warning && (
+                <div
+                  role="alert"
+                  className="bg-danger/10 border border-danger/30 rounded-lg px-3.5 py-2.5 text-xs text-danger space-y-1"
+                >
+                  <div className="font-medium">Managed Python runtime needs attention</div>
+                  <p className="text-2xs leading-relaxed">{status.python_warning}</p>
+                  <p className="text-2xs text-content-secondary">
+                    Re-run the Full Voice Cloning setup below to repair the managed environment.
+                  </p>
+                </div>
+              )}
+
               {alreadyInstalled && (
                 <div className="bg-well border border-line rounded-lg px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
                   <div className="space-y-0.5 min-w-0">
@@ -421,10 +445,16 @@ export const FirstRunWizard: React.FC = () => {
                           : status?.piper_native_installed
                             ? 'Offline Piper runtime already installed'
                             : 'Model weights already installed'}
-                        {(status?.installed_packages.torch || status?.installed_packages.cuda_torch) && (
-                          <span className="text-content-muted font-normal">
+                        {pytorchLabel && (
+                          <span
+                            className={`font-normal ${
+                              pytorchLabel === 'PyTorch (CPU-only)'
+                                ? 'text-caution'
+                                : 'text-content-muted'
+                            }`}
+                          >
                             {' '}
-                            · PyTorch{status?.installed_packages.cuda_torch ? ' (CUDA)' : ''}
+                            · {pytorchLabel}
                           </span>
                         )}
                       </span>

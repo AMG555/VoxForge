@@ -83,6 +83,8 @@ async fn probe_sidecar_backend() -> Value {
                 "backend": status.backend,
                 "device": status.device,
                 "device_name": status.device_name,
+                "torch_version": status.torch_version,
+                "cuda_available": status.cuda_available,
                 "cloning_capable": status.cloning_capable,
                 "error": status.error,
             });

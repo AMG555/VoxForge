@@ -1,6 +1,6 @@
 import React from 'react';
 import { ExternalLink, X } from 'lucide-react';
-import type { HardwareInfo } from '../../types';
+import type { HardwareInfo, RuntimeStatusResponse } from '../../types';
 import { isTauriRuntime, openExternalUrl } from '../../services/desktopBridge';
 import {
   assessEngineSystemFit,
@@ -11,17 +11,19 @@ import {
 export interface VoiceEngineGuideDrawerProps {
   engineId: string;
   hardware?: HardwareInfo | null;
+  runtimeStatus?: RuntimeStatusResponse | null;
   onClose: () => void;
 }
 
 export const VoiceEngineGuideDrawer: React.FC<VoiceEngineGuideDrawerProps> = ({
   engineId,
   hardware,
+  runtimeStatus,
   onClose,
 }) => {
   const engRef = ENGINE_REFERENCE_MAP[engineId];
   if (!engRef) return null;
-  const fit = assessEngineSystemFit(engineId, hardware);
+  const fit = assessEngineSystemFit(engineId, hardware, runtimeStatus);
 
   return (
     <div className="shrink-0 px-5 py-3 bg-ink-900 border-b border-line text-xs space-y-2">

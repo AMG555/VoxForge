@@ -1,4 +1,9 @@
-import type { HardwareInfo, HardwareProfile, SystemFitAssessment } from '../types';
+import type {
+  HardwareInfo,
+  HardwareProfile,
+  RuntimeStatusResponse,
+  SystemFitAssessment,
+} from '../types';
 
 export interface EngineReferenceInfo {
   id: string;
@@ -222,7 +227,8 @@ export const ENGINE_REFERENCE_MAP: Record<string, EngineReferenceInfo> = {
 
 export function assessEngineSystemFit(
   engineId: string,
-  hardware: HardwareProfile | HardwareInfo | null | undefined
+  hardware: HardwareProfile | HardwareInfo | null | undefined,
+  runtimeStatus?: RuntimeStatusResponse | null
 ): SystemFitAssessment {
   const ref = ENGINE_REFERENCE_MAP[engineId];
   const profile: HardwareProfile | undefined =
@@ -263,17 +269,100 @@ export function assessEngineSystemFit(
   }
 
   if (ref.minVramMb > 0) {
+    const accelGpu = profile.gpus.find((g) => g.has_cuda || g.has_mps);
+    const gpuName = accelGpu?.name || 'GPU';
+    const sidecar = runtimeStatus?.neural_sidecar;
+    const sidecarReady = Boolean(
+      sidecar?.running && (sidecar.ready ?? Boolean(sidecar.backend))
+    );
+    const sidecarDevice = String(sidecar?.device || '').toLowerCase();
+    const sidecarOnGpu = Boolean(
+      sidecarReady &&
+        sidecarDevice &&
+        !['cpu', 'unknown'].includes(sidecarDevice)
+    );
+    // Never call the engine GPU-accelerated from host hardware alone when the
+    // runtime probe reports CPU-only PyTorch. When a sidecar is live its own
+    // device/CUDA report wins over the package probe, which may belong to a
+    // different interpreter than the running sidecar process.
+    const runtimeCuda = sidecarReady
+      ? sidecarOnGpu
+      : Boolean(runtimeStatus?.python_packages?.cuda_torch === true);
+    const runtimeTorch = Boolean(
+      runtimeStatus?.python_packages?.torch === true ||
+        Boolean(sidecar?.torch_version) ||
+        typeof sidecar?.cuda_available === 'boolean'
+    );
+
+    if (sidecarReady) {
+      if (sidecarOnGpu) {
+        const deviceLabel =
+          sidecar?.device_name &&
+          sidecar.device_name.toLowerCase() !== sidecarDevice
+            ? sidecar.device_name
+            : sidecar?.device || 'GPU';
+        const torchLabel = sidecar?.torch_version
+          ? ` · PyTorch ${sidecar.torch_version}`
+          : '';
+        return {
+          tier: 'optimal',
+          score: 94,
+          label: 'GPU Accelerated',
+          reason: `Neural sidecar${sidecar?.backend ? ` (${sidecar.backend})` : ''} is running on ${deviceLabel}${torchLabel}.`,
+        };
+      }
+      // A ready sidecar reporting CPU means inference is CPU-bound even if the
+      // host has a GPU or another interpreter has CUDA wheels installed.
+      if (maxAccelVram >= 3500) {
+        const torchLabel = sidecar?.torch_version
+          ? ` (PyTorch ${sidecar.torch_version})`
+          : '';
+        return {
+          tier: 'cpu_slow',
+          score: 74,
+          label: 'CPU-only Runtime · GPU Setup Needed',
+          reason: `${gpuName} (${(maxAccelVram / 1024).toFixed(1)} GB VRAM) is available, but the active neural sidecar is running on CPU${torchLabel}. Re-run Runtime Setup to use the CUDA-enabled managed environment.`,
+        };
+      }
+    }
+
+    if (runtimeStatus && runtimeTorch && !runtimeCuda && maxAccelVram >= 3500) {
+      return {
+        tier: 'cpu_slow',
+        score: 74,
+        label: 'CPU-only PyTorch · GPU Setup Needed',
+        reason: `${gpuName} (${(maxAccelVram / 1024).toFixed(1)} GB VRAM) is available, but the active Python runtime reports CPU-only PyTorch${sidecar?.device ? ` (sidecar on ${sidecar.device})` : ''}. Re-run Runtime Setup to use the CUDA-enabled managed environment.`,
+      };
+    }
+
+    if (runtimeStatus && !runtimeTorch && maxAccelVram >= 3500) {
+      return {
+        tier: 'cpu_slow',
+        score: 72,
+        label: 'CUDA Runtime Not Installed',
+        reason: `${gpuName} (${(maxAccelVram / 1024).toFixed(1)} GB VRAM) is available, but no PyTorch runtime was detected. Run Runtime Setup (Full Voice Cloning) to install the managed CUDA sidecar environment.`,
+      };
+    }
+
     if (maxAccelVram >= ref.minVramMb) {
-      const gpuName = profile.gpus.find((g) => g.has_cuda || g.has_mps)?.name || 'GPU';
+      if (runtimeStatus && !runtimeCuda) {
+        return {
+          tier: 'good',
+          score: 84,
+          label: 'GPU Capable · CUDA Pending',
+          reason: `${gpuName} (${(maxAccelVram / 1024).toFixed(1)} GB VRAM) detected; confirm CUDA-enabled PyTorch in Runtime Setup.`,
+        };
+      }
       return {
         tier: 'optimal',
         score: 94,
-        label: 'GPU Accelerated',
-        reason: `${gpuName} (${(maxAccelVram / 1024).toFixed(1)} GB VRAM) accelerates neural sidecars smoothly.`,
+        label: runtimeStatus ? 'GPU Accelerated' : 'GPU Capable · Runtime Pending',
+        reason: runtimeStatus
+          ? `${gpuName} (${(maxAccelVram / 1024).toFixed(1)} GB VRAM) with CUDA-enabled PyTorch accelerates neural sidecars smoothly.`
+          : `${gpuName} (${(maxAccelVram / 1024).toFixed(1)} GB VRAM) detected; Runtime Setup confirms CUDA acceleration.`,
       };
     }
     if (maxAccelVram >= 3500) {
-      const gpuName = profile.gpus.find((g) => g.has_cuda || g.has_mps)?.name || 'GPU';
       return {
         tier: 'good',
         score: 82,

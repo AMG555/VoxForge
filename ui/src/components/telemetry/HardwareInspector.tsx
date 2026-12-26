@@ -467,7 +467,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
               const isReady = liveState?.isReady ?? true;
 
               const ref = ENGINE_REFERENCE_MAP[engineId];
-              const fit = assessEngineSystemFit(engineId, hardware);
+              const fit = assessEngineSystemFit(engineId, hardware, runtimes);
               const isPrimaryFlagship = engineId === 'qwen3-tts' && fit.score >= 82;
               const isExpanded = expandedEngines.has(engineId);
 

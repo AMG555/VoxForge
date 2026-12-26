@@ -29,6 +29,12 @@ static UPDATE_CACHE: OnceLock<RwLock<Option<(Instant, String, UpdateCheckRespons
 static RUNTIME_STATUS_CACHE: OnceLock<RwLock<Option<(Instant, RuntimeStatusResponse)>>> =
     OnceLock::new();
 static RUNTIME_STATUS_PROBE_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+/// Failed managed-venv repairs are cached briefly so repeated status/health
+/// polls neither re-run repair probes nor repeat the same warning log.
+static VENV_REPAIR_FAILURES: OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, (Instant, String)>>,
+> = OnceLock::new();
+const VENV_REPAIR_RETRY_BACKOFF: Duration = Duration::from_secs(60);
 static APPLIED_UPDATE: OnceLock<RwLock<Option<UpdateApplyResponse>>> = OnceLock::new();
 static UPDATE_PROGRESS: OnceLock<RwLock<UpdateProgress>> = OnceLock::new();
 static GRACEFUL_EXIT_HANDLER: OnceLock<std::sync::Arc<dyn Fn() + Send + Sync>> = OnceLock::new();
@@ -1272,8 +1278,12 @@ pub struct RuntimeEndpointStatus {
     pub backend: Option<String>,
     #[serde(default)]
     pub device: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub torch_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cuda_available: Option<bool>,
     #[serde(default)]
     pub cloning_capable: bool,
     #[serde(default)]
@@ -1321,6 +1331,10 @@ pub struct RuntimeStatusResponse {
     pub rust_core_ready: bool,
     pub python_available: bool,
     pub python_executable: Option<String>,
+    /// Actionable diagnostic when a managed runtime Python existed but could
+    /// not be repaired/started and resolution fell back to another interpreter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub python_warning: Option<String>,
     pub sidecar_script_available: bool,
     pub sidecar_script_path: Option<String>,
     pub neural_sidecar: RuntimeEndpointStatus,
@@ -1428,44 +1442,121 @@ pub(crate) async fn check_command_exists(cmd: &str, args: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
-pub(crate) async fn probe_python_executable() -> Option<String> {
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PythonResolution {
+    pub executable: Option<String>,
+    /// Actionable diagnostic when a managed venv existed but could not be
+    /// repaired/started and resolution fell back to another interpreter.
+    pub warning: Option<String>,
+    pub managed_venv_failed: bool,
+}
+
+pub(crate) async fn probe_python_executable_detailed() -> PythonResolution {
+    let cfg = crate::routes::setup::load_desktop_config();
+    let mut managed_candidates: Vec<String> = Vec::new();
     if let Ok(managed) = std::env::var("VOXFORGE_MANAGED_PYTHON") {
         let trimmed = managed.trim();
-        if !trimmed.is_empty()
-            && Path::new(trimmed).exists()
-            && check_command_exists(trimmed, &["--version"]).await
-        {
-            return Some(trimmed.to_string());
+        if !trimmed.is_empty() {
+            managed_candidates.push(trimmed.to_string());
+        }
+    }
+    let cfg_venv = crate::routes::setup::venv_python_path(Path::new(&cfg.runtime_dir));
+    managed_candidates.push(cfg_venv.to_string_lossy().to_string());
+    let default_venv =
+        crate::routes::setup::venv_python_path(&crate::routes::setup::default_runtime_dir());
+    if default_venv != cfg_venv {
+        managed_candidates.push(default_venv.to_string_lossy().to_string());
+    }
+    let mut seen = std::collections::HashSet::new();
+    managed_candidates.retain(|p| seen.insert(p.to_ascii_lowercase()));
+
+    let failures = VENV_REPAIR_FAILURES
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut managed_failure: Option<String> = None;
+    for candidate in &managed_candidates {
+        let path = Path::new(candidate);
+        if !path.is_file() {
+            continue;
+        }
+        if let Some(reason) = crate::routes::setup::detect_venv_repair_reason(path) {
+            let key = candidate.to_ascii_lowercase();
+            let mut skip_repair = false;
+            if let Ok(guard) = failures.lock() {
+                if let Some((at, message)) = guard.get(&key) {
+                    if at.elapsed() < VENV_REPAIR_RETRY_BACKOFF {
+                        managed_failure.get_or_insert_with(|| message.clone());
+                        skip_repair = true;
+                    }
+                }
+            }
+            if skip_repair {
+                // Avoid re-launching a broken interpreter on every status poll
+                // while the repair-failure backoff is active.
+                continue;
+            }
+            match crate::routes::setup::repair_venv_python_if_needed(path, None).await {
+                Ok(Some(detail)) => {
+                    if let Ok(mut guard) = failures.lock() {
+                        guard.remove(&key);
+                    }
+                    tracing::info!(python = %candidate, detail = %detail, "Repaired managed venv Python launcher");
+                }
+                Ok(None) => {
+                    if let Ok(mut guard) = failures.lock() {
+                        guard.remove(&key);
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(python = %candidate, reason = %reason, error = %err, "Failed repairing managed venv Python");
+                    let message = format!(
+                        "Managed runtime Python '{candidate}' could not be repaired: {err}"
+                    );
+                    if let Ok(mut guard) = failures.lock() {
+                        guard.insert(key, (Instant::now(), message.clone()));
+                    }
+                    managed_failure.get_or_insert(message);
+                }
+            }
+        } else if let Ok(mut guard) = failures.lock() {
+            guard.remove(&candidate.to_ascii_lowercase());
+        }
+        if check_command_exists(candidate, &["--version"]).await {
+            return PythonResolution {
+                executable: Some(candidate.clone()),
+                warning: managed_failure,
+                managed_venv_failed: false,
+            };
+        }
+        if managed_failure.is_none() {
+            let version_err = crate::routes::setup::read_python_version_detailed(candidate)
+                .await
+                .err()
+                .unwrap_or_else(|| "interpreter did not answer --version".to_string());
+            managed_failure = Some(format!(
+                "Managed runtime Python '{candidate}' is present but failed to start: {version_err}. Re-run Runtime Setup to repair the managed environment."
+            ));
         }
     }
 
-    let cfg = crate::routes::setup::load_desktop_config();
     if let Some(ref custom) = cfg.custom_python {
         let trimmed = custom.trim();
         if !trimmed.is_empty()
             && Path::new(trimmed).exists()
             && check_command_exists(trimmed, &["--version"]).await
         {
-            return Some(trimmed.to_string());
+            let failed = managed_failure.is_some();
+            return PythonResolution {
+                executable: Some(trimmed.to_string()),
+                warning: managed_failure
+                    .map(|w| format!("{w} Falling back to configured custom Python '{trimmed}'.")),
+                managed_venv_failed: failed,
+            };
         }
     }
 
-    let cfg_venv = crate::routes::setup::venv_python_path(Path::new(&cfg.runtime_dir));
-    if cfg_venv.is_file() {
-        let s = cfg_venv.to_string_lossy().to_string();
-        if check_command_exists(&s, &["--version"]).await {
-            return Some(s);
-        }
-    }
-    let default_venv =
-        crate::routes::setup::venv_python_path(&crate::routes::setup::default_runtime_dir());
-    if default_venv != cfg_venv && default_venv.is_file() {
-        let s = default_venv.to_string_lossy().to_string();
-        if check_command_exists(&s, &["--version"]).await {
-            return Some(s);
-        }
-    }
-
+    // The configured/default managed venv candidates were already checked (and
+    // repaired when possible) above. Fall back to PATH interpreters only when
+    // no managed venv exists; if one exists but is broken, surface why.
     let candidates = if cfg!(windows) {
         ["python", "py"]
     } else {
@@ -1473,10 +1564,29 @@ pub(crate) async fn probe_python_executable() -> Option<String> {
     };
     for cand in candidates {
         if check_command_exists(cand, &["--version"]).await {
-            return Some(cand.to_string());
+            let failed = managed_failure.is_some();
+            let warning = managed_failure.map(|w| {
+                format!(
+                    "{w} Falling back to system Python '{cand}', which may be CPU-only or use different packages."
+                )
+            });
+            return PythonResolution {
+                executable: Some(cand.to_string()),
+                warning,
+                managed_venv_failed: failed,
+            };
         }
     }
-    None
+    let failed = managed_failure.is_some();
+    PythonResolution {
+        executable: None,
+        warning: managed_failure,
+        managed_venv_failed: failed,
+    }
+}
+
+pub(crate) async fn probe_python_executable() -> Option<String> {
+    probe_python_executable_detailed().await.executable
 }
 
 async fn run_python_json_probe(
@@ -1661,6 +1771,12 @@ pub(crate) async fn probe_http_health_timeout(
             .and_then(|d| d.as_str())
             .map(|s| s.to_string())
             .filter(|s| !s.trim().is_empty());
+        out.torch_version = v
+            .get("torch_version")
+            .and_then(|t| t.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        out.cuda_available = v.get("cuda_available").and_then(|c| c.as_bool());
         out.cloning_capable = v
             .get("cloning_capable")
             .and_then(|c| c.as_bool())
@@ -1920,13 +2036,15 @@ async fn probe_runtime_status() -> RuntimeStatusResponse {
         .or_else(|_| std::env::var("KOKORO_API_URL"))
         .unwrap_or_else(|_| "http://127.0.0.1:8880".to_string());
 
-    let (python_executable, piper_cli, ffmpeg_available, neural_sidecar, kokoro_sidecar) = tokio::join!(
-        probe_python_executable(),
+    let (python_resolution, piper_cli, ffmpeg_available, neural_sidecar, kokoro_sidecar) = tokio::join!(
+        probe_python_executable_detailed(),
         check_command_exists("piper", &["--version"]),
         check_command_exists("ffmpeg", &["-version"]),
         probe_http_health(&neural_url),
         probe_http_health(&kokoro_url),
     );
+    let python_executable = python_resolution.executable.clone();
+    let python_warning = python_resolution.warning.clone();
     let mut neural_sidecar = neural_sidecar;
     let mut kokoro_sidecar = kokoro_sidecar;
     if !neural_sidecar.running || !neural_sidecar.ready {
@@ -1972,6 +2090,7 @@ async fn probe_runtime_status() -> RuntimeStatusResponse {
         rust_core_ready: true,
         python_available: python_executable.is_some(),
         python_executable,
+        python_warning,
         sidecar_script_available: script_path.is_some(),
         sidecar_script_path: script_path.map(|p| p.to_string_lossy().to_string()),
         neural_sidecar,
@@ -2081,7 +2200,11 @@ pub async fn maybe_autostart_sidecar() {
         }
         return;
     }
-    let Some(py) = probe_python_executable().await else {
+    let resolution = probe_python_executable_detailed().await;
+    if let Some(warning) = &resolution.warning {
+        tracing::warn!(warning = %warning, "Neural sidecar auto-start runtime diagnostic");
+    }
+    let Some(py) = resolution.executable else {
         return;
     };
     let packages = probe_python_packages(Some(&py)).await;
@@ -2201,14 +2324,43 @@ pub async fn start_sidecar_handler(
             )
         })));
     }
-    let python_exe = probe_python_executable().await.ok_or_else(|| {
+    let python_resolution = probe_python_executable_detailed().await;
+    let cfg = crate::routes::setup::load_desktop_config();
+    let full_cloning_profile = cfg
+        .runtime_profile
+        .trim()
+        .eq_ignore_ascii_case("full_cloning");
+    if python_resolution.managed_venv_failed && full_cloning_profile {
+        let detail = python_resolution.warning.clone().unwrap_or_else(|| {
+            "The managed Full Cloning Python environment could not be started. Re-run Runtime Setup to repair it."
+                .to_string()
+        });
+        return Err((
+            StatusCode::FAILED_DEPENDENCY,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/managed-python-unusable".to_string(),
+                title: "Managed Python Runtime Unusable".to_string(),
+                status: StatusCode::FAILED_DEPENDENCY.as_u16(),
+                detail,
+                instance: "/v1/system/sidecar/start".to_string(),
+            }),
+        ));
+    }
+    if let Some(warning) = &python_resolution.warning {
+        tracing::warn!(warning = %warning, "Starting neural sidecar with fallback Python runtime");
+    }
+    let python_exe = python_resolution.executable.ok_or_else(|| {
+        let detail = python_resolution.warning.clone().unwrap_or_else(|| {
+            "Python executable was not found on PATH. Install Python 3.10+ to run the local neural sidecar."
+                .to_string()
+        });
         (
             StatusCode::FAILED_DEPENDENCY,
             Json(ProblemDetails {
                 problem_type: "https://voxforge.org/errors/python-not-found".to_string(),
                 title: "Python Runtime Missing".to_string(),
                 status: StatusCode::FAILED_DEPENDENCY.as_u16(),
-                detail: "Python executable was not found on PATH. Install Python 3.10+ to run the local neural sidecar.".to_string(),
+                detail,
                 instance: "/v1/system/sidecar/start".to_string(),
             }),
         )
@@ -3710,6 +3862,8 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
                     "backend": "omnivoice",
                     "device": "cpu",
                     "device_name": "Test CPU",
+                    "torch_version": "2.6.0+cpu",
+                    "cuda_available": false,
                     "cloning_capable": true,
                     "available_backends": {"omnivoice": true, "kokoro": false}
                 }))
@@ -3728,6 +3882,8 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
         assert_eq!(ready.backend.as_deref(), Some("omnivoice"));
         assert_eq!(ready.device.as_deref(), Some("cpu"));
         assert_eq!(ready.device_name.as_deref(), Some("Test CPU"));
+        assert_eq!(ready.torch_version.as_deref(), Some("2.6.0+cpu"));
+        assert_eq!(ready.cuda_available, Some(false));
         assert!(ready.cloning_capable);
         assert_eq!(ready.available_backends, vec!["omnivoice".to_string()]);
         assert!(ready.error.is_none());
@@ -3761,10 +3917,41 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
         assert!(!failed.ready);
         assert!(!failed.cloning_capable);
         assert_eq!(failed.backend, None);
+        assert_eq!(failed.torch_version, None);
+        assert_eq!(failed.cuda_available, None);
         assert_eq!(
             failed.error.as_deref(),
             Some("CUDA load failed and CPU fallback failed")
         );
+
+        // CUDA-enabled sidecar probe carries torch/cuda details for the UI.
+        let cuda_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let cuda_addr = cuda_listener.local_addr().unwrap();
+        let cuda_router = Router::new().route(
+            "/health",
+            get(|| async {
+                Json(serde_json::json!({
+                    "status": "ok",
+                    "ready": true,
+                    "backend": "omnivoice",
+                    "device": "cuda:0",
+                    "device_name": "NVIDIA GeForce GTX 1650",
+                    "torch_version": "2.6.0+cu124",
+                    "cuda_available": true,
+                    "cloning_capable": true
+                }))
+            }),
+        );
+        let cuda_srv = tokio::spawn(async move {
+            let _ = axum::serve(cuda_listener, cuda_router).await;
+        });
+        let cuda =
+            probe_http_health_timeout(&format!("http://{cuda_addr}"), Duration::from_millis(800))
+                .await;
+        cuda_srv.abort();
+        assert_eq!(cuda.device.as_deref(), Some("cuda:0"));
+        assert_eq!(cuda.torch_version.as_deref(), Some("2.6.0+cu124"));
+        assert_eq!(cuda.cuda_available, Some(true));
     }
 
     #[test]
