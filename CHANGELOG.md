@@ -6,6 +6,20 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.15] — 2026-12-27
+
+### Added
+- **Persistent Stories Timeline (Redux Toolkit + IndexedDB)**: migrated `MultiTrackTimeline` to `timelineSlice.ts` (survives tab switches) backed by `localStorage` project metadata and an `IndexedDB` audio-blob vault (`timelineStorage.ts`), so all added characters, clips, mix settings, waveforms, and rendered audio survive tab switches, reloads, and app restarts.
+- **Multi-character scripting workflow**: added **Paste script** (`Speaker: Dialogue` parser auto-creating character tracks), **10-color studio palette** with clickable color cycling, quick `+` character button, **Auto-sequence** (`After conversation`) placement, **Auto-arrange** de-overlapping button, inline clip **speaker reassignment & speed control**, **Render all** batch pre-synthesis with progress bar, per-clip **WAV download**, **Save/Open Project JSON**, and safe inline delete confirmation.
+
+### Fixed
+- **Dual-audio master collision & wrong default voices**: replaced detached `new Audio()` master playback with one unified `<audio>` element shared by top transport and bottom `StudioAudioDeck`, passed explicit `model` (`voice.engine_id`) so Piper/Kokoro voices no longer route to `edge-tts`, excluded `openai-router` / `mock-tts` stubs from `pickReadyDefaultVoice()`, labeled voice engines inside track dropdowns, fixed ruler/playhead container width alignment, added cursor-aware emotion tag insertion to both Insert Line and Clip Editor bars, replaced fake `FileAudio` icons with truthful `Saved`/`Pending` badges, raised minimum clip width to `156px` so header actions never crush short clips, and fixed decimal rounding in `computeNextClipStart()`.
+
+### Changed
+- Version `0.14.15` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.14] — 2026-12-27
 
 ### Fixed
