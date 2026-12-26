@@ -4,13 +4,17 @@ use tracing::{info, warn};
 use voxforge_core::error::VoxForgeError;
 
 fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
-    let mut cmd = Command::new(program);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        let mut cmd = Command::new(program);
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        cmd
     }
-    cmd
+    #[cfg(not(windows))]
+    {
+        Command::new(program)
+    }
 }
 
 /// High-performance media extraction and muxing processor for video dubbing workflows.
