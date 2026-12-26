@@ -86,6 +86,9 @@ export const VoiceTipsModal: React.FC<VoiceTipsModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Voice production tips"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div className="bg-surface border border-line-strong rounded-lg w-full max-w-3xl max-h-[92vh] flex flex-col shadow-xl overflow-hidden">
         {/* Header */}

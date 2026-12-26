@@ -947,6 +947,7 @@ async fn transcode_bytes_to_wav24k(bytes: &[u8], ext_hint: &str) -> Option<Vec<u
     tokio::fs::write(&in_path, bytes).await.ok()?;
 
     let mut cmd = tokio::process::Command::new("ffmpeg");
+    crate::routes::system::suppress_console_window(&mut cmd);
     cmd.args(["-y", "-v", "error", "-i"])
         .arg(&in_path)
         .args([
@@ -989,6 +990,7 @@ async fn extract_audio_with_ytdlp(safe_url: &str) -> Result<Vec<u8>, String> {
     let template = tmp_dir.join("clip.%(ext)s");
 
     let mut cmd = tokio::process::Command::new("yt-dlp");
+    crate::routes::system::suppress_console_window(&mut cmd);
     cmd.args([
         "--no-playlist",
         "--no-warnings",

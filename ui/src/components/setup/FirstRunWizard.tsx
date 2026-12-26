@@ -361,6 +361,9 @@ export const FirstRunWizard: React.FC = () => {
       role="dialog"
       aria-modal="true"
       aria-labelledby="voxforge-setup-title"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !isRunning) void handleDismiss();
+      }}
     >
     <div className="w-full max-w-2xl bg-surface border border-line-strong rounded-lg shadow-xl overflow-hidden my-auto">
       <div className="px-5 py-4 border-b border-line flex items-center justify-between bg-surface">

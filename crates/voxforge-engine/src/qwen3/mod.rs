@@ -322,7 +322,7 @@ impl Qwen3TtsEngine {
         };
         let Some(base_url) = self.resolve_sidecar_url() else {
             return Err(VoxForgeError::Engine(format!(
-                "Edge-TTS has no working voice for script '{script}' and no neural sidecar is configured. Install and start the neural sidecar (Full PyTorch Sidecar) to synthesize Punjabi (Gurmukhi) or Odia."
+                "Edge-TTS has no working voice for script '{script}' and no neural sidecar is configured. Install and start the neural sidecar (Full Voice Cloning) to synthesize Punjabi (Gurmukhi) or Odia."
             )));
         };
         let trimmed = base_url.trim_end_matches('/');
@@ -2618,12 +2618,59 @@ fn auto_detected_sidecar_url() -> Option<String> {
     None
 }
 
+/// Return true only when an HTTP `/health` JSON response actually identifies
+/// as a VoxForge neural sidecar (prevents unrelated apps on :8000/:5000 from
+/// hijacking auto-discovery).
+fn is_voxforge_sidecar_health_response(http_response: &str) -> bool {
+    let body = http_response
+        .split_once("\r\n\r\n")
+        .or_else(|| http_response.split_once("\n\n"))
+        .map(|(_, b)| b.trim())
+        .unwrap_or(http_response.trim());
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(body) else {
+        return false;
+    };
+    let Some(obj) = val.as_object() else {
+        return false;
+    };
+    obj.contains_key("cloning_capable")
+        || obj.contains_key("available_backends")
+        || obj.contains_key("backend")
+}
+
 #[cfg(not(test))]
 fn auto_detect_local_port(port: u16) -> bool {
+    use std::io::{Read, Write};
     use std::net::{SocketAddr, TcpStream};
     use std::time::Duration;
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    TcpStream::connect_timeout(&addr, Duration::from_millis(15)).is_ok()
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(25)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(100)));
+    if stream
+        .write_all(b"GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        .is_err()
+    {
+        return false;
+    }
+    let mut buf = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 512];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.len() >= 16_384 {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let text = String::from_utf8_lossy(&buf);
+    is_voxforge_sidecar_health_response(&text)
 }
 
 /// Parse a configured sidecar base URL. Blank values and explicit disable
@@ -3875,6 +3922,20 @@ mod tests {
             parse_sidecar_endpoint(" http://127.0.0.1:9000/ "),
             Some("http://127.0.0.1:9000".to_string())
         );
+    }
+
+    #[test]
+    fn test_is_voxforge_sidecar_health_response_rejects_unrelated_apps() {
+        let unrelated = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"status\":\"ok\",\"app\":\"voxpilot\"}";
+        assert!(!is_voxforge_sidecar_health_response(unrelated));
+        let plain_html = "HTTP/1.1 200 OK\r\n\r\n<html>ok</html>";
+        assert!(!is_voxforge_sidecar_health_response(plain_html));
+        let sidecar_ready =
+            "HTTP/1.0 200 OK\r\n\r\n{\"status\":\"ok\",\"ready\":true,\"backend\":\"omnivoice\",\"cloning_capable\":true}";
+        assert!(is_voxforge_sidecar_health_response(sidecar_ready));
+        let sidecar_error =
+            "HTTP/1.0 503 Service Unavailable\r\n\r\n{\"status\":\"error\",\"ready\":false,\"backend\":null,\"available_backends\":{}}";
+        assert!(is_voxforge_sidecar_health_response(sidecar_error));
     }
 
     #[test]

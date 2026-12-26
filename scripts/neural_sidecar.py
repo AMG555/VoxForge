@@ -5342,6 +5342,13 @@ def normalize_omnivoice_instruct(raw_instruct: Any) -> Optional[str]:
     return joined
 
 
+def _hidden_subprocess_kwargs() -> dict:
+    """Suppress console windows for sidecar subprocesses on Windows."""
+    if os.name == "nt":
+        return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
+    return {}
+
+
 def _ffmpeg_rubberband_pitch_shift(
     samples: np.ndarray, sample_rate: int, semitones: float
 ) -> Optional[np.ndarray]:
@@ -5378,6 +5385,7 @@ def _ffmpeg_rubberband_pitch_shift(
             capture_output=True,
             timeout=60,
             check=False,
+            **_hidden_subprocess_kwargs(),
         )
         if proc.returncode != 0 or not proc.stdout:
             log.debug(
@@ -5493,6 +5501,7 @@ def isolate_vocals_demucs(samples: np.ndarray, sample_rate: int) -> np.ndarray:
                     text=True,
                     timeout=240,
                     check=False,
+                    **_hidden_subprocess_kwargs(),
                 )
             except subprocess.TimeoutExpired:
                 last_error = f"demucs timed out on {dev}"
@@ -5747,6 +5756,7 @@ def _decode_compressed_with_ffmpeg(raw: bytes) -> Optional[Tuple[np.ndarray, int
             text=True,
             timeout=60,
             check=False,
+            **_hidden_subprocess_kwargs(),
         )
         if proc.returncode != 0:
             log.debug("ffmpeg reference decode failed (rc=%s): %s", proc.returncode, proc.stderr.strip())

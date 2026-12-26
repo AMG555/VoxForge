@@ -1,6 +1,6 @@
 # VoxForge API Specification
 
-**Version:** 0.14.6  
+**Version:** 0.14.7  
 **OpenAPI Specification:** 3.1.0  
 **Protocol:** HTTPS / WSS  
 **Base URL:** `http://localhost:8080` (Default Local)
@@ -353,7 +353,7 @@ Returns quick liveness status:
 {
   "status": "healthy",
   "service": "voxforge",
-  "version": "0.14.6",
+  "version": "0.14.7",
   "neural_sidecar": { "running": false }
 }
 ```

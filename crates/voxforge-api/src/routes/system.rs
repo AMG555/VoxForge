@@ -1058,10 +1058,9 @@ async fn apply_binary_bytes_atomically(exe_path: &Path, bytes: &[u8]) -> Result<
     }
 
     // Verify downloaded binary executes cleanly before replacing active binary.
-    let probe = tokio::process::Command::new(&staged)
-        .arg("--version")
-        .output()
-        .await;
+    let mut probe_cmd = tokio::process::Command::new(&staged);
+    suppress_console_window(&mut probe_cmd);
+    let probe = probe_cmd.arg("--version").output().await;
     match probe {
         Ok(out) if out.status.success() => {}
         Ok(out) => {
@@ -1785,14 +1784,15 @@ fn format_runtime_install_error(package: &str, status_text: &str, stderr: &str) 
 }
 
 async fn probe_python_minor_version(python_exe: &str) -> Option<(u32, u32)> {
+    let mut cmd = tokio::process::Command::new(python_exe);
+    suppress_console_window(&mut cmd);
     let out = tokio::time::timeout(
         Duration::from_secs(5),
-        tokio::process::Command::new(python_exe)
-            .args([
-                "-c",
-                "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')",
-            ])
-            .output(),
+        cmd.args([
+            "-c",
+            "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')",
+        ])
+        .output(),
     )
     .await
     .ok()?
@@ -2460,40 +2460,37 @@ pub async fn install_runtime_package_handler(
 
     // The PyTorch sidecar packages (torch, whisper, omnivoice) are multi-GB; a
     // 3-minute budget aborted legitimate installs on ordinary connections.
-    let output = tokio::time::timeout(
-        Duration::from_secs(1800),
-        tokio::process::Command::new(&python_exe)
-            .args(&args)
-            .output(),
-    )
-    .await
-    .map_err(|_| {
-        (
-            StatusCode::GATEWAY_TIMEOUT,
-            Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/runtime-install-timeout".to_string(),
-                title: "Runtime Installation Timed Out".to_string(),
-                status: StatusCode::GATEWAY_TIMEOUT.as_u16(),
-                detail: format!(
-                    "pip install for '{}' exceeded 1800 seconds.",
-                    payload.package
-                ),
-                instance: "/v1/system/runtimes/install".to_string(),
-            }),
-        )
-    })?
-    .map_err(|e| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/runtime-install-error".to_string(),
-                title: "Runtime Installation Error".to_string(),
-                status: 500,
-                detail: format!("Failed invoking pip install: {e}"),
-                instance: "/v1/system/runtimes/install".to_string(),
-            }),
-        )
-    })?;
+    let mut pip_cmd = tokio::process::Command::new(&python_exe);
+    suppress_console_window(&mut pip_cmd);
+    let output = tokio::time::timeout(Duration::from_secs(1800), pip_cmd.args(&args).output())
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::GATEWAY_TIMEOUT,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/runtime-install-timeout".to_string(),
+                    title: "Runtime Installation Timed Out".to_string(),
+                    status: StatusCode::GATEWAY_TIMEOUT.as_u16(),
+                    detail: format!(
+                        "pip install for '{}' exceeded 1800 seconds.",
+                        payload.package
+                    ),
+                    instance: "/v1/system/runtimes/install".to_string(),
+                }),
+            )
+        })?
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/runtime-install-error".to_string(),
+                    title: "Runtime Installation Error".to_string(),
+                    status: 500,
+                    detail: format!("Failed invoking pip install: {e}"),
+                    instance: "/v1/system/runtimes/install".to_string(),
+                }),
+            )
+        })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);

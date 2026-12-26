@@ -503,3 +503,12 @@ export function getCalibrationScript(langCode?: string, index = 0): CalibrationS
   const safeIndex = ((index % scripts.length) + scripts.length) % scripts.length;
   return scripts[safeIndex];
 }
+
+/** Return true if `text` exactly matches any built-in guided calibration script. */
+export function isBuiltInCalibrationScript(text: string): boolean {
+  const normalized = text.trim();
+  if (!normalized) return false;
+  return Object.values(RAW_CALIBRATION_BANK).some((entry) =>
+    entry.scripts.some((s) => s.text.trim() === normalized)
+  );
+}

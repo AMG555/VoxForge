@@ -6,10 +6,10 @@
 
 **Rust-first local speech studio: offline Piper ONNX, Kokoro-82M & optional local neural voice cloning**
 
-[![Download VoxForge](https://img.shields.io/badge/⬇️_Download-VoxForge_v0.14.6-20bf6b?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyem0tMiAxNWwtNS01IDEuNDEtMS40MUwxMCAxNC4xN2w3LjU5LTcuNTlMMTkgOGwtOSA5eiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/AMG555/VoxForge/releases/latest)
-[![Release](https://img.shields.io/badge/Release-v0.14.6-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
+[![Download VoxForge](https://img.shields.io/badge/⬇️_Download-VoxForge_v0.14.7-20bf6b?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyem0tMiAxNWwtNS01IDEuNDEtMS40MUwxMCAxNC4xN2w3LjU5LTcuNTlMMTkgOGwtOSA5eiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/AMG555/VoxForge/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.14.7-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
 
-[![Status](https://img.shields.io/badge/Status-Public_Beta_v0.14.6-orange.svg)](docs/architecture.md)
+[![Status](https://img.shields.io/badge/Status-Public_Beta_v0.14.7-orange.svg)](docs/architecture.md)
 [![License](https://img.shields.io/badge/License-AGPL_3.0-blue.svg)](#license)
 [![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange.svg)](https://www.rust-lang.org)
 [![Desktop](https://img.shields.io/badge/Desktop-Tauri_v2_%2B_React_19-61dafb.svg)](https://v2.tauri.app)
@@ -25,7 +25,7 @@
 ---
 
 > [!NOTE]
-> **Public Beta v0.14.6 — Know what runs locally vs cloud**  
+> **Public Beta v0.14.7 — Know what runs locally vs cloud**  
 > Core runtime needs no Python (`Native Rust Core` + resident native Piper C++ worker). **Edge-TTS** relays text to Microsoft online (first-use disclosure shown in UI). **Neural cloning** requires a ready, cloning-capable optional Python sidecar (OmniVoice, Chatterbox-Turbo, CosyVoice, F5-TTS, gated Pocket TTS, or isolated VoxCPM2) — requests fail closed otherwise unless `allow_tone_match: true` opts into non-neural Tone Match. Restricted/non-commercial weights and IndicF5 (`VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1`) are never bundled and require explicit license acknowledgment; IndicF5 runs a sidecar-owned inline runtime (never mirror Python code). Legacy ID `qwen3-tts` displays as **VoxForge Studio Engine**. Auto-updater checks GitHub Releases unless `VOXFORGE_DISABLE_UPDATE_CHECK=1`. No telemetry, no tracking.
 
 ---

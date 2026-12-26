@@ -3289,3 +3289,11 @@ def test_repair_corrupt_hf_snapshot_removes_only_empty_and_broken_entries(
     assert sidecar._is_incomplete_weight_error(
         "Error no file named model.safetensors, or pytorch_model.bin, found in directory X"
     )
+
+
+def test_hidden_subprocess_kwargs_matches_platform(monkeypatch):
+    monkeypatch.setattr(sidecar.os, "name", "nt")
+    kw = sidecar._hidden_subprocess_kwargs()
+    assert kw.get("creationflags", 0) & 0x08000000
+    monkeypatch.setattr(sidecar.os, "name", "posix")
+    assert sidecar._hidden_subprocess_kwargs() == {}

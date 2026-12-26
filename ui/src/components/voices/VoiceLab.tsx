@@ -85,6 +85,7 @@ import {
 import {
   getCalibrationScript,
   getCalibrationScripts,
+  isBuiltInCalibrationScript,
 } from '../../services/calibrationScripts';
 import {
   transliterateToNativeScript,
@@ -1235,7 +1236,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       }
       const nextText = res?.text?.trim() || '';
       if (nextText) {
-        const shouldFill = !cloneTranscriptRef.current.trim() || calibrationTranscriptSyncedRef.current;
+        const shouldFill =
+          !cloneTranscriptRef.current.trim() ||
+          calibrationTranscriptSyncedRef.current ||
+          isBuiltInCalibrationScript(cloneTranscriptRef.current);
         if (shouldFill) {
           calibrationTranscriptSyncedRef.current = false;
           cloneTranscriptRef.current = nextText;
@@ -1342,11 +1346,17 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   useEffect(() => {
     if (!showCloneModal) return;
     if (cloneMode === 'record' && cloneCaptureStyle === 'guided') {
-      if (!cloneTranscript.trim() || calibrationTranscriptSynced) {
-        setCloneTranscript(activeCalibrationScript.text);
-        setCalibrationTranscriptSynced(true);
+      if (
+        !cloneTranscript.trim() ||
+        calibrationTranscriptSynced ||
+        isBuiltInCalibrationScript(cloneTranscript)
+      ) {
+        if (cloneTranscript !== activeCalibrationScript.text || !calibrationTranscriptSynced) {
+          setCloneTranscript(activeCalibrationScript.text);
+          setCalibrationTranscriptSynced(true);
+        }
       }
-    } else if (calibrationTranscriptSynced) {
+    } else if (calibrationTranscriptSynced || isBuiltInCalibrationScript(cloneTranscript)) {
       setCloneTranscript('');
       setCalibrationTranscriptSynced(false);
     }
@@ -2034,7 +2044,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       // Sync exact calibration transcript when Guided Script recording starts;
       // use browser SpeechRecognition only in Freeform mode so native scripts aren't overwritten.
       if (cloneMode === 'record' && cloneCaptureStyle === 'guided') {
-        if (!cloneTranscript.trim() || calibrationTranscriptSynced) {
+        if (
+          !cloneTranscript.trim() ||
+          calibrationTranscriptSynced ||
+          isBuiltInCalibrationScript(cloneTranscript)
+        ) {
           setCloneTranscript(activeCalibrationScript.text);
           setCalibrationTranscriptSynced(true);
         }
@@ -2790,6 +2804,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     cloneLanguageRef.current = preferredLang;
     setCalibrationScriptIdx(0);
     setCalibrationTranscriptSynced(false);
+    if (calibrationTranscriptSyncedRef.current || isBuiltInCalibrationScript(cloneTranscriptRef.current)) {
+      setCloneTranscript('');
+      cloneTranscriptRef.current = '';
+      setShowCloneTranscriptEditor(false);
+    }
     setShowCloneModal(true);
   };
 
@@ -5047,6 +5066,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Voice Cloning Studio"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) closeCloneModal(false);
+          }}
         >
           <div className="bg-surface border border-line-strong rounded-lg w-full max-w-2xl max-h-[90vh] flex flex-col shadow-xl animate-in fade-in zoom-in-95 duration-150 overflow-hidden">
             {/* Header: shrink-0 */}
@@ -5221,7 +5243,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   )}
                   {neuralRunning && neuralReady && (
                     <div className="pt-1.5 border-t border-line/60 text-2xs font-mono text-content-secondary">
-                      Neural sidecar ready: {neuralBackendLabel || neuralSidecar?.backend}
+                      Neural sidecar ready: {neuralBackendLabel || neuralSidecar?.backend || 'unknown backend'}
                       {neuralSidecar?.device_name ? ` · ${formatDeviceLabel(neuralSidecar.device_name)}` : ''} · {neuralSidecar?.cloning_capable ? 'neural cloning ready' : 'cloning unsupported by current backend'}
                     </div>
                   )}

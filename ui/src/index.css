@@ -516,7 +516,7 @@
   }
 }
 .vf-enter {
-  animation: vf-fade-in var(--vf-dur) var(--vf-ease) both;
+  animation: vf-fade-in var(--vf-dur) var(--vf-ease) backwards;
 }
 
 @keyframes vf-modal-pop {

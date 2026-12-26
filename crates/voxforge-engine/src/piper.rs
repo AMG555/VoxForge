@@ -552,6 +552,7 @@ impl PiperTtsEngine {
         } else {
             Command::new(binary)
         };
+        suppress_console_window(&mut cmd);
 
         let mut command = cmd.arg("--model").arg(model_path).arg("--output-raw");
         if (speed - 1.0).abs() > 1e-3 {
@@ -653,12 +654,24 @@ pub fn managed_piper_binary_path() -> Option<PathBuf> {
     managed_piper_binary_in(&active_data_dir())
 }
 
+fn suppress_console_window(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
+
 fn which_piper() -> Option<String> {
     if let Some(managed) = managed_piper_binary_path() {
         return Some(managed.to_string_lossy().to_string());
     }
 
-    if Command::new("piper")
+    let mut piper_cmd = Command::new("piper");
+    suppress_console_window(&mut piper_cmd);
+    if piper_cmd
         .arg("--version")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -670,7 +683,9 @@ fn which_piper() -> Option<String> {
     }
 
     let cmd = if cfg!(windows) { "where" } else { "which" };
-    let ok = Command::new(cmd)
+    let mut where_cmd = Command::new(cmd);
+    suppress_console_window(&mut where_cmd);
+    let ok = where_cmd
         .arg("piper")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -700,7 +715,9 @@ fn resolve_python_executable() -> String {
 
 fn which_python_piper() -> Option<String> {
     let py = resolve_python_executable();
-    let ok = Command::new(&py)
+    let mut cmd = Command::new(&py);
+    suppress_console_window(&mut cmd);
+    let ok = cmd
         .args(["-m", "piper", "--help"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())

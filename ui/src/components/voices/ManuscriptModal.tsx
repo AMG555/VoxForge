@@ -249,6 +249,9 @@ Across the glass observation pane, the audio visualizer oscillated with eerie sy
       role="dialog"
       aria-modal="true"
       aria-label="Manuscript import"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) closeModal();
+      }}
     >
       <div className="relative w-full max-w-4xl max-h-[90vh] bg-surface border border-line-strong rounded-lg shadow-xl flex flex-col overflow-hidden text-content-secondary">
         {/* Header */}

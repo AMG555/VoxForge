@@ -69,7 +69,13 @@ async fn probe_sidecar_backend() -> Value {
     let timeout = Duration::from_millis(600);
     for url in candidates {
         let status = crate::routes::system::probe_http_health_timeout(&url, timeout).await;
-        if status.running {
+        // Ignore unrelated services on shared local ports (e.g. FastAPI on :8000)
+        // that return HTTP 200 /health without VoxForge sidecar metadata.
+        let identifies_as_sidecar = status.backend.is_some()
+            || status.cloning_capable
+            || !status.available_backends.is_empty()
+            || status.error.is_some();
+        if status.running && identifies_as_sidecar {
             return json!({
                 "running": true,
                 "url": status.url.unwrap_or(url),

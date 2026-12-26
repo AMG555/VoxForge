@@ -391,6 +391,9 @@ export const BatchRenderModal: React.FC<BatchRenderModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Batch Render"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div className="bg-surface border border-line-strong rounded-lg w-full max-w-2xl max-h-[90vh] flex flex-col shadow-xl overflow-hidden">
         <div className="p-4 border-b border-line flex items-center justify-between shrink-0 bg-ink-900">

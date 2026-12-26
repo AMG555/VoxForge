@@ -332,6 +332,9 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Software update manager"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !isUpdatingActive) onClose();
+      }}
     >
       <div className="w-full max-w-xl bg-surface border border-line-strong rounded-lg shadow-xl overflow-hidden text-content vf-modal-enter">
         {/* Header */}

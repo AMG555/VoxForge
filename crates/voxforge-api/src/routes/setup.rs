@@ -363,7 +363,9 @@ async fn detect_nvidia_cuda_driver() -> bool {
     if cfg!(target_os = "macos") {
         return false;
     }
-    let probe = tokio::process::Command::new("nvidia-smi")
+    let mut probe_cmd = tokio::process::Command::new("nvidia-smi");
+    suppress_console_window(&mut probe_cmd);
+    let probe = probe_cmd
         .args(["--query-gpu=name", "--format=csv,noheader"])
         .output();
     match tokio::time::timeout(Duration::from_secs(2), probe).await {

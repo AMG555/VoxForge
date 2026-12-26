@@ -6,6 +6,19 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.7] — 2026-12-26
+
+### Fixed
+- **Full-viewport modal backdrops & click-outside dismissal**: switched `.vf-enter` (`ui/src/index.css`) from `animation-fill-mode: both` to `backwards` so `<main>` no longer retains `transform: matrix(1,0,0,1,0,0)` and traps `position: fixed` dialogs; added `onMouseDown` backdrop dismissal (safe against text-selection drags; gated on `!isRunning` / `!isUpdatingActive` during active jobs) to `FirstRunWizard`, `PipelineCanvas` (Paste JSON & Shortcuts), `UpdateCenter`, `BatchRenderModal`, `ManuscriptModal`, `VoiceTipsModal`, `WorkflowsDashboard` (Import JSON), and `VoiceLab` (Voice Cloning Studio).
+- **Hidden Windows subprocesses (`CREATE_NO_WINDOW`)**: applied `0x0800_0000` across remaining unhidden Windows child spawns in `cloning.rs` (`ffmpeg`, `yt-dlp`), `setup.rs` (`nvidia-smi`), `system.rs` (staged update probe, Python version probe, `pip install`), `media.rs` (`where.exe`, `ffmpeg`), `piper.rs` (one-shot `piper` / `python -m piper` and probes), `voxforge-cli/src/main.rs` (`cmd /C start`), and `neural_sidecar.py` (`_hidden_subprocess_kwargs()` on all 3 `subprocess.run()` sites) so desktop users never see flashing terminal/PowerShell windows.
+- **Guided transcript sync across languages**: added `isBuiltInCalibrationScript()` (`calibrationScripts.ts`) and updated `VoiceLab.tsx` (`openCloneModalClean`, guided sync effect, `startRecording`, `runCloneTranscription`) so built-in passages never stay stuck in English when switching to Malayalam (or other languages) while preserving custom user-typed transcripts.
+- **Sidecar auto-discovery port hijack**: updated `qwen3/mod.rs` (`is_voxforge_sidecar_health_response`) and `health.rs` (`identifies_as_sidecar`) so auto-discovery rejects unrelated `/health` servers on shared local ports (such as `:8000` / `:5000`) that lack VoxForge sidecar metadata (`backend` / `cloning_capable` / `available_backends`); added `'unknown backend'` fallback on sidecar ready label and aligned `"Full PyTorch Sidecar"` → `"Full Voice Cloning"`.
+
+### Changed
+- Version `0.14.7` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.6] — 2026-12-26
 
 ### Added

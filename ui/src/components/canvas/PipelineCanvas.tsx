@@ -2937,6 +2937,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label="Paste pipeline nodes"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setShowPasteModal(false);
+            }}
           >
             <div className="bg-surface border border-line-strong rounded-lg shadow-xl w-full max-w-lg max-h-[90vh] flex flex-col font-mono text-xs overflow-hidden animate-in fade-in zoom-in duration-150">
               <div className="flex items-center justify-between border-b border-line p-5 pb-4 shrink-0 bg-ink-900">
@@ -3006,6 +3009,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label="Canvas gestures and shortcuts"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setShowShortcutsModal(false);
+            }}
           >
             <div className="bg-surface border border-line-strong rounded-lg shadow-xl w-full max-w-xl max-h-[85vh] flex flex-col overflow-hidden animate-in fade-in zoom-in duration-150 text-xs font-mono">
               <div className="p-4 border-b border-line flex items-center justify-between bg-app shrink-0">

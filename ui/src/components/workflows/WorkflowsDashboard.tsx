@@ -485,6 +485,9 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Import workflow"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowImportModal(false);
+          }}
         >
           <div className="vf-panel w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden shadow-elev2 vf-enter">
             <div className="flex items-center justify-between border-b border-line px-4 h-12 shrink-0 bg-ink-900">

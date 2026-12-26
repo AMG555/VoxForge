@@ -3,6 +3,16 @@ use std::process::Command;
 use tracing::{info, warn};
 use voxforge_core::error::VoxForgeError;
 
+fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd
+}
+
 /// High-performance media extraction and muxing processor for video dubbing workflows.
 pub struct MediaProcessor;
 
@@ -18,7 +28,7 @@ impl MediaProcessor {
 
         // Check system path
         let cmd = if cfg!(windows) { "where.exe" } else { "which" };
-        if let Ok(output) = Command::new(cmd).arg("ffmpeg").output() {
+        if let Ok(output) = hidden_command(cmd).arg("ffmpeg").output() {
             if output.status.success() {
                 let stdout = String::from_utf8_lossy(&output.stdout);
                 if let Some(line) = stdout.lines().next() {
@@ -32,7 +42,7 @@ impl MediaProcessor {
 
         // Direct execution probe fallback: a bare spawn succeeding only proves
         // a process started, so require a successful exit before trusting it.
-        if let Ok(output) = Command::new("ffmpeg").arg("-version").output() {
+        if let Ok(output) = hidden_command("ffmpeg").arg("-version").output() {
             if output.status.success() {
                 return Some(PathBuf::from("ffmpeg"));
             }
@@ -89,7 +99,7 @@ impl MediaProcessor {
             "Extracting audio stream using FFmpeg"
         );
 
-        let output = Command::new(&ffmpeg).args(args).output().map_err(|e| {
+        let output = hidden_command(&ffmpeg).args(args).output().map_err(|e| {
             VoxForgeError::AudioProcessing(format!("Failed to spawn FFmpeg process: {e}"))
         })?;
 
@@ -158,7 +168,7 @@ impl MediaProcessor {
             "Muxing master audio into video container using FFmpeg"
         );
 
-        let output = Command::new(&ffmpeg).args(args).output().map_err(|e| {
+        let output = hidden_command(&ffmpeg).args(args).output().map_err(|e| {
             VoxForgeError::AudioProcessing(format!("Failed to spawn FFmpeg process: {e}"))
         })?;
 
