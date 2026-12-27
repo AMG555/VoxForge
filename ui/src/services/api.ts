@@ -13,6 +13,7 @@ import {
   HardwareInfo,
   JobCheckpointManifest,
   ParseManuscriptResult,
+  PersonaBundle,
   ResumeJobResponse,
   InstallAcceptedPayload,
   InstallProgress,
@@ -876,7 +877,7 @@ export const api = {
     return parseJson(res);
   },
 
-  async exportPersona(voiceId: string): Promise<Record<string, unknown>> {
+  async exportPersona(voiceId: string): Promise<PersonaBundle> {
     const res = await request(`${BASE_URL}/v1/voices/${encodeURIComponent(voiceId)}/export`, {
       headers: getHeaders(),
     });

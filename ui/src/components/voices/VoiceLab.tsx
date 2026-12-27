@@ -75,6 +75,11 @@ import {
 } from '../../services/slangPresets';
 import { downloadBlob } from '../../utils/studioHelpers';
 import {
+  personaFilename,
+  takeDownloadFilename,
+  voiceOutputFilename,
+} from '../../utils/voiceToolHelpers';
+import {
   CustomVoicePreset,
   PresetService,
 } from '../../services/presetService';
@@ -2939,12 +2944,17 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     }
   };
 
-  const handleExportPersona = async (voiceId: string) => {
+  const handleExportPersona = async (voiceId: string, voiceName?: string) => {
     try {
       const bundle = await api.exportPersona(voiceId);
       const jsonStr = JSON.stringify(bundle, null, 2);
       const blob = new Blob([jsonStr], { type: 'application/json' });
-      downloadBlob(blob, `${voiceId}.voxpersona`);
+      const filename = personaFilename(
+        bundle.profile?.name || voiceName,
+        bundle.profile?.id || voiceId
+      );
+      downloadBlob(blob, filename);
+      flashToast(`Exported persona as ${filename}`);
     } catch (err: any) {
       flashToast(`Persona export failed: ${err.message || err}`, true);
     }
@@ -5445,7 +5455,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                             </button>
                             <a
                               href={take.audioUrl}
-                              download={`voxforge_take_${take.takeNumber}_${take.voiceId}.wav`}
+                              download={takeDownloadFilename(
+                                take.takeNumber,
+                                take.voiceName,
+                                take.voiceId
+                              )}
                               className="vf-icon-btn w-7 h-7"
                               title="Download WAV"
                             >
@@ -5544,7 +5558,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               isPlaying={isPlaying}
               compact
               className="flex-1 max-w-2xl"
-              downloadName={`voxforge-${(selectedVoice?.name || 'output').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.wav`}
+              downloadName={voiceOutputFilename(selectedVoice?.name)}
               actions={
                 <>
                   {Boolean(

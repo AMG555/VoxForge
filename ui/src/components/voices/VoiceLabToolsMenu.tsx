@@ -28,7 +28,7 @@ export interface VoiceLabToolsMenuProps {
   onOpenManuscript: () => void;
   onOpenBatch: () => void;
   onUploadPreset: () => void;
-  onExportPersona: (voiceId: string) => void;
+  onExportPersona: (voiceId: string, voiceName?: string) => void;
   onRefineVoice: () => void;
   onOpenTips: () => void;
   onStartSidecar: () => void;
@@ -222,7 +222,7 @@ export const VoiceLabToolsMenu: React.FC<VoiceLabToolsMenuProps> = ({
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  onExportPersona(selectedVoice.id);
+                  onExportPersona(selectedVoice.id, selectedVoice.name);
                   onClose();
                 }}
                 className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-content-secondary hover:text-content hover:bg-elevated text-left"
