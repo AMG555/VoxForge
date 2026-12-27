@@ -101,6 +101,16 @@ import {
   isParalinguisticTagToken,
   tokenizeTeleprompterPrompt,
 } from '../../utils/voiceHelpers';
+import {
+  ALL_VOICE_LANGUAGES,
+  ALL_VOICE_MODELS,
+  deriveInstalledVoiceModels,
+  deriveVoiceLanguageOptions,
+  isPiperVoiceInstalled,
+  matchesVoiceLanguage,
+  matchesVoiceModelFilter,
+  resolvePiperCatalogModelId,
+} from '../../utils/voiceFilters';
 
 export interface VoiceTake {
   id: string;
@@ -278,7 +288,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const toolsMenuRef = useRef<HTMLDivElement | null>(null);
   const [showEmotionTags, setShowEmotionTags] = useState<boolean>(false);
   const [voiceRosterFilter, setVoiceRosterFilter] = useState<VoiceRosterFilter>('all');
-  const [voiceLangFilter, setVoiceLangFilter] = useState<string>('all');
+  const [voiceLangFilter, setVoiceLangFilter] = useState<string>(ALL_VOICE_LANGUAGES);
+  const [voiceModelFilter, setVoiceModelFilter] = useState<string>(ALL_VOICE_MODELS);
   const [voiceSortBy, setVoiceSortBy] = useState<VoiceSortMode>('recommended');
   const [localVoices, setLocalVoices] = useState<Voice[]>(voices);
   useEffect(() => {
@@ -1546,15 +1557,40 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const availableVoiceLanguages = React.useMemo(() => {
-    const langs = new Set<string>();
-    for (const v of localVoices) {
-      if (v.engine_id !== 'mock-tts' && v.language) {
-        langs.add(v.language);
-      }
+  const voiceLanguageOptions = React.useMemo(
+    () => deriveVoiceLanguageOptions(localVoices),
+    [localVoices]
+  );
+  const installedVoiceModels = React.useMemo(
+    () => deriveInstalledVoiceModels(localVoices, runtimeStatus),
+    [localVoices, runtimeStatus]
+  );
+  const effectiveVoiceLangFilter = React.useMemo(() => {
+    if (voiceLangFilter.trim().toLowerCase() === ALL_VOICE_LANGUAGES) {
+      return ALL_VOICE_LANGUAGES;
     }
-    return Array.from(langs).sort((a, b) => a.localeCompare(b));
-  }, [localVoices]);
+    return voiceLanguageOptions.some(
+      (option) => option.code.toLowerCase() === voiceLangFilter.toLowerCase()
+    )
+      ? voiceLangFilter
+      : ALL_VOICE_LANGUAGES;
+  }, [voiceLangFilter, voiceLanguageOptions]);
+  const effectiveVoiceModelFilter = React.useMemo(() => {
+    if (voiceModelFilter === ALL_VOICE_MODELS) return ALL_VOICE_MODELS;
+    return installedVoiceModels.some((option) => option.value === voiceModelFilter)
+      ? voiceModelFilter
+      : ALL_VOICE_MODELS;
+  }, [voiceModelFilter, installedVoiceModels]);
+  React.useEffect(() => {
+    if (effectiveVoiceLangFilter !== voiceLangFilter) {
+      setVoiceLangFilter(effectiveVoiceLangFilter);
+    }
+  }, [effectiveVoiceLangFilter, voiceLangFilter]);
+  React.useEffect(() => {
+    if (effectiveVoiceModelFilter !== voiceModelFilter) {
+      setVoiceModelFilter(effectiveVoiceModelFilter);
+    }
+  }, [effectiveVoiceModelFilter, voiceModelFilter]);
 
   const estimateVoiceFidelity = (v: Voice): number => {
     const idLow = v.id.toLowerCase();
@@ -1581,7 +1617,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       }
       return true;
     })
-    .filter((v) => voiceLangFilter === 'all' || (v.language || '').toLowerCase() === voiceLangFilter.toLowerCase())
+    .filter((v) => matchesVoiceLanguage(v, effectiveVoiceLangFilter))
+    .filter((v) => matchesVoiceModelFilter(v, effectiveVoiceModelFilter))
     .filter((v) => {
       const q = searchQuery.trim().toLowerCase();
       if (!q) return true;
@@ -1629,6 +1666,25 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       ).length,
     [localVoices, favoriteVoiceIds]
   );
+
+  const totalDirectoryVoiceCount = React.useMemo(
+    () => localVoices.filter((v) => v.engine_id !== 'mock-tts').length,
+    [localVoices]
+  );
+
+  const clonedVoiceCount = React.useMemo(
+    () =>
+      localVoices.filter(
+        (v) => v.engine_id !== 'mock-tts' && isCustomVoice(v)
+      ).length,
+    [localVoices]
+  );
+
+  const handleClearVoiceFilters = () => {
+    setVoiceLangFilter(ALL_VOICE_LANGUAGES);
+    setVoiceModelFilter(ALL_VOICE_MODELS);
+    setSearchQuery('');
+  };
 
   // Keep the user's selected voice active even when a roster filter/search
   // hides it; filters only control the visible list, not what will synthesize.
@@ -3030,9 +3086,17 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         onSearchChange={setSearchQuery}
         rosterFilter={voiceRosterFilter}
         onRosterFilterChange={setVoiceRosterFilter}
-        langFilter={voiceLangFilter}
+        langFilter={effectiveVoiceLangFilter}
         onLangFilterChange={setVoiceLangFilter}
-        availableLanguages={availableVoiceLanguages}
+        availableLanguageOptions={voiceLanguageOptions}
+        modelFilter={effectiveVoiceModelFilter}
+        onModelFilterChange={setVoiceModelFilter}
+        installedModels={installedVoiceModels}
+        onClearFilters={handleClearVoiceFilters}
+        totalVoiceCount={totalDirectoryVoiceCount}
+        clonedVoiceCount={clonedVoiceCount}
+        runtimeStatusLoaded={runtimeStatus !== null}
+        runtimeStatusError={runtimeStatusError}
         sortBy={voiceSortBy}
         onSortByChange={setVoiceSortBy}
         favoriteVoiceIds={favoriteVoiceIds}
@@ -3493,12 +3557,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           {/* Contextual Engine Diagnostics & Actions */}
           {selectedVoice?.engine_id === 'piper-tts' && (() => {
             const voiceId = selectedVoice.id;
-            const catalogModelId = voiceId === 'en_US-lessac-medium' ? 'piper-en-lessac-medium' : voiceId;
-            const modelInstalled = Boolean(
-              runtimeStatus?.installed_model_files.some(
-                (f) => f === `${voiceId}.onnx` || f === `${catalogModelId}.onnx` || f === `piper-${voiceId}.onnx`
-              )
-            );
+            const catalogModelId = resolvePiperCatalogModelId(voiceId);
+            const modelInstalled = isPiperVoiceInstalled(voiceId, runtimeStatus);
             const cliReady = Boolean(runtimeStatus?.piper_cli_available);
             return (
               <div className="p-3.5 rounded-lg bg-well border border-line flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">

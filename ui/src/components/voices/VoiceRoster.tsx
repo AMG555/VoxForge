@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ArrowRightLeft, FolderDown, Mic, Plus, Search, SlidersHorizontal, Star, Trash2, Check, X } from 'lucide-react';
 import { Voice } from '../../types';
 import { compactEngineCode, isCustomVoice } from '../../utils/voiceHelpers';
+import type { InstalledVoiceModelOption, VoiceLanguageOption } from '../../utils/voiceFilters';
 import { StudioSelect, StudioSelectOption } from '../common/StudioControls';
 
 export type VoiceSortMode = 'recommended' | 'fidelity' | 'az' | 'za' | 'language';
@@ -24,7 +25,15 @@ interface VoiceRosterProps {
   onRosterFilterChange: (f: VoiceRosterFilter) => void;
   langFilter: string;
   onLangFilterChange: (lang: string) => void;
-  availableLanguages: string[];
+  availableLanguageOptions: VoiceLanguageOption[];
+  modelFilter: string;
+  onModelFilterChange: (model: string) => void;
+  installedModels: InstalledVoiceModelOption[];
+  onClearFilters: () => void;
+  totalVoiceCount: number;
+  clonedVoiceCount: number;
+  runtimeStatusLoaded: boolean;
+  runtimeStatusError: string | null;
   sortBy: VoiceSortMode;
   onSortByChange: (s: VoiceSortMode) => void;
   favoriteVoiceIds: string[];
@@ -58,7 +67,15 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
   onRosterFilterChange,
   langFilter,
   onLangFilterChange,
-  availableLanguages,
+  availableLanguageOptions,
+  modelFilter,
+  onModelFilterChange,
+  installedModels,
+  onClearFilters,
+  totalVoiceCount,
+  clonedVoiceCount,
+  runtimeStatusLoaded,
+  runtimeStatusError,
   sortBy,
   onSortByChange,
   favoriteVoiceIds,
@@ -70,9 +87,44 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
   const favoriteSet = new Set(favoriteVoiceIds);
 
   const langOptions: StudioSelectOption<string>[] = [
-    { value: 'all', label: 'All langs' },
-    ...availableLanguages.map((code) => ({ value: code, label: code })),
+    {
+      value: 'all',
+      label: 'All languages',
+      badge: String(totalVoiceCount),
+      keywords: 'all languages',
+    },
+    ...availableLanguageOptions.map((option) => ({
+      value: option.code,
+      label: option.code.toUpperCase() === 'AUTO' ? 'AUTO' : option.code,
+      sublabel: option.displayName,
+      badge: String(option.count),
+      keywords: `${option.code} ${option.displayName}`,
+    })),
   ];
+
+  const modelOptions: StudioSelectOption<string>[] = [
+    {
+      value: 'all',
+      label: 'All models',
+      badge: String(totalVoiceCount),
+      keywords: 'all models',
+    },
+    ...installedModels.map((model) => ({
+      value: model.value,
+      label: model.label,
+      sublabel: model.sublabel,
+      badge: String(model.count),
+      keywords: `${model.engineId} ${model.label} ${model.sublabel} ${model.value}`,
+    })),
+  ];
+
+  const hasInstalledModels = installedModels.length > 0;
+  const hasActiveFilters =
+    langFilter.trim().toLowerCase() !== 'all' ||
+    modelFilter.trim() !== 'all' ||
+    searchQuery.trim().length > 0;
+  const noFavoritesAtAll = rosterFilter === 'favorites' && favoriteVoiceCount === 0;
+  const noClonesAtAll = rosterFilter === 'cloned' && clonedVoiceCount === 0;
 
   return (
     <aside
@@ -196,16 +248,25 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
           ))}
         </div>
 
-        {!simpleMode && (
-          <div className="grid grid-cols-2 gap-1.5">
-            <StudioSelect
-              aria-label="Filter voices by language"
-              value={langFilter}
-              onChange={onLangFilterChange}
-              options={langOptions}
-              size="sm"
-              searchPlaceholder="Code e.g. ml-IN"
-            />
+        <div className="space-y-1.5">
+          <StudioSelect
+            aria-label="Filter voices by language"
+            value={langFilter}
+            onChange={onLangFilterChange}
+            options={langOptions}
+            size="sm"
+            searchPlaceholder="Search language or code"
+          />
+          <StudioSelect
+            aria-label="Filter voices by installed model"
+            value={modelFilter}
+            onChange={onModelFilterChange}
+            options={modelOptions}
+            disabled={!hasInstalledModels}
+            size="sm"
+            searchPlaceholder="Search installed models"
+          />
+          {!simpleMode && (
             <StudioSelect
               aria-label="Sort voices"
               value={sortBy}
@@ -214,8 +275,35 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
               searchable={false}
               size="sm"
             />
-          </div>
-        )}
+          )}
+          {!hasInstalledModels && (
+            <p
+              className="text-[10px] leading-snug text-content-muted"
+              role={!runtimeStatusLoaded && !runtimeStatusError ? 'status' : undefined}
+            >
+              {!runtimeStatusLoaded
+                ? runtimeStatusError
+                  ? 'Installed models unavailable — retrying.'
+                  : 'Checking installed models…'
+                : 'No local voice models installed on this device.'}
+            </p>
+          )}
+          {hasActiveFilters && (
+            <div className="flex items-center justify-between gap-2 text-[10px] text-content-muted">
+              <span className="vf-tnum">
+                {filteredVoices.length} of {totalVoiceCount} voices
+              </span>
+              <button
+                type="button"
+                onClick={onClearFilters}
+                aria-label="Clear voice filters"
+                className="font-medium text-brand hover:underline"
+              >
+                Clear filters
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       <div
@@ -226,13 +314,15 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
         {filteredVoices.length === 0 ? (
           <div className="p-5 text-center space-y-2.5">
             <p className="text-xs text-content-muted">
-              {rosterFilter === 'favorites' && favoriteVoiceCount === 0
+              {noFavoritesAtAll
                 ? 'No favorite voices yet. Tap the star on any voice to pin it here.'
-                : rosterFilter === 'cloned'
+                : noClonesAtAll
                 ? 'No cloned voices yet.'
+                : hasActiveFilters
+                ? 'No voices match the active filters.'
                 : 'No matching voices found.'}
             </p>
-            {rosterFilter === 'favorites' && favoriteVoiceCount === 0 && (
+            {noFavoritesAtAll && (
               <button
                 type="button"
                 onClick={() => onRosterFilterChange('all')}
@@ -241,7 +331,7 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
                 Browse all voices
               </button>
             )}
-            {rosterFilter === 'cloned' && (
+            {noClonesAtAll && (
               <button
                 type="button"
                 onClick={onOpenClone}
@@ -249,6 +339,15 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
               >
                 <Mic className="w-3 h-3" />
                 <span>Clone Voice</span>
+              </button>
+            )}
+            {!noFavoritesAtAll && !noClonesAtAll && hasActiveFilters && (
+              <button
+                type="button"
+                onClick={onClearFilters}
+                className="vf-btn h-7 text-2xs mx-auto"
+              >
+                Clear filters
               </button>
             )}
           </div>
