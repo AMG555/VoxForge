@@ -6,7 +6,14 @@ import {
   CatalogItem,
   CatalogListPayload,
   CloneVoicePayload,
+  DubRequestPayload,
+  DubResponse,
+  DubStreamEvent,
+  DubStreamProgressEvent,
   HardwareInfo,
+  JobCheckpointManifest,
+  ParseManuscriptResult,
+  ResumeJobResponse,
   InstallAcceptedPayload,
   InstallProgress,
   MaxSetupInstallResponse,
@@ -589,12 +596,16 @@ export const api = {
   },
 
   async deleteVoiceProfile(profileId: string): Promise<void> {
-    const res = await fetch(`${BASE_URL}/v1/voices/profiles/${encodeURIComponent(profileId)}`, {
+    const res = await request(`${BASE_URL}/v1/voices/profiles/${encodeURIComponent(profileId)}`, {
       method: 'DELETE',
       headers: getHeaders(),
     });
     if (!res.ok) {
-      throw new Error(await apiError(res, 'Failed to delete voice profile'));
+      const err = new Error(await apiError(res, 'Failed to delete voice profile')) as Error & {
+        status?: number;
+      };
+      err.status = res.status;
+      throw err;
     }
   },
 
@@ -991,33 +1002,187 @@ export const api = {
 
   async parseManuscript(options: {
     manuscript_text: string;
+    title?: string;
+    default_voice?: string;
+    default_speed?: number;
+    job_id?: string;
     max_words_per_chapter?: number;
     signal?: AbortSignal;
-  }): Promise<{
-    title: string;
-    total_chapters: number;
-    total_words: number;
-    estimated_duration_minutes: number;
-    chapters: Array<{
-      index: number;
-      title: string;
-      text: string;
-      voice_id?: string;
-      speed?: number;
-      content_hash?: string;
-      word_count?: number;
-      estimated_duration_minutes?: number;
-      sha256_hash?: string;
-    }>;
-  }> {
+  }): Promise<ParseManuscriptResult> {
+    const { signal, ...body } = options;
     const res = await longRequest(`${BASE_URL}/v1/jobs/parse-manuscript`, {
       method: 'POST',
-      signal: options.signal,
+      signal,
       headers: getHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(options),
+      body: JSON.stringify(body),
     });
     if (!res.ok) {
       throw new Error(await apiError(res, 'Manuscript parse failed'));
+    }
+    return parseJson(res);
+  },
+
+  async dubScript(
+    payload: DubRequestPayload,
+    options?: { signal?: AbortSignal }
+  ): Promise<DubResponse> {
+    const res = await longRequest(`${BASE_URL}/v1/audio/dub`, {
+      method: 'POST',
+      signal: options?.signal,
+      headers: getHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(await apiError(res, 'Dubbing failed'));
+    }
+    return parseJson(res);
+  },
+
+  /**
+   * Dubbing with live per-line progress over NDJSON. The server synthesizes
+   * lines sequentially and emits progress events as each finishes, then mixes
+   * and returns the same DubResponse as `/v1/audio/dub` in a `complete` event.
+   */
+  async dubScriptStream(
+    payload: DubRequestPayload,
+    options?: {
+      signal?: AbortSignal;
+      onProgress?: (event: DubStreamProgressEvent) => void;
+    }
+  ): Promise<DubResponse> {
+    const res = await longRequest(`${BASE_URL}/v1/audio/dub/stream`, {
+      method: 'POST',
+      signal: options?.signal,
+      headers: getHeaders({
+        'Content-Type': 'application/json',
+        Accept: 'application/x-ndjson',
+      }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(await apiError(res, 'Dubbing failed'));
+    }
+    if (!res.body) {
+      throw new Error('This browser cannot read streaming dubbing progress.');
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalResponse: DubResponse | null = null;
+
+    const handleLine = (raw: string) => {
+      const trimmed = raw.trim();
+      if (!trimmed) return;
+      let event: DubStreamEvent;
+      try {
+        event = JSON.parse(trimmed) as DubStreamEvent;
+      } catch {
+        throw new Error('Malformed progress event from the dubbing stream.');
+      }
+      if (!event || typeof event !== 'object') return;
+      if (event.type === 'progress') {
+        options?.onProgress?.(event);
+      } else if (event.type === 'complete') {
+        finalResponse = event.response;
+      } else if (event.type === 'error') {
+        throw new Error(extractApiError(event.error, 'Dubbing failed'));
+      }
+    };
+
+    let streamEnded = false;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) {
+          streamEnded = true;
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        let newlineIndex = buffer.indexOf('\n');
+        while (newlineIndex !== -1) {
+          const line = buffer.slice(0, newlineIndex);
+          buffer = buffer.slice(newlineIndex + 1);
+          handleLine(line);
+          newlineIndex = buffer.indexOf('\n');
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) handleLine(buffer);
+    } catch (err) {
+      if (!streamEnded) {
+        void reader.cancel().catch(() => undefined);
+      }
+      throw err;
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        // Reader lock already released by cancel/error path.
+      }
+    }
+
+    if (!finalResponse) {
+      throw new Error('Dubbing stream ended before the mixed audio was returned.');
+    }
+    return finalResponse;
+  },
+
+  async listJobCheckpoints(): Promise<JobCheckpointManifest[]> {
+    const res = await request(`${BASE_URL}/v1/jobs/checkpoints`, {
+      headers: getHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(await apiError(res, 'Failed to list job checkpoints'));
+    }
+    const data = await parseJson<{ jobs?: JobCheckpointManifest[] }>(res);
+    return asArray<JobCheckpointManifest>(data?.jobs);
+  },
+
+  async createJobCheckpoint(payload: {
+    job_id: string;
+    job_type: string;
+    title: string;
+    chapters: Array<{ title: string; text: string; voice_id: string; speed?: number }>;
+  }): Promise<JobCheckpointManifest> {
+    const res = await request(`${BASE_URL}/v1/jobs/checkpoint`, {
+      method: 'POST',
+      headers: getHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(await apiError(res, 'Failed to create job checkpoint'));
+    }
+    return parseJson(res);
+  },
+
+  async resumeJob(jobId: string): Promise<ResumeJobResponse> {
+    const res = await request(`${BASE_URL}/v1/jobs/${encodeURIComponent(jobId)}/resume`, {
+      method: 'POST',
+      headers: getHeaders(),
+    });
+    if (!res.ok) {
+      throw new Error(await apiError(res, 'Failed to inspect job checkpoint'));
+    }
+    return parseJson(res);
+  },
+
+  async completeChapter(
+    jobId: string,
+    payload: {
+      chapter_index: number;
+      output_path: string;
+      duration_ms: number;
+      sha256: string;
+    }
+  ): Promise<JobCheckpointManifest> {
+    const res = await request(`${BASE_URL}/v1/jobs/${encodeURIComponent(jobId)}/complete`, {
+      method: 'POST',
+      headers: getHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(await apiError(res, 'Failed to update chapter checkpoint'));
     }
     return parseJson(res);
   },

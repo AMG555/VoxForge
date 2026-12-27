@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { X, Activity, ExternalLink, Play, Loader2, Search } from 'lucide-react';
 import { getApiBaseUrl, getHeaders } from '../../services/api';
 import { openExternalUrl } from '../../services/desktopBridge';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 
 interface ApiDocsModalProps {
   isOpen: boolean;
@@ -25,6 +26,7 @@ export const ApiDocsModal: React.FC<ApiDocsModalProps> = ({ isOpen, onClose }) =
   const [bodies, setBodies] = useState<Record<string, string>>({});
   const [responses, setResponses] = useState<Record<string, { status: string; body: string }>>({});
   const [runningKey, setRunningKey] = useState<string | null>(null);
+  const dialogRef = useDialogFocus<HTMLDivElement>(isOpen);
 
   const baseUrl = getApiBaseUrl() || (typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:8080');
 
@@ -124,7 +126,9 @@ export const ApiDocsModal: React.FC<ApiDocsModalProps> = ({ isOpen, onClose }) =
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-ink-1000/80 backdrop-blur-sm flex items-center justify-center p-4"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 bg-ink-1000/80 backdrop-blur-sm flex items-center justify-center p-4 outline-none"
       role="dialog"
       aria-modal="true"
       aria-label="VoxForge API Reference"

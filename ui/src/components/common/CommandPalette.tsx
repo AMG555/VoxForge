@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowUpCircle,
+  BookOpen,
   Cpu,
+  Film,
   GitFork,
   Layers,
   LayoutGrid,
@@ -15,12 +17,15 @@ import {
   X,
 } from 'lucide-react';
 import { Voice } from '../../types';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 
 export type StudioTabId =
   | 'workflows'
   | 'canvas'
   | 'timeline'
   | 'voices'
+  | 'dubbing'
+  | 'audiobooks'
   | 'catalog'
   | 'hardware'
   | 'qa';
@@ -61,6 +66,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useDialogFocus<HTMLDivElement>(isOpen, { initialFocusRef: inputRef });
 
   useEffect(() => {
     if (isOpen) {
@@ -81,12 +87,28 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         onSelect: () => onNavigate('voices'),
       },
       {
+        id: 'nav-dubbing',
+        group: 'Navigate',
+        label: 'Dubbing',
+        subtitle: 'Multi-speaker script to timed WAV + SRT captions',
+        icon: Film,
+        onSelect: () => onNavigate('dubbing'),
+      },
+      {
         id: 'nav-timeline',
         group: 'Navigate',
-        label: 'Stories Timeline',
-        subtitle: 'Multi-track dialogue sequencer & master WAV bounce',
+        label: 'Stories & Podcasts',
+        subtitle: 'Multi-track story/podcast timeline & master WAV bounce',
         icon: Music2,
         onSelect: () => onNavigate('timeline'),
+      },
+      {
+        id: 'nav-audiobooks',
+        group: 'Navigate',
+        label: 'Audiobooks',
+        subtitle: 'Manuscript chapters, checkpoints & resume',
+        icon: BookOpen,
+        onSelect: () => onNavigate('audiobooks'),
       },
       {
         id: 'nav-canvas',
@@ -159,14 +181,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'act-updates',
         group: 'Actions',
-        label: 'Check & Install Updates',
-        subtitle: 'Verify SHA-256 checksums and auto-restart into latest version',
+        label: 'Check for Software Updates',
+        subtitle: 'View available version, release notes, and install options',
         icon: ArrowUpCircle,
         onSelect: onOpenUpdates,
       },
     ];
 
-    const voiceItems: CommandItem[] = voices.slice(0, 12).map((v) => ({
+    const voiceItems: CommandItem[] = voices.map((v) => ({
       id: `voice-${v.id}`,
       group: 'Voices',
       label: v.name,
@@ -191,7 +213,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           (item.subtitle && item.subtitle.toLowerCase().includes(q)) ||
           item.group.toLowerCase().includes(q)
       )
-      .slice(0, 14);
+      .slice(0, q ? 50 : 14);
   }, [items, query]);
 
   useEffect(() => {
@@ -225,7 +247,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] bg-ink-1000/75 backdrop-blur-sm p-4"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] bg-ink-1000/75 backdrop-blur-sm p-4 outline-none"
       role="dialog"
       aria-modal="true"
       aria-label="Command palette"

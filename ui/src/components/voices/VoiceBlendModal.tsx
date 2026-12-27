@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { AlertTriangle, ArrowRightLeft, CheckCircle2, Loader2, X } from 'lucide-react';
 import { Voice } from '../../types';
 import { StudioFader, StudioSelect, StudioSelectOption } from '../common/StudioControls';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 
 interface VoiceBlendModalProps {
   isOpen: boolean;
@@ -42,6 +43,7 @@ export const VoiceBlendModal: React.FC<VoiceBlendModalProps> = ({
   isBlending,
   onSubmit,
 }) => {
+  const dialogRef = useDialogFocus<HTMLDivElement>(isOpen);
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -61,7 +63,9 @@ export const VoiceBlendModal: React.FC<VoiceBlendModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/80 backdrop-blur-sm p-4"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/80 backdrop-blur-sm p-4 outline-none"
       role="dialog"
       aria-modal="true"
       aria-label="Voice Blend Studio"

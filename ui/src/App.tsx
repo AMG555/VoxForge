@@ -59,6 +59,12 @@ const MultiTrackTimeline = lazy(() =>
 const VoiceLab = lazy(() =>
   import('./components/voices/VoiceLab').then((m) => ({ default: m.VoiceLab }))
 );
+const DubbingStudio = lazy(() =>
+  import('./components/studio/DubbingStudio').then((m) => ({ default: m.DubbingStudio }))
+);
+const AudiobooksStudio = lazy(() =>
+  import('./components/studio/AudiobooksStudio').then((m) => ({ default: m.AudiobooksStudio }))
+);
 const HardwareInspector = lazy(() =>
   import('./components/telemetry/HardwareInspector').then((m) => ({ default: m.HardwareInspector }))
 );
@@ -79,22 +85,37 @@ const PanelFallback: React.FC<{ label: string }> = ({ label }) => (
   </div>
 );
 
+// Legacy/short aliases for the Stories & Podcasts workspace, whose internal
+// tab id stays `timeline` so saved deep links keep working.
+const TAB_HASH_ALIASES: Record<string, TabId> = {
+  stories: 'timeline',
+  podcast: 'timeline',
+  podcasts: 'timeline',
+  'stories-podcasts': 'timeline',
+};
+
+function resolveTabFromHash(hash: string): TabId | null {
+  const raw = hash.replace(/^#\/?/, '').split('/')[0];
+  const mapped = TAB_HASH_ALIASES[raw] || raw;
+  return mapped && Object.prototype.hasOwnProperty.call(TAB_META, mapped)
+    ? (mapped as TabId)
+    : null;
+}
+
 export const App: React.FC = () => {
   const dispatch = useAppDispatch();
   const [activeTab, setActiveTab] = useState<TabId>(() => {
-    const fromHash = window.location.hash.replace(/^#\/?/, '').split('/')[0];
-    return fromHash && Object.prototype.hasOwnProperty.call(TAB_META, fromHash)
-      ? (fromHash as TabId)
-      : 'voices';
+    return resolveTabFromHash(window.location.hash) ?? 'voices';
   });
   const [activeWorkflowId, setActiveWorkflowId] = useState<string>(() => WorkflowStorage.getActiveWorkflowId());
   const [hardware, setHardware] = useState<HardwareInfo | null>(null);
   const [voices, setVoices] = useState<Voice[]>([]);
   const [isDictationOpen, setIsDictationOpen] = useState<boolean>(false);
   const [voiceLabInitialText, setVoiceLabInitialText] = useState<string>('');
+  const [voiceLabSelectedVoiceId, setVoiceLabSelectedVoiceId] = useState<string | null>(null);
   const [updateInfo, setUpdateInfo] = useState<SystemUpdateInfo | null>(null);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState<boolean>(false);
-  const [autoStartUpdate, setAutoStartUpdate] = useState<boolean>(false);
+  const [updateCheckError, setUpdateCheckError] = useState<string | null>(null);
   const [isCheckingUpdates, setIsCheckingUpdates] = useState<boolean>(false);
   const [isApiDocsOpen, setIsApiDocsOpen] = useState<boolean>(false);
   const [isTokenPromptOpen, setIsTokenPromptOpen] = useState<boolean>(false);
@@ -110,9 +131,10 @@ export const App: React.FC = () => {
     const target = `#/${activeTab}`;
     if (window.location.hash === target) return;
     const state = { tab: activeTab };
-    if (!window.location.hash) {
-      // The first tab is not a navigation step; drop it from history so Back at
-      // the start of the session still leaves the app instead of bouncing.
+    const rawHash = window.location.hash.replace(/^#\/?/, '').split('/')[0];
+    if (!window.location.hash || TAB_HASH_ALIASES[rawHash]) {
+      // The first tab and legacy aliases are not navigation steps; drop them
+      // from history so Back does not bounce through a redirect.
       window.history.replaceState(state, '', target);
     } else {
       window.history.pushState(state, '', target);
@@ -122,11 +144,11 @@ export const App: React.FC = () => {
   useEffect(() => {
     const onPopState = (event: PopStateEvent) => {
       const fromState = (event.state as { tab?: string } | null)?.tab;
-      const fromHash = window.location.hash.replace(/^#\/?/, '').split('/')[0];
-      const next = fromState || fromHash;
-      if (next && Object.prototype.hasOwnProperty.call(TAB_META, next)) {
-        setActiveTab(next as TabId);
-      }
+      const next =
+        fromState && Object.prototype.hasOwnProperty.call(TAB_META, fromState)
+          ? (fromState as TabId)
+          : resolveTabFromHash(window.location.hash);
+      if (next) setActiveTab(next);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -186,31 +208,60 @@ export const App: React.FC = () => {
 
   const refreshSystemUpdate = async (force = false) => {
     setIsCheckingUpdates(true);
+    setUpdateCheckError(null);
     try {
       const info = await api.checkSystemUpdate(force);
       setUpdateInfo(info);
-    } catch (e) {
-      // Non-fatal: the update endpoint is unreachable during offline/local UI dev.
-      console.warn('System update check failed (server offline?)', e);
+    } catch (e: any) {
+      const message = e?.message || 'Could not reach the update service';
+      // Do not leave stale update banners on screen after a failed check.
+      if (force) setUpdateInfo(null);
+      setUpdateCheckError(message);
+      throw e instanceof Error ? e : new Error(message);
     } finally {
       setIsCheckingUpdates(false);
     }
   };
 
   useEffect(() => {
-    refreshSystemUpdate(false);
-    const timer = window.setInterval(() => refreshSystemUpdate(false), 30 * 60 * 1000);
+    refreshSystemUpdate(false).catch((e) => {
+      // Non-fatal: the update endpoint is unreachable during offline/local UI dev.
+      console.warn('System update check failed (server offline?)', e);
+    });
+    const timer = window.setInterval(() => {
+      refreshSystemUpdate(false).catch(() => {
+        // Background refresh failures are surfaced in the update modal.
+      });
+    }, 30 * 60 * 1000);
     return () => window.clearInterval(timer);
   }, []);
 
-  useEffect(() => {
-    // Fetch readiness / hardware profile. On failure the profile is genuinely
-    // unknown, so leave it null and let each panel show an offline state rather
-    // than inventing a tier and an engine list that may not exist.
-    api.getReadiness().then(setHardware).catch((e) => {
-      console.warn('Readiness probe failed (backend offline); hardware profile unavailable', e);
-      setHardware(null);
+  const openUpdateCenter = () => {
+    setIsUpdateModalOpen(true);
+    void refreshSystemUpdate(false).catch(() => {
+      // Error is stored in updateCheckError and shown in the modal.
     });
+  };
+
+  useEffect(() => {
+    // Fetch readiness / hardware profile. A transient failure must not leave the
+    // app permanently "Offline", so retry while the probe is unavailable.
+    let cancelled = false;
+    let retryTimer: number | null = null;
+    const loadReadiness = () => {
+      api
+        .getReadiness()
+        .then((info) => {
+          if (!cancelled) setHardware(info);
+        })
+        .catch((e) => {
+          if (cancelled) return;
+          console.warn('Readiness probe failed (backend offline); hardware profile unavailable', e);
+          setHardware(null);
+          retryTimer = window.setTimeout(loadReadiness, 8000);
+        });
+    };
+    loadReadiness();
 
     const getCustomVoices = (): Voice[] => {
       try {
@@ -361,6 +412,11 @@ export const App: React.FC = () => {
         const customIds = new Set(custom.map((c) => c.id));
         setVoices(dedupeVoices([...custom, ...fallback.filter((f) => !customIds.has(f.id))]));
       });
+
+    return () => {
+      cancelled = true;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+    };
   }, []);
 
   // Persist custom voices as a side effect of state, never inside the setVoices
@@ -383,11 +439,17 @@ export const App: React.FC = () => {
     setVoices((prev) => [newVoice, ...prev.filter((v) => v.id !== newVoice.id)]);
   };
 
-  const handleVoiceDeleted = (voiceId: string) => {
+  const handleVoiceDeleted = async (voiceId: string): Promise<void> => {
+    // Wait for the server before removing from the shared catalog; the caller
+    // rolls back its optimistic local state and surfaces any failure. A 404
+    // means the profile is already absent server-side (e.g. a legacy local-only
+    // custom voice), so removing it locally is the correct outcome.
+    try {
+      await api.deleteVoiceProfile(voiceId);
+    } catch (err: any) {
+      if (err?.status !== 404) throw err;
+    }
     setVoices((prev) => prev.filter((v) => v.id !== voiceId));
-    api.deleteVoiceProfile(voiceId).catch((err) => {
-      console.warn('Server voice profile delete skipped or failed:', err);
-    });
   };
 
   const handleOpenWorkflow = (id: string) => {
@@ -411,14 +473,7 @@ export const App: React.FC = () => {
           setActiveTab={setActiveTab}
           hardware={hardware}
           updateInfo={updateInfo}
-          onOpenUpdateCenter={() => {
-            const shouldAutoApply = Boolean(updateInfo?.update_available && updateInfo?.can_self_update);
-            setAutoStartUpdate(shouldAutoApply);
-            setIsUpdateModalOpen(true);
-            if (!shouldAutoApply) {
-              refreshSystemUpdate(false);
-            }
-          }}
+          onOpenUpdateCenter={openUpdateCenter}
           onOpenRuntimeSetup={() => dispatch(setWizardOpen(true))}
           onOpenApiDocs={() => setIsApiDocsOpen(true)}
           mobileOpen={isMobileNavOpen}
@@ -453,6 +508,13 @@ export const App: React.FC = () => {
           />
         )}
         {activeTab === 'timeline' && <MultiTrackTimeline voices={voices} />}
+        {activeTab === 'dubbing' && (
+          <DubbingStudio
+            voices={voices}
+            onNavigate={(tab) => setActiveTab(tab)}
+          />
+        )}
+        {activeTab === 'audiobooks' && <AudiobooksStudio voices={voices} />}
         {activeTab === 'voices' && (
           <VoiceLab
             voices={voices}
@@ -461,6 +523,9 @@ export const App: React.FC = () => {
             onVoiceDeleted={handleVoiceDeleted}
             onNavigateTab={setActiveTab}
             initialText={voiceLabInitialText}
+            onInitialTextConsumed={() => setVoiceLabInitialText('')}
+            initialVoiceId={voiceLabSelectedVoiceId}
+            onInitialVoiceApplied={() => setVoiceLabSelectedVoiceId(null)}
           />
         )}
         {activeTab === 'catalog' && <ModelCatalog />}
@@ -469,14 +534,7 @@ export const App: React.FC = () => {
             hardware={hardware}
             onNavigateTab={setActiveTab}
             updateInfo={updateInfo}
-            onOpenUpdates={() => {
-              const shouldAutoApply = Boolean(updateInfo?.update_available && updateInfo?.can_self_update);
-              setAutoStartUpdate(shouldAutoApply);
-              setIsUpdateModalOpen(true);
-              if (!shouldAutoApply) {
-                refreshSystemUpdate(true);
-              }
-            }}
+            onOpenUpdates={openUpdateCenter}
             onOpenRuntimeSetup={() => dispatch(setWizardOpen(true))}
           />
         )}
@@ -494,17 +552,11 @@ export const App: React.FC = () => {
             onClose={() => setIsCommandPaletteOpen(false)}
             onNavigate={setActiveTab}
             onToggleDictation={() => setIsDictationOpen((prev) => !prev)}
-            onOpenUpdates={() => {
-              const shouldAutoApply = Boolean(updateInfo?.update_available && updateInfo?.can_self_update);
-              setAutoStartUpdate(shouldAutoApply);
-              setIsUpdateModalOpen(true);
-              if (!shouldAutoApply) {
-                refreshSystemUpdate(false);
-              }
-            }}
+            onOpenUpdates={openUpdateCenter}
             onOpenRuntimeSetup={() => dispatch(setWizardOpen(true))}
             onOpenApiDocs={() => setIsApiDocsOpen(true)}
             voices={voices}
+            onSelectVoice={(voiceId) => setVoiceLabSelectedVoiceId(voiceId)}
           />
         </Suspense>
       )}
@@ -515,12 +567,11 @@ export const App: React.FC = () => {
             isOpen={isUpdateModalOpen}
             onClose={() => {
               setIsUpdateModalOpen(false);
-              setAutoStartUpdate(false);
             }}
             updateInfo={updateInfo}
             onRefresh={refreshSystemUpdate}
             isChecking={isCheckingUpdates}
-            autoStartUpdate={autoStartUpdate}
+            refreshError={updateCheckError}
           />
         </Suspense>
       )}

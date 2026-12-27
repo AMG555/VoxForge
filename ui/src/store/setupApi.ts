@@ -1,6 +1,6 @@
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
 import type { BaseQueryFn, FetchArgs, FetchBaseQueryError } from '@reduxjs/toolkit/query';
-import { getApiBaseUrl, getHeaders, LONG_TIMEOUT_MS } from '../services/api';
+import { getApiBaseUrl, getHeaders, LONG_TIMEOUT_MS, UNAUTHORIZED_EVENT } from '../services/api';
 import type {
   DesktopConfig,
   InstallJobSnapshot,
@@ -25,7 +25,12 @@ const dynamicBaseQuery: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryE
       return headers;
     },
   });
-  return rawQuery(args, api, extraOptions);
+  const result = await rawQuery(args, api, extraOptions);
+  const error = result.error as { status?: number } | undefined;
+  if (error?.status === 401 && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
+  }
+  return result;
 };
 
 export const setupApi = createApi({

@@ -16,6 +16,11 @@ use std::sync::{Mutex, OnceLock};
 /// stall or a burst, long enough that HTTP chunk jitter does not swing the ETA.
 const RATE_WINDOW_MS: i64 = 6_000;
 
+/// A download with no newly written bytes for this long is reported as stalled.
+/// Short enough to surface a dead connection, long enough that a slow CDN
+/// response or TLS renegotiation is not mislabelled.
+const STALL_AFTER_SECS: i64 = 15;
+
 /// Coarse lifecycle of one install, in the order it moves through them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -24,12 +29,27 @@ pub enum InstallPhase {
     Queued,
     /// Moving bytes.
     Downloading,
+    /// Every range is on disk and the pieces are being stitched together.
+    Assembling,
     /// Bytes are on disk and the digest is being checked.
     Verifying,
     /// Weights are in place and registered.
     Installed,
     /// Terminal failure; `message` says why.
     Failed,
+}
+
+impl InstallPhase {
+    /// Phases in which an install still owns the model and must not be restarted.
+    pub fn is_active(self) -> bool {
+        matches!(
+            self,
+            InstallPhase::Queued
+                | InstallPhase::Downloading
+                | InstallPhase::Assembling
+                | InstallPhase::Verifying
+        )
+    }
 }
 
 /// One install's progress record.
@@ -46,6 +66,10 @@ pub struct InstallProgress {
     pub bytes_per_sec: f64,
     /// Seconds remaining at the current rate, `None` when unknown.
     pub eta_secs: Option<f64>,
+    /// True only while downloading with no new bytes for [`STALL_AFTER_SECS`].
+    /// Phases that are not moving bytes (queued, assembling, verifying) are
+    /// never reported as stalled.
+    pub stalled: bool,
     pub message: String,
     pub started_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -53,6 +77,9 @@ pub struct InstallProgress {
     /// `(sampled_at, bytes_downloaded)` pairs backing the rate estimate.
     #[serde(skip)]
     samples: VecDeque<(DateTime<Utc>, u64)>,
+    /// When the byte counter last advanced (or the phase last started).
+    #[serde(skip)]
+    last_progress_at: DateTime<Utc>,
 }
 
 impl InstallProgress {
@@ -65,11 +92,13 @@ impl InstallProgress {
             percent: Some(0.0),
             bytes_per_sec: 0.0,
             eta_secs: None,
+            stalled: false,
             message: String::new(),
             started_at: now,
             updated_at: now,
             finished_at: None,
             samples: VecDeque::from([(now, 0)]),
+            last_progress_at: now,
         }
     }
 
@@ -78,23 +107,27 @@ impl InstallProgress {
     fn refresh(&mut self, now: DateTime<Utc>) {
         self.push_sample(now);
 
-        // A rate needs a real interval; two reads microseconds apart are noise.
-        self.bytes_per_sec = match (self.samples.front(), self.samples.back()) {
-            (Some((first_at, first_bytes)), Some((last_at, last_bytes)))
-                if last_bytes > first_bytes =>
-            {
-                let secs = (*last_at - *first_at).num_milliseconds() as f64 / 1000.0;
-                if secs >= 0.5 {
-                    (*last_bytes - *first_bytes) as f64 / secs
-                } else {
-                    0.0
+        let downloading = self.phase == InstallPhase::Downloading;
+        // Throughput and ETA only exist while bytes are actually moving. In
+        // queued/assembling/verifying phases a stale rate from the completed
+        // download would otherwise keep describing work that is not happening.
+        self.bytes_per_sec = if downloading {
+            match (self.samples.front(), self.samples.back()) {
+                (Some((first_at, first_bytes)), Some((last_at, last_bytes)))
+                    if last_bytes > first_bytes =>
+                {
+                    let secs = (*last_at - *first_at).num_milliseconds() as f64 / 1000.0;
+                    if secs >= 0.5 {
+                        (*last_bytes - *first_bytes) as f64 / secs
+                    } else {
+                        0.0
+                    }
                 }
+                _ => 0.0,
             }
-            _ => 0.0,
+        } else {
+            0.0
         };
-        if self.phase == InstallPhase::Installed {
-            self.bytes_per_sec = 0.0;
-        }
 
         self.percent = self.total_bytes.and_then(|total| {
             (total > 0)
@@ -103,10 +136,16 @@ impl InstallProgress {
         let remaining = self
             .total_bytes
             .map(|t| t.saturating_sub(self.bytes_downloaded));
-        self.eta_secs = match (remaining, self.bytes_per_sec) {
-            (Some(left), rate) if rate > 1024.0 => Some(left as f64 / rate),
-            _ => None,
+        self.eta_secs = if downloading {
+            match (remaining, self.bytes_per_sec) {
+                (Some(left), rate) if rate > 1024.0 => Some(left as f64 / rate),
+                _ => None,
+            }
+        } else {
+            None
         };
+        self.stalled =
+            downloading && (now - self.last_progress_at).num_seconds() >= STALL_AFTER_SECS;
         self.updated_at = now;
     }
 
@@ -168,33 +207,46 @@ pub fn begin(model_id: &str) {
 
 /// Start tracking only when nothing is in flight, so a second click (or a second
 /// tab) cannot reset a running download's counters. Returns `true` when a new
-/// record was created.
+/// record was created. The check and insert happen under one lock so two
+/// concurrent requests cannot both claim the same model.
 pub fn begin_if_idle(model_id: &str) -> bool {
-    {
-        let map = match registry().lock() {
-            Ok(map) => map,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        if let Some(existing) = map.get(model_id) {
-            if matches!(
-                existing.phase,
-                InstallPhase::Queued | InstallPhase::Downloading | InstallPhase::Verifying
-            ) {
-                return false;
-            }
+    let now = Utc::now();
+    let mut map = match registry().lock() {
+        Ok(map) => map,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if let Some(existing) = map.get(model_id) {
+        if existing.phase.is_active() {
+            return false;
         }
     }
-    begin(model_id);
+    let mut entry = InstallProgress::new(model_id, now);
+    entry.refresh(now);
+    map.insert(model_id.to_string(), entry);
     true
+}
+
+/// Ensure a progress record exists without resetting an install that is already
+/// in flight. Used by the install pipeline after the API layer (or `install`
+/// itself) has claimed the model.
+pub fn ensure_active(model_id: &str) -> bool {
+    begin_if_idle(model_id)
 }
 
 /// Move an install to `phase`, keeping accumulated byte counts.
 pub fn set_phase(model_id: &str, phase: InstallPhase, message: &str) {
+    let now = Utc::now();
     with_entry(model_id, |entry| {
         entry.phase = phase;
         entry.message = message.to_string();
+        // Starting a new phase resets the inactivity clock: time spent queued or
+        // waiting for the next stage is not a stalled transfer.
+        entry.last_progress_at = now;
+        if phase.is_active() {
+            entry.finished_at = None;
+        }
         if matches!(phase, InstallPhase::Installed | InstallPhase::Failed) {
-            entry.finished_at = Some(Utc::now());
+            entry.finished_at = Some(now);
             if phase == InstallPhase::Installed {
                 if let Some(total) = entry.total_bytes {
                     entry.bytes_downloaded = total;
@@ -212,6 +264,7 @@ pub fn set_total(model_id: &str, total: u64, already: u64) {
     with_entry(model_id, |entry| {
         entry.total_bytes = Some(total);
         entry.bytes_downloaded = already.min(total);
+        entry.last_progress_at = now;
         let credited = entry.bytes_downloaded;
         entry.samples.clear();
         entry.samples.push_back((now, credited));
@@ -220,8 +273,12 @@ pub fn set_total(model_id: &str, total: u64, already: u64) {
 
 /// Add newly written bytes.
 pub fn add_bytes(model_id: &str, bytes: u64) {
+    let now = Utc::now();
     with_entry(model_id, |entry| {
-        entry.bytes_downloaded = entry.bytes_downloaded.saturating_add(bytes);
+        if bytes > 0 {
+            entry.bytes_downloaded = entry.bytes_downloaded.saturating_add(bytes);
+            entry.last_progress_at = now;
+        }
     });
 }
 
@@ -374,5 +431,71 @@ mod tests {
         p.refresh(start + chrono::Duration::seconds(110));
         assert_eq!(p.bytes_per_sec, 0.0);
         assert!(p.eta_secs.is_none());
+    }
+
+    #[test]
+    fn only_a_real_idle_interval_is_stalled() {
+        let start = Utc::now();
+        let mut p = InstallProgress::new("test-stall-window", start);
+        p.phase = InstallPhase::Downloading;
+        p.total_bytes = Some(10_000_000);
+        p.bytes_downloaded = 1_000_000;
+        p.last_progress_at = start;
+        // A few seconds with no bytes is normal connection/CDN jitter, not a stall.
+        p.refresh(start + chrono::Duration::seconds(5));
+        assert!(!p.stalled);
+        // Past the threshold with no progress, report stalled.
+        p.refresh(start + chrono::Duration::seconds(20));
+        assert!(p.stalled);
+    }
+
+    #[test]
+    fn assembling_and_verifying_are_not_downloading_or_stalled() {
+        begin("test-assembling");
+        set_phase("test-assembling", InstallPhase::Downloading, "downloading");
+        set_phase(
+            "test-assembling",
+            InstallPhase::Assembling,
+            "Assembling downloaded ranges",
+        );
+        let p = get("test-assembling").expect("tracked");
+        assert_eq!(p.phase, InstallPhase::Assembling);
+        assert_eq!(p.bytes_per_sec, 0.0);
+        assert!(p.eta_secs.is_none());
+        assert!(!p.stalled);
+
+        set_phase(
+            "test-assembling",
+            InstallPhase::Verifying,
+            "Verifying checksum",
+        );
+        let p = get("test-assembling").expect("tracked");
+        assert_eq!(p.phase, InstallPhase::Verifying);
+        assert_eq!(p.bytes_per_sec, 0.0);
+        assert!(p.eta_secs.is_none());
+        assert!(!p.stalled);
+    }
+
+    #[test]
+    fn begin_if_idle_does_not_reset_an_in_flight_install() {
+        begin("test-claim");
+        set_phase("test-claim", InstallPhase::Downloading, "downloading");
+        set_total("test-claim", 1000, 0);
+        add_bytes("test-claim", 400);
+        assert!(!begin_if_idle("test-claim"));
+        let p = get("test-claim").expect("tracked");
+        assert_eq!(p.bytes_downloaded, 400);
+        assert_eq!(p.phase, InstallPhase::Downloading);
+    }
+
+    #[test]
+    fn begin_if_idle_reclaims_terminal_records() {
+        begin("test-reclaim");
+        set_phase("test-reclaim", InstallPhase::Installed, "installed");
+        assert!(begin_if_idle("test-reclaim"));
+        assert_eq!(
+            get("test-reclaim").expect("tracked").phase,
+            InstallPhase::Queued
+        );
     }
 }

@@ -37,6 +37,13 @@ static VENV_REPAIR_FAILURES: OnceLock<
 const VENV_REPAIR_RETRY_BACKOFF: Duration = Duration::from_secs(60);
 static APPLIED_UPDATE: OnceLock<RwLock<Option<UpdateApplyResponse>>> = OnceLock::new();
 static UPDATE_PROGRESS: OnceLock<RwLock<UpdateProgress>> = OnceLock::new();
+static UPDATE_APPLY_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+static RUNTIME_PACKAGE_INSTALL_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+static NATIVE_PIPER_INSTALL_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+static SIDECAR_LAUNCH_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+/// Upper bound for the standalone Piper archive. The pinned release is tens of
+/// MB; anything past this is a bad mirror/error payload, not a real binary.
+const MAX_PIPER_ARCHIVE_BYTES: usize = 128 * 1024 * 1024;
 static GRACEFUL_EXIT_HANDLER: OnceLock<std::sync::Arc<dyn Fn() + Send + Sync>> = OnceLock::new();
 
 #[derive(Debug, Clone, Deserialize)]
@@ -486,6 +493,9 @@ fn build_update_client() -> Result<reqwest::Client, String> {
     // arbitrary host. Validate each hop instead.
     let api_url = release_api_url();
     let policy = reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= 8 {
+            return attempt.error("Too many redirects while downloading release asset");
+        }
         let url = attempt.url().to_string();
         if is_trusted_release_download_url(&url, &api_url) {
             attempt.follow()
@@ -819,6 +829,18 @@ fn resolve_sibling_executable_path(exe_path: &Path) -> Option<PathBuf> {
 /// Download the latest verified release binary, verify SHA-256 and execute health check, then swap atomically.
 pub async fn download_verify_and_install_update(
 ) -> Result<UpdateApplyResponse, (StatusCode, String)> {
+    // Only one apply may run at a time: concurrent requests would otherwise
+    // race on the same executable swap and update-progress record.
+    let apply_lock = UPDATE_APPLY_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
+    let _apply_guard = match apply_lock.try_lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            return Err((
+                StatusCode::CONFLICT,
+                "An update is already being downloaded or installed.".to_string(),
+            ))
+        }
+    };
     begin_update_progress("checking", "Checking release metadata…").await;
     match download_verify_and_install_update_inner().await {
         Ok(res) => {
@@ -938,6 +960,18 @@ async fn download_verify_and_install_update_inner(
         )
     })?;
 
+    let redirect_api_url = api_url.clone();
+    let redirect_policy = reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= 8 {
+            return attempt.error("Too many redirects while downloading release asset");
+        }
+        let url = attempt.url().to_string();
+        if is_trusted_release_download_url(&url, &redirect_api_url) {
+            attempt.follow()
+        } else {
+            attempt.error(format!("Blocked redirect to untrusted host: {url}"))
+        }
+    });
     let client = reqwest::Client::builder()
         .user_agent(concat!("VoxForge/", env!("CARGO_PKG_VERSION")))
         // Bulk downloads (release binaries, native runtimes) may take minutes on
@@ -946,6 +980,7 @@ async fn download_verify_and_install_update_inner(
         // inactivity instead.
         .connect_timeout(Duration::from_secs(30))
         .read_timeout(Duration::from_secs(120))
+        .redirect(redirect_policy)
         .build()
         .map_err(|e| {
             (
@@ -2303,7 +2338,7 @@ pub fn stop_managed_sidecar_on_port(port: u16) -> bool {
 /// Stop all known VoxForge-managed sidecars during desktop exit or self-restart
 /// so updated builds never inherit a stale or broken orphaned sidecar.
 pub fn stop_managed_sidecars() {
-    for port in [9000u16, 8880u16] {
+    for port in [9000u16, 8880u16, 9880u16, 8000u16] {
         let _ = stop_managed_sidecar_on_port(port);
     }
 }
@@ -2345,7 +2380,11 @@ fn process_start_time_matches(recorded_started_at: Option<u64>, actual_start_tim
 
 fn write_job_state_atomic(path: &std::path::Path, state: &Value) -> std::io::Result<()> {
     let payload = serde_json::to_string_pretty(state).map_err(std::io::Error::other)?;
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let tmp = path.with_extension(format!(
+        "{}.{}.tmp",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
     std::fs::write(&tmp, &payload)?;
     match std::fs::rename(&tmp, path) {
         Ok(()) => Ok(()),
@@ -2602,6 +2641,28 @@ pub async fn start_sidecar_handler(
         }
     }
 
+    // Serialize launch/restart: check-then-spawn across await points otherwise
+    // races and can start two sidecars on the same port, sharing one job marker
+    // and log file.
+    let launch_lock = SIDECAR_LAUNCH_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
+    let _launch_guard = match launch_lock.try_lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            return Err((
+                StatusCode::CONFLICT,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/sidecar-start-in-progress"
+                        .to_string(),
+                    title: "Sidecar Start Already In Progress".to_string(),
+                    status: 409,
+                    detail: "A neural sidecar launch or restart is already in progress."
+                        .to_string(),
+                    instance: "/v1/system/sidecar/start".to_string(),
+                }),
+            ))
+        }
+    };
+
     let target_url = format!("http://127.0.0.1:{port}");
     if req.restart.unwrap_or(false) {
         let _ = stop_managed_sidecar_on_port(port);
@@ -2812,7 +2873,7 @@ pub async fn start_sidecar_handler(
             let log_tail = tokio::fs::read_to_string(&log_path)
                 .await
                 .unwrap_or_default();
-            let _ = std::fs::remove_file(&job_path);
+            remove_job_state_if_owned(&job_path, pid, Some(started_at));
             return Err((
                 StatusCode::FAILED_DEPENDENCY,
                 Json(ProblemDetails {
@@ -2953,6 +3014,27 @@ pub async fn install_runtime_package_handler(
         }
     }
 
+    // Serialize package installs: concurrent pip runs into the same managed
+    // venv can corrupt dist-info and race on the runtime status cache.
+    let install_lock = RUNTIME_PACKAGE_INSTALL_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
+    let _install_guard = match install_lock.try_lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            return Err((
+                StatusCode::CONFLICT,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/runtime-install-in-progress"
+                        .to_string(),
+                    title: "Runtime Installation Already Running".to_string(),
+                    status: 409,
+                    detail: "Another runtime package install is already in progress. Wait for it to finish first."
+                        .to_string(),
+                    instance: "/v1/system/runtimes/install".to_string(),
+                }),
+            ))
+        }
+    };
+
     let mut args = vec!["-m", "pip", "install", "--quiet"];
     args.extend(packages.iter().copied());
 
@@ -2960,6 +3042,9 @@ pub async fn install_runtime_package_handler(
     // 3-minute budget aborted legitimate installs on ordinary connections.
     let mut pip_cmd = tokio::process::Command::new(&python_exe);
     suppress_console_window(&mut pip_cmd);
+    // Dropping the timed-out future must terminate the child, not leave pip
+    // running in the background mutating the venv after we returned 504.
+    pip_cmd.kill_on_drop(true);
     let output = tokio::time::timeout(Duration::from_secs(1800), pip_cmd.args(&args).output())
         .await
         .map_err(|_| {
@@ -3038,6 +3123,27 @@ pub async fn install_native_runtime_handler(
         ));
     }
 
+    // Serialize native runtime installs and re-check after acquiring the lock:
+    // two requests could otherwise both pass the exists() check and extract over
+    // each other via the shared archive path.
+    let piper_lock = NATIVE_PIPER_INSTALL_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
+    let _piper_guard = match piper_lock.try_lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            return Err((
+                StatusCode::CONFLICT,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/native-install-in-progress"
+                        .to_string(),
+                    title: "Native Runtime Install Already Running".to_string(),
+                    status: 409,
+                    detail: "A native Piper runtime install is already in progress.".to_string(),
+                    instance: "/v1/system/runtimes/install-native".to_string(),
+                }),
+            ))
+        }
+    };
+
     if let Some(existing) = voxforge_engine::piper::managed_piper_binary_path() {
         return Ok(Json(json!({
             "status": "already_installed",
@@ -3094,6 +3200,17 @@ pub async fn install_native_runtime_handler(
         )
     })?;
 
+    let piper_redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 8 {
+            return attempt.error("Too many redirects while downloading Piper archive");
+        }
+        let url = attempt.url().to_string();
+        if is_trusted_piper_download_url(&url) {
+            attempt.follow()
+        } else {
+            attempt.error(format!("Blocked redirect to untrusted host: {url}"))
+        }
+    });
     let client = reqwest::Client::builder()
         .user_agent(concat!("VoxForge/", env!("CARGO_PKG_VERSION")))
         // Bulk downloads (release binaries, native runtimes) may take minutes on
@@ -3102,6 +3219,7 @@ pub async fn install_native_runtime_handler(
         // inactivity instead.
         .connect_timeout(Duration::from_secs(30))
         .read_timeout(Duration::from_secs(120))
+        .redirect(piper_redirect_policy)
         .build()
         .map_err(|e| {
             (
@@ -3142,7 +3260,27 @@ pub async fn install_native_runtime_handler(
         ));
     }
 
-    let bytes = resp.bytes().await.map_err(|e| {
+    if let Some(len) = resp.content_length() {
+        if len as usize > MAX_PIPER_ARCHIVE_BYTES {
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/native-download-too-large"
+                        .to_string(),
+                    title: "Piper Archive Too Large".to_string(),
+                    status: StatusCode::PAYLOAD_TOO_LARGE.as_u16(),
+                    detail: format!(
+                        "Piper archive advertises {len} bytes, exceeding the {MAX_PIPER_ARCHIVE_BYTES}-byte safety cap."
+                    ),
+                    instance: "/v1/system/runtimes/install-native".to_string(),
+                }),
+            ));
+        }
+    }
+
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut resp = resp;
+    while let Some(chunk) = resp.chunk().await.map_err(|e| {
         (
             StatusCode::BAD_GATEWAY,
             Json(ProblemDetails {
@@ -3153,7 +3291,24 @@ pub async fn install_native_runtime_handler(
                 instance: "/v1/system/runtimes/install-native".to_string(),
             }),
         )
-    })?;
+    })? {
+        if bytes.len() + chunk.len() > MAX_PIPER_ARCHIVE_BYTES {
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/native-download-too-large"
+                        .to_string(),
+                    title: "Piper Archive Too Large".to_string(),
+                    status: StatusCode::PAYLOAD_TOO_LARGE.as_u16(),
+                    detail: format!(
+                        "Piper archive exceeded the {MAX_PIPER_ARCHIVE_BYTES}-byte safety cap."
+                    ),
+                    instance: "/v1/system/runtimes/install-native".to_string(),
+                }),
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
 
     // Digest the downloaded archive. GitHub does not publish checksums for this
     // release, so by default the digest is logged for the operator to pin via
@@ -3192,7 +3347,10 @@ pub async fn install_native_runtime_handler(
     } else {
         "tar.gz"
     };
-    let archive_path = bin_root.join(format!("piper_download.{ext}"));
+    let archive_path = bin_root.join(format!(
+        "piper_download-{}.{ext}",
+        uuid::Uuid::new_v4().simple()
+    ));
     tokio::fs::write(&archive_path, &bytes).await.map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,

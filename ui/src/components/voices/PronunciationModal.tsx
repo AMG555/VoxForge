@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { X, BookA, Plus, Trash2, CheckCircle2, RefreshCw, Upload, Download, Copy, AlertCircle } from 'lucide-react';
 import { api } from '../../services/api';
 import { StudioSelect, StudioSwitch } from '../common/StudioControls';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 
 interface PronunciationModalProps {
   isOpen: boolean;
@@ -31,6 +32,7 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
   const [ioStatus, setIoStatus] = useState<{ text: string; error: boolean } | null>(null);
   const [ioBusy, setIoBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useDialogFocus<HTMLDivElement>(isOpen);
 
   const loadEntries = async () => {
     try {
@@ -222,7 +224,9 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-ink-1000/80 backdrop-blur-sm flex items-center justify-center p-4"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 bg-ink-1000/80 backdrop-blur-sm flex items-center justify-center p-4 outline-none"
       role="dialog"
       aria-modal="true"
       aria-labelledby="vf-pronunciation-title"

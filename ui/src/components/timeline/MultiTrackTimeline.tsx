@@ -8,7 +8,6 @@ import {
   RotateCcw,
   Clock,
   Layers,
-  Square,
   Edit3,
   Check,
   X,
@@ -18,10 +17,21 @@ import {
   Save,
   AlignLeft,
   AlertTriangle,
+  Globe,
 } from 'lucide-react';
 import { Voice } from '../../types';
 import { api, isAbortError } from '../../services/api';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { useAppDispatch, useAppSelector } from '../../store';
+import { ConsentModal } from '../common/ConsentModal';
+import { GenerationProgress } from '../common/GenerationProgress';
+import {
+  acknowledgeEdgeCloud,
+  hasEdgeCloudAcknowledgment,
+  timelineProgressPercent,
+  type TimelineProgressMode,
+  type TimelineProgressStage,
+} from '../../utils/studioHelpers';
 import {
   addClip,
   addTrack,
@@ -79,6 +89,14 @@ import {
 
 interface MultiTrackTimelineProps {
   voices: Voice[];
+}
+
+interface TimelineRenderProgress {
+  mode: TimelineProgressMode;
+  stage: TimelineProgressStage;
+  done: number;
+  total: number;
+  itemLabel?: string;
 }
 
 const CONSOLE_WIDTH_PX = 272;
@@ -154,6 +172,8 @@ function sanitizeFileName(name: string): string {
 
 export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }) => {
   const dispatch = useAppDispatch();
+  const uiMode = useAppSelector((s) => s.ui.uiMode);
+  const isSimpleMode = uiMode === 'simple';
   const {
     projectName,
     zoomPxPerSec,
@@ -175,9 +195,15 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTimeSec, setCurrentTimeSec] = useState<number>(0);
   const [isRenderingMaster, setIsRenderingMaster] = useState<boolean>(false);
-  const [renderProgress, setRenderProgress] = useState<{ done: number; total: number } | null>(
-    null
-  );
+  const [renderProgress, setRenderProgress] = useState<TimelineRenderProgress | null>(null);
+  const [renderElapsedSecs, setRenderElapsedSecs] = useState<number>(0);
+
+  useEffect(() => {
+    if (!isRenderingMaster) return;
+    setRenderElapsedSecs(0);
+    const timer = window.setInterval(() => setRenderElapsedSecs((s) => s + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [isRenderingMaster]);
   const [masterAudioUrl, setMasterAudioUrl] = useState<string | null>(null);
   const [timelineStatus, setTimelineStatus] = useState<{
     text: string;
@@ -190,6 +216,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   const [hydratedClipIds, setHydratedClipIds] = useState<Set<string>>(() => new Set());
   const [confirmDeleteTrackId, setConfirmDeleteTrackId] = useState<string | null>(null);
   const [showScriptModal, setShowScriptModal] = useState<boolean>(false);
+  const scriptDialogRef = useDialogFocus<HTMLDivElement>(showScriptModal, {
+    onClose: () => setShowScriptModal(false),
+  });
   const [scriptDraft, setScriptDraft] = useState<string>(
     'Host: Welcome back everyone.\nGuest: [laugh] Glad to be here! Tell me what is new.\nNarrator: [sigh] And so the story continued.'
   );
@@ -211,6 +240,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   } | null>(null);
   const [isScrubbingRuler, setIsScrubbingRuler] = useState<boolean>(false);
   const [pendingMasterAutoPlay, setPendingMasterAutoPlay] = useState<boolean>(false);
+  const [showEdgeConsent, setShowEdgeConsent] = useState<boolean>(false);
+  const pendingEdgeActionRef = useRef<(() => void) | null>(null);
 
   const renderAbortRef = useRef<AbortController | null>(null);
   const addInputRef = useRef<HTMLInputElement | null>(null);
@@ -528,8 +559,6 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
 
   const handleCancelRender = () => {
     renderAbortRef.current?.abort();
-    renderAbortRef.current = null;
-    setRenderProgress(null);
   };
 
   const handleRenderAllClips = async () => {
@@ -544,18 +573,38 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     const controller = new AbortController();
     renderAbortRef.current = controller;
     setIsRenderingMaster(true);
-    setRenderProgress({ done: 0, total: pending.length });
+    setRenderProgress({
+      mode: 'clips',
+      stage: 'synthesizing',
+      done: 0,
+      total: pending.length,
+      itemLabel: `Clip 1 of ${pending.length} · ${pending[0].track.name}`,
+    });
     setTimelineStatus({ text: `Rendering ${pending.length} pending clip(s)…` });
     try {
       for (let i = 0; i < pending.length; i++) {
         if (controller.signal.aborted) break;
         const { track, clip } = pending[i];
-        setRenderProgress({ done: i, total: pending.length });
+        const itemLabel = `Clip ${i + 1} of ${pending.length} · ${track.name}`;
+        setRenderProgress({
+          mode: 'clips',
+          stage: 'synthesizing',
+          done: i,
+          total: pending.length,
+          itemLabel,
+        });
         setTimelineStatus({
           text: `Rendering ${i + 1}/${pending.length} (${track.name})…`,
         });
         await synthesizeAndPersistClip(track, clip, controller.signal);
-        setRenderProgress({ done: i + 1, total: pending.length });
+        if (controller.signal.aborted) break;
+        setRenderProgress({
+          mode: 'clips',
+          stage: 'synthesizing',
+          done: i + 1,
+          total: pending.length,
+          itemLabel,
+        });
       }
       if (controller.signal.aborted) {
         setTimelineStatus({ text: 'Batch render cancelled (completed clips saved).' });
@@ -617,12 +666,28 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         buffer: AudioBuffer;
       }> = [];
 
-      setRenderProgress({ done: 0, total: allActiveClips.length });
+      const total = allActiveClips.length;
+      setRenderProgress({
+        mode: 'master',
+        stage: allActiveClips[0].clip.isSynthesized ? 'loading' : 'synthesizing',
+        done: 0,
+        total,
+        itemLabel: `Clip 1 of ${total} · ${allActiveClips[0].track.name}`,
+      });
       for (let i = 0; i < allActiveClips.length; i++) {
         const { track, clip } = allActiveClips[i];
         if (controller.signal.aborted) return null;
+        const itemStage: TimelineProgressStage = clip.isSynthesized ? 'loading' : 'synthesizing';
+        const itemLabel = `Clip ${i + 1} of ${total} · ${track.name}`;
+        setRenderProgress({
+          mode: 'master',
+          stage: itemStage,
+          done: i,
+          total,
+          itemLabel,
+        });
         setTimelineStatus({
-          text: `${clip.isSynthesized ? 'Loading' : 'Synthesizing'} clip ${i + 1}/${allActiveClips.length} (${track.name})…`,
+          text: `${clip.isSynthesized ? 'Loading' : 'Synthesizing'} clip ${i + 1}/${total} (${track.name})…`,
         });
         const blob = await synthesizeAndPersistClip(track, clip, controller.signal);
         if (controller.signal.aborted) return null;
@@ -638,7 +703,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
           );
         }
         decodedClips.push({ track, clip, buffer: audioBuffer });
-        setRenderProgress({ done: i + 1, total: allActiveClips.length });
+        setRenderProgress({
+          mode: 'master',
+          stage: itemStage,
+          done: i + 1,
+          total,
+          itemLabel,
+        });
       }
 
       const actualEndTime = Math.max(
@@ -672,7 +743,22 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         source.start(item.clip.startSec);
       }
 
+      setRenderProgress({
+        mode: 'master',
+        stage: 'mixing',
+        done: decodedClips.length,
+        total: decodedClips.length,
+        itemLabel: `Mixing ${decodedClips.length} clip${decodedClips.length === 1 ? '' : 's'} into stereo…`,
+      });
       const renderedBuffer = await mixCtx.startRendering();
+      if (controller.signal.aborted) return null;
+      setRenderProgress({
+        mode: 'master',
+        stage: 'encoding',
+        done: decodedClips.length,
+        total: decodedClips.length,
+        itemLabel: 'Encoding stereo WAV master…',
+      });
       const wavBlob = audioBufferToWav(renderedBuffer);
       const url = setNewMasterAudioBlob(wavBlob);
       dispatch(setMasterDirty(false));
@@ -698,6 +784,65 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     }
   };
 
+  const isEdgeCloudVoice = useCallback(
+    (voiceId: string | undefined) => {
+      if (!voiceId) return false;
+      const voice = voiceById.get(voiceId);
+      if (voice) return voice.engine_id === 'edge-tts';
+      return /-Neural$/i.test(voiceId);
+    },
+    [voiceById]
+  );
+
+  const clipsUseEdgeCloud = useCallback(
+    (items: Array<{ track: TimelineTrackData; clip: TimelineClipData }>) =>
+      items.some(({ track, clip }) => isEdgeCloudVoice(clip.voiceId || track.voiceId)),
+    [isEdgeCloudVoice]
+  );
+
+  const getActiveMasterClips = () => {
+    const anySoloed = tracks.some((t) => t.isSoloed);
+    return tracks
+      .filter((t) => (anySoloed ? t.isSoloed && !t.isMuted : !t.isMuted))
+      .flatMap((t) => t.clips.map((c) => ({ track: t, clip: c })))
+      .sort((a, b) => a.clip.startSec - b.clip.startSec);
+  };
+
+  const requestRenderAllClips = () => {
+    const pending = tracks.flatMap((t) =>
+      t.clips.filter((c) => !c.isSynthesized).map((c) => ({ track: t, clip: c }))
+    );
+    if (clipsUseEdgeCloud(pending) && !hasEdgeCloudAcknowledgment()) {
+      pendingEdgeActionRef.current = () => void handleRenderAllClips();
+      setShowEdgeConsent(true);
+      return;
+    }
+    void handleRenderAllClips();
+  };
+
+  const requestMasterRender = (autoPlay: boolean) => {
+    const activeClips = getActiveMasterClips();
+    const action = () => {
+      void handleRenderMaster().then((url) => {
+        if (url && autoPlay) setPendingMasterAutoPlay(true);
+      });
+    };
+    if (clipsUseEdgeCloud(activeClips) && !hasEdgeCloudAcknowledgment()) {
+      pendingEdgeActionRef.current = action;
+      setShowEdgeConsent(true);
+      return;
+    }
+    action();
+  };
+
+  const handleConfirmEdgeCloud = () => {
+    acknowledgeEdgeCloud();
+    setShowEdgeConsent(false);
+    const action = pendingEdgeActionRef.current;
+    pendingEdgeActionRef.current = null;
+    action?.();
+  };
+
   const handleToggleTransportPlay = async () => {
     const el = masterAudioRef.current;
     if (isPlaying && el && !el.paused) {
@@ -716,10 +861,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       }
       return;
     }
-    const url = await handleRenderMaster();
-    if (url) {
-      setPendingMasterAutoPlay(true);
-    }
+    requestMasterRender(true);
   };
 
   const handleAuditionSingleClip = async (track: TimelineTrackData, clip: TimelineClipData) => {
@@ -734,6 +876,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         setPlayingClipId(null);
         return;
       }
+    }
+    if (isEdgeCloudVoice(clip.voiceId || track.voiceId) && !hasEdgeCloudAcknowledgment()) {
+      pendingEdgeActionRef.current = () => void handleAuditionSingleClip(track, clip);
+      setShowEdgeConsent(true);
+      return;
     }
     setPlayingClipId(clip.id);
     setTimelineStatus({
@@ -789,7 +936,12 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     const newTrack: TimelineTrackData = {
       id: generateCryptoSafeId('track'),
       name: customName?.trim() || `Character ${newIdx}`,
-      voiceId: pickReadyDefaultVoice(voicePool, '', tracks.length),
+      voiceId: pickReadyDefaultVoice(voicePool, '', tracks.length, [
+        'edge-tts',
+        'piper-tts',
+        'kokoro',
+        'qwen3-tts',
+      ]),
       color: pickTimelineColor(tracks.length),
       volume: 0.85,
       pan: 0,
@@ -935,7 +1087,12 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         track = {
           id: generateCryptoSafeId('track'),
           name: line.speaker,
-          voiceId: pickReadyDefaultVoice(voicePool, '', idx),
+          voiceId: pickReadyDefaultVoice(voicePool, '', idx, [
+            'edge-tts',
+            'piper-tts',
+            'kokoro',
+            'qwen3-tts',
+          ]),
           color: pickTimelineColor(idx),
           volume: 0.85,
           pan: 0,
@@ -1149,6 +1306,26 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     });
   };
 
+  const renderStageLabel = !renderProgress
+    ? ''
+    : renderProgress.mode === 'clips'
+    ? 'Synthesizing pending clip voices'
+    : renderProgress.stage === 'loading'
+    ? 'Loading saved clip audio'
+    : renderProgress.stage === 'synthesizing'
+    ? 'Synthesizing pending clip voices'
+    : renderProgress.stage === 'mixing'
+    ? 'Mixing active tracks offline'
+    : 'Encoding stereo WAV master';
+  const renderPercent = renderProgress
+    ? timelineProgressPercent(
+        renderProgress.mode,
+        renderProgress.stage,
+        renderProgress.done,
+        renderProgress.total
+      )
+    : 0;
+
   return (
     <div className="flex-1 flex flex-col h-full bg-app text-content select-none overflow-hidden">
       {/* Master Transport Toolbar */}
@@ -1162,7 +1339,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               <div className="flex items-center gap-2">
                 <input
                   type="text"
-                  aria-label="Story project name"
+                  aria-label="Story or podcast project name"
                   value={projectName}
                   onChange={(e) => dispatch(setProjectName(e.target.value))}
                   className="bg-transparent text-sm font-semibold text-content focus:outline-none focus:underline w-36 sm:w-44 truncate select-text"
@@ -1172,7 +1349,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                 </span>
               </div>
               <p className="text-2xs text-content-secondary truncate hidden sm:block">
-                Characters, clips, and rendered audio auto-save locally across sessions.
+                Stories &amp; podcast scenes auto-save locally across sessions.
               </p>
             </div>
           </div>
@@ -1219,25 +1396,27 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
 
         {/* Right Action Bar */}
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-          <div className="hidden xl:flex items-center gap-1 text-xs text-content-secondary vf-tnum mr-1">
-            <button
-              type="button"
-              onClick={() => dispatch(setZoomPxPerSec(zoomPxPerSec - 10))}
-              aria-label="Zoom out timeline"
-              className="w-6 h-6 flex items-center justify-center rounded bg-elevated hover:bg-line text-content border border-line transition-colors"
-            >
-              -
-            </button>
-            <span className="w-9 text-center font-mono text-2xs">{zoomPxPerSec}px</span>
-            <button
-              type="button"
-              onClick={() => dispatch(setZoomPxPerSec(zoomPxPerSec + 10))}
-              aria-label="Zoom in timeline"
-              className="w-6 h-6 flex items-center justify-center rounded bg-elevated hover:bg-line text-content border border-line transition-colors"
-            >
-              +
-            </button>
-          </div>
+          {!isSimpleMode && (
+            <div className="hidden xl:flex items-center gap-1 text-xs text-content-secondary vf-tnum mr-1">
+              <button
+                type="button"
+                onClick={() => dispatch(setZoomPxPerSec(zoomPxPerSec - 10))}
+                aria-label="Zoom out timeline"
+                className="w-6 h-6 flex items-center justify-center rounded bg-elevated hover:bg-line text-content border border-line transition-colors"
+              >
+                -
+              </button>
+              <span className="w-9 text-center font-mono text-2xs">{zoomPxPerSec}px</span>
+              <button
+                type="button"
+                onClick={() => dispatch(setZoomPxPerSec(zoomPxPerSec + 10))}
+                aria-label="Zoom in timeline"
+                className="w-6 h-6 flex items-center justify-center rounded bg-elevated hover:bg-line text-content border border-line transition-colors"
+              >
+                +
+              </button>
+            </div>
+          )}
 
           <button
             type="button"
@@ -1258,20 +1437,22 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
             <span>Add character</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => dispatch(autoArrangeAllTracks(undefined))}
-            disabled={totalClipsCount < 2}
-            className="vf-btn h-8 whitespace-nowrap text-xs disabled:opacity-40"
-            title="Sequence all clips cleanly with conversational gaps (no overlap)"
-          >
-            <AlignLeft className="w-3.5 h-3.5 text-content-muted" />
-            <span className="hidden md:inline">Auto-arrange</span>
-          </button>
+          {!isSimpleMode && (
+            <button
+              type="button"
+              onClick={() => dispatch(autoArrangeAllTracks(undefined))}
+              disabled={totalClipsCount < 2}
+              className="vf-btn h-8 whitespace-nowrap text-xs disabled:opacity-40"
+              title="Sequence all clips cleanly with conversational gaps (no overlap)"
+            >
+              <AlignLeft className="w-3.5 h-3.5 text-content-muted" />
+              <span className="hidden md:inline">Auto-arrange</span>
+            </button>
+          )}
 
           <button
             type="button"
-            onClick={() => void handleRenderAllClips()}
+            onClick={requestRenderAllClips}
             disabled={isRenderingMaster || renderedClipsCount === totalClipsCount}
             className="vf-btn h-8 whitespace-nowrap text-xs disabled:opacity-40"
             title="Generate and save all pending clips to local storage"
@@ -1282,7 +1463,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
 
           <button
             type="button"
-            onClick={() => void handleRenderMaster()}
+            onClick={() => requestMasterRender(false)}
             disabled={isRenderingMaster || totalClipsCount === 0}
             className={`vf-btn h-8 whitespace-nowrap text-xs font-medium disabled:opacity-40 ${
               masterAudioUrl && isMasterDirty ? 'vf-tint-brand' : 'vf-btn-primary'
@@ -1298,18 +1479,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
             </span>
           </button>
 
-          {isRenderingMaster && (
-            <button
-              type="button"
-              onClick={handleCancelRender}
-              className="vf-btn vf-tint-danger h-8 px-2.5 text-xs"
-            >
-              <Square className="w-3 h-3 fill-current" />
-              <span>Cancel</span>
-            </button>
-          )}
-
           {/* Project menu */}
+          {!isSimpleMode && (
           <div className="relative" ref={projectMenuRef}>
             <button
               type="button"
@@ -1374,6 +1545,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               className="hidden"
             />
           </div>
+          )}
         </div>
       </div>
 
@@ -1445,7 +1617,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                 }
                 if (e.key === 'Enter') handleAddClip(activeTrackId);
               }}
-              placeholder="Type dialogue line… click a tag below or type [ for cues"
+              placeholder={
+                isSimpleMode
+                  ? 'Type a line for the selected character…'
+                  : 'Type dialogue line… click a tag below or type [ for cues'
+              }
               className="vf-input w-full h-8 px-3 text-xs select-text"
             />
             {timelineTagSuggestions.length > 0 && (
@@ -1477,21 +1653,23 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => dispatch(setAutoSequence(!autoSequence))}
-            aria-pressed={autoSequence}
-            className={`vf-btn h-8 px-2.5 text-2xs font-mono whitespace-nowrap ${
-              autoSequence ? 'vf-tint-brand' : 'text-content-muted'
-            }`}
-            title={
-              autoSequence
-                ? 'New lines automatically follow the end of the conversation'
-                : 'New lines append on the selected track at playhead'
-            }
-          >
-            {autoSequence ? 'Auto-sequence' : 'Track-append'}
-          </button>
+          {!isSimpleMode && (
+            <button
+              type="button"
+              onClick={() => dispatch(setAutoSequence(!autoSequence))}
+              aria-pressed={autoSequence}
+              className={`vf-btn h-8 px-2.5 text-2xs font-mono whitespace-nowrap ${
+                autoSequence ? 'vf-tint-brand' : 'text-content-muted'
+              }`}
+              title={
+                autoSequence
+                  ? 'New lines automatically follow the end of the conversation'
+                  : 'New lines append on the selected track at playhead'
+              }
+            >
+              {autoSequence ? 'Auto-sequence' : 'Track-append'}
+            </button>
+          )}
 
           <button
             type="button"
@@ -1505,52 +1683,59 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1">
-            <span className="text-2xs font-mono text-content-muted mr-1">Cue:</span>
-            {['[whisper]', '[/whisper]', '[laugh]', '[sigh]', '[breath]', '[sniff]', '[pause:350ms]'].map(
-              (tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => handleInsertTagIntoAdd(tag)}
-                  className="px-1.5 py-0.5 rounded bg-surface border border-line hover:border-line-strong text-2xs font-mono text-content-secondary hover:text-content transition-colors"
-                  title={`Insert ${tag} at cursor`}
-                >
-                  {tag}
-                </button>
-              )
-            )}
-          </div>
+          {!isSimpleMode && (
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-2xs font-mono text-content-muted mr-1">Cue:</span>
+              {['[whisper]', '[/whisper]', '[laugh]', '[sigh]', '[breath]', '[sniff]', '[pause:350ms]'].map(
+                (tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => handleInsertTagIntoAdd(tag)}
+                    className="px-1.5 py-0.5 rounded bg-surface border border-line hover:border-line-strong text-2xs font-mono text-content-secondary hover:text-content transition-colors"
+                    title={`Insert ${tag} at cursor`}
+                  >
+                    {tag}
+                  </button>
+                )
+              )}
+            </div>
+          )}
 
-          {(timelineStatus || renderProgress) && (
+          {timelineStatus && (
             <div className="flex items-center gap-2 min-w-0">
-              {renderProgress && (
-                <div className="w-24 h-1.5 rounded-full bg-surface-2 overflow-hidden border border-line">
-                  <div
-                    className="h-full bg-brand transition-[width] duration-150"
-                    style={{
-                      width: `${Math.round(
-                        (renderProgress.done / Math.max(1, renderProgress.total)) * 100
-                      )}%`,
-                    }}
-                  />
-                </div>
-              )}
-              {timelineStatus && (
-                <span
-                  role={timelineStatus.isError ? 'alert' : 'status'}
-                  className={`vf-chip font-mono text-2xs truncate max-w-[380px] ${
-                    timelineStatus.isError ? 'vf-tint-danger' : 'vf-chip-success'
-                  }`}
-                >
-                  {timelineStatus.text}
-                </span>
-              )}
+              <span
+                role={timelineStatus.isError ? 'alert' : 'status'}
+                className={`vf-chip font-mono text-2xs truncate max-w-[380px] ${
+                  timelineStatus.isError ? 'vf-tint-danger' : 'vf-chip-success'
+                }`}
+              >
+                {timelineStatus.text}
+              </span>
             </div>
           )}
         </div>
       </div>
+
+      {isRenderingMaster && renderProgress && (
+        <div className="px-3 sm:px-4 py-2.5 bg-surface border-b border-line shrink-0">
+          <div className="max-w-[1400px] mx-auto">
+            <GenerationProgress
+              title={renderProgress.mode === 'master' ? 'Rendering master WAV' : 'Rendering clips'}
+              stageLabel={renderStageLabel}
+              detail={renderProgress.itemLabel}
+              completed={renderProgress.done}
+              total={renderProgress.total}
+              percent={renderPercent}
+              elapsedSecs={renderElapsedSecs}
+              unitLabel="clips"
+              onCancel={handleCancelRender}
+              testId="timeline-progress"
+            />
+          </div>
+        </div>
+      )}
 
       {/* Inline Clip Editor Bar */}
       {editingClip && (
@@ -1594,33 +1779,37 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               placeholder="Clip dialogue"
               className="vf-input flex-1 basis-56 min-w-[200px] h-8 px-2.5 text-xs select-text"
             />
-            <label className="flex items-center gap-1.5 text-2xs font-mono text-content-muted whitespace-nowrap shrink-0">
-              <span>Start</span>
-              <input
-                type="number"
-                aria-label="Clip start time in seconds"
-                step="0.1"
-                min="0"
-                value={editingClip.startSec}
-                onChange={(e) => setEditingClip({ ...editingClip, startSec: e.target.value })}
-                className="vf-input w-16 h-8 px-2 text-2xs font-mono vf-tnum select-text"
-              />
-              <span>s</span>
-            </label>
-            <label className="flex items-center gap-1.5 text-2xs font-mono text-content-muted whitespace-nowrap shrink-0">
-              <span>Speed</span>
-              <input
-                type="number"
-                aria-label="Clip speaking speed"
-                step="0.05"
-                min="0.5"
-                max="2.0"
-                value={editingClip.speed}
-                onChange={(e) => setEditingClip({ ...editingClip, speed: e.target.value })}
-                className="vf-input w-16 h-8 px-2 text-2xs font-mono vf-tnum select-text"
-              />
-              <span>x</span>
-            </label>
+            {!isSimpleMode && (
+              <>
+                <label className="flex items-center gap-1.5 text-2xs font-mono text-content-muted whitespace-nowrap shrink-0">
+                  <span>Start</span>
+                  <input
+                    type="number"
+                    aria-label="Clip start time in seconds"
+                    step="0.1"
+                    min="0"
+                    value={editingClip.startSec}
+                    onChange={(e) => setEditingClip({ ...editingClip, startSec: e.target.value })}
+                    className="vf-input w-16 h-8 px-2 text-2xs font-mono vf-tnum select-text"
+                  />
+                  <span>s</span>
+                </label>
+                <label className="flex items-center gap-1.5 text-2xs font-mono text-content-muted whitespace-nowrap shrink-0">
+                  <span>Speed</span>
+                  <input
+                    type="number"
+                    aria-label="Clip speaking speed"
+                    step="0.05"
+                    min="0.5"
+                    max="2.0"
+                    value={editingClip.speed}
+                    onChange={(e) => setEditingClip({ ...editingClip, speed: e.target.value })}
+                    className="vf-input w-16 h-8 px-2 text-2xs font-mono vf-tnum select-text"
+                  />
+                  <span>x</span>
+                </label>
+              </>
+            )}
             <div className="flex items-center gap-1.5 shrink-0 ml-auto">
               <button
                 type="button"
@@ -1641,22 +1830,24 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               </button>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-1">
-            <span className="text-2xs font-mono text-content-muted mr-1">Insert at cursor:</span>
-            {['[whisper]', '[/whisper]', '[laugh]', '[sigh]', '[breath]', '[sniff]', '[pause:350ms]'].map(
-              (tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => handleInsertTagIntoEdit(tag)}
-                  className="px-1.5 py-0.5 rounded bg-well border border-line hover:border-line-strong text-2xs font-mono text-content-secondary hover:text-content transition-colors"
-                >
-                  {tag}
-                </button>
-              )
-            )}
-          </div>
+          {!isSimpleMode && (
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-2xs font-mono text-content-muted mr-1">Insert at cursor:</span>
+              {['[whisper]', '[/whisper]', '[laugh]', '[sigh]', '[breath]', '[sniff]', '[pause:350ms]'].map(
+                (tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => handleInsertTagIntoEdit(tag)}
+                    className="px-1.5 py-0.5 rounded bg-well border border-line hover:border-line-strong text-2xs font-mono text-content-secondary hover:text-content transition-colors"
+                  >
+                    {tag}
+                  </button>
+                )
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1903,82 +2094,86 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                         }}
                       />
 
-                      <div className="grid grid-cols-[auto_1fr_1fr] items-center gap-2">
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              dispatch(
-                                updateTrack({
-                                  trackId: track.id,
-                                  patch: { isMuted: !track.isMuted },
-                                })
-                              );
-                            }}
-                            className={`px-1.5 py-0.5 rounded text-2xs font-mono font-bold transition-colors border ${
-                              track.isMuted
-                                ? 'vf-tint-danger'
-                                : 'bg-elevated border-line text-content-secondary hover:text-content'
-                            }`}
-                            title="Mute"
-                            aria-pressed={track.isMuted}
-                          >
-                            M
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              dispatch(
-                                updateTrack({
-                                  trackId: track.id,
-                                  patch: { isSoloed: !track.isSoloed },
-                                })
-                              );
-                            }}
-                            className={`px-1.5 py-0.5 rounded text-2xs font-mono font-bold transition-colors border ${
-                              track.isSoloed
-                                ? 'bg-brand border-brand text-ink-1000'
-                                : 'bg-elevated border-line text-content-secondary hover:text-content'
-                            }`}
-                            title="Solo"
-                            aria-pressed={track.isSoloed}
-                          >
-                            S
-                          </button>
-                        </div>
+                      {!isSimpleMode && (
+                        <>
+                          <div className="grid grid-cols-[auto_1fr_1fr] items-center gap-2">
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  dispatch(
+                                    updateTrack({
+                                      trackId: track.id,
+                                      patch: { isMuted: !track.isMuted },
+                                    })
+                                  );
+                                }}
+                                className={`px-1.5 py-0.5 rounded text-2xs font-mono font-bold transition-colors border ${
+                                  track.isMuted
+                                    ? 'vf-tint-danger'
+                                    : 'bg-elevated border-line text-content-secondary hover:text-content'
+                                }`}
+                                title="Mute"
+                                aria-pressed={track.isMuted}
+                              >
+                                M
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  dispatch(
+                                    updateTrack({
+                                      trackId: track.id,
+                                      patch: { isSoloed: !track.isSoloed },
+                                    })
+                                  );
+                                }}
+                                className={`px-1.5 py-0.5 rounded text-2xs font-mono font-bold transition-colors border ${
+                                  track.isSoloed
+                                    ? 'bg-brand border-brand text-ink-1000'
+                                    : 'bg-elevated border-line text-content-secondary hover:text-content'
+                                }`}
+                                title="Solo"
+                                aria-pressed={track.isSoloed}
+                              >
+                                S
+                              </button>
+                            </div>
 
-                        <StudioFader
-                          compact
-                          label="Vol"
-                          min={0}
-                          max={1}
-                          step={0.05}
-                          defaultValue={0.85}
-                          value={track.volume}
-                          valueDisplay={`${Math.round(track.volume * 100)}%`}
-                          onChange={(vol) =>
-                            dispatch(updateTrack({ trackId: track.id, patch: { volume: vol } }))
-                          }
-                        />
+                            <StudioFader
+                              compact
+                              label="Vol"
+                              min={0}
+                              max={1}
+                              step={0.05}
+                              defaultValue={0.85}
+                              value={track.volume}
+                              valueDisplay={`${Math.round(track.volume * 100)}%`}
+                              onChange={(vol) =>
+                                dispatch(updateTrack({ trackId: track.id, patch: { volume: vol } }))
+                              }
+                            />
 
-                        <StudioFader
-                          compact
-                          label="Pan"
-                          min={-1}
-                          max={1}
-                          step={0.05}
-                          defaultValue={0}
-                          value={track.pan}
-                          valueDisplay={formatPanLabel(track.pan)}
-                          onChange={(pan) =>
-                            dispatch(updateTrack({ trackId: track.id, patch: { pan } }))
-                          }
-                        />
-                      </div>
+                            <StudioFader
+                              compact
+                              label="Pan"
+                              min={-1}
+                              max={1}
+                              step={0.05}
+                              defaultValue={0}
+                              value={track.pan}
+                              valueDisplay={formatPanLabel(track.pan)}
+                              onChange={(pan) =>
+                                dispatch(updateTrack({ trackId: track.id, patch: { pan } }))
+                              }
+                            />
+                          </div>
 
-                      <VuMeter level={meterDrive} segments={14} />
+                          <VuMeter level={meterDrive} segments={14} />
+                        </>
+                      )}
                     </div>
 
                     {/* Clip Lane */}
@@ -2211,7 +2406,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       {/* Paste Multi-Speaker Script Modal */}
       {showScriptModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/80 backdrop-blur-sm p-4"
+          ref={scriptDialogRef}
+          tabIndex={-1}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/80 backdrop-blur-sm p-4 outline-none"
           onClick={() => setShowScriptModal(false)}
           role="dialog"
           aria-modal="true"
@@ -2290,6 +2487,40 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
           </div>
         </div>
       )}
+
+      <ConsentModal
+        open={showEdgeConsent}
+        eyebrow="Cloud engine disclosure"
+        title="Edge-TTS sends dialogue to Microsoft"
+        icon={<Globe className="w-4 h-4" />}
+        confirmLabel="I understand, render scene"
+        checkboxLabel="I understand that Edge-TTS sends this scene's dialogue over the internet to the Microsoft Edge online speech relay and is not an offline or private local engine."
+        onClose={() => {
+          pendingEdgeActionRef.current = null;
+          setShowEdgeConsent(false);
+        }}
+        onConfirm={handleConfirmEdgeCloud}
+        testId="timeline-edge-tts-cloud-modal"
+      >
+        <div className="space-y-2.5">
+          <p>
+            At least one character uses the{' '}
+            <span className="font-semibold text-content">Microsoft Edge Cloud Relay</span>, not a
+            local model. VoxForge sends those lines to Microsoft&apos;s online neural speech service
+            and receives synthesized audio back.
+          </p>
+          <ul className="rounded-md bg-well border border-line p-2.5 space-y-1.5 text-2xs">
+            <li>• Dialogue text leaves this device; do not render confidential or regulated scenes.</li>
+            <li>• Requires an active internet connection and is unavailable offline.</li>
+            <li>• Use is subject to Microsoft&apos;s applicable service terms and availability.</li>
+            <li>• Choose a local engine such as Piper or Kokoro for offline, private synthesis.</li>
+          </ul>
+          <p>
+            Your acknowledgment is stored locally in this browser so you are not prompted on every
+            render.
+          </p>
+        </div>
+      </ConsentModal>
     </div>
   );
 };

@@ -16,6 +16,9 @@ pub struct ModelCatalogStore {
     items: Arc<RwLock<HashMap<String, CatalogItem>>>,
     allow_simulated_fallback: bool,
     install_roots: InstallRoots,
+    /// Per-model install locks so two direct callers (API, CLI, MCP) cannot
+    /// download the same weights concurrently into the same `.part` files.
+    install_locks: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl Default for ModelCatalogStore {
@@ -31,6 +34,7 @@ impl ModelCatalogStore {
             items: Arc::new(RwLock::new(HashMap::new())),
             allow_simulated_fallback: false,
             install_roots: InstallRoots::isolated(Self::models_dir()),
+            install_locks: tokio::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -944,6 +948,7 @@ impl ModelCatalogStore {
             items: Arc::new(RwLock::new(map)),
             allow_simulated_fallback: cfg!(test) || skip_download_env(),
             install_roots,
+            install_locks: tokio::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -1050,7 +1055,51 @@ impl ModelCatalogStore {
     /// report bytes, throughput and an ETA while the download runs.
     pub async fn install(&self, id: &str, hardware: &HardwareProfile) -> Result<CatalogItem> {
         let canonical = Self::canonical_model_id(id).to_string();
-        crate::progress::begin(&canonical);
+
+        // Serialize installs per model. A second caller waits, then sees the
+        // installed item instead of restarting progress and re-downloading into
+        // the same `.part` / chunk paths.
+        let model_lock = {
+            let mut locks = self.install_locks.lock().await;
+            locks
+                .entry(canonical.clone())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+                .clone()
+        };
+        let _install_guard = model_lock.lock().await;
+        // Drop lock-map entries for idle models occasionally so the map does not
+        // grow without bound if many models are installed over a long session.
+        {
+            let mut locks = self.install_locks.lock().await;
+            if locks.len() > 64 {
+                locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+            }
+        }
+
+        // Already present anywhere on the system: return the detected entry
+        // without restarting a terminal progress record or touching disk.
+        let already_installed = {
+            let map = self.items.read().await;
+            map.get(&canonical)
+                .map(|item| item.status == ModelStatus::Installed)
+                .unwrap_or(false)
+        };
+        if already_installed {
+            // Claimed by a route (or a stale record) must not stay queued forever.
+            crate::progress::ensure_active(&canonical);
+            crate::progress::set_phase(
+                &canonical,
+                crate::progress::InstallPhase::Installed,
+                "Installed",
+            );
+            if let Some(item) = self.get(id).await {
+                return Ok(item);
+            }
+        }
+
+        // Claim the progress record without resetting one already queued by the
+        // API layer (e.g. max setup) so byte counters stay continuous.
+        crate::progress::ensure_active(&canonical);
         crate::progress::set_phase(
             &canonical,
             crate::progress::InstallPhase::Downloading,
@@ -1230,10 +1279,23 @@ impl ModelCatalogStore {
 
         // Model weights can reach the GBs; bound connect setup and per-read
         // inactivity rather than total transfer time so a slow-but-progressing
-        // download is not aborted mid-stream.
+        // download is not aborted mid-stream. Validate every redirect hop too:
+        // the curated URL allowlist must not be bypassable by a 302.
+        let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 8 {
+                return attempt.error("Too many redirects while downloading model weights");
+            }
+            let url = attempt.url().as_str().to_string();
+            if ModelCatalogStore::is_allowed_model_host(&url) {
+                attempt.follow()
+            } else {
+                attempt.error(format!("Blocked redirect to untrusted model host: {url}"))
+            }
+        });
         let client = reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(30))
             .read_timeout(std::time::Duration::from_secs(120))
+            .redirect(redirect_policy)
             .build()
             .map_err(|e| VoxForgeError::Engine(format!("Failed to build HTTP client: {e}")))?;
 
@@ -1253,6 +1315,7 @@ impl ModelCatalogStore {
             // wrong offsets.
             for index in 0..8u64 {
                 let _ = tokio::fs::remove_file(Self::chunk_path(&part_path, index)).await;
+                let _ = tokio::fs::remove_file(Self::chunk_meta_path(&part_path, index)).await;
             }
             if let Some(id) = progress_id {
                 progress::set_phase(
@@ -1297,13 +1360,6 @@ impl ModelCatalogStore {
                         progress_id,
                     )
                     .await?;
-                    if let Some(id) = progress_id {
-                        progress::set_phase(
-                            id,
-                            progress::InstallPhase::Downloading,
-                            "Assembling downloaded ranges",
-                        );
-                    }
                     complete = true;
                 }
                 Some(total) => tracing::debug!(
@@ -1345,7 +1401,34 @@ impl ModelCatalogStore {
                 )));
             }
 
-            let resuming = status == reqwest::StatusCode::PARTIAL_CONTENT && offset > 0;
+            let resuming = if status == reqwest::StatusCode::PARTIAL_CONTENT && offset > 0 {
+                // A 206 must prove it starts exactly at our resume offset. A
+                // proxy/CDN returning a different range would otherwise be
+                // appended as if it were the next bytes of the file.
+                match Self::parse_content_range(&res) {
+                    Some((start, end, total)) if start == offset && end >= start && total > end => {
+                        true
+                    }
+                    _ => {
+                        drop(res);
+                        let _ = tokio::fs::remove_file(&part_path).await;
+                        res = client.get(url).send().await.map_err(|e| {
+                            VoxForgeError::Engine(format!(
+                                "Failed to restart model download after invalid Content-Range: {e}"
+                            ))
+                        })?;
+                        status = res.status();
+                        if !status.is_success() {
+                            return Err(VoxForgeError::Engine(format!(
+                                "Model download HTTP error: status {status}"
+                            )));
+                        }
+                        false
+                    }
+                }
+            } else {
+                false
+            };
             let total = if resuming {
                 Self::total_from_content_range(&res)
                     .or_else(|| res.content_length().map(|len| len + offset))
@@ -1398,7 +1481,11 @@ impl ModelCatalogStore {
             .await
             .map(|meta| meta.len())
             .unwrap_or(0);
-        if total_bytes < 64 {
+        // Weight downloads (tracked with a progress id) must be more than a
+        // tiny error body; untracked companion files such as Piper configs may
+        // legitimately be small.
+        let min_bytes = if progress_id.is_some() { 1024 } else { 64 };
+        if total_bytes < min_bytes {
             let _ = tokio::fs::remove_file(&part_path).await;
             return Err(VoxForgeError::Engine(format!(
                 "Downloaded file was unexpectedly small ({total_bytes} bytes)"
@@ -1470,22 +1557,47 @@ impl ModelCatalogStore {
         if res.status() != reqwest::StatusCode::PARTIAL_CONTENT {
             return None;
         }
-        Self::total_from_content_range(&res).filter(|total| *total > 1)
+        let (start, end, total) = Self::parse_content_range(&res)?;
+        (start == 0 && end == 0 && total > 1).then_some(total)
+    }
+
+    /// Parse `Content-Range: bytes <start>-<end>/<total>`.
+    fn parse_content_range(res: &reqwest::Response) -> Option<(u64, u64, u64)> {
+        let raw = res
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)?
+            .to_str()
+            .ok()?;
+        let rest = raw.trim().strip_prefix("bytes ")?;
+        let (range_part, total_part) = rest.split_once('/')?;
+        let (start_part, end_part) = range_part.split_once('-')?;
+        let start = start_part.trim().parse::<u64>().ok()?;
+        let end = end_part.trim().parse::<u64>().ok()?;
+        let total = total_part.trim().parse::<u64>().ok()?;
+        if end < start || total <= end {
+            return None;
+        }
+        Some((start, end, total))
     }
 
     /// Total size from a `Content-Range: bytes 0-0/1234` response header.
     fn total_from_content_range(res: &reqwest::Response) -> Option<u64> {
-        res.headers()
-            .get(reqwest::header::CONTENT_RANGE)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.rsplit('/').next())
-            .and_then(|total| total.trim().parse::<u64>().ok())
+        Self::parse_content_range(res).map(|(_, _, total)| total)
     }
 
     /// Per-range scratch file used by the parallel downloader.
     fn chunk_path(part_path: &std::path::Path, index: u64) -> std::path::PathBuf {
         let mut p = part_path.as_os_str().to_owned();
         p.push(format!(".chunk{index}"));
+        std::path::PathBuf::from(p)
+    }
+
+    /// Identity metadata for a ranged scratch file: URL, total size, and range
+    /// boundaries. Without this a leftover chunk from a different model or a
+    /// changed remote file could be stitched into the wrong offsets.
+    fn chunk_meta_path(part_path: &std::path::Path, index: u64) -> std::path::PathBuf {
+        let mut p = part_path.as_os_str().to_owned();
+        p.push(format!(".chunk{index}.meta"));
         std::path::PathBuf::from(p)
     }
 
@@ -1518,18 +1630,39 @@ impl ModelCatalogStore {
             let end = (start + chunk_size).min(total) - 1;
             let expected = end - start + 1;
             let chunk_path = Self::chunk_path(part_path, index);
+            let meta_path = Self::chunk_meta_path(part_path, index);
+            let identity = format!("{url}\n{total}\n{start}\n{end}\n");
 
-            // A chunk file on disk is a valid prefix of its own range, so a
-            // killed attempt resumes here instead of pulling the file again.
-            let mut have = tokio::fs::metadata(&chunk_path)
+            // A chunk file on disk is only a valid prefix when its sidecar
+            // identity matches this exact URL/size/range. Otherwise it may be
+            // stale bytes from another install sharing the scratch path.
+            let meta_matches = tokio::fs::read_to_string(&meta_path)
                 .await
-                .map(|meta| meta.len())
-                .unwrap_or(0);
+                .map(|existing| existing == identity)
+                .unwrap_or(false);
+            let mut have = if meta_matches {
+                tokio::fs::metadata(&chunk_path)
+                    .await
+                    .map(|meta| meta.len())
+                    .unwrap_or(0)
+            } else {
+                let _ = tokio::fs::remove_file(&chunk_path).await;
+                let _ = tokio::fs::remove_file(&meta_path).await;
+                0
+            };
             if have > expected {
                 // Not a prefix of this range (different file or connection
                 // plan); it cannot be trusted, so start this range over.
                 let _ = tokio::fs::remove_file(&chunk_path).await;
+                let _ = tokio::fs::remove_file(&meta_path).await;
                 have = 0;
+            }
+            if !meta_matches || have == 0 {
+                tokio::fs::write(&meta_path, &identity).await.map_err(|e| {
+                    VoxForgeError::AudioProcessing(format!(
+                        "Failed writing download chunk identity: {e}"
+                    ))
+                })?;
             }
             already += have;
             plan.push((index, start, end, chunk_path, have));
@@ -1601,6 +1734,15 @@ impl ModelCatalogStore {
                                 "Model host ignored the byte range {requested} (status {})",
                                 res.status()
                             )));
+                        }
+                        match ModelCatalogStore::parse_content_range(&res) {
+                            Some((cr_start, cr_end, cr_total))
+                                if cr_start == from && cr_end == end && cr_total == total => {}
+                            other => {
+                                return Err(VoxForgeError::Engine(format!(
+                                    "Model host returned an unexpected Content-Range for {requested}: {other:?}"
+                                )));
+                            }
                         }
                         let mut file = tokio::fs::OpenOptions::new()
                             .create(true)
@@ -1696,6 +1838,18 @@ impl ModelCatalogStore {
             return Err(e);
         }
 
+        // Every range is fully on disk; from here on the install is stitching
+        // pieces together, not downloading, so report an honest phase instead of
+        // a 100% "downloading" record that looks stalled.
+        if let Some(id) = progress_id {
+            progress::set_phase(
+                id,
+                progress::InstallPhase::Assembling,
+                "Assembling downloaded ranges",
+            );
+            progress::set_total(id, total, total);
+        }
+
         let mut file = tokio::fs::File::create(part_path).await.map_err(|e| {
             VoxForgeError::AudioProcessing(format!("Failed to assemble model file: {e}"))
         })?;
@@ -1724,6 +1878,7 @@ impl ModelCatalogStore {
                 VoxForgeError::AudioProcessing(format!("Failed to assemble download chunks: {e}"))
             })?;
             let _ = tokio::fs::remove_file(&chunk_path).await;
+            let _ = tokio::fs::remove_file(Self::chunk_meta_path(part_path, index)).await;
         }
         file.flush().await.map_err(|e| {
             VoxForgeError::AudioProcessing(format!("Failed to flush assembled model file: {e}"))

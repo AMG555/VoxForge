@@ -39,6 +39,14 @@ pub struct ResumeJobResponse {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct CompleteChapterRequest {
+    pub chapter_index: usize,
+    pub output_path: String,
+    pub duration_ms: u64,
+    pub sha256: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct ParseManuscriptRequest {
     pub manuscript_text: String,
     pub title: Option<String>,
@@ -301,6 +309,109 @@ pub async fn resume_job_handler(
     }))
 }
 
+/// `POST /v1/jobs/{id}/complete` — record a finished chapter in the checkpoint.
+///
+/// The UI renders chapters client-side one at a time; this endpoint makes the
+/// server-side checkpoint authoritative so an interrupted job resumes at the
+/// first unfinished chapter instead of re-rendering the whole book.
+pub async fn complete_chapter_handler(
+    State(_state): State<AppState>,
+    Path(job_id): Path<String>,
+    Json(body): Json<CompleteChapterRequest>,
+) -> Result<Json<JobCheckpointManifest>, (StatusCode, Json<ProblemDetails>)> {
+    let output_path = body.output_path.trim();
+    if output_path.is_empty() || output_path.len() > 512 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/invalid-output-path".to_string(),
+                title: "Invalid Output Path".to_string(),
+                status: 400,
+                detail: "The 'output_path' field must be 1-512 characters".to_string(),
+                instance: format!("/v1/jobs/{job_id}/complete"),
+            }),
+        ));
+    }
+    let sha256 = body.sha256.trim();
+    if sha256.is_empty() || sha256.len() > 128 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/invalid-sha256".to_string(),
+                title: "Invalid Chapter Checksum".to_string(),
+                status: 400,
+                detail: "The 'sha256' field must be 1-128 characters".to_string(),
+                instance: format!("/v1/jobs/{job_id}/complete"),
+            }),
+        ));
+    }
+
+    let work_dir = get_work_dir(&job_id);
+    let mut manifest = JobCheckpointManifest::load_from_dir(&work_dir)
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/io-error".to_string(),
+                    title: "Failed to Read Checkpoint".to_string(),
+                    status: 500,
+                    detail: e.to_string(),
+                    instance: format!("/v1/jobs/{job_id}/complete"),
+                }),
+            )
+        })?
+        .ok_or_else(|| {
+            (
+                StatusCode::NOT_FOUND,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/not-found".to_string(),
+                    title: "Job Checkpoint Not Found".to_string(),
+                    status: 404,
+                    detail: format!("No resume manifest found for job ID '{job_id}'"),
+                    instance: format!("/v1/jobs/{job_id}/complete"),
+                }),
+            )
+        })?;
+
+    if body.chapter_index >= manifest.chapters.len() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/invalid-chapter-index".to_string(),
+                title: "Invalid Chapter Index".to_string(),
+                status: 400,
+                detail: format!(
+                    "Chapter index {} is out of range for a job with {} chapters",
+                    body.chapter_index,
+                    manifest.chapters.len()
+                ),
+                instance: format!("/v1/jobs/{job_id}/complete"),
+            }),
+        ));
+    }
+
+    manifest.mark_completed(
+        body.chapter_index,
+        output_path.to_string(),
+        body.duration_ms,
+        sha256.to_string(),
+    );
+    manifest.save_to_dir(&work_dir).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/io-error".to_string(),
+                title: "Failed to Save Checkpoint".to_string(),
+                status: 500,
+                detail: e.to_string(),
+                instance: format!("/v1/jobs/{job_id}/complete"),
+            }),
+        )
+    })?;
+
+    Ok(Json(manifest))
+}
+
 /// `POST /v1/jobs/parse-manuscript` — parse raw markdown manuscript into chapters
 pub async fn parse_manuscript_handler(
     State(_state): State<AppState>,
@@ -368,7 +479,10 @@ pub async fn parse_manuscript_handler(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let manifest = if let Some(job_id) = job_id {
+    // Do not register an empty checkpoint when the manuscript contains no
+    // readable chapter bodies; otherwise the jobs list fills with orphan 0/0
+    // jobs that can never be resumed or exported.
+    let manifest = if let Some(job_id) = job_id.filter(|_| !chapters.is_empty()) {
         let work_dir = get_work_dir(job_id);
         let mut m =
             JobCheckpointManifest::new(job_id.to_string(), "audiobook".to_string(), title.clone());

@@ -63,6 +63,8 @@ import {
   StickyNoteData,
 } from '../../services/workflowStorage';
 import { api, isAbortError } from '../../services/api';
+import { parsePipelineClipboardJson, ParsedPipelineClipboard } from '../../utils/pipelineImport';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 
 interface PipelineCanvasProps {
   voices: Voice[];
@@ -425,7 +427,9 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
   const [nameInput, setNameInput] = useState('');
   const [showPasteModal, setShowPasteModal] = useState(false);
   const [pasteJsonInput, setPasteJsonInput] = useState('');
+  const pasteDialogRef = useDialogFocus<HTMLDivElement>(showPasteModal);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+  const shortcutsDialogRef = useDialogFocus<HTMLDivElement>(showShortcutsModal);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -820,23 +824,31 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     }
   }, [selectedNodeIds, pipeline, showToast]);
 
-  const handlePaste = useCallback(async () => {
-    try {
-      const text = await navigator.clipboard.readText();
-      if (!text) return;
-      const parsed = JSON.parse(text);
-      let incomingNodes: PipelineNode[] = [];
-      let incomingEdges: any[] = [];
-      if (Array.isArray(parsed)) {
-        incomingNodes = parsed;
-      } else if (parsed && Array.isArray(parsed.nodes)) {
-        incomingNodes = parsed.nodes;
-        incomingEdges = parsed.edges || [];
-      } else if (parsed && parsed.node_type) {
-        incomingNodes = [parsed];
-      }
-      if (incomingNodes.length === 0) return;
+  const applyImportedWorkflow = useCallback(
+    (parsed: Record<string, any>, fallbackName = 'Pasted') => {
+      const imported: StoredWorkflow = {
+        id: parsed.id || `wf-${Date.now()}`,
+        name: (parsed.name || fallbackName).toString().slice(0, 100),
+        description: (parsed.description || 'Imported workflow').toString().slice(0, 500),
+        category: parsed.category === 'Radio' ? 'Comms' : parsed.category || 'General',
+        tags: Array.isArray(parsed.tags) ? parsed.tags.slice(0, 10).map(String) : ['imported'],
+        nodes: parsed.nodes,
+        edges: parsed.edges || [],
+        sticky_notes: Array.isArray(parsed.sticky_notes) ? parsed.sticky_notes.slice(0, 50) : [],
+        created_at: parsed.created_at || new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      setPipeline(imported);
+      setIsDirty(true);
+      pushHistory(imported);
+      scheduleFitToView(80);
+      showToast(`Imported workflow "${imported.name}" (${imported.nodes.length} nodes)`);
+    },
+    [pushHistory, scheduleFitToView, showToast]
+  );
 
+  const applyPastedNodes = useCallback(
+    (incomingNodes: PipelineNode[], incomingEdges: any[], label?: string) => {
       const idMap = new Map<string, string>();
       const pastedNodes: PipelineNode[] = incomingNodes.map((n) => {
         const freshId = `node-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
@@ -845,7 +857,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         return {
           ...n,
           id: freshId,
-          name: `${n.name} (Pasted)`,
+          name: `${n.name || n.node_type} (Pasted)`,
           position: { x: pos.x + 36, y: pos.y + 36 },
         };
       });
@@ -870,12 +882,47 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       });
 
       setSelectedNodeIds(new Set(pastedNodes.map((n) => n.id)));
-      showToast(`Pasted ${pastedNodes.length} nodes from clipboard`);
+      showToast(
+        `${label || 'Pasted'} ${pastedNodes.length} node${pastedNodes.length === 1 ? '' : 's'} from clipboard`
+      );
+    },
+    [pushHistory, showToast]
+  );
+
+  const importClipboardPayload = useCallback(
+    (payload: ParsedPipelineClipboard) => {
+      if (payload.kind === 'workflow' && payload.workflow) {
+        applyImportedWorkflow(payload.workflow, 'Pasted');
+      } else {
+        applyPastedNodes(
+          payload.nodes as unknown as PipelineNode[],
+          payload.edges,
+          payload.kind === 'node' ? 'Pasted' : undefined
+        );
+      }
+    },
+    [applyImportedWorkflow, applyPastedNodes]
+  );
+
+  const handlePaste = useCallback(async () => {
+    let text = '';
+    try {
+      text = await navigator.clipboard.readText();
     } catch (err) {
-      console.warn('Clipboard paste failed; opening manual paste dialog', err);
+      console.warn('Clipboard read failed; opening manual paste dialog', err);
+      setShowPasteModal(true);
+      return;
+    }
+    if (!text) return;
+    try {
+      const payload = parsePipelineClipboardJson(text);
+      importClipboardPayload(payload);
+    } catch (err: any) {
+      showToast(err?.message || 'Clipboard does not contain valid pipeline JSON', 'error');
+      setPasteJsonInput(text);
       setShowPasteModal(true);
     }
-  }, [pushHistory, showToast]);
+  }, [importClipboardPayload, showToast]);
 
   const handleAutoLayout = useCallback(() => {
     if (pipeline.nodes.length === 0) return;
@@ -1948,35 +1995,17 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     reader.onload = (event) => {
       try {
         const text = event.target?.result as string;
-        const parsed = JSON.parse(text);
-        if (parsed && Array.isArray(parsed.nodes)) {
-          if (parsed.nodes.length > 500) {
-            showToast('Workflow exceeds maximum allowed 500 nodes limit', 'error');
-            return;
-          }
-          if (Array.isArray(parsed.edges) && parsed.edges.length > 2000) {
-            showToast('Workflow exceeds maximum allowed 2000 edges limit', 'error');
-            return;
-          }
-          const imported: StoredWorkflow = {
-            id: parsed.id || `wf-${Date.now()}`,
-            name: (parsed.name || file.name.replace(/\.[^/.]+$/, '')).slice(0, 100),
-            description: (parsed.description || 'Imported workflow').slice(0, 500),
-            category: parsed.category === 'Radio' ? 'Comms' : parsed.category || 'General',
-            tags: Array.isArray(parsed.tags) ? parsed.tags.slice(0, 10) : ['imported'],
-            nodes: parsed.nodes,
-            edges: parsed.edges || [],
-            sticky_notes: Array.isArray(parsed.sticky_notes) ? parsed.sticky_notes.slice(0, 50) : [],
-            created_at: parsed.created_at || new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-          };
-          setPipeline(imported);
-          setIsDirty(true);
-          pushHistory(imported);
-          scheduleFitToView(80);
-          showToast(`Imported workflow "${imported.name}" (${imported.nodes.length} nodes)`);
+        const payload = parsePipelineClipboardJson(text);
+        if (payload.kind === 'workflow' && payload.workflow) {
+          applyImportedWorkflow(
+            payload.workflow,
+            file.name.replace(/\.[^/.]+$/, '')
+          );
         } else {
-          showToast('Invalid workflow JSON file format', 'error');
+          showToast(
+            'JSON file must contain a workflow object with a nodes array.',
+            'error'
+          );
         }
       } catch (err: any) {
         showToast(`Failed to parse file: ${err?.message || 'invalid JSON'}`, 'error');
@@ -2934,12 +2963,20 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         {/* Paste JSON Modal */}
         {showPasteModal && (
           <div
-            className="fixed inset-0 z-50 bg-ink-1000/75 backdrop-blur-sm flex items-center justify-center p-4"
+            ref={pasteDialogRef}
+            tabIndex={-1}
+            className="fixed inset-0 z-50 bg-ink-1000/75 backdrop-blur-sm flex items-center justify-center p-4 outline-none"
             role="dialog"
             aria-modal="true"
             aria-label="Paste pipeline nodes"
             onMouseDown={(e) => {
               if (e.target === e.currentTarget) setShowPasteModal(false);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setShowPasteModal(false);
+              }
             }}
           >
             <div className="bg-surface border border-line-strong rounded-lg shadow-xl w-full max-w-lg max-h-[90vh] flex flex-col font-mono text-xs overflow-hidden animate-in fade-in zoom-in duration-150">
@@ -2983,15 +3020,12 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                 <button
                   onClick={() => {
                     try {
-                      const parsed = JSON.parse(pasteJsonInput.trim());
-                      if (parsed && Array.isArray(parsed.nodes)) {
-                        setPipeline(parsed);
-                        setIsDirty(true);
-                        showToast(`Imported workflow "${parsed.name || 'Pasted'}"`);
-                        setShowPasteModal(false);
-                      }
+                      const payload = parsePipelineClipboardJson(pasteJsonInput.trim());
+                      importClipboardPayload(payload);
+                      setShowPasteModal(false);
+                      setPasteJsonInput('');
                     } catch (e: any) {
-                      showToast(`Invalid JSON: ${e.message}`, 'error');
+                      showToast(e?.message || 'Invalid pipeline JSON', 'error');
                     }
                   }}
                   className="vf-btn vf-btn-primary h-7 px-3"
@@ -3006,12 +3040,20 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         {/* Keyboard Shortcuts & Gestures Guide Modal */}
         {showShortcutsModal && (
           <div
-            className="fixed inset-0 z-50 bg-ink-1000/80 backdrop-blur-sm flex items-center justify-center p-4"
+            ref={shortcutsDialogRef}
+            tabIndex={-1}
+            className="fixed inset-0 z-50 bg-ink-1000/80 backdrop-blur-sm flex items-center justify-center p-4 outline-none"
             role="dialog"
             aria-modal="true"
             aria-label="Canvas gestures and shortcuts"
             onMouseDown={(e) => {
               if (e.target === e.currentTarget) setShowShortcutsModal(false);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setShowShortcutsModal(false);
+              }
             }}
           >
             <div className="bg-surface border border-line-strong rounded-lg shadow-xl w-full max-w-xl max-h-[85vh] flex flex-col overflow-hidden animate-in fade-in zoom-in duration-150 text-xs font-mono">

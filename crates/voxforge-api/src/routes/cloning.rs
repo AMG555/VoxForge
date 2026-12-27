@@ -157,7 +157,8 @@ pub async fn clone_voice(
                 })
                 .unwrap_or(false);
 
-        if has_traversal || !is_audio || hits_system_dir {
+        let is_validated_file = p.is_file();
+        if has_traversal || !is_audio || hits_system_dir || !is_validated_file {
             return Err((
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
@@ -170,23 +171,46 @@ pub async fn clone_voice(
             ));
         }
 
-        // A syntactically valid but non-existent path used to reach the engine,
-        // where the read failed and surfaced as an HTTP 500. Report it as the
-        // client error it is.
-        if !p.is_file() {
-            return Err((
+        // Resolve symlinks/junctions once and re-check the real target: a link
+        // with an audio extension must not point at a system file or another
+        // extension. Later reads use this canonical path.
+        let canonical = std::fs::canonicalize(p).map_err(|e| {
+            (
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
                     problem_type: "https://voxforge.org/errors/invalid-path".to_string(),
                     title: "Reference Audio Not Found".to_string(),
                     status: 400,
-                    detail: format!(
-                        "Reference audio path '{trimmed}' does not exist or is not a file"
-                    ),
+                    detail: format!("Reference audio path '{trimmed}' could not be resolved: {e}"),
+                    instance: "/v1/voices/clone".to_string(),
+                }),
+            )
+        })?;
+        let canonical_is_audio = canonical
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|ext| {
+                matches!(
+                    ext.to_lowercase().as_str(),
+                    "wav" | "mp3" | "ogg" | "flac" | "m4a"
+                )
+            })
+            .unwrap_or(false);
+        let canonical_hits_system_dir =
+            crate::routes::asr::path_hits_forbidden_system_dir(&canonical.to_string_lossy());
+        if !canonical.is_file() || !canonical_is_audio || canonical_hits_system_dir {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/invalid-path".to_string(),
+                    title: "Invalid Reference Audio Path".to_string(),
+                    status: 400,
+                    detail: "Resolved path points at a system directory, a directory, or a non-audio file".to_string(),
                     instance: "/v1/voices/clone".to_string(),
                 }),
             ));
         }
+        body.reference_audio_path = Some(canonical.to_string_lossy().to_string());
     }
 
     if body.reference_audio_base64.is_none()
@@ -238,7 +262,7 @@ pub async fn clone_voice(
         if let Some(ref path) = body.reference_audio_path {
             const MAX_REFERENCE_FILE_BYTES: u64 = 25 * 1024 * 1024;
             let p = std::path::Path::new(path.trim());
-            let meta = tokio::fs::metadata(p).await.map_err(|e| {
+            let file = tokio::fs::File::open(p).await.map_err(|e| {
                 (
                     StatusCode::BAD_REQUEST,
                     Json(ProblemDetails {
@@ -253,7 +277,22 @@ pub async fn clone_voice(
                     }),
                 )
             })?;
-            if meta.len() > MAX_REFERENCE_FILE_BYTES {
+            let meta = file.metadata().await.map_err(|e| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(ProblemDetails {
+                        problem_type: "https://voxforge.org/errors/invalid-path".to_string(),
+                        title: "Reference Audio Unreadable".to_string(),
+                        status: 400,
+                        detail: format!(
+                            "Reference audio path '{}' could not be inspected: {e}",
+                            path.trim()
+                        ),
+                        instance: "/v1/voices/clone".to_string(),
+                    }),
+                )
+            })?;
+            if !meta.is_file() || meta.len() > MAX_REFERENCE_FILE_BYTES {
                 return Err((
                     StatusCode::BAD_REQUEST,
                     Json(ProblemDetails {
@@ -261,28 +300,46 @@ pub async fn clone_voice(
                         title: "Audio Payload Too Large".to_string(),
                         status: 400,
                         detail: format!(
-                            "Reference audio file exceeds the 25MB limit ({} bytes)",
+                            "Reference audio file must be a regular file no larger than the 25MB limit ({} bytes)",
                             meta.len()
                         ),
                         instance: "/v1/voices/clone".to_string(),
                     }),
                 ));
             }
-            let bytes = tokio::fs::read(p).await.map_err(|e| {
-                (
+            // Read at most cap+1 bytes so a file growing/swapped after the
+            // metadata check cannot make us buffer unbounded data.
+            let mut limited = tokio::io::AsyncReadExt::take(file, MAX_REFERENCE_FILE_BYTES + 1);
+            let mut bytes = Vec::new();
+            tokio::io::AsyncReadExt::read_to_end(&mut limited, &mut bytes)
+                .await
+                .map_err(|e| {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        Json(ProblemDetails {
+                            problem_type: "https://voxforge.org/errors/invalid-path".to_string(),
+                            title: "Reference Audio Unreadable".to_string(),
+                            status: 400,
+                            detail: format!(
+                                "Reference audio path '{}' could not be read: {e}",
+                                path.trim()
+                            ),
+                            instance: "/v1/voices/clone".to_string(),
+                        }),
+                    )
+                })?;
+            if bytes.len() as u64 > MAX_REFERENCE_FILE_BYTES {
+                return Err((
                     StatusCode::BAD_REQUEST,
                     Json(ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/invalid-path".to_string(),
-                        title: "Reference Audio Unreadable".to_string(),
+                        problem_type: "https://voxforge.org/errors/payload-too-large".to_string(),
+                        title: "Audio Payload Too Large".to_string(),
                         status: 400,
-                        detail: format!(
-                            "Reference audio path '{}' could not be read: {e}",
-                            path.trim()
-                        ),
+                        detail: "Reference audio file exceeds the 25MB limit".to_string(),
                         instance: "/v1/voices/clone".to_string(),
                     }),
-                )
-            })?;
+                ));
+            }
             body.reference_audio_base64 = Some(base64_encode(&bytes));
         }
     }
@@ -811,14 +868,21 @@ pub(crate) fn is_public_ip(ip: std::net::IpAddr) -> bool {
             if let Some(mapped) = v6.to_ipv4_mapped() {
                 return is_public_ip(std::net::IpAddr::V4(mapped));
             }
-            let seg0 = v6.segments()[0];
+            let segs = v6.segments();
+            let seg0 = segs[0];
             let is_ula = (seg0 & 0xFE00) == 0xFC00;
             let is_link_local = (seg0 & 0xFFC0) == 0xFE80;
+            let is_site_local = (seg0 & 0xFFC0) == 0xFEC0;
+            let is_documentation = seg0 == 0x2001 && segs[1] == 0x0DB8;
+            let is_discard_only = segs[0] == 0x0100 && segs[1] == 0 && segs[2] == 0 && segs[3] == 0;
             !(v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
                 || is_ula
-                || is_link_local)
+                || is_link_local
+                || is_site_local
+                || is_documentation
+                || is_discard_only)
         }
     }
 }
@@ -887,15 +951,24 @@ pub(crate) async fn validate_remote_url(
         return Ok((parsed, vec![std::net::SocketAddr::new(ip, port)]));
     }
 
-    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host, port))
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::BAD_GATEWAY,
-                format!("DNS resolution failed for '{host}': {e}"),
-            )
-        })?
-        .collect();
+    let addrs: Vec<std::net::SocketAddr> = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        tokio::net::lookup_host((host, port)),
+    )
+    .await
+    .map_err(|_| {
+        (
+            StatusCode::GATEWAY_TIMEOUT,
+            format!("DNS resolution timed out for '{host}'"),
+        )
+    })?
+    .map_err(|e| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("DNS resolution failed for '{host}': {e}"),
+        )
+    })?
+    .collect();
 
     if addrs.is_empty() {
         return Err((
@@ -981,7 +1054,58 @@ async fn transcode_bytes_to_wav24k(bytes: &[u8], ext_hint: &str) -> Option<Vec<u
     }
 }
 
+/// Hosts permitted as yt-dlp fallback targets. yt-dlp resolves and follows
+/// redirects on its own, so it cannot use the reqwest IP-pinning path used by
+/// direct audio fetches; restricting it to well-known public media platforms
+/// prevents using the fallback as a generic internal-network probe.
+fn is_allowed_ytdlp_host(url: &str) -> bool {
+    const ALLOWED_HOSTS: &[&str] = &[
+        "youtube.com",
+        "youtu.be",
+        "soundcloud.com",
+        "vimeo.com",
+        "dailymotion.com",
+        "tiktok.com",
+        "twitter.com",
+        "x.com",
+        "instagram.com",
+        "facebook.com",
+        "fb.watch",
+        "reddit.com",
+        "redd.it",
+        "twitch.tv",
+        "bilibili.com",
+        "rumble.com",
+        "odysee.com",
+        "archive.org",
+        "mixcloud.com",
+        "audiomack.com",
+        "streamable.com",
+        "vk.com",
+    ];
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    ALLOWED_HOSTS
+        .iter()
+        .any(|allowed| host == *allowed || host.ends_with(&format!(".{allowed}")))
+}
+
 async fn extract_audio_with_ytdlp(safe_url: &str) -> Result<Vec<u8>, String> {
+    if !is_allowed_ytdlp_host(safe_url) {
+        return Err(
+            "Web media extraction is only supported for recognized public media hosts. \
+             Use a direct audio URL or download the clip locally."
+                .to_string(),
+        );
+    }
     let tmp_dir =
         std::env::temp_dir().join(format!("voxforge_ytdlp_{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&tmp_dir)
@@ -994,10 +1118,19 @@ async fn extract_audio_with_ytdlp(safe_url: &str) -> Result<Vec<u8>, String> {
     cmd.args([
         "--no-playlist",
         "--no-warnings",
+        "--no-cache-dir",
         "--max-downloads",
         "1",
         "--max-filesize",
         "25M",
+        "--socket-timeout",
+        "15",
+        "--retries",
+        "1",
+        "--fragment-retries",
+        "1",
+        "--extractor-retries",
+        "1",
         "--extract-audio",
         "--audio-format",
         "wav",
@@ -1058,6 +1191,25 @@ impl OptStrExt for Option<&str> {
 }
 
 pub(crate) async fn fetch_remote_audio(
+    raw_url: &str,
+) -> Result<FetchAudioUrlResponse, (StatusCode, String)> {
+    // Bound the whole fetch (redirects + slow-drip body + yt-dlp fallback). The
+    // per-read timeout alone allows a server to trickle bytes forever.
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(120),
+        fetch_remote_audio_inner(raw_url),
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(_) => Err((
+            StatusCode::GATEWAY_TIMEOUT,
+            "Remote audio fetch timed out after 120 seconds".to_string(),
+        )),
+    }
+}
+
+async fn fetch_remote_audio_inner(
     raw_url: &str,
 ) -> Result<FetchAudioUrlResponse, (StatusCode, String)> {
     let (mut current_url, mut addrs) = validate_remote_url(raw_url).await?;
@@ -2966,6 +3118,7 @@ mod tests {
             "http://10.0.0.1/secret.wav",
             "http://192.168.1.50/secret.wav",
             "http://[::1]:9000/audio.wav",
+            "http://[2001:db8::1]/audio.wav",
             "file:///etc/passwd",
         ] {
             assert!(
@@ -2973,5 +3126,18 @@ mod tests {
                 "Expected SSRF rejection for {bad}"
             );
         }
+    }
+
+    #[test]
+    fn test_ytdlp_fallback_host_allowlist() {
+        assert!(is_allowed_ytdlp_host("https://www.youtube.com/watch?v=abc"));
+        assert!(is_allowed_ytdlp_host("https://youtu.be/abc"));
+        assert!(is_allowed_ytdlp_host("https://soundcloud.com/artist/track"));
+        assert!(!is_allowed_ytdlp_host(
+            "https://evil-youtube.com/watch?v=abc"
+        ));
+        assert!(!is_allowed_ytdlp_host("http://127.0.0.1:8080/clip"));
+        assert!(!is_allowed_ytdlp_host("http://localhost:9000/clip"));
+        assert!(!is_allowed_ytdlp_host("file:///etc/passwd"));
     }
 }

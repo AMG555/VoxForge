@@ -294,6 +294,12 @@ pub(crate) const ROUTE_OPERATIONS: &[RouteOperation] = &[
         "Dub a multi-speaker script",
     ),
     op(
+        "/v1/audio/dub/stream",
+        POST,
+        "Speech",
+        "Dub a multi-speaker script with NDJSON per-line progress",
+    ),
+    op(
         "/v1/audio/batch",
         POST,
         "Speech",
@@ -397,6 +403,12 @@ pub(crate) const ROUTE_OPERATIONS: &[RouteOperation] = &[
         POST,
         "Jobs",
         "Resume a checkpointed job",
+    ),
+    op(
+        "/v1/jobs/{id}/complete",
+        POST,
+        "Jobs",
+        "Mark a chapter complete in a checkpointed job",
     ),
     // Telephony
     op(

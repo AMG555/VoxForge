@@ -14,6 +14,7 @@ import {
   Smile,
   Volume2,
 } from 'lucide-react';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 
 interface VoiceTipsModalProps {
   isOpen: boolean;
@@ -31,6 +32,7 @@ export const VoiceTipsModal: React.FC<VoiceTipsModalProps> = ({
   >('audio');
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
+  const dialogRef = useDialogFocus<HTMLDivElement>(isOpen);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -82,7 +84,9 @@ export const VoiceTipsModal: React.FC<VoiceTipsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/80 backdrop-blur-sm p-4 sm:p-6 overflow-y-auto animate-in fade-in duration-200"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/80 backdrop-blur-sm p-4 sm:p-6 overflow-y-auto animate-in fade-in duration-200 outline-none"
       role="dialog"
       aria-modal="true"
       aria-label="Voice production tips"

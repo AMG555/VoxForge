@@ -243,9 +243,12 @@ interface VoiceLabProps {
   voices: Voice[];
   hardware?: HardwareInfo | null;
   onVoiceCreated?: (voice: Voice) => void;
-  onVoiceDeleted?: (voiceId: string) => void;
+  onVoiceDeleted?: (voiceId: string) => void | Promise<void>;
   onNavigateTab?: (tab: 'workflows' | 'canvas' | 'timeline' | 'voices' | 'catalog' | 'hardware' | 'qa') => void;
   initialText?: string;
+  onInitialTextConsumed?: () => void;
+  initialVoiceId?: string | null;
+  onInitialVoiceApplied?: () => void;
 }
 
 export const VoiceLab: React.FC<VoiceLabProps> = ({
@@ -255,6 +258,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   onVoiceDeleted,
   onNavigateTab,
   initialText,
+  onInitialTextConsumed,
+  initialVoiceId,
+  onInitialVoiceApplied,
 }) => {
   const dispatch = useAppDispatch();
   const uiMode = useAppSelector((s) => s.ui.uiMode);
@@ -295,14 +301,31 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     };
   }, [showToolsMenu]);
 
-  const handleDeleteCustomVoice = (voiceId: string) => {
+  const handleDeleteCustomVoice = async (voiceId: string) => {
+    const previousVoices = localVoices;
+    const previousSelected = selectedVoiceId;
     setLocalVoices((prev) => prev.filter((v) => v.id !== voiceId));
     if (selectedVoiceId === voiceId) {
       setSelectedVoiceId('en-US-AriaNeural');
     }
-    onVoiceDeleted?.(voiceId);
+    setSynthError(null);
+    try {
+      await onVoiceDeleted?.(voiceId);
+    } catch (err: any) {
+      // Roll back the optimistic removal and show the server failure instead
+      // of leaving the catalog believing the profile is gone.
+      setLocalVoices(previousVoices);
+      if (selectedVoiceId === voiceId) {
+        setSelectedVoiceId(previousSelected);
+      }
+      setSynthError(
+        `Failed to delete voice profile: ${err?.message || 'server rejected the request'}`
+      );
+      setSynthNotice(null);
+      console.warn('Voice profile delete failed:', err);
+    }
   };
-  const [selectedVoiceId, setSelectedVoiceId] = useState<string>('en-US-AriaNeural');
+  const [selectedVoiceId, setSelectedVoiceId] = useState<string>(initialVoiceId || 'en-US-AriaNeural');
   const [text, setText] = useState<string>(
     initialText ||
       '"Do you see how the morning sun transforms the room into a golden paradise?" he whispered with wonder in his voice as his eyes watched the play of light on the old wooden floorboards.'
@@ -312,8 +335,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     if (initialText) {
       setText(initialText);
       setSpokenPrompt(initialText);
+      // Consume the one-shot hand-off so switching tabs or remounting the lab
+      // does not re-inject stale dictated text over the user's edits.
+      onInitialTextConsumed?.();
     }
-  }, [initialText]);
+  }, [initialText, onInitialTextConsumed]);
 
   const [speed, setSpeed] = useState<number>(1.0);
   const [pitch, setPitch] = useState<number>(0.0);
@@ -704,6 +730,15 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const manualVoiceOverrideRef = useRef<boolean>(false);
 
   useEffect(() => {
+    if (!initialVoiceId) return;
+    if (localVoices.some((v) => v.id === initialVoiceId)) {
+      manualVoiceOverrideRef.current = true;
+      setSelectedVoiceId(initialVoiceId);
+    }
+    onInitialVoiceApplied?.();
+  }, [initialVoiceId, localVoices, onInitialVoiceApplied]);
+
+  useEffect(() => {
     if (showBlendModal) {
       const customOnes = localVoices.filter(isCustomVoice);
       if (customOnes.length > 0 && !blendVoiceA) {
@@ -1005,7 +1040,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
   const handleSaveCurrentPreset = () => {
     const name = newPresetName.trim() || `Custom Voice ${new Date().toLocaleDateString()}`;
-    const selectedVoiceObj = filteredVoices.find((v) => v.id === selectedVoiceId) || localVoices[0];
+    const selectedVoiceObj =
+      localVoices.find((v) => v.id === selectedVoiceId) || localVoices[0];
     const newPreset: CustomVoicePreset = {
       id: `preset-${Date.now()}`,
       name,
@@ -1595,10 +1631,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       return getPriority(a) - getPriority(b) || a.name.localeCompare(b.name);
     });
 
+  // Keep the user's selected voice active even when a roster filter/search
+  // hides it; filters only control the visible list, not what will synthesize.
   const selectedVoice =
-    filteredVoices.find((v) => v.id === selectedVoiceId) ||
-    filteredVoices.find((v) => v.engine_id === 'edge-tts') ||
-    filteredVoices[0] ||
+    localVoices.find((v) => v.id === selectedVoiceId) ||
+    localVoices.find((v) => v.engine_id === 'edge-tts') ||
     localVoices[0] ||
     voices[0];
 

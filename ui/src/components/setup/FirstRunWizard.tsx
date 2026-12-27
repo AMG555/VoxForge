@@ -16,7 +16,8 @@ import {
   XCircle,
   Zap,
 } from 'lucide-react';
-import { extractApiError, setApiBaseUrl } from '../../services/api';
+import { extractApiError, getApiBaseUrl, setApiBaseUrl } from '../../services/api';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { StudioSwitch } from '../common/StudioControls';
 import {
   isTauriRuntime,
@@ -84,8 +85,10 @@ export const FirstRunWizard: React.FC = () => {
   const [installError, setInstallError] = useState<string | null>(null);
   const [licenseAcknowledged, setLicenseAcknowledged] = useState(false);
   const [hasTrackedJob, setHasTrackedJob] = useState(false);
+  const [trackedJobId, setTrackedJobId] = useState<string | null>(null);
   const [progressDismissed, setProgressDismissed] = useState(false);
   const dismissRef = useRef<() => void>(() => {});
+  const dialogRef = useDialogFocus<HTMLDivElement>(isWizardOpen);
   const { data: progress } = useGetInstallProgressQuery(undefined, {
     skip: !isWizardOpen,
     pollingInterval: hasTrackedJob ? 800 : 2500,
@@ -152,9 +155,12 @@ export const FirstRunWizard: React.FC = () => {
   }, [isWizardOpen, progress?.status]);
 
   const isRunning = progress?.status === 'running';
+  const progressMatchesTracked =
+    !trackedJobId || !progress?.job_id || progress.job_id === trackedJobId;
   const showProgressScreen =
     !progressDismissed &&
-    (hasTrackedJob || isRunning || progress?.status === 'completed');
+    progressMatchesTracked &&
+    (hasTrackedJob || isRunning);
 
   const pytorchLabel = status?.installed_packages.cuda_torch
     ? 'PyTorch (CUDA)'
@@ -248,17 +254,23 @@ export const FirstRunWizard: React.FC = () => {
       return;
     }
     setInstallError(null);
-    setHasTrackedJob(true);
     setProgressDismissed(false);
     try {
-      await startInstall({
+      const job = await startInstall({
         profile: selectedProfile,
         runtime_dir: runtimeDirDraft || status?.default_runtime_dir || '',
         custom_python: customPythonDraft || undefined,
         telemetry_opt_in: telemetryOptIn,
         acknowledge_license: selectedProfile === 'full_cloning' ? licenseAcknowledged : false,
       }).unwrap();
+      // Only enter the progress screen after the server accepted the job; a
+      // rejected start must leave the user on the chooser with the error shown.
+      setTrackedJobId(job?.job_id ?? null);
+      setHasTrackedJob(true);
     } catch (err: any) {
+      setHasTrackedJob(false);
+      setTrackedJobId(null);
+      setProgressDismissed(true);
       setInstallError(extractApiError(err?.data, err?.message || 'Failed starting runtime installer'));
     }
   };
@@ -286,6 +298,8 @@ export const FirstRunWizard: React.FC = () => {
     const clean = remoteUrlDraft.trim().replace(/\/+$/, '');
     if (!clean) return;
     setInstallError(null);
+    const previousRemote = localStorage.getItem('voxforge_remote_url');
+    const previousBase = getApiBaseUrl();
     localStorage.setItem('voxforge_remote_url', clean);
     setApiBaseUrl(clean);
     try {
@@ -295,9 +309,11 @@ export const FirstRunWizard: React.FC = () => {
         remote_server_url: clean,
       }).unwrap();
     } catch (err: any) {
-      // Do not reload on a failed save: the wizard would return on the next load
-      // (setup never marked complete) and the remote would look configured when it
-      // is not. Surface the failure so the user can retry or correct the URL.
+      // Roll back both the storage key and the in-memory base URL so a failed
+      // save does not silently point this session at an unconfigured remote.
+      if (previousRemote === null) localStorage.removeItem('voxforge_remote_url');
+      else localStorage.setItem('voxforge_remote_url', previousRemote);
+      setApiBaseUrl(previousBase);
       console.error('Failed to persist remote-server setup', err);
       setInstallError(extractApiError(err?.data, err?.message || 'Failed saving configuration'));
       return;
@@ -308,6 +324,8 @@ export const FirstRunWizard: React.FC = () => {
 
   const handleFinishProgress = () => {
     setHasTrackedJob(false);
+    setTrackedJobId(null);
+    setProgressDismissed(true);
     dispatch(setWizardOpen(false));
   };
 
@@ -319,6 +337,7 @@ export const FirstRunWizard: React.FC = () => {
    */
   const handleDismiss = async () => {
     setHasTrackedJob(false);
+    setTrackedJobId(null);
     dispatch(setWizardOpen(false));
     try {
       await saveConfig({
@@ -368,7 +387,9 @@ export const FirstRunWizard: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-ink-1000/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 bg-ink-1000/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto outline-none"
       role="dialog"
       aria-modal="true"
       aria-labelledby="voxforge-setup-title"
@@ -1017,8 +1038,13 @@ export const FirstRunWizard: React.FC = () => {
               )}
 
               {progress?.error && (
-                <div className="p-3 rounded-lg bg-danger/10 border border-danger/30 text-xs text-danger">
+                <div role="alert" className="p-3 rounded-lg bg-danger/10 border border-danger/30 text-xs text-danger">
                   {progress.error}
+                </div>
+              )}
+              {installError && !progress?.error && (
+                <div role="alert" className="p-3 rounded-lg bg-danger/10 border border-danger/30 text-xs text-danger">
+                  {installError}
                 </div>
               )}
             </div>

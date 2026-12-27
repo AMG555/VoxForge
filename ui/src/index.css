@@ -646,6 +646,44 @@
   pointer-events: none;
 }
 
+/* Generation progress animations ------------------------------------------ */
+@keyframes vf-progress-sheen {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+.vf-progress-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.32), transparent);
+  animation: vf-progress-sheen 1.4s linear infinite;
+}
+
+@keyframes vf-progress-scan {
+  0% {
+    left: -35%;
+  }
+  100% {
+    left: 105%;
+  }
+}
+.vf-progress-scan {
+  overflow: hidden;
+}
+.vf-progress-scan::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 35%;
+  background: linear-gradient(90deg, transparent, rgba(245, 165, 36, 0.35), transparent);
+  animation: vf-progress-scan 1.4s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .vf-enter,
   .vf-modal-enter,
@@ -653,10 +691,16 @@
   .vf-update-bar,
   .vf-update-halo,
   .vf-update-dots i,
-  .vf-update-scan::before {
+  .vf-update-scan::before,
+  .vf-progress-fill::after,
+  .vf-progress-scan::before {
     animation: none;
   }
   .vf-update-sweep {
     transform: translateX(100%);
+  }
+  .vf-progress-fill::after,
+  .vf-progress-scan::before {
+    display: none;
   }
 }

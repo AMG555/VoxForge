@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Bot, Radio, CheckCircle, ExternalLink, X, Copy, Check } from 'lucide-react';
 import { getApiBaseUrl, getHeaders } from '../../services/api';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 
 interface AgentBeaconProps {
   serverUrl?: string;
@@ -16,6 +17,8 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
   const [snippetMode, setSnippetMode] = useState<McpSnippetMode>('npx');
   const [copiedConfig, setCopiedConfig] = useState<boolean>(false);
   const [copyError, setCopyError] = useState<string>('');
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const flyoutRef = useDialogFocus<HTMLDivElement>(showFlyout);
 
   const effectiveBase = serverUrl || getApiBaseUrl();
   const origin =
@@ -119,18 +122,28 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
     };
   }, [effectiveBase]);
 
-  // Dismiss the flyout with Escape (it is a `role="dialog"` with no keyboard close).
+  // Dismiss the flyout with Escape or an outside click, and move focus into it
+  // while open (useDialogFocus traps Tab and restores the trigger on close).
   useEffect(() => {
     if (!showFlyout) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setShowFlyout(false);
     };
+    const onPointerDown = (e: PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setShowFlyout(false);
+      }
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
   }, [showFlyout]);
 
   return (
-    <div className="relative">
+    <div ref={containerRef} className="relative">
       <button
         type="button"
         onClick={() => setShowFlyout(!showFlyout)}
@@ -175,9 +188,12 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
 
       {showFlyout && (
         <div
+          ref={flyoutRef}
+          tabIndex={-1}
           role="dialog"
+          aria-modal="true"
           aria-label="MCP agent bridge"
-          className="absolute right-0 mt-2 w-[min(24rem,calc(100vw-1.5rem))] bg-surface border border-line-strong rounded-lg shadow-elev2 p-4 z-50 text-content"
+          className="absolute right-0 mt-2 w-[min(24rem,calc(100vw-1.5rem))] bg-surface border border-line-strong rounded-lg shadow-elev2 p-4 z-50 text-content outline-none"
         >
           <div className="flex items-center justify-between pb-3 border-b border-line">
             <div className="flex items-center space-x-2">

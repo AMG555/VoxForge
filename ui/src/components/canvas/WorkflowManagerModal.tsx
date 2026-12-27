@@ -16,6 +16,7 @@ import {
   FolderOpen,
 } from 'lucide-react';
 import { StoredWorkflow, WorkflowStorage } from '../../services/workflowStorage';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 
 interface WorkflowManagerModalProps {
   isOpen: boolean;
@@ -38,6 +39,7 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
   const [editNameInput, setEditNameInput] = useState('');
   const [modalNotice, setModalNotice] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const dialogRef = useDialogFocus<HTMLDivElement>(isOpen);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -173,7 +175,9 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-ink-1000/80 backdrop-blur-sm flex items-center justify-center p-4"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 bg-ink-1000/80 backdrop-blur-sm flex items-center justify-center p-4 outline-none"
       role="dialog"
       aria-modal="true"
       aria-label="Workflow manager"

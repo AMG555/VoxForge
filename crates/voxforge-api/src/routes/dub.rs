@@ -6,14 +6,25 @@
 //!
 //! Ships multi-speaker video/audio dialogue dubbing as a first-class API operation.
 
-use axum::{extract::State, http::StatusCode, Json};
+use axum::{
+    body::{Body, Bytes},
+    extract::State,
+    http::{header, HeaderValue, StatusCode},
+    response::Response,
+    Json,
+};
+use futures::stream::poll_fn;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tokio::sync::mpsc;
 use voxforge_audio::WavEncoder;
 use voxforge_core::error::{ProblemDetails, VoxForgeError};
 use voxforge_core::models::AudioContainerFormat;
 use voxforge_engine::{ClonedSynthesisMeta, SynthesisRequest};
 
 use crate::state::AppState;
+
+type DubHttpError = (StatusCode, Json<ProblemDetails>);
 
 /// Maximum allowed cue start offset (1 hour). Bounds the mixed output buffer so a
 /// client-supplied `start_seconds` cannot force a multi-gigabyte allocation.
@@ -109,11 +120,82 @@ pub struct DubResponse {
     pub content_type: String,
 }
 
-/// `POST /v1/audio/dub` — synthesize a multi-speaker script and return mixed audio.
-pub async fn dub_script(
-    State(state): State<AppState>,
-    Json(body): Json<DubRequest>,
-) -> Result<Json<DubResponse>, (StatusCode, Json<ProblemDetails>)> {
+/// One NDJSON progress line emitted by `POST /v1/audio/dub/stream`.
+#[derive(Debug, Serialize)]
+struct DubProgressEvent {
+    #[serde(rename = "type")]
+    event_type: &'static str,
+    stage: &'static str,
+    line_count: usize,
+    completed_lines: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line_index: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    speaker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duration_seconds: Option<f64>,
+}
+
+impl DubProgressEvent {
+    fn line_start(line_index: usize, line_count: usize, speaker: &str) -> Self {
+        Self {
+            event_type: "progress",
+            stage: "line_start",
+            line_count,
+            completed_lines: line_index,
+            line_index: Some(line_index),
+            speaker: Some(speaker.to_string()),
+            duration_seconds: None,
+        }
+    }
+
+    fn line_done(
+        line_index: usize,
+        line_count: usize,
+        speaker: &str,
+        duration_seconds: f64,
+    ) -> Self {
+        Self {
+            event_type: "progress",
+            stage: "line_done",
+            line_count,
+            completed_lines: line_index + 1,
+            line_index: Some(line_index),
+            speaker: Some(speaker.to_string()),
+            duration_seconds: Some(duration_seconds),
+        }
+    }
+
+    fn stage(stage: &'static str, line_count: usize) -> Self {
+        Self {
+            event_type: "progress",
+            stage,
+            line_count,
+            completed_lines: line_count,
+            line_index: None,
+            speaker: None,
+            duration_seconds: None,
+        }
+    }
+}
+
+fn cancelled_problem() -> DubHttpError {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(ProblemDetails {
+            problem_type: "https://voxforge.org/errors/render-cancelled".to_string(),
+            title: "Render Cancelled".to_string(),
+            status: 400,
+            detail: "The client disconnected before dubbing completed.".to_string(),
+            instance: "/v1/audio/dub/stream".to_string(),
+        }),
+    )
+}
+
+/// Validate a dub request before any synthesis starts. Shared by the JSON and
+/// NDJSON streaming handlers so malformed scripts get a real 400 status instead
+/// of an HTTP 200 stream that only fails later.
+fn validate_dub_request(body: &DubRequest) -> Result<(), DubHttpError> {
     if body.script.is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -203,7 +285,8 @@ pub async fn dub_script(
                 return Err((
                     StatusCode::BAD_REQUEST,
                     Json(ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/invalid-start-seconds".to_string(),
+                        problem_type: "https://voxforge.org/errors/invalid-start-seconds"
+                            .to_string(),
                         title: "Invalid Start Time".to_string(),
                         status: 400,
                         detail: format!(
@@ -216,13 +299,6 @@ pub async fn dub_script(
             }
         }
     }
-
-    let sample_rate: u32 = 24_000;
-    let gap_samples = {
-        let gap_ms = body.gap_ms.unwrap_or(0).min(MAX_GAP_MS) as usize;
-        (gap_ms * sample_rate as usize) / 1000
-    };
-    let format = body.response_format.unwrap_or(AudioContainerFormat::Wav);
 
     // Validate the requested bit depth up front: the encoder treats any value
     // other than 24/32 as 16-bit, so an unsupported value would silently
@@ -242,6 +318,124 @@ pub async fn dub_script(
         }
     }
 
+    Ok(())
+}
+
+/// `POST /v1/audio/dub` — synthesize a multi-speaker script and return mixed audio.
+pub async fn dub_script(
+    State(state): State<AppState>,
+    Json(body): Json<DubRequest>,
+) -> Result<Json<DubResponse>, DubHttpError> {
+    validate_dub_request(&body)?;
+    render_dub_validated(&state, &body, |_| true)
+        .await
+        .map(Json)
+        .map_err(|problem| {
+            if problem.1 .0.problem_type == "https://voxforge.org/errors/render-cancelled" {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(ProblemDetails {
+                        problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
+                        title: "Synthesis Failed".to_string(),
+                        status: 500,
+                        detail: "Dubbing render was cancelled unexpectedly".to_string(),
+                        instance: "/v1/audio/dub".to_string(),
+                    }),
+                )
+            } else {
+                problem
+            }
+        })
+}
+
+/// `POST /v1/audio/dub/stream` — same dubbing pipeline as `/v1/audio/dub`, but
+/// streams NDJSON progress events as each script line is synthesized, then a
+/// final `complete` event carrying the `DubResponse` (or an `error` event if a
+/// later synthesis/encoding step fails after the 200 response has started).
+pub async fn dub_script_stream(
+    State(state): State<AppState>,
+    Json(body): Json<DubRequest>,
+) -> Result<Response, DubHttpError> {
+    validate_dub_request(&body)?;
+
+    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    tokio::spawn(async move {
+        let emit = |event: DubProgressEvent| -> bool {
+            match serde_json::to_string(&event) {
+                Ok(line) => tx.send(format!("{line}\n")).is_ok(),
+                Err(_) => false,
+            }
+        };
+
+        match render_dub_validated(&state, &body, emit).await {
+            Ok(response) => {
+                let payload = json!({ "type": "complete", "response": response });
+                if let Ok(line) = serde_json::to_string(&payload) {
+                    let _ = tx.send(format!("{line}\n"));
+                }
+            }
+            Err((status, Json(details))) => {
+                if details.problem_type != "https://voxforge.org/errors/render-cancelled" {
+                    let payload = json!({
+                        "type": "error",
+                        "status": status.as_u16(),
+                        "error": details,
+                    });
+                    if let Ok(line) = serde_json::to_string(&payload) {
+                        let _ = tx.send(format!("{line}\n"));
+                    }
+                }
+            }
+        }
+    });
+
+    let stream = poll_fn(move |cx| match rx.poll_recv(cx) {
+        std::task::Poll::Ready(Some(line)) => {
+            std::task::Poll::Ready(Some(Ok::<_, std::io::Error>(Bytes::from(line))))
+        }
+        std::task::Poll::Ready(None) => std::task::Poll::Ready(None),
+        std::task::Poll::Pending => std::task::Poll::Pending,
+    });
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/x-ndjson; charset=utf-8"),
+        )
+        .header(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"))
+        .header(
+            header::TRANSFER_ENCODING,
+            HeaderValue::from_static("chunked"),
+        )
+        .header("x-accel-buffering", HeaderValue::from_static("no"))
+        .body(Body::from_stream(stream))
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/stream-failure".to_string(),
+                    title: "Streaming Error".to_string(),
+                    status: 500,
+                    detail: format!("Could not start dubbing progress stream: {e}"),
+                    instance: "/v1/audio/dub/stream".to_string(),
+                }),
+            )
+        })
+}
+
+async fn render_dub_validated(
+    state: &AppState,
+    body: &DubRequest,
+    mut emit: impl FnMut(DubProgressEvent) -> bool,
+) -> Result<DubResponse, DubHttpError> {
+    let sample_rate: u32 = 24_000;
+    let gap_samples = {
+        let gap_ms = body.gap_ms.unwrap_or(0).min(MAX_GAP_MS) as usize;
+        (gap_ms * sample_rate as usize) / 1000
+    };
+    let format = body.response_format.unwrap_or(AudioContainerFormat::Wav);
+
     // Synthesize each line and collect PCM segments with their target offsets.
     struct Segment {
         start_sample: usize,
@@ -253,12 +447,21 @@ pub async fn dub_script(
     let mut segments: Vec<Segment> = Vec::with_capacity(body.script.len());
     let mut sequential_cursor: usize = 0; // Used when start_seconds is not given.
 
-    for line in &body.script {
+    let line_count = body.script.len();
+
+    for (line_index, line) in body.script.iter().enumerate() {
+        if !emit(DubProgressEvent::line_start(
+            line_index,
+            line_count,
+            &line.speaker,
+        )) {
+            return Err(cancelled_problem());
+        }
         let speed = line.speed.unwrap_or(1.0).clamp(0.25, 4.0);
         let pitch = line.pitch.unwrap_or(0.0).clamp(-50.0, 50.0);
 
         let (pcm_raw, src_rate, meta) = synthesize_script_line(
-            &state,
+            state,
             ScriptLineSynthesis {
                 speaker: &line.speaker,
                 text: &line.text,
@@ -280,6 +483,15 @@ pub async fn dub_script(
         // line to the canonical mix rate so it never plays at the wrong speed/pitch or
         // reports a duration that does not match the audio.
         let pcm = resample_line(pcm_raw, src_rate, sample_rate);
+        let line_duration_seconds = pcm.len() as f64 / sample_rate as f64;
+        if !emit(DubProgressEvent::line_done(
+            line_index,
+            line_count,
+            &line.speaker,
+            line_duration_seconds,
+        )) {
+            return Err(cancelled_problem());
+        }
 
         let start_sample = if let Some(secs) = line.start_seconds {
             (secs * sample_rate as f64).round() as usize
@@ -331,6 +543,10 @@ pub async fn dub_script(
         .unwrap_or(0)
         .min(max_total_samples);
 
+    if !emit(DubProgressEvent::stage("mixing", line_count)) {
+        return Err(cancelled_problem());
+    }
+
     // Mix into a 32-bit float buffer to eliminate clipping and saturation distortion
     // when multiple speakers overlap or cue timestamps coincide.
     let mut mixed_f32: Vec<f32> = vec![0.0f32; total_samples];
@@ -360,6 +576,9 @@ pub async fn dub_script(
 
     // Optional mastering profile pass (Broadcast EQ, 3:1 compressor, de-esser)
     if body.mastering.unwrap_or(false) {
+        if !emit(DubProgressEvent::stage("mastering", line_count)) {
+            return Err(cancelled_problem());
+        }
         voxforge_audio::MasteringProfile::Broadcast.apply(&mut mixed, sample_rate);
     }
 
@@ -378,6 +597,10 @@ pub async fn dub_script(
 
     let total_duration_seconds = total_samples as f64 / sample_rate as f64;
     let precision = body.precision.unwrap_or(16);
+
+    if !emit(DubProgressEvent::stage("encoding", line_count)) {
+        return Err(cancelled_problem());
+    }
 
     // Encode to WAV / PCM and base64 with requested bit depth precision (16/24/32-bit).
     // A dub mixes a whole file, so the WAV encode can take seconds on minutes of
@@ -437,14 +660,14 @@ pub async fn dub_script(
 
     let audio_base64 = crate::routes::cloning::base64_encode(&audio_bytes);
 
-    Ok(Json(DubResponse {
+    Ok(DubResponse {
         audio_base64,
         total_duration_seconds,
         lines,
         sample_rate,
         response_format: format,
         content_type: format.mime_type().to_string(),
-    }))
+    })
 }
 
 /// Parameters for synthesizing one script line, shared by dubbing and batch renders.

@@ -100,6 +100,10 @@ pub fn build_api_router() -> Router<AppState> {
             post(jobs::parse_manuscript_handler),
         )
         .route("/v1/jobs/{id}/resume", post(jobs::resume_job_handler))
+        .route(
+            "/v1/jobs/{id}/complete",
+            post(jobs::complete_chapter_handler),
+        )
         // Telephony Twilio Media Streams Gateway
         .route(
             "/v1/telephony/twilio/stream",
@@ -189,6 +193,7 @@ pub fn build_api_router() -> Router<AppState> {
         .route("/v1/audio/refine", post(refine::refine_text))
         // Multi-speaker script dubbing
         .route("/v1/audio/dub", post(dub::dub_script))
+        .route("/v1/audio/dub/stream", post(dub::dub_script_stream))
         // Batch script/CSV rendering into a named WAV ZIP + SRT
         .route("/v1/audio/batch", post(batch::render_batch))
         // Speech-to-Speech (Neural Voice Conversion)

@@ -2263,6 +2263,95 @@ mod tests {
         assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     }
 
+    /// Integration test: POST /v1/audio/dub/stream — NDJSON per-line progress
+    /// followed by the complete DubResponse, with eager validation errors.
+    #[tokio::test]
+    async fn test_dub_script_stream_emits_progress_and_complete() {
+        let state = setup_test_state(None).await;
+        let app = create_app(state);
+
+        let dub_body = serde_json::json!({
+            "script": [
+                { "speaker": "mock-en-female", "text": "First streamed line.", "speed": 1.0 },
+                { "speaker": "mock-en-male", "text": "Second streamed line.", "speed": 1.0 }
+            ],
+            "gap_ms": 100,
+            "mastering": true,
+            "response_format": "wav"
+        });
+
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/audio/dub/stream")
+            .header("content-type", "application/json")
+            .body(Body::from(dub_body.to_string()))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let content_type = res
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(
+            content_type.starts_with("application/x-ndjson"),
+            "unexpected stream content-type: {content_type}"
+        );
+
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8(body.to_vec()).expect("stream must be UTF-8");
+        let events: Vec<serde_json::Value> = text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| serde_json::from_str(line).expect("each NDJSON line must be JSON"))
+            .collect();
+
+        let progress: Vec<&serde_json::Value> = events
+            .iter()
+            .filter(|event| event["type"] == "progress")
+            .collect();
+        let starts: Vec<&&serde_json::Value> = progress
+            .iter()
+            .filter(|event| event["stage"] == "line_start")
+            .collect();
+        let dones: Vec<&&serde_json::Value> = progress
+            .iter()
+            .filter(|event| event["stage"] == "line_done")
+            .collect();
+        assert_eq!(starts.len(), 2);
+        assert_eq!(dones.len(), 2);
+        assert_eq!(starts[0]["line_index"], 0);
+        assert_eq!(starts[0]["completed_lines"], 0);
+        assert_eq!(dones[0]["completed_lines"], 1);
+        assert_eq!(dones[1]["completed_lines"], 2);
+        assert!(progress.iter().any(|event| event["stage"] == "mixing"));
+        assert!(progress.iter().any(|event| event["stage"] == "mastering"));
+        assert!(progress.iter().any(|event| event["stage"] == "encoding"));
+
+        let complete = events
+            .iter()
+            .find(|event| event["type"] == "complete")
+            .expect("stream must finish with a complete event");
+        assert_eq!(complete["response"]["lines"].as_array().unwrap().len(), 2);
+        assert!(!complete["response"]["audio_base64"]
+            .as_str()
+            .unwrap()
+            .is_empty());
+
+        // Invalid scripts must fail before the stream starts (real 400 JSON).
+        let bad_req = Request::builder()
+            .method("POST")
+            .uri("/v1/audio/dub/stream")
+            .header("content-type", "application/json")
+            .body(Body::from(serde_json::json!({ "script": [] }).to_string()))
+            .unwrap();
+        let bad_res = app.oneshot(bad_req).await.unwrap();
+        assert_eq!(bad_res.status(), StatusCode::BAD_REQUEST);
+        let bad_body = bad_res.into_body().collect().await.unwrap().to_bytes();
+        let bad_json: serde_json::Value = serde_json::from_slice(&bad_body).unwrap();
+        assert_eq!(bad_json["type"], "https://voxforge.org/errors/empty-script");
+    }
+
     /// Integration test: POST /v1/voices/assess payload size guard.
     #[tokio::test]
     async fn test_assess_reference_audio_size_guard() {

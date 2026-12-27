@@ -339,6 +339,11 @@ pub async fn install_catalog_model(
         // Starting a second download for a model already in flight would reset the
         // byte counters and pull the same weights twice.
         if voxforge_catalog::progress::begin_if_idle(&canonical) {
+            voxforge_catalog::progress::set_phase(
+                &canonical,
+                InstallPhase::Queued,
+                "Starting download",
+            );
             let catalog = state.model_catalog.clone();
             let hardware = state.hardware_profile.clone();
             let target = id.clone();
@@ -356,6 +361,22 @@ pub async fn install_catalog_model(
         return Ok((StatusCode::ACCEPTED, Json(body)).into_response());
     }
 
+    let canonical = voxforge_catalog::ModelCatalogStore::canonical_model_id(&id).to_string();
+    if !voxforge_catalog::progress::begin_if_idle(&canonical) {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/install-in-progress".to_string(),
+                title: "Model Installation Already In Progress".to_string(),
+                status: 409,
+                detail: format!(
+                    "Model '{id}' is already being installed. Wait for the active install to finish instead of starting a duplicate download."
+                ),
+                instance: format!("/v1/catalog/models/{id}/install"),
+            }),
+        ));
+    }
+    voxforge_catalog::progress::set_phase(&canonical, InstallPhase::Queued, "Starting download");
     install_and_respond(&state, &id).await
 }
 

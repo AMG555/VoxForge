@@ -268,8 +268,6 @@ fn detect_in_model_dirs(item: &CatalogItem, roots: &InstallRoots) -> Option<Dete
     for dir in &roots.scan_model_dirs {
         for name in &names {
             let candidate = dir.join(name);
-            // Direct catalog files only need to exist with non-zero bytes; the
-            // catalog's own download path already guarantees full integrity.
             if let Some(installed_at) = file_metadata(&candidate, 1) {
                 let source = if same_dir(dir, &roots.managed_models_dir) {
                     SOURCE_CATALOG

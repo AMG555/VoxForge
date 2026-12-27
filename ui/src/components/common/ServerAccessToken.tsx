@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { KeyRound, X } from 'lucide-react';
 import { getServerToken, setServerToken } from '../../services/api';
 import { StudioSwitch } from './StudioControls';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 
 interface ServerAccessTokenProps {
   isOpen: boolean;
@@ -17,6 +18,7 @@ export const ServerAccessToken: React.FC<ServerAccessTokenProps> = ({ isOpen, on
   const [value, setValue] = useState('');
   const [reveal, setReveal] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useDialogFocus<HTMLDivElement>(isOpen, { initialFocusRef: inputRef });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -49,10 +51,12 @@ export const ServerAccessToken: React.FC<ServerAccessTokenProps> = ({ isOpen, on
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label="Server access token"
-      className="fixed inset-x-0 top-0 z-[70] flex justify-center p-3"
+      className="fixed inset-x-0 top-0 z-[70] flex justify-center p-3 outline-none"
     >
       <div className="w-full max-w-xl rounded-lg border border-line-strong bg-surface shadow-xl p-4 space-y-3">
         <div className="flex items-start justify-between gap-3">

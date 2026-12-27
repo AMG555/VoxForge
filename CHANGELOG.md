@@ -6,6 +6,32 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.18] — 2026-12-27
+
+### Added
+- **VoiceStudio-parity Dubbing, Audiobooks, and Stories & Podcasts workspaces**:
+  - Added **Dubbing Studio** (`DubbingStudio.tsx`): multi-speaker script parsing with `[mm:ss]` offsets and continuation lines, audio-only WAV rendering with client-side SRT export, pitch/mastering controls in Studio mode, and Cloud Edge disclosure via the shared `ConsentModal`.
+  - Added **Audiobooks Studio** (`AudiobooksStudio.tsx`): manuscript upload/parse (`.txt`/`.md`, 10 MB cap), chapter-by-chapter browser rendering, server-side metadata checkpoints with resume, and ZIP export containing per-chapter WAVs plus `manifest.json` (duration and SHA-256 per chapter).
+  - Renamed Timeline to **Stories & Podcasts** while keeping `#/timeline` as the canonical route; `#/stories`, `#/podcast`, `#/podcasts`, and `#/stories-podcasts` alias to it. Simple/Studio modes now consistently show or hide advanced controls across Timeline, Dubbing, and Audiobooks.
+- **Real generation progress and cancellation**:
+  - Added streaming NDJSON endpoint `POST /v1/audio/dub/stream` with per-line progress events, pre-stream request validation, and cancellation on client disconnect, preserving `POST /v1/audio/dub`.
+  - Added `POST /v1/jobs/{id}/complete` so browser-rendered audiobook chapters are checkpointed authoritatively on the server; manuscript parsing with no readable chapters no longer creates an orphan checkpoint.
+  - Added shared `GenerationProgress` panel (ARIA progressbar, monotonic percent, stage/line/chapter detail, elapsed timer, cancel) wired into Dubbing, Audiobooks, and Timeline clip/master renders.
+
+### Fixed
+- **Audit reliability and security hardening**:
+  - Setup/install validation now blocks path traversal and non-Python interpreters; remote audio fetching canonicalizes symlinks/junctions, caps reads against file swaps, bounds total transfer time, and restricts yt-dlp fallback hosts to public media platforms.
+  - Serialized sidecar start/restart, runtime/package installs, native runtime installs, and update-apply operations; bounded Piper archive downloads; hardened atomic sidecar/job markers; catalog install progress now distinguishes queued, assembling, verifying, and stalled phases and prevents concurrent reinstalls.
+  - UI audit fixes: Update Center error states, First Run Wizard progress tracking, VoiceLab/Studio behavior, Command Palette focus/navigation, Dictation bar cleanup, accessible Navigation drawer and shared modal focus/Escape handling, and validated Pipeline/Workflow JSON imports with node/edge limits.
+- **Stories & Podcasts / Audiobooks E2E follow-ups**:
+  - New Timeline characters/tracks now prefer available zero-key Edge-TTS voices via explicit engine ordering instead of defaulting to uninstalled Piper voices.
+  - Completed audiobook chapters whose browser audio is gone after reload/resume are included in bulk re-render, restoring `Render remaining` and ZIP export.
+
+### Changed
+- Version `0.14.18` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.17] — 2026-12-27
 
 ### Added

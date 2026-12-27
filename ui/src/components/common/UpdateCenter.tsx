@@ -16,6 +16,7 @@ import {
   SystemUpdateProgress,
 } from '../../types';
 import { api, getApiBaseUrl } from '../../services/api';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 
 interface UpdateCenterProps {
   isOpen: boolean;
@@ -23,7 +24,7 @@ interface UpdateCenterProps {
   updateInfo: SystemUpdateInfo | null;
   onRefresh: (force?: boolean) => Promise<void>;
   isChecking: boolean;
-  autoStartUpdate?: boolean;
+  refreshError?: string | null;
 }
 
 const UPDATE_STAGES = [
@@ -57,7 +58,7 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
   updateInfo,
   onRefresh,
   isChecking,
-  autoStartUpdate = false,
+  refreshError = null,
 }) => {
   const [isApplying, setIsApplying] = useState(false);
   const [isRestarting, setIsRestarting] = useState(false);
@@ -65,9 +66,10 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
   const [applyResult, setApplyResult] = useState<SystemUpdateApplyResult | null>(null);
   const [progress, setProgress] = useState<SystemUpdateProgress | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [checkError, setCheckError] = useState<string | null>(null);
   const pollTimerRef = useRef<number | null>(null);
-  const autoTriggeredRef = useRef(false);
   const progressPollFailedRef = useRef(false);
+  const dialogRef = useDialogFocus<HTMLDivElement>(isOpen);
 
   const startHealthReconnectPoll = useCallback(() => {
     if (pollTimerRef.current !== null) {
@@ -109,12 +111,6 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
       }
     };
   }, []);
-
-  useEffect(() => {
-    if (!isOpen) {
-      autoTriggeredRef.current = false;
-    }
-  }, [isOpen]);
 
   // Poll the server-side self-update progress state while an apply/restart is
   // in flight so the UI can animate real phases (download %, verify, install,
@@ -165,6 +161,7 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
     } — will restart automatically…`;
     progressPollFailedRef.current = false;
     setErrorMsg(null);
+    setCheckError(null);
     setApplyResult(null);
     setIsApplying(true);
     setRestartPhase(initialMessage);
@@ -218,6 +215,11 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
         }));
         await api.restartSystemServer();
         startHealthReconnectPoll();
+      } else {
+        // Applied but no restart was needed/started: do not leave the initial
+        // "downloading…" string behind as a success card.
+        setRestartPhase(null);
+        setIsRestarting(false);
       }
     } catch (err: any) {
       const message = err?.message || 'Failed installing software update';
@@ -234,28 +236,18 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
     }
   }, [isApplying, isRestarting, startHealthReconnectPoll, updateInfo?.asset_size_bytes, updateInfo?.asset_name, updateInfo?.latest_version]);
 
-  useEffect(() => {
-    if (
-      isOpen &&
-      autoStartUpdate &&
-      !autoTriggeredRef.current &&
-      updateInfo?.update_available &&
-      updateInfo?.can_self_update &&
-      !isApplying &&
-      !isRestarting
-    ) {
-      autoTriggeredRef.current = true;
-      void handleApplyAndRestart();
+  const handleCheckNow = async () => {
+    setCheckError(null);
+    setErrorMsg(null);
+    setApplyResult(null);
+    setRestartPhase(null);
+    setProgress(null);
+    try {
+      await onRefresh(true);
+    } catch (err: any) {
+      setCheckError(err?.message || 'Could not check for software updates');
     }
-  }, [
-    isOpen,
-    autoStartUpdate,
-    updateInfo?.update_available,
-    updateInfo?.can_self_update,
-    isApplying,
-    isRestarting,
-    handleApplyAndRestart,
-  ]);
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -278,6 +270,7 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
   const handleRestartFallback = async () => {
     if (isRestarting) return;
     setErrorMsg(null);
+    setCheckError(null);
     setIsRestarting(true);
     const restartMessage = 'Restarting VoxForge automatically…';
     setRestartPhase(restartMessage);
@@ -313,6 +306,10 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
   const hasUpdate = Boolean(updateInfo?.update_available);
 
   const isUpdatingActive = isApplying || isRestarting;
+  const requestClose = () => {
+    if (isUpdatingActive) return;
+    onClose();
+  };
   const liveProgress =
     isUpdatingActive && progress && progress.phase !== 'error' ? progress : null;
   const currentPhase = liveProgress?.phase || (isRestarting ? 'restarting' : 'checking');
@@ -324,16 +321,21 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
     typeof rawPercent === 'number' && Number.isFinite(rawPercent)
       ? Math.max(0, Math.min(100, rawPercent))
       : null;
-  const showSuccessCard = !isUpdatingActive && Boolean(applyResult || restartPhase);
+  const showSuccessCard =
+    !isUpdatingActive && !errorMsg && Boolean(applyResult || restartPhase);
+  const successMessage =
+    restartPhase || applyResult?.message || 'Update installed successfully.';
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/75 backdrop-blur-sm p-4"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/75 backdrop-blur-sm p-4 outline-none"
       role="dialog"
       aria-modal="true"
       aria-label="Software update manager"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !isUpdatingActive) onClose();
+        if (e.target === e.currentTarget && !isUpdatingActive) requestClose();
       }}
     >
       <div className="w-full max-w-xl bg-surface border border-line-strong rounded-lg shadow-xl overflow-hidden text-content vf-modal-enter">
@@ -354,9 +356,11 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-content-muted hover:text-content hover:bg-elevated transition-colors"
+            onClick={requestClose}
+            disabled={isUpdatingActive}
+            className="p-1.5 rounded-lg text-content-muted hover:text-content hover:bg-elevated transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             aria-label="Close software update manager"
+            title={isUpdatingActive ? 'Update in progress — wait for completion' : 'Close'}
           >
             <X className="w-4 h-4" />
           </button>
@@ -400,8 +404,21 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
             </div>
           </div>
 
+          {(checkError || refreshError) && (
+            <div
+              role="alert"
+              className="bg-danger/10 border border-danger/30 rounded-lg p-3 flex items-start space-x-2 text-xs font-mono text-danger"
+            >
+              <AlertTriangle className="w-4 h-4 text-danger shrink-0 mt-0.5" />
+              <span>Update check failed: {checkError || refreshError}</span>
+            </div>
+          )}
+
           {errorMsg && (
-            <div className="bg-danger/10 border border-danger/30 rounded-lg p-3 flex items-start space-x-2 text-xs font-mono text-danger">
+            <div
+              role="alert"
+              className="bg-danger/10 border border-danger/30 rounded-lg p-3 flex items-start space-x-2 text-xs font-mono text-danger"
+            >
               <AlertTriangle className="w-4 h-4 text-danger shrink-0 mt-0.5" />
               <span>{errorMsg}</span>
             </div>
@@ -544,7 +561,7 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
             <div className="bg-well border border-line rounded-lg p-3.5 space-y-2">
               <div className="flex items-center space-x-2 text-xs font-mono font-semibold text-content">
                 <CheckCircle2 className="w-4 h-4 shrink-0 text-success" />
-                <span>{restartPhase || applyResult?.message}</span>
+                <span>{successMessage}</span>
               </div>
               {applyResult?.sha256 && (
                 <div className="text-2xs font-mono text-content-secondary truncate" title={applyResult.sha256}>
@@ -607,7 +624,7 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
         <div className="px-5 py-3.5 bg-app border-t border-line flex items-center justify-between">
           <button
             type="button"
-            onClick={() => onRefresh(true)}
+            onClick={handleCheckNow}
             disabled={isChecking || isApplying || isRestarting}
             className="vf-btn"
           >
@@ -639,8 +656,9 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
             )}
             <button
               type="button"
-              onClick={onClose}
-              className="vf-btn vf-btn-quiet"
+              onClick={requestClose}
+              disabled={isUpdatingActive}
+              className="vf-btn vf-btn-quiet disabled:opacity-40 disabled:cursor-not-allowed"
             >
               Close
             </button>

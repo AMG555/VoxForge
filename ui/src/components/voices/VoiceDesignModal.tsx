@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { Loader2, Sliders, SlidersHorizontal, X } from 'lucide-react';
 import { StudioFader, StudioSelect, StudioSelectOption } from '../common/StudioControls';
 import { ALL_646_LANGUAGES } from '../../services/languageDetector';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 
 export interface DesignDirectorState {
   energy: number;
@@ -61,6 +62,7 @@ export const VoiceDesignModal: React.FC<VoiceDesignModalProps> = ({
   isDesigning,
   onSubmit,
 }) => {
+  const dialogRef = useDialogFocus<HTMLDivElement>(isOpen);
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -85,7 +87,9 @@ export const VoiceDesignModal: React.FC<VoiceDesignModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/80 backdrop-blur-sm p-4"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink-1000/80 backdrop-blur-sm p-4 outline-none"
       role="dialog"
       aria-modal="true"
       aria-label="Voice Design Studio"

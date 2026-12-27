@@ -69,18 +69,19 @@ export function cycleTimelineColor(current: string): string {
 export function pickReadyDefaultVoice(
   voices: Voice[],
   preferredId: string,
-  indexFallback = 0
+  indexFallback = 0,
+  engineOrder: readonly string[] = ['piper-tts', 'edge-tts', 'kokoro', 'qwen3-tts']
 ): string {
   const isLocallyUsable = (v: Voice) =>
     v.engine_id !== 'mock-tts' && v.engine_id !== 'openai-router';
   const exact = voices.find((v) => v.id === preferredId && isLocallyUsable(v));
   if (exact) return exact.id;
-  // Prefer zero-key ready voices: Edge-TTS neural catalog, Piper offline ONNX, Kokoro, then cloned Studio voices
-  const edgeVoices = voices.filter((v) => v.engine_id === 'edge-tts');
-  const piperVoices = voices.filter((v) => v.engine_id === 'piper-tts');
-  const kokoroVoices = voices.filter((v) => v.engine_id === 'kokoro');
-  const studioVoices = voices.filter((v) => v.engine_id === 'qwen3-tts');
-  const readyPool = [...piperVoices, ...edgeVoices, ...kokoroVoices, ...studioVoices];
+  // Prefer engine-order ready pools; Edge-TTS neural catalog and Piper offline
+  // ONNX are zero-key, followed by Kokoro and cloned Studio voices. Callers
+  // can pass an explicit order when a zero-key local runtime is not installed.
+  const readyPool = engineOrder.flatMap((engine) =>
+    voices.filter((v) => v.engine_id === engine)
+  );
   if (readyPool.length > 0) {
     return readyPool[indexFallback % readyPool.length].id;
   }

@@ -58,6 +58,8 @@ export const DictationBar: React.FC<DictationBarProps> = ({
   const liveSpeechTextRef = useRef<string>('');
   const transcriptLanguageRef = useRef<string | undefined>(undefined);
   const requestAbortRef = useRef<AbortController | null>(null);
+  const startInFlightRef = useRef<boolean>(false);
+  const startRequestIdRef = useRef<number>(0);
 
   const isMountedRef = useRef<boolean>(true);
 
@@ -81,6 +83,11 @@ export const DictationBar: React.FC<DictationBarProps> = ({
   // Stop recording and cancel in-flight work if the bar closes.
   useEffect(() => {
     if (!isOpen) {
+      // Invalidate a getUserMedia call that has not resolved yet; when it
+      // resolves it sees the stale request id and releases the stream instead
+      // of starting a hidden recording.
+      startRequestIdRef.current += 1;
+      startInFlightRef.current = false;
       requestAbortRef.current?.abort();
       requestAbortRef.current = null;
       if (isRecording) {
@@ -99,8 +106,23 @@ export const DictationBar: React.FC<DictationBarProps> = ({
   onOpenRef.current = onOpen;
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Toggle dictation with Ctrl+Shift+D
+      // Toggle dictation with Ctrl+Shift+D, unless the user is typing in an
+      // input, textarea, select, or contenteditable field.
       if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') {
+        const target = e.target;
+        const element = target instanceof HTMLElement ? target : null;
+        const isEditable =
+          element &&
+          (element.isContentEditable ||
+            element.tagName === 'INPUT' ||
+            element.tagName === 'TEXTAREA' ||
+            element.tagName === 'SELECT' ||
+            Boolean(element.closest('[contenteditable="true"]')));
+        if (isEditable) return;
+        if (!isOpenRef.current && document.querySelector('[role="dialog"][aria-modal="true"]')) {
+          // Another modal owns the screen; do not open dictation on top of it.
+          return;
+        }
         e.preventDefault();
         if (!isOpenRef.current) {
           onOpenRef.current?.();
@@ -159,6 +181,9 @@ export const DictationBar: React.FC<DictationBarProps> = ({
   }, []);
 
   const startRecording = async () => {
+    if (startInFlightRef.current || isRecordingRef.current) return;
+    const requestId = ++startRequestIdRef.current;
+    startInFlightRef.current = true;
     try {
       requestAbortRef.current?.abort();
       requestAbortRef.current = null;
@@ -179,6 +204,18 @@ export const DictationBar: React.FC<DictationBarProps> = ({
           noiseSuppression: true,
         },
       });
+
+      // The dialog may have closed (or the request been superseded) while the
+      // permission prompt was open. Release the microphone instead of leaking
+      // a hidden recording.
+      if (
+        requestId !== startRequestIdRef.current ||
+        !isOpenRef.current ||
+        !isMountedRef.current
+      ) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
 
       // Start Web Speech API live recognizer alongside recording as a zero-Python fallback
       const SpeechRec =
@@ -272,9 +309,14 @@ export const DictationBar: React.FC<DictationBarProps> = ({
         setRecordingDurationSec((prev) => prev + 0.1);
       }, 100);
     } catch (err: any) {
+      if (requestId !== startRequestIdRef.current || !isMountedRef.current) return;
       console.error('Microphone error:', err);
       updateStatus(`Microphone error: ${err.message || 'Permission denied'}`, 'error');
       setIsRecording(false);
+    } finally {
+      if (requestId === startRequestIdRef.current) {
+        startInFlightRef.current = false;
+      }
     }
   };
 

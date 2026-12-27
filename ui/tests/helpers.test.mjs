@@ -17,6 +17,14 @@ import {
   assessEngineSystemFit,
   getFitBadgeClasses,
 } from '../src/services/engineMetadata.ts';
+import {
+  installFooterStatus,
+  installHeadline,
+  installPhaseLabel,
+  isActiveInstallPhase,
+  isInstallWorking,
+} from '../src/utils/catalogProgress.ts';
+import { parsePipelineClipboardJson } from '../src/utils/pipelineImport.ts';
 
 test('isCustomVoice detects tags and known ID prefixes', () => {
   assert.equal(isCustomVoice(null), false);
@@ -292,4 +300,62 @@ test('tokenizeTeleprompterPrompt keeps multi-word cue tags atomic', () => {
   assert.equal(isParalinguisticTagToken('[clear throat]'), true);
   assert.equal(isParalinguisticTagToken('[laughter]'), true);
   assert.equal(isParalinguisticTagToken('world'), false);
+});
+
+test('catalog progress helpers label active phases honestly and never invent stalls', () => {
+  const mb = (bytes) => `${(bytes / 1_000_000).toFixed(1)} MB`;
+
+  assert.equal(isActiveInstallPhase('queued'), true);
+  assert.equal(isActiveInstallPhase('assembling'), true);
+  assert.equal(isActiveInstallPhase('completed'), false);
+  assert.equal(isInstallWorking({ phase: 'verifying' }), true);
+  assert.equal(isInstallWorking(null), false);
+
+  assert.equal(installPhaseLabel({ phase: 'queued', bytes_downloaded: 0, bytes_per_sec: 0, message: '' }), 'Queued');
+  assert.equal(installPhaseLabel({ phase: 'assembling', bytes_downloaded: 0, bytes_per_sec: 0, message: '' }), 'Assembling ranges');
+  assert.equal(installPhaseLabel({ phase: 'verifying', bytes_downloaded: 0, bytes_per_sec: 0, message: '' }), 'Verifying checksum');
+
+  assert.equal(
+    installHeadline({ phase: 'downloading', bytes_downloaded: 1_500_000, total_bytes: 3_000_000, bytes_per_sec: 0, message: '' }, mb),
+    'Downloading 1.5 MB / 3.0 MB'
+  );
+  assert.equal(
+    installFooterStatus({ phase: 'queued', bytes_downloaded: 0, bytes_per_sec: 0, message: '' }, mb),
+    'Waiting in queue'
+  );
+  assert.equal(
+    installFooterStatus({ phase: 'downloading', bytes_downloaded: 100, bytes_per_sec: 0, message: '' }, mb),
+    'receiving…'
+  );
+  assert.equal(
+    installFooterStatus({ phase: 'downloading', bytes_downloaded: 100, bytes_per_sec: 0, stalled: true, message: '' }, mb),
+    'stalled'
+  );
+  assert.equal(
+    installFooterStatus({ phase: 'downloading', bytes_downloaded: 1_000_000, bytes_per_sec: 1_000_000, stalled: false, message: '' }, mb),
+    '1.0 MB/s'
+  );
+});
+
+test('parsePipelineClipboardJson accepts workflow, node array, and single node with explicit errors', () => {
+  const timeout = { nodes: [{ node_type: 'tts' }], edges: [{ source: 'a', target: 'b' }] };
+  assert.equal(parsePipelineClipboardJson(JSON.stringify(timeout)).kind, 'workflow');
+  assert.equal(parsePipelineClipboardJson(JSON.stringify(timeout)).nodes.length, 1);
+
+  const arr = parsePipelineClipboardJson(JSON.stringify([{ node_type: 'tts' }, { node_type: 'fx' }]));
+  assert.equal(arr.kind, 'nodes');
+  assert.equal(arr.nodes.length, 2);
+
+  const single = parsePipelineClipboardJson(JSON.stringify({ node_type: 'tts', id: 'n1' }));
+  assert.equal(single.kind, 'node');
+  assert.equal(single.nodes[0].id, 'n1');
+
+  assert.throws(() => parsePipelineClipboardJson('not json'), /Invalid JSON/);
+  assert.throws(() => parsePipelineClipboardJson('{}'), /Unsupported JSON/);
+  assert.throws(() => parsePipelineClipboardJson('[]'), /empty/);
+  assert.throws(() => parsePipelineClipboardJson(JSON.stringify([{ id: 'no-type' }])), /node_type/);
+  assert.throws(
+    () => parsePipelineClipboardJson(JSON.stringify({ nodes: Array.from({ length: 501 }, () => ({ node_type: 'tts' })) })),
+    /maximum allowed 500/
+  );
 });

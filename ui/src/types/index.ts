@@ -240,12 +240,14 @@ export interface CatalogListPayload {
 /** Live progress for one model install, mirrored from the server. */
 export interface InstallProgress {
   model_id: string;
-  phase: 'queued' | 'downloading' | 'verifying' | 'installed' | 'failed';
+  phase: 'queued' | 'downloading' | 'assembling' | 'verifying' | 'installed' | 'failed';
   bytes_downloaded: number;
   total_bytes: number | null;
   percent: number | null;
   bytes_per_sec: number;
   eta_secs: number | null;
+  /** Server-side idle-window signal; only true for a genuinely stalled transfer. */
+  stalled?: boolean;
   message: string;
   started_at: string;
   updated_at: string;
@@ -554,6 +556,125 @@ export interface InstallJobSnapshot {
   steps: SetupStepProgress[];
   logs: string[];
   error?: string | null;
+}
+
+export interface DubScriptLinePayload {
+  speaker: string;
+  text: string;
+  start_seconds?: number;
+  speed?: number;
+  pitch?: number;
+  language?: string;
+  instruct?: string;
+  seed?: number;
+}
+
+export interface DubRequestPayload {
+  script: DubScriptLinePayload[];
+  gap_ms?: number;
+  response_format?: 'wav' | 'pcm';
+  precision?: number;
+  mastering?: boolean;
+  allow_tone_match?: boolean;
+}
+
+export interface DubLineResult {
+  speaker: string;
+  start_seconds: number;
+  duration_seconds: number;
+  backend?: string;
+  device?: string;
+  warnings?: string[];
+}
+
+export interface DubResponse {
+  audio_base64: string;
+  total_duration_seconds: number;
+  lines: DubLineResult[];
+  sample_rate: number;
+  response_format: string;
+  content_type: string;
+}
+
+export type DubStreamStage = 'line_start' | 'line_done' | 'mixing' | 'mastering' | 'encoding';
+
+export interface DubStreamProgressEvent {
+  type: 'progress';
+  stage: DubStreamStage;
+  line_count: number;
+  completed_lines: number;
+  line_index?: number;
+  speaker?: string;
+  duration_seconds?: number;
+}
+
+export interface DubStreamCompleteEvent {
+  type: 'complete';
+  response: DubResponse;
+}
+
+export interface DubStreamErrorEvent {
+  type: 'error';
+  status: number;
+  error: Record<string, unknown>;
+}
+
+export type DubStreamEvent = DubStreamProgressEvent | DubStreamCompleteEvent | DubStreamErrorEvent;
+
+export type JobTaskStatus =
+  | 'pending'
+  | 'rendering'
+  | { completed: { output_path: string; duration_ms: number; sha256: string } }
+  | { failed: { error: string } };
+
+export interface ChapterTask {
+  index: number;
+  title: string;
+  text: string;
+  voice_id: string;
+  speed: number;
+  content_hash: string;
+  status: JobTaskStatus;
+}
+
+export interface JobCheckpointManifest {
+  version: number;
+  job_id: string;
+  job_type: string;
+  title: string;
+  total_chapters: number;
+  completed_chapters: number;
+  created_at: string;
+  updated_at: string;
+  chapters: ChapterTask[];
+}
+
+export interface ResumeJobResponse {
+  manifest: JobCheckpointManifest;
+  remaining_indices: number[];
+  is_finished: boolean;
+}
+
+export interface ManuscriptChapter {
+  index: number;
+  title: string;
+  text: string;
+  voice_id?: string;
+  speed?: number;
+  content_hash?: string;
+  sha256_hash?: string;
+  word_count?: number;
+  estimated_duration_minutes?: number;
+  status?: JobTaskStatus;
+}
+
+export interface ParseManuscriptResult {
+  title: string;
+  total_words: number;
+  total_chapters: number;
+  estimated_duration_minutes: number;
+  chapters: ManuscriptChapter[];
+  manifest?: JobCheckpointManifest;
 }
 
 

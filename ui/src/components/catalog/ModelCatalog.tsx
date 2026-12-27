@@ -27,6 +27,12 @@ import { api } from '../../services/api';
 import { useAppDispatch } from '../../store';
 import { setWizardOpen } from '../../store/setupSlice';
 import { getLicenseChipInfo } from '../../services/engineMetadata';
+import {
+  installFooterStatus,
+  installHeadline,
+  isActiveInstallPhase,
+  isInstallWorking,
+} from '../../utils/catalogProgress';
 
 const RUNTIME_LABELS: Record<string, string> = {
   native_piper_cli: 'Native C++ (No Python Required)',
@@ -160,6 +166,7 @@ export const ModelCatalog: React.FC = () => {
   const cancelledPollsRef = useRef<Set<string>>(new Set());
   const [maxSetupPlan, setMaxSetupPlan] = useState<MaxSetupPlan | null>(null);
   const [maxSetupBusy, setMaxSetupBusy] = useState(false);
+  const maxSetupAutoResumedRef = useRef(false);
   const [maxSetupExpanded, setMaxSetupExpanded] = useState(true);
   const [maxSetupIncludeRestricted, setMaxSetupIncludeRestricted] = useState(false);
   const [maxSetupAcknowledged, setMaxSetupAcknowledged] = useState(false);
@@ -417,6 +424,7 @@ export const ModelCatalog: React.FC = () => {
    */
   const trackInstall = async (id: string) => {
     cancelledPollsRef.current.delete(id);
+    let missingPolls = 0;
     while (!unmountedRef.current && !cancelledPollsRef.current.has(id)) {
       let progress: InstallProgress | null = null;
       try {
@@ -428,9 +436,21 @@ export const ModelCatalog: React.FC = () => {
       }
       if (unmountedRef.current || cancelledPollsRef.current.has(id)) return;
       if (!progress) {
+        // After a server restart the in-memory record is gone. Stop polling
+        // instead of spinning forever, and clear the busy button.
+        missingPolls += 1;
+        if (missingPolls >= 5) {
+          setInstallingId((current) => (current === id ? null : current));
+          setMessage({
+            text: `Lost track of install '${id}' (the server may have restarted). Refresh the catalog to check whether it finished.`,
+            type: 'error',
+          });
+          return;
+        }
         await new Promise((resolve) => setTimeout(resolve, 1200));
         continue;
       }
+      missingPolls = 0;
       setInstallProgress((prev) => ({ ...prev, [id]: progress as InstallProgress }));
       if (progress.phase === 'installed') {
         setInstallingId((current) => (current === id ? null : current));
@@ -483,6 +503,7 @@ export const ModelCatalog: React.FC = () => {
         return;
       }
       let failures: string[] = [];
+      const missingPolls = new Map<string, number>();
       for (;;) {
         if (unmountedRef.current) return;
         await new Promise((resolve) => setTimeout(resolve, 900));
@@ -503,9 +524,18 @@ export const ModelCatalog: React.FC = () => {
         for (const id of tracked) {
           const entry = byId.get(id);
           if (!entry) {
-            pending = true;
+            // A model can drop out of the in-memory registry if the server
+            // restarts mid-run. Do not hang the max-setup loop forever.
+            const misses = (missingPolls.get(id) ?? 0) + 1;
+            missingPolls.set(id, misses);
+            if (misses >= 8) {
+              failures.push(`${id}: install state unavailable`);
+            } else {
+              pending = true;
+            }
             continue;
           }
+          missingPolls.delete(id);
           if (entry.phase === 'failed') {
             failures.push(entry.message ? `${id}: ${entry.message}` : id);
           } else if (entry.phase !== 'installed') {
@@ -666,9 +696,7 @@ export const ModelCatalog: React.FC = () => {
       try {
         const installs = await api.listInstalls();
         if (cancelled || unmountedRef.current) return;
-        const active = installs.filter(
-          (entry) => entry.phase === 'queued' || entry.phase === 'downloading' || entry.phase === 'verifying'
-        );
+        const active = installs.filter((entry) => isActiveInstallPhase(entry.phase));
         if (active.length === 0) return;
         setInstallProgress((prev) => {
           const next = { ...prev };
@@ -686,6 +714,34 @@ export const ModelCatalog: React.FC = () => {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Keep the max-setup button busy after a remount while a max-setup job that
+  // this tab started is still running. A single manually-installed model that
+  // happens to be in the plan must not hijack the max-setup state.
+  useEffect(() => {
+    if (maxSetupAutoResumedRef.current || maxSetupBusy || !maxSetupPlan) return;
+    const planIds = new Set((maxSetupPlan.items || []).map((entry) => entry.id));
+    const hasActivePlanInstall = Object.values(installProgress).some(
+      (entry) => isInstallWorking(entry) && planIds.has(entry.model_id)
+    );
+    if (hasActivePlanInstall) {
+      maxSetupAutoResumedRef.current = true;
+      setMaxSetupBusy(true);
+    }
+  }, [maxSetupPlan, installProgress, maxSetupBusy]);
+
+  useEffect(() => {
+    if (!maxSetupBusy || !maxSetupAutoResumedRef.current) return;
+    const stillWorking = Object.values(installProgress).some((entry) =>
+      isInstallWorking(entry)
+    );
+    if (stillWorking) return;
+    maxSetupAutoResumedRef.current = false;
+    setMaxSetupBusy(false);
+    void fetchModels();
+    void fetchMaxSetup(maxSetupIncludeRestricted);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [maxSetupBusy, installProgress]);
 
   const handleUninstall = async (id: string) => {
     if (confirmUninstallId !== id) {
@@ -1277,11 +1333,7 @@ export const ModelCatalog: React.FC = () => {
                 {maxSetupPlan.items.map((entry) => {
                   const isInstalled = entry.status?.toLowerCase() === 'installed';
                   const progress = installProgress[entry.id];
-                  const isWorking =
-                    !!progress &&
-                    (progress.phase === 'queued' ||
-                      progress.phase === 'downloading' ||
-                      progress.phase === 'verifying');
+                  const isWorking = isInstallWorking(progress);
                   const isFailed = progress?.phase === 'failed';
                   const sourceLabel = installedSourceLabel(entry.installed_source);
                   return (
@@ -1329,14 +1381,16 @@ export const ModelCatalog: React.FC = () => {
                         ) : isFailed ? (
                           <span className="text-danger">Failed</span>
                         ) : isWorking && progress ? (
-                          <span className="text-content-secondary">
+                          <span className="text-content-secondary" title={progress.message || undefined}>
                             {progress.phase === 'queued'
                               ? 'Queued'
-                              : progress.phase === 'verifying'
-                                ? 'Verifying'
-                                : progress.percent != null
-                                  ? `${Math.round(progress.percent)}%`
-                                  : 'Downloading'}
+                              : progress.phase === 'assembling'
+                                ? 'Assembling'
+                                : progress.phase === 'verifying'
+                                  ? 'Verifying'
+                                  : progress.percent != null
+                                    ? `${Math.round(progress.percent)}%`
+                                    : 'Downloading'}
                           </span>
                         ) : (
                           <span className="text-content-muted">{formatBytes(entry.size_bytes)}</span>
@@ -1531,11 +1585,7 @@ export const ModelCatalog: React.FC = () => {
                 const isInstalled = model.status?.toLowerCase() === 'installed';
                 const isInstalling = installingId === model.id;
                 const progress = installProgress[model.id];
-                const isWorking =
-                  !!progress &&
-                  (progress.phase === 'queued' ||
-                    progress.phase === 'downloading' ||
-                    progress.phase === 'verifying');
+                const isWorking = isInstallWorking(progress);
                 const isExpanded = expandedIds.has(model.id);
                 const sizeMb = Math.round(model.size_bytes / (1024 * 1024));
                 const fit = model.system_fit;
@@ -1727,35 +1777,39 @@ export const ModelCatalog: React.FC = () => {
                           >
                             <div className="flex items-center justify-between text-2xs font-mono">
                               <span className="text-content-secondary">
-                                {progress.phase === 'verifying'
-                                  ? 'Verifying checksum'
-                                  : progress.phase === 'queued'
-                                    ? 'Queued'
-                                    : `Downloading ${formatBytes(progress.bytes_downloaded)}${
-                                        progress.total_bytes ? ` / ${formatBytes(progress.total_bytes)}` : ''
-                                      }`}
+                                {installHeadline(progress, formatBytes)}
                               </span>
                               <span className="text-content">
                                 {progress.percent != null ? `${Math.round(progress.percent)}%` : '…'}
                               </span>
                             </div>
+                            {progress.message && (
+                              <div
+                                className="text-2xs font-mono text-content-muted truncate"
+                                title={progress.message}
+                              >
+                                {progress.message}
+                              </div>
+                            )}
                             <div className="w-full h-1 rounded-full bg-elevated overflow-hidden">
                               <div
                                 className={`h-full rounded-full transition-[width] duration-500 ease-out ${
-                                  progress.phase === 'verifying' ? 'bg-content-secondary animate-pulse' : 'bg-brand'
+                                  progress.phase === 'verifying' || progress.phase === 'assembling'
+                                    ? 'bg-content-secondary animate-pulse'
+                                    : 'bg-brand'
                                 }`}
                                 style={{ width: `${Math.max(4, progress.percent ?? 4)}%` }}
                               />
                             </div>
                             <div className="flex items-center justify-between text-2xs font-mono text-content-muted">
+                              <span>{installFooterStatus(progress, formatBytes)}</span>
                               <span>
-                                {progress.bytes_per_sec > 0
-                                  ? `${formatBytes(progress.bytes_per_sec)}/s`
-                                  : progress.bytes_downloaded > 0 && progress.phase === 'downloading'
-                                    ? 'stalled'
-                                    : 'starting…'}
+                                {progress.phase === 'downloading' &&
+                                progress.stalled !== true &&
+                                progress.eta_secs != null
+                                  ? `${formatEta(progress.eta_secs)} left`
+                                  : ''}
                               </span>
-                              <span>{progress.eta_secs != null ? `${formatEta(progress.eta_secs)} left` : ''}</span>
                             </div>
                           </div>
                         ) : (

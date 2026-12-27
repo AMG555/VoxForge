@@ -1130,6 +1130,35 @@ fn runtime_dir_has_traversal(dir: &str) -> bool {
         .any(|c| matches!(c, std::path::Component::ParentDir))
 }
 
+/// Shared validation for the install-request paths. `POST /setup/config` already
+/// validated these, but `POST /setup/install` accepts them again and spawns the
+/// installer directly, so it must enforce the same boundaries itself.
+fn validate_install_paths(
+    runtime_dir: &str,
+    custom_python: Option<&str>,
+) -> Result<(), (String, String, String)> {
+    if runtime_dir_has_traversal(runtime_dir) {
+        return Err((
+            "https://voxforge.org/errors/invalid-runtime-dir".to_string(),
+            "Invalid Runtime Directory".to_string(),
+            "The runtime directory must not contain '..' segments.".to_string(),
+        ));
+    }
+    if let Some(py) = custom_python {
+        if runtime_dir_has_traversal(py) || !looks_like_python_interpreter(Path::new(py)) {
+            return Err((
+                "https://voxforge.org/errors/invalid-python-path".to_string(),
+                "Invalid Python Interpreter".to_string(),
+                format!(
+                    "'{py}' does not look like a Python interpreter \
+                     (expected python, python3 or py)."
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 async fn read_python_version(exe: &str) -> Option<String> {
     let mut cmd = tokio::process::Command::new(exe);
     suppress_console_window(&mut cmd);
@@ -1483,7 +1512,14 @@ pub async fn test_remote_handler(
     };
 
     let host = parsed.host_str().unwrap_or_default().to_string();
-    let health_url = format!("{raw}/health");
+    // Build the health URL through the parsed URL rather than string
+    // concatenation so a receiver URL with a path/query/fragment (or an IPv6
+    // literal) still probes `<base>/health` on the validated host.
+    let mut health_url = parsed.clone();
+    health_url.set_path("/health");
+    health_url.set_query(None);
+    health_url.set_fragment(None);
+    let health_url = health_url.to_string();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(4))
         // Pin the connection to the addresses we just validated, and refuse
@@ -1549,12 +1585,15 @@ async fn validate_remote_target(url: &reqwest::Url) -> Result<Vec<std::net::Sock
         return Err("Refusing to probe 'localhost' or a .local name".to_string());
     }
 
-    use std::net::ToSocketAddrs;
     let port = url.port_or_known_default().unwrap_or(80);
-    let addrs: Vec<std::net::SocketAddr> = (host, port)
-        .to_socket_addrs()
-        .map_err(|e| format!("Cannot resolve '{host}': {e}"))?
-        .collect();
+    let addrs: Vec<std::net::SocketAddr> = tokio::time::timeout(
+        Duration::from_secs(5),
+        tokio::net::lookup_host((host, port)),
+    )
+    .await
+    .map_err(|_| format!("Timed out resolving '{host}'"))?
+    .map_err(|e| format!("Cannot resolve '{host}': {e}"))?
+    .collect();
 
     if addrs.is_empty() {
         return Err(format!("'{host}' did not resolve to any address"));
@@ -1564,13 +1603,32 @@ async fn validate_remote_target(url: &reqwest::Url) -> Result<Vec<std::net::Sock
         let ip = addr.ip();
         let blocked = match ip {
             std::net::IpAddr::V4(v4) => {
-                v4.is_loopback() || v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast()
+                v4.is_loopback()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+                    || v4.is_broadcast()
+                    || v4.is_multicast()
             }
             std::net::IpAddr::V6(v6) => {
                 if let Some(mapped) = v6.to_ipv4_mapped() {
-                    mapped.is_loopback() || mapped.is_link_local() || mapped.is_unspecified()
+                    mapped.is_loopback()
+                        || mapped.is_link_local()
+                        || mapped.is_unspecified()
+                        || mapped.is_broadcast()
+                        || mapped.is_multicast()
                 } else {
-                    v6.is_loopback() || v6.is_unspecified()
+                    let seg0 = v6.segments()[0];
+                    let is_ula = (seg0 & 0xFE00) == 0xFC00;
+                    let is_link_local = (seg0 & 0xFFC0) == 0xFE80;
+                    let is_site_local = (seg0 & 0xFFC0) == 0xFEC0;
+                    let is_doc = seg0 == 0x2001 && v6.segments()[1] == 0x0DB8;
+                    v6.is_loopback()
+                        || v6.is_unspecified()
+                        || v6.is_multicast()
+                        || is_ula
+                        || is_link_local
+                        || is_site_local
+                        || is_doc
                 }
             }
         };
@@ -2099,17 +2157,33 @@ pub async fn start_setup_install_handler(
         }
     }
 
-    let runtime_dir = req
+    let runtime_dir_arg = req
         .runtime_dir
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(default_runtime_dir);
+        .unwrap_or_else(|| default_runtime_dir().to_string_lossy().to_string());
 
     let custom_python = req
         .custom_python
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+
+    validate_install_paths(&runtime_dir_arg, custom_python.as_deref()).map_err(
+        |(problem_type, title, detail)| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(ProblemDetails {
+                    problem_type,
+                    title,
+                    status: 400,
+                    detail,
+                    instance: "/v1/system/setup/install".to_string(),
+                }),
+            )
+        },
+    )?;
+
+    let runtime_dir = PathBuf::from(runtime_dir_arg);
     let telemetry_opt_in = req.telemetry_opt_in.unwrap_or(false);
 
     let snapshot = {
@@ -2324,6 +2398,15 @@ mod tests {
         assert!(!runtime_dir_has_traversal("C:/data/voxforge/runtime"));
         assert!(!runtime_dir_has_traversal("./runtime"));
         assert!(!runtime_dir_has_traversal("runtime"));
+    }
+
+    #[test]
+    fn test_install_path_validation_blocks_traversal_and_non_python() {
+        assert!(validate_install_paths("C:/data/runtime", Some("C:/Python311/python.exe")).is_ok());
+        assert!(validate_install_paths("../escape", None).is_err());
+        assert!(validate_install_paths("C:/data/runtime", Some("/bin/bash")).is_err());
+        assert!(validate_install_paths("C:/data/runtime", Some("../python.exe")).is_err());
+        assert!(validate_install_paths("C:/data/runtime", Some("")).is_err());
     }
 
     #[test]

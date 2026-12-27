@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { StoredWorkflow, WorkflowStorage } from '../../services/workflowStorage';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 
 interface WorkflowsDashboardProps {
   onOpenWorkflow: (id: string) => void;
@@ -30,6 +31,9 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editNameInput, setEditNameInput] = useState('');
   const [showImportModal, setShowImportModal] = useState(false);
+  const importDialogRef = useDialogFocus<HTMLDivElement>(showImportModal, {
+    onClose: () => setShowImportModal(false),
+  });
   const [importJsonInput, setImportJsonInput] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
   const importFileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -481,7 +485,9 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
       {/* Import JSON Modal */}
       {showImportModal && (
         <div
-          className="fixed inset-0 z-50 bg-ink-1000/70 backdrop-blur-sm flex items-center justify-center p-4"
+          ref={importDialogRef}
+          tabIndex={-1}
+          className="fixed inset-0 z-50 bg-ink-1000/70 backdrop-blur-sm flex items-center justify-center p-4 outline-none"
           role="dialog"
           aria-modal="true"
           aria-label="Import workflow"
@@ -535,7 +541,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
                 }}
                 placeholder="Paste exported workflow JSON here..."
                 className="vf-input font-mono text-xs resize-none leading-relaxed"
-                autoFocus
+                data-autofocus
               />
               {importError && (
                 <div role="alert" className="p-2.5 rounded vf-tint-danger text-xs font-mono">

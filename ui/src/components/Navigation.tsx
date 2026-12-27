@@ -2,8 +2,10 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   ArrowUpCircle,
+  BookOpen,
   ChevronRight,
   Cpu,
+  Film,
   GitFork,
   Layers,
   LayoutGrid,
@@ -24,8 +26,18 @@ import { getApiBaseUrl } from '../services/api';
 import { openExternalUrl } from '../services/desktopBridge';
 import { useAppDispatch, useAppSelector } from '../store';
 import { setUiMode } from '../store/uiSlice';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 
-export type TabId = 'workflows' | 'canvas' | 'timeline' | 'voices' | 'catalog' | 'hardware' | 'qa';
+export type TabId =
+  | 'workflows'
+  | 'canvas'
+  | 'timeline'
+  | 'voices'
+  | 'dubbing'
+  | 'audiobooks'
+  | 'catalog'
+  | 'hardware'
+  | 'qa';
 
 interface NavigationProps {
   activeTab: TabId;
@@ -49,11 +61,35 @@ interface NavGroupItem {
   title: string;
 }
 
-const SIMPLE_PRIMARY_IDS = new Set<TabId>(['voices', 'timeline', 'canvas', 'catalog']);
+const SIMPLE_PRIMARY_IDS = new Set<TabId>([
+  'voices',
+  'dubbing',
+  'timeline',
+  'audiobooks',
+  'canvas',
+  'catalog',
+]);
 
 const STUDIO_NAV: NavGroupItem[] = [
   { id: 'voices', label: 'Voice Lab', icon: Mic, title: 'Speech synthesis & voice cloning lab' },
-  { id: 'timeline', label: 'Timeline', icon: Music2, title: 'Multi-track story timeline' },
+  {
+    id: 'dubbing',
+    label: 'Dubbing',
+    icon: Film,
+    title: 'Multi-speaker script dubbing to timed WAV + SRT',
+  },
+  {
+    id: 'timeline',
+    label: 'Stories & Podcasts',
+    icon: Music2,
+    title: 'Multi-track stories & podcasts timeline with master WAV bounce',
+  },
+  {
+    id: 'audiobooks',
+    label: 'Audiobooks',
+    icon: BookOpen,
+    title: 'Longform manuscript chapters with checkpoint/resume',
+  },
   { id: 'canvas', label: 'Canvas', icon: GitFork, title: 'Visual DSP pipeline canvas' },
   { id: 'workflows', label: 'Workflows', icon: LayoutGrid, title: 'Workflows & projects' },
 ];
@@ -66,7 +102,9 @@ const SYSTEM_NAV: NavGroupItem[] = [
 
 export const TAB_META: Record<TabId, { group: string; label: string }> = {
   voices: { group: 'Studio', label: 'Voice Lab' },
-  timeline: { group: 'Studio', label: 'Stories Timeline' },
+  dubbing: { group: 'Studio', label: 'Dubbing' },
+  timeline: { group: 'Studio', label: 'Stories & Podcasts' },
+  audiobooks: { group: 'Studio', label: 'Audiobooks' },
   canvas: { group: 'Studio', label: 'Pipeline Canvas' },
   workflows: { group: 'Studio', label: 'Workflows' },
   catalog: { group: 'Infrastructure', label: 'Model Catalog' },
@@ -90,6 +128,7 @@ export const Navigation: React.FC<NavigationProps> = ({
   const uiMode = useAppSelector((s) => s.ui.uiMode);
   const [showMoreInSimple, setShowMoreInSimple] = useState<boolean>(false);
   const isSimple = uiMode === 'simple';
+  const drawerRef = useDialogFocus<HTMLDivElement>(mobileOpen);
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem(COLLAPSE_KEY) === '1';
@@ -129,7 +168,7 @@ export const Navigation: React.FC<NavigationProps> = ({
     isDrawer: boolean
   ) => {
     const isActive = activeTab === id;
-    const hideLabelsDesktop = collapsed;
+    const hideLabelsDesktop = collapsed && !isDrawer;
     return (
       <button
         key={id}
@@ -137,6 +176,7 @@ export const Navigation: React.FC<NavigationProps> = ({
         data-tab={id}
         onClick={() => selectTab(id)}
         aria-current={isActive ? 'page' : undefined}
+        aria-label={label}
         title={title}
         className={`group relative w-full flex items-center ${
           hideLabelsDesktop
@@ -170,7 +210,7 @@ export const Navigation: React.FC<NavigationProps> = ({
   };
 
   const renderRail = (isDrawer: boolean) => {
-    const showDesktopLabels = !collapsed;
+    const showDesktopLabels = !collapsed || isDrawer;
     const widthClass = isDrawer
       ? 'w-[220px]'
       : collapsed
@@ -295,6 +335,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                   : 'justify-center lg:justify-start lg:gap-2.5 px-0 lg:px-2.5 h-7 text-xs'
               } rounded-md font-medium text-content-muted hover:text-content hover:bg-elevated/60 transition-colors`}
               title="Configure local neural runtime or remote connection"
+              aria-label="Runtime Setup"
             >
               <SlidersHorizontal className="w-[15px] h-[15px] text-content-muted shrink-0" strokeWidth={1.75} />
               {showDesktopLabels && (
@@ -320,6 +361,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                 : 'justify-center lg:justify-start lg:gap-2.5 px-0 lg:px-2.5 h-7 text-xs'
             } rounded-md font-medium text-content-muted hover:text-content hover:bg-elevated/60 transition-colors`}
             title="Interactive API reference"
+            aria-label="API Docs"
           >
             <Activity className="w-[15px] h-[15px] text-content-muted shrink-0" strokeWidth={1.75} />
             {showDesktopLabels && (
@@ -349,8 +391,15 @@ export const Navigation: React.FC<NavigationProps> = ({
               }`}
               title={
                 updateInfo?.update_available
-                  ? `Click to install v${updateInfo.latest_version} & restart automatically`
+                  ? updateInfo.can_self_update
+                    ? `Open Software Updates — install v${updateInfo.latest_version} & restart automatically`
+                    : `Open Software Updates — v${updateInfo.latest_version} available (manual install)`
                   : `Software updates (v${updateInfo?.current_version || __APP_VERSION__})`
+              }
+              aria-label={
+                updateInfo?.update_available && updateInfo.latest_version
+                  ? `Software updates: v${updateInfo.latest_version} available`
+                  : `Software updates: v${updateInfo?.current_version || __APP_VERSION__}`
               }
             >
               <span className="flex items-center gap-2.5 min-w-0">
@@ -392,7 +441,9 @@ export const Navigation: React.FC<NavigationProps> = ({
       <div className="hidden md:flex h-full shrink-0">{renderRail(false)}</div>
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-50 flex md:hidden"
+          ref={drawerRef}
+          tabIndex={-1}
+          className="fixed inset-0 z-50 flex md:hidden outline-none"
           role="dialog"
           aria-modal="true"
           aria-label="Navigation menu"
@@ -484,7 +535,8 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
             type="button"
             aria-pressed={uiMode === 'simple'}
             onClick={() => dispatch(setUiMode('simple'))}
-            title="Calm layout for everyday speech generation and voice cloning"
+            title="Calm layout for everyday speech, dubbing, stories & audiobooks"
+            data-testid="ui-mode-simple"
             className={`vf-segment-item h-6 px-2 text-2xs ${uiMode === 'simple' ? 'is-active' : ''}`}
           >
             Simple
@@ -493,7 +545,8 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
             type="button"
             aria-pressed={uiMode === 'studio'}
             onClick={() => dispatch(setUiMode('studio'))}
-            title="Full workbench with Inspector, Mastering Rack, Takes, and Diagnostics"
+            title="Full workbench with advanced mixing, checkpoint details, project tools & diagnostics"
+            data-testid="ui-mode-studio"
             className={`vf-segment-item h-6 px-2 text-2xs ${uiMode === 'studio' ? 'is-active' : ''}`}
           >
             Studio
@@ -504,6 +557,7 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
           <button
             type="button"
             onClick={onOpenCommandPalette}
+            aria-label="Open command palette (Ctrl+K)"
             className="flex items-center gap-2 h-7 px-2.5 rounded-md bg-well border border-line text-xs text-content-muted hover:text-content hover:border-line-strong transition-colors"
             title="Open Command Palette (Ctrl+K)"
           >
@@ -520,6 +574,7 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
             type="button"
             onClick={onToggleDictation}
             aria-pressed={isDictationOpen}
+            aria-label="Toggle push-to-talk dictation (Ctrl+Shift+D)"
             className={`flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium whitespace-nowrap border transition-colors ${
               isDictationOpen
                 ? 'vf-tint-danger'

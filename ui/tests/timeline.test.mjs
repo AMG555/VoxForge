@@ -168,3 +168,13 @@ test('pickReadyDefaultVoice skips openai-router and mock-tts', () => {
   assert.equal(pickReadyDefaultVoice(voices, 'fable', 0), 'en_US-lessac-medium');
   assert.equal(pickReadyDefaultVoice(voices, '', 1), 'en-US-AriaNeural');
 });
+
+test('pickReadyDefaultVoice honors an explicit engine order for new timeline characters', () => {
+  const voices = [
+    { id: 'danny', name: 'Danny', engine_id: 'piper-tts', language: 'en-US' },
+    { id: 'jenny', name: 'Jenny', engine_id: 'edge-tts', language: 'en-US' },
+    { id: 'sonia', name: 'Sonia', engine_id: 'edge-tts', language: 'en-GB' },
+  ];
+  assert.equal(pickReadyDefaultVoice(voices, '', 0, ['edge-tts', 'piper-tts']), 'jenny');
+  assert.equal(pickReadyDefaultVoice(voices, '', 1, ['edge-tts', 'piper-tts']), 'sonia');
+});
