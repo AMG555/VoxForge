@@ -334,10 +334,17 @@ export class AudioProcessor {
   }
 
   /**
-   * Encode Float32Array PCM into standard 16-bit RIFF WAV blob
+   * Encode Float32Array PCM into standard 16-bit PCM, 24-bit PCM, or 32-bit IEEE float RIFF WAV blob.
    */
-  private static encodePcm16Wav(samples: Float32Array, sampleRate = 24000): Blob {
-    const bytesPerSample = 2; // 16-bit
+  static encodePcmWav(
+    samples: Float32Array,
+    sampleRate = 24000,
+    precision: 16 | 24 | 32 = 16
+  ): Blob {
+    const normalizedPrecision: 16 | 24 | 32 =
+      precision === 24 || precision === 32 ? precision : 16;
+    const audioFormat = normalizedPrecision === 32 ? 3 : 1; // 3 = IEEE float, 1 = PCM
+    const bytesPerSample = normalizedPrecision / 8;
     const numChannels = 1;
     const blockAlign = numChannels * bytesPerSample;
     const byteRate = sampleRate * blockAlign;
@@ -345,34 +352,52 @@ export class AudioProcessor {
     const buffer = new ArrayBuffer(44 + dataSize);
     const view = new DataView(buffer);
 
-    // RIFF chunk descriptor
     this.writeString(view, 0, 'RIFF');
     view.setUint32(4, 36 + dataSize, true);
     this.writeString(view, 8, 'WAVE');
 
-    // fmt sub-chunk
     this.writeString(view, 12, 'fmt ');
-    view.setUint32(16, 16, true); // Subchunk1Size (16 for PCM)
-    view.setUint16(20, 1, true); // AudioFormat (1 for PCM)
-    view.setUint16(22, numChannels, true); // NumChannels (1 mono)
-    view.setUint32(24, sampleRate, true); // SampleRate
-    view.setUint32(28, byteRate, true); // ByteRate
-    view.setUint16(32, blockAlign, true); // BlockAlign
-    view.setUint16(34, 16, true); // BitsPerSample (16 bits)
+    view.setUint32(16, 16, true);
+    view.setUint16(20, audioFormat, true);
+    view.setUint16(22, numChannels, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, byteRate, true);
+    view.setUint16(32, blockAlign, true);
+    view.setUint16(34, normalizedPrecision, true);
 
-    // data sub-chunk
     this.writeString(view, 36, 'data');
     view.setUint32(40, dataSize, true);
 
-    // Write 16-bit PCM samples
     let offset = 44;
-    for (let i = 0; i < samples.length; i++, offset += 2) {
-      const s = Math.max(-1, Math.min(1, samples[i]));
-      const val = s < 0 ? s * 0x8000 : s * 0x7fff;
-      view.setInt16(offset, val, true);
+    if (normalizedPrecision === 32) {
+      for (let i = 0; i < samples.length; i++, offset += 4) {
+        const s = Math.max(-1, Math.min(1, Number.isFinite(samples[i]) ? samples[i] : 0));
+        view.setFloat32(offset, s, true);
+      }
+    } else if (normalizedPrecision === 24) {
+      for (let i = 0; i < samples.length; i++, offset += 3) {
+        const s = Math.max(-1, Math.min(1, Number.isFinite(samples[i]) ? samples[i] : 0));
+        const val = Math.round(s < 0 ? s * 0x800000 : s * 0x7fffff);
+        view.setUint8(offset, val & 0xff);
+        view.setUint8(offset + 1, (val >> 8) & 0xff);
+        view.setUint8(offset + 2, (val >> 16) & 0xff);
+      }
+    } else {
+      for (let i = 0; i < samples.length; i++, offset += 2) {
+        const s = Math.max(-1, Math.min(1, Number.isFinite(samples[i]) ? samples[i] : 0));
+        const val = s < 0 ? s * 0x8000 : s * 0x7fff;
+        view.setInt16(offset, val, true);
+      }
     }
 
     return new Blob([buffer], { type: 'audio/wav' });
+  }
+
+  /**
+   * Encode Float32Array PCM into standard 16-bit RIFF WAV blob
+   */
+  private static encodePcm16Wav(samples: Float32Array, sampleRate = 24000): Blob {
+    return this.encodePcmWav(samples, sampleRate, 16);
   }
 
   private static writeString(view: DataView, offset: number, string: string) {
@@ -459,7 +484,8 @@ export class AudioProcessor {
    */
   static async applyStudioMastering(
     inputBlob: Blob,
-    config: StudioMasteringConfig
+    config: StudioMasteringConfig,
+    precision: 16 | 24 | 32 = 16
   ): Promise<{ blob: Blob; base64: string }> {
     if (!config.enabled) {
       const base64 = await this.blobToBase64(inputBlob);
@@ -627,8 +653,8 @@ export class AudioProcessor {
     const renderedBuffer = await offlineCtx.startRendering();
     const rawMono = renderedBuffer.getChannelData(0);
     const normalized = this.normalizePeak(rawMono, -0.5);
-    const resampled = this.resampleTo24k(normalized, sampleRate, 24000);
-    const blob = this.encodePcm16Wav(resampled, 24000);
+    const outputRate = Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : 24000;
+    const blob = this.encodePcmWav(normalized, outputRate, precision);
     const base64 = await this.blobToBase64(blob);
 
     return { blob, base64 };

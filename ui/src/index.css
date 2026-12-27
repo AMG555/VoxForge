@@ -507,8 +507,8 @@
 
 @keyframes vf-fade-in {
   from {
-    opacity: 0;
-    transform: translateY(4px);
+    opacity: 0.92;
+    transform: translateY(3px);
   }
   to {
     opacity: 1;
@@ -516,7 +516,7 @@
   }
 }
 .vf-enter {
-  animation: vf-fade-in var(--vf-dur) var(--vf-ease) backwards;
+  animation: vf-fade-in var(--vf-dur-fast) var(--vf-ease) both;
 }
 
 @keyframes vf-modal-pop {
@@ -647,6 +647,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .vf-enter,
+  .vf-modal-enter,
   .vf-update-sweep,
   .vf-update-bar,
   .vf-update-halo,

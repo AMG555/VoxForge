@@ -6,6 +6,25 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.16] — 2026-12-27
+
+### Added
+- **Simple / Studio workspace modes** (`uiSlice.ts`, `Navigation.tsx`, `VoiceLab.tsx`, `VoiceRoster.tsx`): added a persistent **Simple / Studio** segmented switch in the top header (defaulting to calm **Simple** mode for new users while preserving **Studio** for existing `voxforge_studio_pro_mode` users). Simple mode streamlines the sidebar (with a `More tools` toggle for `Workflows`, `Hardware`, and `QA Lab`), simplifies the Voice Roster, hides the Inspector and Mastering Rack until needed, adds a compact VoiceStudio-inspired footer bar (`Auto` language · `Fast / Balanced / High` preset on Studio voices · `Sample` · `Open Studio controls` · `+ Emotion tags` · `Generate Audio`), and exposes a header `Takes (N)` button once takes exist.
+- **VoiceStudio-style Catalog license chips** (`ModelCatalog.tsx`, `engineMetadata.ts`): every model row now shows a crisp commercial badge — green **Commercial OK**, red **Non-commercial**, or amber **Community mirror** / **Check terms** — with a cleaner **Accept license** button while preserving all explicit consent modals and backend `409` license gates.
+
+### Fixed
+- **Studio settings honesty & fidelity** (`VoiceLab.tsx`, `audioProcessor.ts`, `engineMetadata.ts`, `neural_sidecar.py`):
+  - Gated the deterministic `Seed` lock/dice controls strictly to `qwen3-tts` / Studio voices (with an honest inline note for other engines).
+  - Updated `AudioProcessor.encodePcmWav` / `applyStudioMastering` to preserve native sample rate and true **16-bit PCM**, **24-bit PCM**, and **32-bit IEEE float** WAV encoding instead of silently downsampling and downgrading to 16-bit 24 kHz.
+  - Surfaced a visible `Sound polish skipped` notice and left `effectsApplied = false` whenever client-side mastering fails instead of silently falling back.
+  - Added `getSidecarBackendCapabilities` hints in the Voice Lab Inspector (including capping `voxcpm` refinement steps to `4–16`) and explicit `_meta_warn` notices in `neural_sidecar.py` when a backend ignores `speed` or `instruct`.
+- **Tab switch dim flash** (`index.css`): changed `.vf-enter` from `opacity: 0` (`backwards` fill) to `opacity: 0.92` → `1` over `120ms` (`both` fill) and disabled it under `prefers-reduced-motion: reduce`, eliminating heavy lazy-tab dim flashes on switches such as **Model Catalog**.
+
+### Changed
+- Version `0.14.16` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.15] — 2026-12-27
 
 ### Added

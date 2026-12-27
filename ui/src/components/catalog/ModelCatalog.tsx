@@ -26,6 +26,7 @@ import { isTauriRuntime, openExternalUrl } from '../../services/desktopBridge';
 import { api } from '../../services/api';
 import { useAppDispatch } from '../../store';
 import { setWizardOpen } from '../../store/setupSlice';
+import { getLicenseChipInfo } from '../../services/engineMetadata';
 
 const RUNTIME_LABELS: Record<string, string> = {
   native_piper_cli: 'Native C++ (No Python Required)',
@@ -84,23 +85,18 @@ const licenseRiskOf = (item: { license_risk?: LicenseRisk }): LicenseRisk =>
 const requiresLicenseAcknowledgment = (item: { license_risk?: LicenseRisk }): boolean =>
   licenseRiskOf(item) !== 'permissive';
 
-const licenseRiskChipLabel = (risk: LicenseRisk, license?: string): string => {
-  if (risk === 'restricted') return 'Restricted license';
-  if (risk === 'unknown') {
-    return license && /mirror/i.test(license) ? 'Community mirror' : 'Review license';
-  }
-  return 'Permissive';
+const licenseRiskChipLabel = (risk: LicenseRisk, license?: string): string =>
+  getLicenseChipInfo(risk, license).label;
+
+const licenseRiskChipClasses = (risk: LicenseRisk, license?: string): string => {
+  const tone = getLicenseChipInfo(risk, license).tone;
+  if (tone === 'success') return 'vf-chip vf-chip-success';
+  if (tone === 'danger') return 'vf-chip vf-tint-danger';
+  return 'vf-chip vf-chip-amber';
 };
 
-const licenseRiskDescription = (risk: LicenseRisk, license?: string): string => {
-  if (risk === 'restricted') return 'Restricted / conditional upstream terms (may be non-commercial)';
-  if (risk === 'unknown') {
-    return license && /mirror/i.test(license)
-      ? 'Third-party community mirror — confirm upstream license terms before installing'
-      : 'Unverified / no license declared upstream';
-  }
-  return 'Permissive';
-};
+const licenseRiskDescription = (risk: LicenseRisk, license?: string): string =>
+  getLicenseChipInfo(risk, license).detail;
 
 type RuntimeLicensedPrompt =
   | {
@@ -1313,7 +1309,7 @@ export const ModelCatalog: React.FC = () => {
                           </span>
                           {requiresLicenseAcknowledgment(entry) && (
                             <span
-                              className="vf-chip vf-chip-amber shrink-0"
+                              className={`${licenseRiskChipClasses(licenseRiskOf(entry), entry.license)} shrink-0`}
                               title={entry.license || 'No license declared'}
                             >
                               {licenseRiskChipLabel(licenseRiskOf(entry), entry.license)}
@@ -1563,14 +1559,12 @@ export const ModelCatalog: React.FC = () => {
                               <span>Verified</span>
                             </span>
                           )}
-                          {needsLicenseAck && (
-                            <span
-                              className="vf-chip vf-chip-amber shrink-0"
-                              title={`${licenseRiskDescription(risk, model.license)}${model.license ? ` — ${model.license}` : ''}`}
-                            >
-                              {licenseRiskChipLabel(risk, model.license)}
-                            </span>
-                          )}
+                          <span
+                            className={`${licenseRiskChipClasses(risk, model.license)} shrink-0`}
+                            title={`${licenseRiskDescription(risk, model.license)}${model.license ? ` — ${model.license}` : ''}`}
+                          >
+                            {licenseRiskChipLabel(risk, model.license)}
+                          </span>
                         </div>
                         <div className="text-2xs font-mono text-content-muted truncate mt-0.5">
                           {model.id}
@@ -1787,7 +1781,7 @@ export const ModelCatalog: React.FC = () => {
                                 ) : (
                                   <Download className="w-3 h-3" />
                                 )}
-                                <span>{needsLicenseAck ? 'Review & install' : 'Install'}</span>
+                                <span>{needsLicenseAck ? 'Accept license' : 'Install'}</span>
                               </>
                             )}
                           </button>

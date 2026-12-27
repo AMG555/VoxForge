@@ -22,7 +22,8 @@ import { Logo } from './common/Logo';
 import { AgentBeacon } from './common/AgentBeacon';
 import { getApiBaseUrl } from '../services/api';
 import { openExternalUrl } from '../services/desktopBridge';
-import { useAppSelector } from '../store';
+import { useAppDispatch, useAppSelector } from '../store';
+import { setUiMode } from '../store/uiSlice';
 
 export type TabId = 'workflows' | 'canvas' | 'timeline' | 'voices' | 'catalog' | 'hardware' | 'qa';
 
@@ -47,6 +48,8 @@ interface NavGroupItem {
   icon: React.ElementType;
   title: string;
 }
+
+const SIMPLE_PRIMARY_IDS = new Set<TabId>(['voices', 'timeline', 'canvas', 'catalog']);
 
 const STUDIO_NAV: NavGroupItem[] = [
   { id: 'voices', label: 'Voice Lab', icon: Mic, title: 'Speech synthesis & voice cloning lab' },
@@ -84,6 +87,9 @@ export const Navigation: React.FC<NavigationProps> = ({
   onCloseMobile,
 }) => {
   const isDesktop = useAppSelector((s) => s.setup.isDesktop);
+  const uiMode = useAppSelector((s) => s.ui.uiMode);
+  const [showMoreInSimple, setShowMoreInSimple] = useState<boolean>(false);
+  const isSimple = uiMode === 'simple';
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem(COLLAPSE_KEY) === '1';
@@ -226,20 +232,49 @@ export const Navigation: React.FC<NavigationProps> = ({
             <div className="space-y-1">
               {showDesktopLabels && (
                 <div className={`px-2.5 pb-1 vf-label ${isDrawer ? 'block' : 'hidden lg:block'}`}>
-                  Studio
+                  {isSimple ? 'Create' : 'Studio'}
                 </div>
               )}
-              {STUDIO_NAV.map((item) => renderNavItem(item, isDrawer))}
+              {STUDIO_NAV.filter((item) =>
+                !isSimple || showMoreInSimple || SIMPLE_PRIMARY_IDS.has(item.id) || activeTab === item.id
+              ).map((item) => renderNavItem(item, isDrawer))}
             </div>
 
             <div className="space-y-1">
               {showDesktopLabels && (
                 <div className={`px-2.5 pb-1 vf-label ${isDrawer ? 'block' : 'hidden lg:block'}`}>
-                  Infrastructure
+                  {isSimple ? 'Models' : 'Infrastructure'}
                 </div>
               )}
-              {SYSTEM_NAV.map((item) => renderNavItem(item, isDrawer))}
+              {SYSTEM_NAV.filter((item) =>
+                !isSimple || showMoreInSimple || SIMPLE_PRIMARY_IDS.has(item.id) || activeTab === item.id
+              ).map((item) => renderNavItem(item, isDrawer))}
             </div>
+
+            {isSimple && (
+              <button
+                type="button"
+                onClick={() => setShowMoreInSimple((v) => !v)}
+                aria-expanded={showMoreInSimple}
+                title="Show or hide Workflows, Hardware, and QA Lab"
+                className={`w-full flex items-center ${
+                  collapsed && !isDrawer
+                    ? 'justify-center px-0 h-7 text-xs'
+                    : isDrawer
+                    ? 'gap-2.5 px-3 h-9 text-[13px]'
+                    : 'justify-center lg:justify-start lg:gap-2 px-0 lg:px-2.5 h-7 text-2xs'
+                } rounded-md text-content-muted hover:text-content hover:bg-elevated/60 transition-colors`}
+              >
+                <ChevronRight
+                  className={`w-3.5 h-3.5 shrink-0 transition-transform ${showMoreInSimple ? 'rotate-90' : ''}`}
+                />
+                {showDesktopLabels && (
+                  <span className={`truncate ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
+                    {showMoreInSimple ? 'Fewer tools' : 'More tools'}
+                  </span>
+                )}
+              </button>
+            )}
           </nav>
         </div>
 
@@ -393,6 +428,8 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
   onOpenCommandPalette,
   onOpenMobileNav,
 }) => {
+  const dispatch = useAppDispatch();
+  const uiMode = useAppSelector((s) => s.ui.uiMode);
   const meta = TAB_META[activeTab];
   const engineCount = hardware?.registered_engines?.length ?? 0;
 
@@ -436,8 +473,33 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
         </button>
       </div>
 
-      {/* Right: Command palette + Dictate + MCP */}
+      {/* Right: Simple/Studio toggle + Command palette + Dictate + MCP */}
       <div className="flex items-center gap-1.5 shrink-0">
+        <div
+          className="vf-segment h-7 shrink-0"
+          role="group"
+          aria-label="Workspace interface mode"
+        >
+          <button
+            type="button"
+            aria-pressed={uiMode === 'simple'}
+            onClick={() => dispatch(setUiMode('simple'))}
+            title="Calm layout for everyday speech generation and voice cloning"
+            className={`vf-segment-item h-6 px-2 text-2xs ${uiMode === 'simple' ? 'is-active' : ''}`}
+          >
+            Simple
+          </button>
+          <button
+            type="button"
+            aria-pressed={uiMode === 'studio'}
+            onClick={() => dispatch(setUiMode('studio'))}
+            title="Full workbench with Inspector, Mastering Rack, Takes, and Diagnostics"
+            className={`vf-segment-item h-6 px-2 text-2xs ${uiMode === 'studio' ? 'is-active' : ''}`}
+          >
+            Studio
+          </button>
+        </div>
+
         {onOpenCommandPalette && (
           <button
             type="button"

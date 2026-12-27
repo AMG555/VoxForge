@@ -1,9 +1,183 @@
 import type {
   HardwareInfo,
   HardwareProfile,
+  LicenseRisk,
   RuntimeStatusResponse,
   SystemFitAssessment,
 } from '../types';
+
+export interface SidecarBackendCapabilities {
+  backend: string;
+  supportsSpeed: boolean;
+  supportsInstruct: boolean;
+  supportsNumStep: boolean;
+  numStepMax: number;
+  supportsSplitSentences: boolean;
+  speedNote?: string;
+  instructNote?: string;
+  numStepNote?: string;
+}
+
+export function getSidecarBackendCapabilities(backendLabel?: string | null): SidecarBackendCapabilities {
+  const raw = (backendLabel || '').trim().toLowerCase();
+  if (raw.includes('indicf5')) {
+    return {
+      backend: 'indicf5',
+      supportsSpeed: false,
+      supportsInstruct: false,
+      supportsNumStep: false,
+      numStepMax: 64,
+      supportsSplitSentences: true,
+      speedNote: 'IndicF5 uses its native speaking pace.',
+      instructNote: 'IndicF5 ignores delivery style text prompts.',
+      numStepNote: 'IndicF5 uses a fixed diffusion schedule.',
+    };
+  }
+  if (raw.includes('cosyvoice')) {
+    return {
+      backend: 'cosyvoice',
+      supportsSpeed: true,
+      supportsInstruct: false,
+      supportsNumStep: false,
+      numStepMax: 64,
+      supportsSplitSentences: false,
+      instructNote: 'CosyVoice zero-shot/cross-lingual mode ignores delivery style prompts.',
+      numStepNote: 'CosyVoice uses a fixed inference schedule.',
+    };
+  }
+  if (raw.includes('f5tts') || raw.includes('f5-tts')) {
+    return {
+      backend: 'f5tts',
+      supportsSpeed: true,
+      supportsInstruct: false,
+      supportsNumStep: true,
+      numStepMax: 64,
+      supportsSplitSentences: false,
+      instructNote: 'F5-TTS ignores delivery style text prompts.',
+    };
+  }
+  if (raw.includes('chatterbox')) {
+    return {
+      backend: 'chatterbox',
+      supportsSpeed: false,
+      supportsInstruct: false,
+      supportsNumStep: false,
+      numStepMax: 64,
+      supportsSplitSentences: false,
+      speedNote: 'Chatterbox uses its native speaking pace.',
+      instructNote: 'Chatterbox ignores delivery style text prompts.',
+      numStepNote: 'Chatterbox uses a fixed inference schedule.',
+    };
+  }
+  if (raw.includes('kitten')) {
+    return {
+      backend: 'kitten',
+      supportsSpeed: false,
+      supportsInstruct: false,
+      supportsNumStep: false,
+      numStepMax: 64,
+      supportsSplitSentences: false,
+      speedNote: 'KittenTTS uses its native speaking pace.',
+      instructNote: 'KittenTTS ignores delivery style text prompts.',
+      numStepNote: 'KittenTTS uses a fixed inference schedule.',
+    };
+  }
+  if (raw.includes('canto')) {
+    return {
+      backend: 'canto',
+      supportsSpeed: false,
+      supportsInstruct: false,
+      supportsNumStep: false,
+      numStepMax: 64,
+      supportsSplitSentences: false,
+      speedNote: 'Canto-TTS uses its native speaking pace.',
+      instructNote: 'Canto-TTS ignores delivery style text prompts.',
+      numStepNote: 'Canto-TTS uses a fixed inference schedule.',
+    };
+  }
+  if (raw.includes('pocket')) {
+    return {
+      backend: 'pocket',
+      supportsSpeed: false,
+      supportsInstruct: false,
+      supportsNumStep: false,
+      numStepMax: 64,
+      supportsSplitSentences: false,
+      speedNote: 'Pocket TTS uses its native speaking pace.',
+      instructNote: 'Pocket TTS ignores delivery style text prompts.',
+      numStepNote: 'Pocket TTS uses a fixed inference schedule.',
+    };
+  }
+  if (raw.includes('voxcpm')) {
+    return {
+      backend: 'voxcpm',
+      supportsSpeed: false,
+      supportsInstruct: false,
+      supportsNumStep: true,
+      numStepMax: 16,
+      supportsSplitSentences: false,
+      speedNote: 'VoxCPM uses its native speaking pace.',
+      instructNote: 'VoxCPM ignores delivery style text prompts.',
+      numStepNote: 'VoxCPM supports 4–16 inference steps.',
+    };
+  }
+  return {
+    backend: raw.includes('omnivoice') ? 'omnivoice' : raw || 'omnivoice',
+    supportsSpeed: true,
+    supportsInstruct: true,
+    supportsNumStep: true,
+    numStepMax: 64,
+    supportsSplitSentences: true,
+  };
+}
+
+export interface LicenseChipInfo {
+  label: string;
+  tone: 'success' | 'danger' | 'amber';
+  detail: string;
+}
+
+export function getLicenseChipInfo(risk: LicenseRisk, license?: string): LicenseChipInfo {
+  const licText = (license || '').trim();
+  if (risk === 'permissive') {
+    const perVoiceNote = /per-voice/i.test(licText);
+    return {
+      label: 'Commercial OK',
+      tone: 'success',
+      detail: perVoiceNote
+        ? `Permissive repository (${licText}) — verify individual voice dataset terms for commercial releases.`
+        : licText
+          ? `Permissive upstream license (${licText}).`
+          : 'Permissive upstream license.',
+    };
+  }
+  if (risk === 'restricted') {
+    if (/cc-by-nc|non-?commercial/i.test(licText)) {
+      return {
+        label: 'Non-commercial',
+        tone: 'danger',
+        detail: `Non-commercial model weights (${licText || 'CC-BY-NC'}). Personal/research use only without separate permission.`,
+      };
+    }
+    return {
+      label: 'Check terms',
+      tone: 'amber',
+      detail: `Restricted / conditional upstream terms (${licText || 'custom license'}). Review before commercial use.`,
+    };
+  }
+  if (/mirror/i.test(licText)) {
+    return {
+      label: 'Community mirror',
+      tone: 'amber',
+      detail: 'Third-party community mirror — confirm upstream license terms before installing.',
+    };
+  }
+  return {
+    label: 'Check terms',
+    tone: 'amber',
+    detail: 'Unverified or no license declared upstream — review before commercial use.',
+  };
+}
 
 export interface EngineReferenceInfo {
   id: string;

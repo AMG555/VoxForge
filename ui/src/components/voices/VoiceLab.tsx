@@ -34,11 +34,13 @@ import {
 } from 'lucide-react';
 import { HardwareInfo, RuntimeEndpointStatus, RuntimeStatusResponse, Voice } from '../../types';
 import { api, isAbortError } from '../../services/api';
-import { useAppDispatch } from '../../store';
+import { useAppDispatch, useAppSelector } from '../../store';
 import { setWizardOpen } from '../../store/setupSlice';
+import { setUiMode } from '../../store/uiSlice';
 import {
   assessEngineSystemFit,
   ENGINE_REFERENCE_MAP,
+  getSidecarBackendCapabilities,
 } from '../../services/engineMetadata';
 import { AudioVisualizer } from '../common/AudioVisualizer';
 import {
@@ -255,6 +257,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   initialText,
 }) => {
   const dispatch = useAppDispatch();
+  const uiMode = useAppSelector((s) => s.ui.uiMode);
+  const isSimpleMode = uiMode === 'simple';
   const [showEngineGuide, setShowEngineGuide] = useState<boolean>(false);
   const [showEdgeCloudModal, setShowEdgeCloudModal] = useState<boolean>(false);
   const [showVoiceRoster, setShowVoiceRoster] = useState<boolean>(false);
@@ -1738,13 +1742,25 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       }
 
       // Apply Pro Studio Mastering DSP chain (Tube Warmth, 4-Band EQ, De-Esser, Reverb)
+      let effectsApplied = false;
       if (studioMode && studioConfig.enabled) {
         try {
-          const mastered = await AudioProcessor.applyStudioMastering(blob, studioConfig);
+          const mastered = await AudioProcessor.applyStudioMastering(
+            blob,
+            studioConfig,
+            audioPrecision
+          );
           blob = mastered.blob;
+          effectsApplied = true;
         } catch (masteringErr) {
+          const detail =
+            masteringErr instanceof Error ? masteringErr.message : String(masteringErr);
           console.warn('Studio mastering DSP error, using direct audio:', masteringErr);
+          synthNotices.push(`Sound polish skipped — returning raw audio (${detail}).`);
         }
+      }
+      if (synthNotices.length > 0) {
+        setSynthNotice(synthNotices.join(' '));
       }
       if (controller.signal.aborted) return;
 
@@ -1776,7 +1792,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         text: promptText,
         audioUrl: url,
         blob,
-        effectsApplied: studioMode && studioConfig.enabled,
+        effectsApplied,
         speed,
         pitch,
         instruct: instruct.trim() || undefined,
@@ -2963,6 +2979,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         availableLanguages={availableVoiceLanguages}
         sortBy={voiceSortBy}
         onSortByChange={setVoiceSortBy}
+        simpleMode={isSimpleMode}
       />
 
       {/* Synthesis Playground */}
@@ -3043,42 +3060,65 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               </button>
             </div>
 
-            <VoiceLabToolsMenu
-              open={showToolsMenu}
-              toolsMenuRef={toolsMenuRef}
-              selectedVoice={selectedVoice}
-              isRefining={isRefining}
-              showStartSidecar={
-                !neuralRunning &&
-                !neuralStarting &&
-                Boolean(runtimeStatus?.python_packages.omnivoice)
-              }
-              sidecarStarting={runtimeActionBusy === 'start-omnivoice'}
-              runtimeActionBusy={runtimeActionBusy}
-              onToggleOpen={() => setShowToolsMenu((v) => !v)}
-              onClose={() => setShowToolsMenu(false)}
-              onOpenPronunciation={() => setShowPronunciationModal(true)}
-              onOpenManuscript={() => setShowManuscriptModal(true)}
-              onOpenBatch={() => setShowBatchModal(true)}
-              onUploadPreset={() => presetFileInputRef.current?.click()}
-              onExportPersona={handleExportPersona}
-              onRefineVoice={() => refineFileInputRef.current?.click()}
-              onOpenTips={() => setShowTipsModal(true)}
-              onStartSidecar={() => handleStartSidecarQuick('omnivoice', 9000)}
-            />
+            {!isSimpleMode && (
+              <VoiceLabToolsMenu
+                open={showToolsMenu}
+                toolsMenuRef={toolsMenuRef}
+                selectedVoice={selectedVoice}
+                isRefining={isRefining}
+                showStartSidecar={
+                  !neuralRunning &&
+                  !neuralStarting &&
+                  Boolean(runtimeStatus?.python_packages.omnivoice)
+                }
+                sidecarStarting={runtimeActionBusy === 'start-omnivoice'}
+                runtimeActionBusy={runtimeActionBusy}
+                onToggleOpen={() => setShowToolsMenu((v) => !v)}
+                onClose={() => setShowToolsMenu(false)}
+                onOpenPronunciation={() => setShowPronunciationModal(true)}
+                onOpenManuscript={() => setShowManuscriptModal(true)}
+                onOpenBatch={() => setShowBatchModal(true)}
+                onUploadPreset={() => presetFileInputRef.current?.click()}
+                onExportPersona={handleExportPersona}
+                onRefineVoice={() => refineFileInputRef.current?.click()}
+                onOpenTips={() => setShowTipsModal(true)}
+                onStartSidecar={() => handleStartSidecarQuick('omnivoice', 9000)}
+              />
+            )}
 
-            <button
-              type="button"
-              onClick={() => setShowInspector((v) => !v)}
-              className={`vf-btn h-8 ${showInspector ? 'bg-elevated text-content border-line-strong' : ''}`}
-              title="Toggle Voice Tuning & Takes Inspector"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-content" />
-              <span className="hidden sm:inline">Inspector</span>
-              {takes.length > 0 && (
-                <span className="text-2xs font-mono text-content vf-tnum">({takes.length})</span>
-              )}
-            </button>
+            {isSimpleMode ? (
+              takes.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInspectorTab('takes');
+                    setShowInspector((v) => (inspectorTab === 'takes' ? !v : true));
+                  }}
+                  className={`vf-btn h-8 ${
+                    showInspector && inspectorTab === 'takes'
+                      ? 'bg-elevated text-content border-line-strong'
+                      : ''
+                  }`}
+                  title="Show recent generated takes"
+                >
+                  <History className="w-3.5 h-3.5 text-content" />
+                  <span className="vf-tnum">Takes ({takes.length})</span>
+                </button>
+              )
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowInspector((v) => !v)}
+                className={`vf-btn h-8 ${showInspector ? 'bg-elevated text-content border-line-strong' : ''}`}
+                title="Toggle Voice Tuning & Takes Inspector"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-content" />
+                <span className="hidden sm:inline">Inspector</span>
+                {takes.length > 0 && (
+                  <span className="text-2xs font-mono text-content vf-tnum">({takes.length})</span>
+                )}
+              </button>
+            )}
           </div>
 
           <input
@@ -3608,22 +3648,24 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           )}
 
           <div className="space-y-3">
-            {/* Compact 1-Line Multilingual & Sample Bar */}
-            <LanguageDialectBar
-              selectedLanguageCode={selectedLanguageCode}
-              onSelectLanguage={handleSelectLanguageCode}
-              detectedLang={detectedLang}
-              autoMatchVoice={autoMatchVoice}
-              onToggleAutoMatchVoice={(checked) => {
-                setAutoMatchVoice(checked);
-                if (checked) {
-                  manualVoiceOverrideRef.current = false;
-                }
-              }}
-              isClonedVoiceSelected={Boolean(selectedVoice && isCustomVoice(selectedVoice))}
-              onLoadSample={handleLoadVoiceSample}
-              selectedVoiceLanguage={selectedVoice?.language}
-            />
+            {/* Compact 1-Line Multilingual & Sample Bar (hidden in calm Simple mode) */}
+            {!isSimpleMode && (
+              <LanguageDialectBar
+                selectedLanguageCode={selectedLanguageCode}
+                onSelectLanguage={handleSelectLanguageCode}
+                detectedLang={detectedLang}
+                autoMatchVoice={autoMatchVoice}
+                onToggleAutoMatchVoice={(checked) => {
+                  setAutoMatchVoice(checked);
+                  if (checked) {
+                    manualVoiceOverrideRef.current = false;
+                  }
+                }}
+                isClonedVoiceSelected={Boolean(selectedVoice && isCustomVoice(selectedVoice))}
+                onLoadSample={handleLoadVoiceSample}
+                selectedVoiceLanguage={selectedVoice?.language}
+              />
+            )}
 
             {/* Slim Dialect / Script Mismatch Strip (only shown when mismatched) */}
             {(detectedLang.isRomanizedDialect || (!isCustomVoice(selectedVoice) && detectedLang.suggestedVoiceId && !selectedVoice?.id.startsWith(detectedLang.code.split('-')[0]))) && (
@@ -4097,6 +4139,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 placeholder='Type in any language or dialect (English, മലയാളം, Manglish "adipoli machane", हिन्दी, Hinglish "kya haal hai bhai", Tamil, etc.)…'
               />
 
+              {isSimpleMode && (
+                <div className="px-4 pb-2 flex justify-end text-2xs font-mono text-content-muted vf-tnum select-none">
+                  {text.length} chars · {text.trim().split(/\s+/).filter(Boolean).length} words
+                </div>
+              )}
+
               {showEmotionTags && (() => {
                 const isOmniVoiceActive =
                   selectedVoice?.engine_id === 'qwen3-tts' &&
@@ -4150,10 +4198,74 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 );
               })()}
 
-              <div className="px-4 py-2.5 border-t border-line bg-ink-900 flex flex-wrap items-center justify-between gap-2.5 text-xs">
-                <div className="flex flex-wrap items-center gap-2.5 text-2xs text-content-muted">
-                  <span className="font-mono vf-tnum">{text.length} chars · {text.trim().split(/\s+/).filter(Boolean).length} words</span>
-                  {activePresetId && (
+              <div className="px-4 py-2.5 border-t border-line bg-ink-900 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5 text-2xs text-content-muted min-w-0">
+                  {isSimpleMode && (
+                    <>
+                      <StudioSelect
+                        aria-label="Simple output language"
+                        size="sm"
+                        value={selectedLanguageCode}
+                        onChange={handleSelectLanguageCode}
+                        className="w-[122px]"
+                        searchPlaceholder="Search language…"
+                        options={ALL_646_LANGUAGES.map((l) => ({
+                          value: l.code,
+                          label: l.code === 'AUTO' ? 'Auto' : l.name,
+                          badge: l.code === 'AUTO' ? undefined : l.code,
+                          keywords: `${l.code} ${l.name} ${l.nativeScript || ''}`,
+                        }))}
+                      />
+                      {selectedVoice?.engine_id === 'qwen3-tts' && (
+                        <StudioSelect
+                          aria-label="Quality preset"
+                          size="sm"
+                          searchable={false}
+                          value={
+                            refinementSteps <= 16
+                              ? '16'
+                              : refinementSteps <= 24
+                                ? '24'
+                                : '32'
+                          }
+                          onChange={(val) => setRefinementSteps(Number(val))}
+                          className="w-[118px]"
+                          options={[
+                            { value: '16', label: 'Fast · 16' },
+                            { value: '24', label: 'Balanced · 24' },
+                            { value: '32', label: 'High · 32' },
+                          ]}
+                        />
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleLoadVoiceSample}
+                        className="px-2 py-1 rounded-md text-2xs bg-elevated border border-line text-content-secondary hover:text-content transition-colors"
+                        title="Insert a sample sentence in this voice's language"
+                      >
+                        Sample
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          dispatch(setUiMode('studio'));
+                          setShowInspector(true);
+                          setInspectorTab('controls');
+                        }}
+                        className="vf-icon-btn w-7 h-7"
+                        aria-label="Open Studio controls"
+                        title="Switch to Studio mode for full tuning, mastering, seed, and takes"
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
+                  {!isSimpleMode && (
+                    <span className="font-mono vf-tnum">
+                      {text.length} chars · {text.trim().split(/\s+/).filter(Boolean).length} words
+                    </span>
+                  )}
+                  {!isSimpleMode && activePresetId && (
                     <span className="text-content truncate max-w-[140px]">
                       · {customPresets.find((p) => p.id === activePresetId)?.name || 'Custom'}
                     </span>
@@ -4219,7 +4331,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             </div>
           </div>
 
-          {studioMode && (
+          {!isSimpleMode && studioMode && (
             <VoiceMasteringRack
               activeTab={activeStudioTab}
               onTabChange={setActiveStudioTab}
@@ -4676,7 +4788,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         </div>
 
       {/* Mobile/Tablet backdrop for Inspector */}
-      {showInspector && (
+      {showInspector && (!isSimpleMode || inspectorTab === 'takes') && (
         <div
           className="fixed inset-0 z-30 bg-ink-1000/75 backdrop-blur-sm xl:hidden"
           onClick={() => setShowInspector(false)}
@@ -4685,19 +4797,21 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       )}
 
       {/* Right Studio Inspector: Controls & Takes */}
-      {showInspector && (
+      {showInspector && (!isSimpleMode || inspectorTab === 'takes') && (
         <aside className="fixed inset-y-0 right-0 z-40 w-full sm:w-[min(320px,90vw)] shadow-elev2 xl:static xl:z-auto xl:w-[288px] xl:shadow-none shrink-0 border-l border-line bg-surface flex flex-col min-h-0 select-none">
           <div className="h-10 px-2.5 border-b border-line flex items-center justify-between gap-2 shrink-0 bg-ink-900">
-            <div className="vf-segment flex-1 grid grid-cols-2" role="tablist" aria-label="Inspector">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={inspectorTab === 'controls'}
-                onClick={() => setInspectorTab('controls')}
-                className={`vf-segment-item justify-center ${inspectorTab === 'controls' ? 'is-active' : ''}`}
-              >
-                Tuning
-              </button>
+            <div className={`vf-segment flex-1 ${isSimpleMode ? 'grid grid-cols-1' : 'grid grid-cols-2'}`} role="tablist" aria-label="Inspector">
+              {!isSimpleMode && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={inspectorTab === 'controls'}
+                  onClick={() => setInspectorTab('controls')}
+                  className={`vf-segment-item justify-center ${inspectorTab === 'controls' ? 'is-active' : ''}`}
+                >
+                  Tuning
+                </button>
+              )}
               <button
                 type="button"
                 role="tab"
@@ -4718,7 +4832,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             </button>
           </div>
 
-          {inspectorTab === 'controls' ? (
+          {inspectorTab === 'controls' && !isSimpleMode ? (
+            (() => {
+              const sidecarCaps =
+                selectedVoice?.engine_id === 'qwen3-tts'
+                  ? getSidecarBackendCapabilities(neuralBackendLabel)
+                  : null;
+              return (
             <div className="flex-1 overflow-y-auto p-3.5 space-y-4 vf-scroll">
               {/* Delivery / Style */}
               <div className="space-y-2">
@@ -4740,7 +4860,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   value={instruct}
                   onChange={(e) => setInstruct(e.target.value)}
                   placeholder="e.g. female, british accent, whisper"
-                  className="vf-input text-xs h-8"
+                  disabled={Boolean(sidecarCaps && !sidecarCaps.supportsInstruct)}
+                  className="vf-input text-xs h-8 disabled:opacity-50"
                 />
                 <div className="flex flex-wrap gap-1.5">
                   {[
@@ -4754,34 +4875,41 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     <button
                       key={preset.label}
                       type="button"
+                      disabled={Boolean(sidecarCaps && !sidecarCaps.supportsInstruct)}
                       onClick={() => setInstruct(preset.val)}
-                      className="px-2 py-0.5 rounded-md text-2xs bg-ink-900 hover:bg-elevated text-content-secondary hover:text-content border border-line transition-colors"
+                      className="px-2 py-0.5 rounded-md text-2xs bg-ink-900 hover:bg-elevated text-content-secondary hover:text-content border border-line transition-colors disabled:opacity-40 disabled:pointer-events-none"
                     >
                       {preset.label}
                     </button>
                   ))}
                 </div>
                 <p className="text-2xs text-content-muted leading-snug">
-                  {selectedVoice?.engine_id === 'qwen3-tts'
-                    ? 'OmniVoice voice controls: male/female, child/teenager/young adult/middle-aged/elderly, low/moderate/high pitch, whisper, or an accent.'
-                    : 'Applies local DSP delivery steering (e.g. whisper, intimate, urgent, broadcast).'}
+                  {sidecarCaps
+                    ? sidecarCaps.instructNote ||
+                      'OmniVoice voice controls: male/female, child/teenager/young adult/middle-aged/elderly, low/moderate/high pitch, whisper, or an accent.'
+                    : 'Applies local DSP delivery polish (whisper, intimate, urgent, broadcast).'}
                 </p>
               </div>
 
               {/* Rate & Pitch */}
               <div className="space-y-3 pt-4 border-t border-line">
                 <span className="vf-label block">Cadence &amp; Pitch</span>
-                <StudioFader
-                  label="Speaking rate"
-                  min={0.5}
-                  max={2.0}
-                  step={0.05}
-                  defaultValue={1.0}
-                  value={speed}
-                  onChange={setSpeed}
-                  valueDisplay={`${speed.toFixed(2)}x`}
-                  compact
-                />
+                <div className={sidecarCaps && !sidecarCaps.supportsSpeed ? 'opacity-50' : ''}>
+                  <StudioFader
+                    label="Speaking rate"
+                    min={0.5}
+                    max={2.0}
+                    step={0.05}
+                    defaultValue={1.0}
+                    value={speed}
+                    onChange={setSpeed}
+                    valueDisplay={`${speed.toFixed(2)}x`}
+                    compact
+                  />
+                  {sidecarCaps?.speedNote && (
+                    <p className="text-2xs text-content-muted mt-1">{sidecarCaps.speedNote}</p>
+                  )}
+                </div>
                 <StudioFader
                   label="Pitch shift"
                   min={-12}
@@ -4798,18 +4926,27 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               {/* Quality & Seed */}
               <div className="space-y-3 pt-4 border-t border-line">
                 <span className="vf-label block">Audio Format &amp; Advanced</span>
-                {selectedVoice?.engine_id === 'qwen3-tts' && (
-                  <StudioFader
-                    label="Refinement steps"
-                    min={8}
-                    max={64}
-                    step={4}
-                    defaultValue={24}
-                    value={refinementSteps}
-                    onChange={setRefinementSteps}
-                    valueDisplay={`${refinementSteps} steps`}
-                    compact
-                  />
+                {sidecarCaps && sidecarCaps.supportsNumStep ? (
+                  <div>
+                    <StudioFader
+                      label="Refinement steps"
+                      min={sidecarCaps.backend === 'voxcpm' ? 4 : 8}
+                      max={sidecarCaps.numStepMax}
+                      step={sidecarCaps.backend === 'voxcpm' ? 2 : 4}
+                      defaultValue={Math.min(24, sidecarCaps.numStepMax)}
+                      value={Math.min(refinementSteps, sidecarCaps.numStepMax)}
+                      onChange={setRefinementSteps}
+                      valueDisplay={`${Math.min(refinementSteps, sidecarCaps.numStepMax)} steps`}
+                      compact
+                    />
+                    {sidecarCaps.numStepNote && (
+                      <p className="text-2xs text-content-muted mt-1">{sidecarCaps.numStepNote}</p>
+                    )}
+                  </div>
+                ) : (
+                  sidecarCaps?.numStepNote && (
+                    <p className="text-2xs text-content-muted">{sidecarCaps.numStepNote}</p>
+                  )
                 )}
                 <div className="grid grid-cols-3 gap-0.5 bg-ink-900 p-0.5 rounded-md border border-line">
                   {[
@@ -4832,48 +4969,61 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   ))}
                 </div>
 
-                <div className="flex items-center justify-between h-8 px-2.5 rounded-lg border border-line bg-ink-900 text-xs">
-                  <span className="text-content-muted">Seed</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-mono font-semibold text-content vf-tnum">
-                      {pinnedSeed ?? activeSeed}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setPinnedSeed(pinnedSeed ? null : activeSeed)}
-                      className={`p-1 rounded hover:bg-elevated ${
-                        pinnedSeed ? 'text-content' : 'text-content-muted'
-                      }`}
-                      title={pinnedSeed ? 'Unlock seed' : 'Lock deterministic seed'}
-                    >
-                      {pinnedSeed ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
-                    </button>
-                    {!pinnedSeed && (
+                {selectedVoice?.engine_id === 'qwen3-tts' ? (
+                  <div className="flex items-center justify-between h-8 px-2.5 rounded-lg border border-line bg-ink-900 text-xs">
+                    <span className="text-content-muted">Seed</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono font-semibold text-content vf-tnum">
+                        {pinnedSeed ?? activeSeed}
+                      </span>
                       <button
                         type="button"
-                        onClick={() => setActiveSeed(Math.floor(Math.random() * 899999) + 100000)}
-                        className="p-1 rounded text-content-muted hover:text-content hover:bg-elevated"
-                        title="Roll new random seed"
+                        onClick={() => setPinnedSeed(pinnedSeed ? null : activeSeed)}
+                        className={`p-1 rounded hover:bg-elevated ${
+                          pinnedSeed ? 'text-content' : 'text-content-muted'
+                        }`}
+                        title={pinnedSeed ? 'Unlock seed' : 'Lock deterministic seed'}
                       >
-                        <Dice5 className="w-3.5 h-3.5" />
+                        {pinnedSeed ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
                       </button>
-                    )}
+                      {!pinnedSeed && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveSeed(Math.floor(Math.random() * 899999) + 100000)}
+                          className="p-1 rounded text-content-muted hover:text-content hover:bg-elevated"
+                          title="Roll new random seed"
+                        >
+                          <Dice5 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <p className="text-2xs text-content-muted leading-snug">
+                    Deterministic seed applies to Studio / neural voices.
+                  </p>
+                )}
               </div>
 
               {/* Neural Synthesis Options (only forwarded to Studio / sidecar engine) */}
-              {selectedVoice?.engine_id === 'qwen3-tts' ? (
+              {sidecarCaps ? (
                 <div className="space-y-2.5 pt-4 border-t border-line">
                   <span className="vf-label block">Neural Engine Options</span>
                   <div className="space-y-2 text-2xs">
-                    <StudioSwitch
-                      checked={splitSentences}
-                      onChange={setSplitSentences}
-                      label="Split long text into sentences"
-                      size="sm"
-                    />
-                    <div className={splitSentences ? '' : 'opacity-40 pointer-events-none'}>
+                    <div className={sidecarCaps.supportsSplitSentences ? '' : 'opacity-50'}>
+                      <StudioSwitch
+                        checked={splitSentences}
+                        onChange={setSplitSentences}
+                        label="Split long text into sentences"
+                        size="sm"
+                      />
+                      {!sidecarCaps.supportsSplitSentences && (
+                        <p className="text-2xs text-content-muted mt-1">
+                          Sentence splitting is used by OmniVoice and IndicF5.
+                        </p>
+                      )}
+                    </div>
+                    <div className={splitSentences && sidecarCaps.supportsSplitSentences ? '' : 'opacity-40 pointer-events-none'}>
                       <StudioFader
                         label="Sentence pause"
                         min={0}
@@ -4976,6 +5126,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 </p>
               </div>
             </div>
+              );
+            })()
           ) : (
             <div ref={takesReelRef} className="flex-1 overflow-y-auto p-3 space-y-2 vf-scroll">
               {takes.length === 0 ? (

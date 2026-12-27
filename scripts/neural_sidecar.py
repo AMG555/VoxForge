@@ -7247,6 +7247,10 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
         elif ACTIVE_BACKEND == "indicf5":
             if tmp_path and cleaned_transcript is None:
                 _meta_warn("IndicF5 works best with an exact reference_transcript for the reference clip.")
+            if abs(speed - 1.0) > 1e-3:
+                _meta_warn("IndicF5 does not support speed control; using native pace.")
+            if instruct and str(instruct).strip():
+                _meta_warn("IndicF5 ignores delivery style instruct prompts.")
             infer_ctx = (
                 sys.modules["torch"].inference_mode()
                 if "torch" in sys.modules
@@ -7273,6 +7277,8 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                     _cleanup_vram_if_tight()
 
         elif ACTIVE_BACKEND in ("cosyvoice3", "cosyvoice"):
+            if instruct and str(instruct).strip():
+                _meta_warn("CosyVoice zero-shot mode ignores delivery style instruct prompts.")
             lang_prefix = language.split("-")[0]
             if tmp_path and cleaned_transcript:
                 gen = _tts_model.inference_zero_shot(
@@ -7294,6 +7300,8 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
         elif ACTIVE_BACKEND == "f5tts":
             if tmp_path and not (cleaned_transcript or "").strip():
                 _meta_warn("F5-TTS works best with an exact reference_transcript; empty transcript may reduce clone fidelity.")
+            if instruct and str(instruct).strip():
+                _meta_warn("F5-TTS ignores delivery style instruct prompts.")
             kw = {"gen_text": text, "speed": speed, "nfe_step": refinement_steps}
             if tmp_path:
                 kw["ref_audio"] = tmp_path
@@ -7330,6 +7338,8 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
         elif ACTIVE_BACKEND == "chatterbox":
             if abs(speed - 1.0) > 1e-3:
                 _meta_warn("Chatterbox does not support speed control; using native pace.")
+            if instruct and str(instruct).strip():
+                _meta_warn("Chatterbox ignores delivery style instruct prompts.")
             kw: Dict[str, Any] = {}
             if tmp_path:
                 kw["audio_prompt_path"] = tmp_path
@@ -7338,6 +7348,10 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
             sr_out = int(getattr(_tts_model, "sr", 24000))
 
         elif ACTIVE_BACKEND == "kitten":
+            if abs(speed - 1.0) > 1e-3:
+                _meta_warn("KittenTTS does not support speed control; using native pace.")
+            if instruct and str(instruct).strip():
+                _meta_warn("KittenTTS ignores delivery style instruct prompts.")
             with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
                 out_wav = tf.name
             try:
@@ -7351,6 +7365,10 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                     os.unlink(out_wav)
 
         elif ACTIVE_BACKEND == "canto":
+            if abs(speed - 1.0) > 1e-3:
+                _meta_warn("Canto-TTS does not support speed control; using native pace.")
+            if instruct and str(instruct).strip():
+                _meta_warn("Canto-TTS ignores delivery style instruct prompts.")
             with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
                 out_wav = tf.name
             try:
@@ -7385,6 +7403,8 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                 prompt_state = _tts_model.get_state_for_audio_prompt(pocket_voice)
             if abs(speed - 1.0) > 1e-3:
                 _meta_warn("Pocket TTS does not support speed control; using native pace.")
+            if instruct and str(instruct).strip():
+                _meta_warn("Pocket TTS ignores delivery style instruct prompts.")
             generated = _tts_model.generate_audio(prompt_state, text)
             if hasattr(generated, "detach"):
                 generated = generated.detach()
@@ -7408,6 +7428,8 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
                 vox_kw["reference_wav_path"] = str(tmp_path)
             if abs(speed - 1.0) > 1e-3:
                 _meta_warn("VoxCPM does not support speed control; using native pace.")
+            if instruct and str(instruct).strip():
+                _meta_warn("VoxCPM ignores delivery style instruct prompts.")
             wav = _tts_model.generate(**vox_kw)
             audio_f32 = _extract_audio_array(wav)
             sr_out = int(

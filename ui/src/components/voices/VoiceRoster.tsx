@@ -26,6 +26,7 @@ interface VoiceRosterProps {
   availableLanguages: string[];
   sortBy: VoiceSortMode;
   onSortByChange: (s: VoiceSortMode) => void;
+  simpleMode?: boolean;
 }
 
 const SORT_OPTIONS: StudioSelectOption<VoiceSortMode>[] = [
@@ -56,6 +57,7 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
   availableLanguages,
   sortBy,
   onSortByChange,
+  simpleMode = false,
 }) => {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -84,35 +86,47 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
           <span>Clone voice</span>
         </button>
 
-        <div className="grid grid-cols-3 gap-1 text-2xs">
+        {simpleMode ? (
           <button
             type="button"
             onClick={onOpenDesign}
-            className="vf-btn h-7 px-1.5 justify-center text-2xs"
+            className="vf-btn w-full h-7 px-2 justify-center text-2xs"
             title="Design synthetic voice from prompt"
           >
             <SlidersHorizontal className="w-3 h-3 text-content-muted shrink-0" />
-            <span>Design</span>
+            <span>Design a voice</span>
           </button>
-          <button
-            type="button"
-            onClick={onOpenBlend}
-            className="vf-btn h-7 px-1.5 justify-center text-2xs"
-            title="Blend two voice profiles"
-          >
-            <ArrowRightLeft className="w-3 h-3 text-content-muted shrink-0" />
-            <span>Blend</span>
-          </button>
-          <button
-            type="button"
-            onClick={onTriggerImport}
-            className="vf-btn h-7 px-1.5 justify-center text-2xs"
-            title="Import .voxpersona bundle"
-          >
-            <FolderDown className="w-3 h-3 text-content-muted shrink-0" />
-            <span>Import</span>
-          </button>
-        </div>
+        ) : (
+          <div className="grid grid-cols-3 gap-1 text-2xs">
+            <button
+              type="button"
+              onClick={onOpenDesign}
+              className="vf-btn h-7 px-1.5 justify-center text-2xs"
+              title="Design synthetic voice from prompt"
+            >
+              <SlidersHorizontal className="w-3 h-3 text-content-muted shrink-0" />
+              <span>Design</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenBlend}
+              className="vf-btn h-7 px-1.5 justify-center text-2xs"
+              title="Blend two voice profiles"
+            >
+              <ArrowRightLeft className="w-3 h-3 text-content-muted shrink-0" />
+              <span>Blend</span>
+            </button>
+            <button
+              type="button"
+              onClick={onTriggerImport}
+              className="vf-btn h-7 px-1.5 justify-center text-2xs"
+              title="Import .voxpersona bundle"
+            >
+              <FolderDown className="w-3 h-3 text-content-muted shrink-0" />
+              <span>Import</span>
+            </button>
+          </div>
+        )}
 
         <div className="relative">
           <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-content-muted pointer-events-none" />
@@ -150,24 +164,26 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
           ))}
         </div>
 
-        <div className="grid grid-cols-2 gap-1.5">
-          <StudioSelect
-            aria-label="Filter voices by language"
-            value={langFilter}
-            onChange={onLangFilterChange}
-            options={langOptions}
-            size="sm"
-            searchPlaceholder="Code e.g. ml-IN"
-          />
-          <StudioSelect
-            aria-label="Sort voices"
-            value={sortBy}
-            onChange={onSortByChange}
-            options={SORT_OPTIONS}
-            searchable={false}
-            size="sm"
-          />
-        </div>
+        {!simpleMode && (
+          <div className="grid grid-cols-2 gap-1.5">
+            <StudioSelect
+              aria-label="Filter voices by language"
+              value={langFilter}
+              onChange={onLangFilterChange}
+              options={langOptions}
+              size="sm"
+              searchPlaceholder="Code e.g. ml-IN"
+            />
+            <StudioSelect
+              aria-label="Sort voices"
+              value={sortBy}
+              onChange={onSortByChange}
+              options={SORT_OPTIONS}
+              searchable={false}
+              size="sm"
+            />
+          </div>
+        )}
       </div>
 
       <div
