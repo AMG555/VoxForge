@@ -108,6 +108,19 @@ export function getSidecarBackendCapabilities(backendLabel?: string | null): Sid
       numStepNote: 'Pocket TTS uses a fixed inference schedule.',
     };
   }
+  if (raw.includes('qwen3_tts') || raw.includes('qwen3-tts')) {
+    return {
+      backend: 'qwen3_tts',
+      supportsSpeed: false,
+      supportsInstruct: false,
+      supportsNumStep: false,
+      numStepMax: 64,
+      supportsSplitSentences: true,
+      speedNote: 'Qwen3-TTS Base uses its native speaking pace.',
+      instructNote: 'Qwen3-TTS Base ignores delivery style text prompts.',
+      numStepNote: 'Qwen3-TTS Base uses a fixed inference schedule.',
+    };
+  }
   if (raw.includes('voxcpm')) {
     return {
       backend: 'voxcpm',

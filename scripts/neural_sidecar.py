@@ -226,6 +226,7 @@ _CLONING_CAPABLE_BACKENDS = {
     "cosyvoice",
     "f5tts",
     "voxcpm",
+    "qwen3_tts",
 }
 
 
@@ -1223,6 +1224,7 @@ def _available_backends() -> Dict[str, bool]:
             ("canto", "canto_tts"),
             ("pocket", "pocket_tts"),
             ("voxcpm", "voxcpm"),
+            ("qwen3_tts", "qwen_tts"),
             ("whisper", "whisper"),
             ("faster_whisper", "faster_whisper"),
             ("demucs", "demucs"),
@@ -5187,6 +5189,95 @@ def _load_voxcpm(device: str) -> bool:
         return False
 
 
+_QWEN3_TTS_LANG_MAP = {
+    "zh": "Chinese",
+    "cmn": "Chinese",
+    "en": "English",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "de": "German",
+    "fr": "French",
+    "ru": "Russian",
+    "pt": "Portuguese",
+    "es": "Spanish",
+    "it": "Italian",
+}
+
+
+def _resolve_qwen3_tts_language(code: str) -> Optional[str]:
+    prefix = (code or "").strip().lower().split("-")[0].split("_")[0]
+    return _QWEN3_TTS_LANG_MAP.get(prefix)
+
+
+def _load_qwen3_tts(device: str) -> bool:
+    """Load Apache-2.0 Qwen3-TTS in an isolated environment (transformers==4.57.3)."""
+    global _tts_model, ACTIVE_BACKEND, ACTIVE_DEVICE, _ACTIVE_MODEL_TAG, _LOAD_ERROR
+    try:
+        from qwen_tts import Qwen3TTSModel
+
+        repo = (
+            os.environ.get("QWEN3_TTS_MODEL", "Qwen/Qwen3-TTS-12Hz-0.6B-Base").strip()
+            or "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
+        )
+        torch_mod = sys.modules.get("torch")
+        if torch_mod is None:
+            import torch as torch_mod  # type: ignore
+
+        if device == "cuda":
+            device_map = "cuda:0"
+            dtype = getattr(torch_mod, "bfloat16", getattr(torch_mod, "float16", None))
+            if hasattr(torch_mod, "cuda") and torch_mod.cuda.is_available():
+                is_bf16 = getattr(torch_mod.cuda, "is_bf16_supported", lambda: False)()
+                if not is_bf16:
+                    dtype = torch_mod.float16
+        elif device == "mps":
+            device_map = "mps"
+            dtype = torch_mod.float16
+        else:
+            device_map = "cpu"
+            dtype = torch_mod.float32
+
+        resolved_local_dir: Optional[str] = None
+        if not _is_local_model_path(repo):
+            resolved_local_dir = _materialize_hf_snapshot_without_symlinks(repo)
+        load_target = resolved_local_dir or repo
+
+        kwargs: Dict[str, Any] = {"device_map": device_map}
+        if dtype is not None:
+            kwargs["dtype"] = dtype
+
+        log.info("Loading Qwen3-TTS (%s) on %s...", repo, device_map)
+        try:
+            model = Qwen3TTSModel.from_pretrained(load_target, **kwargs)
+        except Exception as q_exc:
+            if (
+                not resolved_local_dir
+                and not _is_local_model_path(repo)
+                and (
+                    _is_untrusted_mount_point_error(q_exc)
+                    or _is_incomplete_weight_error(str(q_exc))
+                )
+            ):
+                resolved_local_dir = _materialize_hf_snapshot_without_symlinks(repo)
+                if resolved_local_dir:
+                    model = Qwen3TTSModel.from_pretrained(resolved_local_dir, **kwargs)
+                else:
+                    raise
+            else:
+                raise
+
+        _tts_model = model
+        ACTIVE_BACKEND = "qwen3_tts"
+        ACTIVE_DEVICE = device
+        _ACTIVE_MODEL_TAG = f"qwen3_tts:{repo}"
+        _LOAD_ERROR = None
+        log.info("Qwen3-TTS loaded (%s)", device)
+        return True
+    except Exception as exc:
+        log.debug("Qwen3-TTS unavailable: %s", exc)
+        return False
+
+
 def load_backend(preferred: Optional[str] = None) -> bool:
     global ACTIVE_BACKEND, ACTIVE_DEVICE, _DEVICE_FALLBACK_REASON, _LOAD_ERROR, _tts_model
     global _ACTIVE_MODEL_TAG, _POCKET_CLONING
@@ -5216,6 +5307,7 @@ def load_backend(preferred: Optional[str] = None) -> bool:
         "canto": _load_canto,
         "pocket": _load_pocket,
         "voxcpm": _load_voxcpm,
+        "qwen3_tts": _load_qwen3_tts,
     }
     for name in order:
         loader = loaders.get(name)
@@ -7419,6 +7511,53 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
             audio_f32 = sanitize_audio(arr.reshape(-1))
             sr_out = int(getattr(_tts_model, "sample_rate", 24000))
 
+        elif ACTIVE_BACKEND == "qwen3_tts":
+            if abs(speed - 1.0) > 1e-3:
+                _meta_warn("Qwen3-TTS Base does not support speed control; using native pace.")
+            if instruct and str(instruct).strip():
+                _meta_warn("Qwen3-TTS Base ignores delivery style instruct prompts.")
+            if not tmp_path:
+                raise ValueError(
+                    "Qwen3-TTS Base requires reference_audio for zero-shot voice cloning."
+                )
+            if not (cleaned_transcript or "").strip():
+                _meta_warn(
+                    "Qwen3-TTS Base works best with an exact reference_transcript for the reference clip."
+                )
+            q_lang = _resolve_qwen3_tts_language(language)
+            if q_lang is None:
+                _meta_warn(
+                    f"Language '{language}' is outside Qwen3-TTS Base's 10 core languages "
+                    "(zh/en/ja/ko/de/fr/ru/pt/es/it); using 'Auto'. Use OmniVoice for Malayalam/Indic."
+                )
+                q_lang = "Auto"
+            infer_ctx = (
+                sys.modules["torch"].inference_mode()
+                if "torch" in sys.modules
+                else contextlib.nullcontext()
+            )
+            sr_out = 24000
+            with infer_ctx:
+                text_chunks = split_text_for_inference(
+                    text, max_chars=240, per_sentence=split_sentences, min_chars=12
+                )
+                chunk_waves: List[np.ndarray] = []
+                for chunk_txt in text_chunks or [text]:
+                    wavs, chunk_sr = _tts_model.generate_voice_clone(
+                        text=chunk_txt,
+                        language=q_lang,
+                        ref_audio=tmp_path,
+                        ref_text=cleaned_transcript or "",
+                    )
+                    sr_out = int(chunk_sr or sr_out)
+                    first_wav = wavs[0] if isinstance(wavs, (list, tuple)) and wavs else wavs
+                    chunk_waves.append(_extract_audio_array(first_wav))
+                audio_f32 = _stitch_audio_chunks(
+                    chunk_waves, sample_rate=sr_out, pause_ms=sentence_pause_ms
+                )
+                if len(chunk_waves) > 1:
+                    _cleanup_vram_if_tight()
+
         elif ACTIVE_BACKEND == "voxcpm":
             vox_kw: Dict[str, Any] = {
                 "text": text,
@@ -7716,7 +7855,7 @@ def main():
     parser = argparse.ArgumentParser(description="VoxForge Neural Sidecar")
     parser.add_argument(
         "--backend",
-        choices=["omnivoice", "indicf5", "chatterbox", "cosyvoice", "cosyvoice3", "f5tts", "kokoro", "kitten", "canto", "pocket", "voxcpm"],
+        choices=["omnivoice", "indicf5", "chatterbox", "cosyvoice", "cosyvoice3", "f5tts", "kokoro", "kitten", "canto", "pocket", "voxcpm", "qwen3_tts"],
         default=None,
     )
     parser.add_argument(

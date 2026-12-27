@@ -59,6 +59,12 @@ test('getSidecarBackendCapabilities accurately reflects backend parameter suppor
   const chatter = getSidecarBackendCapabilities('chatterbox');
   assert.equal(chatter.supportsSpeed, false);
   assert.equal(chatter.supportsNumStep, false);
+
+  const qwen3 = getSidecarBackendCapabilities('qwen3_tts');
+  assert.equal(qwen3.supportsSpeed, false);
+  assert.equal(qwen3.supportsInstruct, false);
+  assert.equal(qwen3.supportsNumStep, false);
+  assert.equal(qwen3.supportsSplitSentences, true);
 });
 
 test('getLicenseChipInfo returns VoiceStudio-style concise commercial badges', async () => {

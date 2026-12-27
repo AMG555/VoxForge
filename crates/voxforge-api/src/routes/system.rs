@@ -1863,9 +1863,10 @@ pub fn resolve_sidecar_launch_args(
             | "canto"
             | "pocket"
             | "voxcpm"
+            | "qwen3_tts"
     ) {
         return Err(format!(
-            "Unsupported sidecar backend '{chosen_backend}'. Allowed: auto, omnivoice, indicf5, cosyvoice, f5tts, kokoro, chatterbox, kitten, canto, pocket, voxcpm."
+            "Unsupported sidecar backend '{chosen_backend}'. Allowed: auto, omnivoice, indicf5, cosyvoice, f5tts, kokoro, chatterbox, kitten, canto, pocket, voxcpm, qwen3_tts."
         ));
     }
 

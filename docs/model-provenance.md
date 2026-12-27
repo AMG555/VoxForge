@@ -20,7 +20,7 @@ upstream model card declares, and the exact SHA-256 digest VoxForge pins.
   is checked before any transfer, so a tampered catalogue entry cannot redirect
   an install to an arbitrary origin.
 - Set `VOXFORGE_REQUIRE_MODEL_CHECKSUMS=1` to fail closed on any entry without a
-  pinned digest. All curated entries are pinned as of `v0.14.16`.
+  pinned digest. All curated entries are pinned as of `v0.14.17`.
 - A digest pins **bytes, not intent**. If an upstream repository re-uploads a
   file, the install fails loudly instead of accepting the new bytes; update the
   pin deliberately and re-run the catalogue tests.
@@ -31,14 +31,16 @@ The catalogue carries a `license_risk` classification (`permissive`,
 `restricted`, or `unknown`; missing metadata defaults to `unknown`):
 
 - **Permissive** models install directly (`piper-*`, `kokoro-v0_19`,
-  `whisper-*`, `silero-vad`, `pocket-tts`, `voxcpm2`, `sherpa-onnx-asr`,
-  `chatterbox-*`, `canto-tts-nano`).
+  `whisper-*`, `silero-vad`, `pocket-tts`, `voxcpm2`, `qwen3-tts-0_6b-base`,
+  `qwen3-tts-1_7b-base`, `sherpa-onnx-asr`, `chatterbox-*`, `canto-tts-nano`).
 - **Restricted / unknown** models — `omnivoice-base` (CC-BY-NC weights),
   `supertonic-3` (OpenRAIL-M), `indextts-2_5` (no declared licence),
   `kitten-tts-2` (Stellon Labs Community License), `f5-tts-v1`
   (CC-BY-NC-4.0), and `indicf5-indic` (unverified community mirror) — are never
-  downloaded or bundled silently. The unsupported `qwen3-tts-base` catalog entry
-  has been removed; VoxForge's Studio Engine does not download those weights.
+  downloaded or bundled silently. The legacy `qwen3-tts-base` placeholder entry
+  was replaced with real opt-in isolated-environment entries
+  `qwen3-tts-0_6b-base` and `qwen3-tts-1_7b-base` (Apache-2.0; `qwen-tts==0.1.1`
+  pins `transformers==4.57.3`, conflicting with OmniVoice's `>=5.3.0`).
 
 Restricted and unknown entries require an explicit acknowledgment everywhere:
 
@@ -110,6 +112,8 @@ are the labels the upstream model cards declare; they are not a legal review.
 | `indicf5-indic` | `Aditya02/IndicF5` | **Unknown** (unverified community mirror) | Upstream `AI4Bharat/IndicF5` is MIT and gated. Sidecar-owned inline F5/Vocos runtime loads pinned data files only (never mirror Python code); opt-in via `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1`; default repo pinned to commit `2e5d2a01831de19cad0255fb4ce89e0fcd2c377e` and Vocos to `charactr/vocos-mel-24khz@0feb3fdd929bcd6649e0e7c5a688cf7dd012ef21`. |
 | `pocket-tts` | `kyutai/pocket-tts-without-voice-cloning` | CC-BY-4.0 (weights) / MIT (code) | Non-gated English weights; preset voices only. Reference cloning needs gated `kyutai/pocket-tts` weights + Hugging Face auth. |
 | `voxcpm2` | `openbmb/VoxCPM2` | Apache-2.0 | Optional isolated Python 3.10–3.12 + CUDA 12+ backend; main `model.safetensors` pinned here, upstream runtime also fetches `audiovae.pth` and tokenizer files. |
+| `qwen3-tts-0_6b-base` | `Qwen/Qwen3-TTS-12Hz-0.6B-Base` | Apache-2.0 | Optional isolated Python env (`qwen-tts==0.1.1`, `transformers==4.57.3`); fits ~4 GB VRAM across 10 core languages (no native Malayalam/Indic). |
+| `qwen3-tts-1_7b-base` | `Qwen/Qwen3-TTS-12Hz-1.7B-Base` | Apache-2.0 | Optional isolated Python env (`qwen-tts==0.1.1`, `transformers==4.57.3`); higher-fidelity 6–8 GB+ VRAM cloning across 10 core languages (no native Malayalam/Indic). |
 | `supertonic-3` | `Supertone/supertonic` | OpenRAIL-M (weights) / MIT (sample code) | OpenRAIL use restrictions apply. |
 | `indextts-2_5` | `IndexTeam/IndexTTS-2` | Upstream terms (no licence declared) | No licence tag on the model card; treat as all-rights-reserved until clarified. |
 | `sherpa-onnx-asr` | `csukuangfj/sherpa-onnx-whisper-tiny.en` | Apache-2.0 (sherpa-onnx) / MIT (upstream Whisper) | `tiny.en-encoder.int8.onnx`. |
@@ -119,7 +123,7 @@ are the labels the upstream model cards declare; they are not a legal review.
 | `canto-tts-nano` | `typangaa/canto-tts-nano` | Apache-2.0 | Compact Cantonese ONNX weights. |
 | `f5-tts-v1` | `SWivid/F5-TTS` | CC-BY-NC-4.0 | **Non-commercial weights.** |
 
-## Pinned checksums (`v0.14.16`)
+## Pinned checksums (`v0.14.17`)
 
 ```text
 piper-en-lessac-medium  5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f

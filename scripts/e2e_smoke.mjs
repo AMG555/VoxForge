@@ -61,6 +61,11 @@ async function main() {
     await page.getByRole('button', { name: 'Catalog' }).click();
     await page.getByText(/Model Catalog/i).first().waitFor({ timeout: 10000 });
 
+    // Simple mode is default: expand "More tools" to reach Infrastructure diagnostics
+    const moreToolsBtn = page.getByRole('button', { name: 'More tools' });
+    if (await moreToolsBtn.isVisible().catch(() => false)) {
+      await moreToolsBtn.click();
+    }
     await page.getByRole('button', { name: 'Hardware' }).click();
     await page.getByText(/Hardware Capability Profile/i).waitFor({ timeout: 10000 });
 

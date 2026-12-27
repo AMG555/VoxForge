@@ -1078,7 +1078,7 @@ export const api = {
   },
 
   async startSidecar(
-    backend: 'auto' | 'omnivoice' | 'indicf5' | 'chatterbox' | 'cosyvoice' | 'f5tts' | 'kokoro' | 'kitten' | 'canto' | 'pocket' | 'voxcpm' = 'auto',
+    backend: 'auto' | 'omnivoice' | 'indicf5' | 'chatterbox' | 'cosyvoice' | 'f5tts' | 'kokoro' | 'kitten' | 'canto' | 'pocket' | 'voxcpm' | 'qwen3_tts' = 'auto',
     port?: number,
     options?: { acknowledgeLicense?: boolean; restart?: boolean }
   ): Promise<{

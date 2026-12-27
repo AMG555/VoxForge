@@ -6,6 +6,20 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.17] — 2026-12-27
+
+### Added
+- **Isolated Apache-2.0 Qwen3-TTS support** (`neural_sidecar.py`, `system.rs`, `store.rs`, `engineMetadata.ts`, `api.ts`, `docs/model-provenance.md`):
+  - Added optional `qwen3_tts` zero-shot cloning backend (`Qwen3TTSModel.generate_voice_clone`) in `neural_sidecar.py` with Windows symlink-free materialization, 10-language mapping (`zh/en/ja/ko/de/fr/ru/pt/es/it`), sentence splitting, and explicit warnings on unsupported `speed`, `instruct`, missing `reference_transcript`, and non-core languages (explicitly **not** added to `auto` order so existing OmniVoice users are unaffected).
+  - Allowed `qwen3_tts` in `POST /v1/system/sidecar/start` and `startSidecar()` TypeScript types.
+  - Added commercial-safe **Apache-2.0** (`Commercial OK`) Catalog entries `qwen3-tts-0_6b-base` (`1,745 MB`, ~4 GB VRAM) and `qwen3-tts-1_7b-base` (`3,679 MB`, ~6–8 GB VRAM) with pinned SHA-256 digests and `isolated_python_sidecar` requirement (excluded from `max_setup` because `qwen-tts==0.1.1` pins `transformers==4.57.3`, conflicting with OmniVoice `>=5.3.0`).
+  - Added `test_qwen3_tts_backend_load_and_synthesize` (`127` pytest tests passing) and catalog isolation/license assertions.
+
+### Changed
+- Version `0.14.17` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.16] — 2026-12-27
 
 ### Added

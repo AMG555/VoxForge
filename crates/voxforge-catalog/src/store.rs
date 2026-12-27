@@ -495,6 +495,89 @@ impl ModelCatalogStore {
                 installed_source: None,
             },
             CatalogItem {
+                id: "qwen3-tts-0_6b-base".to_string(),
+                name: "Qwen3-TTS 12Hz 0.6B Base (Commercial OK)".to_string(),
+                description: "Apache-2.0 Alibaba Qwen3-TTS 0.6B zero-shot voice cloning model covering 10 major languages; fits 4 GB GPUs in an isolated Python environment (Qwen/Qwen3-TTS-12Hz-0.6B-Base).".to_string(),
+                model_type: ModelType::Tts,
+                format: ModelFormat::Safetensors,
+                size_bytes: 1745 * 1024 * 1024,
+                sha256: "180b3b10eb1c9f1b4db7806d5475bae3071c0243c299d49926bab1da3b6946f6".to_string(),
+                download_url: "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base/resolve/main/model.safetensors".to_string(),
+                docs_url: "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base".to_string(),
+                license: "Apache-2.0".to_string(),
+                license_risk: LicenseRisk::Permissive,
+                license_url: "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base".to_string(),
+                pros: vec![
+                    "Commercial-safe Apache-2.0 weights and code".to_string(),
+                    "Fits ~4 GB VRAM GPUs cleanly with zero-shot cloning across 10 core languages".to_string(),
+                ],
+                cons: vec![
+                    "Requires isolated Python env (`qwen-tts==0.1.1` pins `transformers==4.57.3`, conflicting with OmniVoice `>=5.3.0`)".to_string(),
+                    "No native Malayalam/Indic support — use OmniVoice for Indic & 600+ languages".to_string(),
+                ],
+                best_for: vec![
+                    "Commercial-safe voice cloning on 4 GB+ GPUs (en/zh/ja/ko/de/fr/ru/pt/es/it)".to_string(),
+                    "Teams wanting Apache-2.0 alternative to CC-BY-NC OmniVoice".to_string(),
+                ],
+                min_ram_mb: 4096,
+                min_vram_mb: 4096,
+                requires_gpu: false,
+                runtime_requirement: "isolated_python_sidecar".to_string(),
+                supported_languages: vec![
+                    "zh".to_string(), "en".to_string(), "ja".to_string(), "ko".to_string(), "de".to_string(),
+                    "fr".to_string(), "ru".to_string(), "pt".to_string(), "es".to_string(), "it".to_string(),
+                ],
+                quality_tier: QualityTier::HighQuality,
+                quality_rank: 89,
+                status: ModelStatus::Available,
+                installed_at: None,
+                local_path: None,
+                system_fit: None,
+                installed_source: None,
+            },
+            CatalogItem {
+                id: "qwen3-tts-1_7b-base".to_string(),
+                name: "Qwen3-TTS 12Hz 1.7B Base (Commercial OK)".to_string(),
+                description: "Apache-2.0 Alibaba Qwen3-TTS 1.7B flagship zero-shot voice cloning model covering 10 major languages; recommended for 6–8 GB+ GPUs in an isolated Python environment (Qwen/Qwen3-TTS-12Hz-1.7B-Base).".to_string(),
+                model_type: ModelType::Tts,
+                format: ModelFormat::Safetensors,
+                size_bytes: 3679 * 1024 * 1024,
+                sha256: "38fc7fc51c5e776e840414b6fd443962e9411b9654888fd7913e4da643cb857c".to_string(),
+                download_url: "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base/resolve/main/model.safetensors".to_string(),
+                docs_url: "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base".to_string(),
+                license: "Apache-2.0".to_string(),
+                license_risk: LicenseRisk::Permissive,
+                license_url: "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base".to_string(),
+                pros: vec![
+                    "Commercial-safe Apache-2.0 weights and code".to_string(),
+                    "Higher cloning fidelity and prosody stability across 10 core languages".to_string(),
+                ],
+                cons: vec![
+                    "Heavy 3.7 GB weights; prefers 6–8 GB+ CUDA/MPS VRAM".to_string(),
+                    "Requires isolated Python env (`qwen-tts==0.1.1` pins `transformers==4.57.3`, conflicting with OmniVoice `>=5.3.0`)".to_string(),
+                    "No native Malayalam/Indic support — use OmniVoice for Indic & 600+ languages".to_string(),
+                ],
+                best_for: vec![
+                    "Commercial client voice cloning on workstation GPUs (en/zh/ja/ko/de/fr/ru/pt/es/it)".to_string(),
+                    "High-similarity English, European, and CJK narration".to_string(),
+                ],
+                min_ram_mb: 8192,
+                min_vram_mb: 6144,
+                requires_gpu: true,
+                runtime_requirement: "isolated_python_sidecar".to_string(),
+                supported_languages: vec![
+                    "zh".to_string(), "en".to_string(), "ja".to_string(), "ko".to_string(), "de".to_string(),
+                    "fr".to_string(), "ru".to_string(), "pt".to_string(), "es".to_string(), "it".to_string(),
+                ],
+                quality_tier: QualityTier::StudioFlagship,
+                quality_rank: 93,
+                status: ModelStatus::Available,
+                installed_at: None,
+                local_path: None,
+                system_fit: None,
+                installed_source: None,
+            },
+            CatalogItem {
                 id: "voxcpm2".to_string(),
                 name: "VoxCPM2 Tokenizer-Free Multilingual TTS".to_string(),
                 description: "OpenBMB VoxCPM2 end-to-end tokenizer-free speech synthesis and zero-shot voice cloning model with 44.1 kHz output (openbmb/VoxCPM2, Apache-2.0).".to_string(),
@@ -2258,8 +2341,17 @@ mod tests {
             !ids.contains(&"voxcpm2"),
             "isolated-runtime models must stay explicit installs, got plan: {ids:?}"
         );
+        assert!(!ids.contains(&"qwen3-tts-0_6b-base"));
+        assert!(!ids.contains(&"qwen3-tts-1_7b-base"));
         let voxcpm = store.get("voxcpm2").await.unwrap();
         assert_eq!(voxcpm.runtime_requirement, "isolated_python_sidecar");
+        for qid in ["qwen3-tts-0_6b-base", "qwen3-tts-1_7b-base"] {
+            let item = store.get(qid).await.unwrap();
+            assert_eq!(item.runtime_requirement, "isolated_python_sidecar");
+            assert_eq!(item.license_risk, LicenseRisk::Permissive);
+            assert_eq!(item.license, "Apache-2.0");
+            assert_eq!(item.sha256.len(), 64);
+        }
     }
 
     fn missing_model_ids_for_test(plan: &crate::max_setup::MaxSetupPlan) -> Vec<String> {

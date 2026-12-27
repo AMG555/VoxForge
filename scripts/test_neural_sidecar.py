@@ -3735,3 +3735,70 @@ def test_sidecar_health_exposes_fnv1a_script_hash_and_whisper_contour():
     rms_after = float(sidecar.np.sqrt(sidecar.np.mean(whispered * whispered)))
     assert whispered.shape == tone.shape
     assert rms_after < rms_before * 0.65
+
+
+def test_qwen3_tts_backend_load_and_synthesize(monkeypatch, tmp_path):
+    q_dir = tmp_path / "qwen3_resolved"
+    q_dir.mkdir()
+    load_calls = []
+    gen_calls = []
+
+    class _FakeQwen3Model:
+        @staticmethod
+        def from_pretrained(repo, **kwargs):
+            load_calls.append((repo, kwargs))
+            return _FakeQwen3Model()
+
+        def generate_voice_clone(self, *, text, language, ref_audio, ref_text):
+            gen_calls.append((text, language, bool(ref_audio), ref_text))
+            return ([_make_tone(220.0, 0.35, 24000, amp=0.4)], 24000)
+
+    fake_torch = types.SimpleNamespace(
+        bfloat16="bf16",
+        float16="fp16",
+        float32="fp32",
+        inference_mode=lambda: contextlib.nullcontext(),
+        cuda=types.SimpleNamespace(is_available=lambda: False, is_bf16_supported=lambda: False),
+    )
+    monkeypatch.setitem(sys.modules, "qwen_tts", types.SimpleNamespace(Qwen3TTSModel=_FakeQwen3Model))
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setattr(
+        sidecar,
+        "_materialize_hf_snapshot_without_symlinks",
+        lambda repo, _rev=None: str(q_dir) if "Qwen3-TTS" in repo else None,
+    )
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", None)
+    monkeypatch.setattr(sidecar, "_tts_model", None)
+    assert sidecar._load_qwen3_tts("cpu") is True
+    assert sidecar.ACTIVE_BACKEND == "qwen3_tts"
+    assert sidecar._is_cloning_capable("qwen3_tts") is True
+    assert load_calls[0][0] == str(q_dir)
+
+    # Create a real short WAV reference clip
+    ref_wav_path = tmp_path / "ref.wav"
+    ref_bytes = sidecar.encode_wav(_make_tone(180.0, 2.0, 24000, amp=0.4), sample_rate=24000, bit_depth=16)
+    ref_wav_path.write_bytes(ref_bytes)
+
+    wav_bytes, sr = sidecar.synthesize(
+        {
+            "text": "Hello from Qwen3-TTS.",
+            "language": "ml-IN",
+            "reference_audio": base64.b64encode(ref_bytes).decode("ascii"),
+            "reference_transcript": "Sample speaker line.",
+            "speed": 1.25,
+            "instruct": "whisper",
+            "mastering": False,
+        }
+    )
+    assert sr == 24000
+    assert wav_bytes[:4] == b"RIFF"
+    assert gen_calls == [("Hello from Qwen3-TTS.", "Auto", True, "Sample speaker line.")]
+    warnings = " | ".join(sidecar._LAST_SYNTH_META["warnings"])
+    assert "speed control" in warnings
+    assert "instruct prompts" in warnings
+    assert "outside Qwen3-TTS Base's 10 core languages" in warnings
+
+    assert sidecar._resolve_qwen3_tts_language("en-US") == "English"
+    assert sidecar._resolve_qwen3_tts_language("zh-CN") == "Chinese"
+    assert sidecar._resolve_qwen3_tts_language("ml-IN") is None
+
