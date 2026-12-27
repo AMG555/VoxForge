@@ -398,8 +398,8 @@ export const Navigation: React.FC<NavigationProps> = ({
               }
               aria-label={
                 updateInfo?.update_available && updateInfo.latest_version
-                  ? `Software updates: v${updateInfo.latest_version} available`
-                  : `Software updates: v${updateInfo?.current_version || __APP_VERSION__}`
+                  ? `Update to v${updateInfo.latest_version} — Software Updates`
+                  : `Updates: Software Updates (v${updateInfo?.current_version || __APP_VERSION__})`
               }
             >
               <span className="flex items-center gap-2.5 min-w-0">
