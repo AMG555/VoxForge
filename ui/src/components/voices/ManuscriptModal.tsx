@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, BookOpen, FileText, Upload, Clock, Hash, CheckCircle2, ArrowRight, Copy } from 'lucide-react';
+import { X, BookOpen, FileText, Upload, Clock, Hash, CheckCircle2, ArrowRight, Download } from 'lucide-react';
 import { api, isAbortError } from '../../services/api';
+import { downloadBlob } from '../../utils/studioHelpers';
+import { manuscriptManifestFilename } from '../../utils/voiceToolHelpers';
 
 interface ManuscriptModalProps {
   isOpen: boolean;
@@ -34,7 +36,7 @@ export const ManuscriptModal: React.FC<ManuscriptModalProps> = ({ isOpen, onClos
   const [parsing, setParsing] = useState<boolean>(false);
   const [result, setResult] = useState<ManuscriptResult | null>(null);
   const [error, setError] = useState<string>('');
-  const [copiedHash, setCopiedHash] = useState<string>('');
+  const [manifestDownloaded, setManifestDownloaded] = useState<boolean>(false);
   const [isReadingFile, setIsReadingFile] = useState<boolean>(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const parseAbortRef = useRef<AbortController | null>(null);
@@ -156,6 +158,7 @@ export const ManuscriptModal: React.FC<ManuscriptModalProps> = ({ isOpen, onClos
       }
       setText(content);
       setResult(null);
+      setManifestDownloaded(false);
     } catch (err: any) {
       if (isAbortError(err) || !mountedRef.current || uploadSeqRef.current !== token) return;
       setError(err?.message || 'Failed to read the selected file.');
@@ -195,6 +198,8 @@ export const ManuscriptModal: React.FC<ManuscriptModalProps> = ({ isOpen, onClos
           content_hash: ch.content_hash || ch.sha256_hash || '',
         };
       });
+      setError('');
+      setManifestDownloaded(false);
       setResult({
         ...res,
         total_words: res.total_words ?? chapters.reduce((acc, c) => acc + (c.word_count || 0), 0),
@@ -216,21 +221,17 @@ export const ManuscriptModal: React.FC<ManuscriptModalProps> = ({ isOpen, onClos
     closeModal();
   };
 
-  const handleCopyJson = async () => {
+  const handleExportJson = () => {
     if (!result) return;
     try {
-      if (!navigator.clipboard?.writeText) {
-        throw new Error('Clipboard API unavailable');
-      }
-      await navigator.clipboard.writeText(JSON.stringify(result, null, 2));
-      if (!mountedRef.current) return;
-      setCopiedHash('manifest');
-      setTimeout(() => {
-        if (mountedRef.current) setCopiedHash('');
-      }, 2000);
+      const blob = new Blob([JSON.stringify(result, null, 2)], {
+        type: 'application/json',
+      });
+      downloadBlob(blob, manuscriptManifestFilename(result.title));
+      setError('');
+      setManifestDownloaded(true);
     } catch (err: any) {
-      if (!mountedRef.current) return;
-      setError(`Copy failed: ${err?.message || 'clipboard unavailable'}. Select and copy manually.`);
+      setError(`Manifest export failed: ${err?.message || 'download unavailable'}`);
     }
   };
 
@@ -298,7 +299,12 @@ Across the glass observation pane, the audio visualizer oscillated with eerie sy
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setText(sampleMarkdown)}
+                  onClick={() => {
+                    setText(sampleMarkdown);
+                    setResult(null);
+                    setManifestDownloaded(false);
+                    setError('');
+                  }}
                   className="text-2xs font-mono text-content-secondary hover:text-content hover:underline"
                 >
                   Load Sample
@@ -323,7 +329,11 @@ Across the glass observation pane, the audio visualizer oscillated with eerie sy
             <textarea
               rows={8}
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => {
+                setText(e.target.value);
+                setResult(null);
+                setManifestDownloaded(false);
+              }}
               placeholder="# Book Title&#10;&#10;## Chapter 1: The Beginning&#10;Paste your full manuscript here. Headers (# or ##) define chapter boundaries. Paragraphs are automatically chunked if headers are absent."
               className="vf-input w-full h-auto p-3 text-xs font-mono text-content-secondary resize-y leading-relaxed"
             />
@@ -370,17 +380,18 @@ Across the glass observation pane, the audio visualizer oscillated with eerie sy
                     <span className="text-sm font-semibold text-content">{result.title}</span>
                   </div>
                   <button
-                    onClick={handleCopyJson}
+                    type="button"
+                    onClick={handleExportJson}
                     className="flex items-center gap-1 text-2xs font-mono text-content-secondary hover:text-content bg-ink-900 px-2 py-1 rounded border border-line"
                   >
-                    {copiedHash === 'manifest' ? (
+                    {manifestDownloaded ? (
                       <>
                         <CheckCircle2 className="w-3 h-3 text-success" />
-                        <span className="text-success">Copied JSON!</span>
+                        <span className="text-success">Downloaded JSON!</span>
                       </>
                     ) : (
                       <>
-                        <Copy className="w-3 h-3" />
+                        <Download className="w-3 h-3" />
                         <span>Export Manifest JSON</span>
                       </>
                     )}

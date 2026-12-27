@@ -3,6 +3,8 @@ import { X, BookA, Plus, Trash2, CheckCircle2, RefreshCw, Upload, Download, Copy
 import { api } from '../../services/api';
 import { StudioSelect, StudioSwitch } from '../common/StudioControls';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
+import { downloadBlob } from '../../utils/studioHelpers';
+import { formatClipboardError } from '../../utils/voiceToolHelpers';
 
 interface PronunciationModalProps {
   isOpen: boolean;
@@ -187,14 +189,7 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
       const content = await api.exportLexicon(format);
       const type = format === 'pls' ? 'application/pls+xml' : 'application/json';
       const blob = new Blob([content], { type });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `voxforge-lexicon.${format}`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, `voxforge-lexicon.${format}`);
       setIoStatus({ text: `Exported ${entries.length} entries as ${format.toUpperCase()}`, error: false });
     } catch (err: any) {
       setIoStatus({ text: err?.message || 'Export failed', error: true });
@@ -214,7 +209,11 @@ export const PronunciationModal: React.FC<PronunciationModalProps> = ({ isOpen, 
     } catch (err: any) {
       console.warn('Failed to copy lexicon to clipboard:', err);
       setIoStatus({
-        text: `Copy failed: ${err?.message || 'Clipboard unavailable in this context'}. Use Export instead.`,
+        text: formatClipboardError(
+          err,
+          'Clipboard unavailable in this context',
+          'Use Export instead.'
+        ),
         error: true,
       });
     }

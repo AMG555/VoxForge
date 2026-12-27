@@ -15,6 +15,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
+import { formatClipboardError } from '../../utils/voiceToolHelpers';
 
 interface VoiceTipsModalProps {
   isOpen: boolean;
@@ -57,7 +58,13 @@ export const VoiceTipsModal: React.FC<VoiceTipsModalProps> = ({
     } catch (err: any) {
       console.warn('Voice tips copy failed:', err);
       setCopiedIndex(null);
-      setCopyError(`Copy failed: ${err?.message || 'clipboard unavailable'}. Select the text manually.`);
+      setCopyError(
+        formatClipboardError(
+          err,
+          'clipboard unavailable',
+          'Select the text manually.'
+        )
+      );
     }
   };
 

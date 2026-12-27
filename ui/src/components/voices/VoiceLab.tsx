@@ -73,6 +73,7 @@ import {
 import {
   SlangPreset,
 } from '../../services/slangPresets';
+import { downloadBlob } from '../../utils/studioHelpers';
 import {
   CustomVoicePreset,
   PresetService,
@@ -796,7 +797,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   });
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [newPresetName, setNewPresetName] = useState<string>('');
-  const [presetUploadStatus, setPresetUploadStatus] = useState<string | null>(null);
+  const [presetUploadStatus, setPresetUploadStatus] = useState<{
+    text: string;
+    error: boolean;
+  } | null>(null);
+  const presetStatusTimerRef = useRef<number | null>(null);
   const [isDraggingPreset, setIsDraggingPreset] = useState<boolean>(false);
   const presetFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -1010,6 +1015,17 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     }
   };
 
+  const showPresetUploadStatus = (status: { text: string; error: boolean }) => {
+    setPresetUploadStatus(status);
+    if (presetStatusTimerRef.current !== null) {
+      window.clearTimeout(presetStatusTimerRef.current);
+    }
+    presetStatusTimerRef.current = window.setTimeout(() => {
+      setPresetUploadStatus(null);
+      presetStatusTimerRef.current = null;
+    }, status.error ? 8000 : 5000);
+  };
+
   const handleApplyCustomPreset = (preset: CustomVoicePreset) => {
     setActivePresetId(preset.id);
     if (preset.voiceId) {
@@ -1033,8 +1049,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         safeSetStorage('voxforge_studio_pro_mode', 'true');
       }
     }
-    setPresetUploadStatus(`Preset "${preset.name}" loaded and active!`);
-    setTimeout(() => setPresetUploadStatus(null), 4000);
+    showPresetUploadStatus({
+      text: `Preset "${preset.name}" loaded and active!`,
+      error: false,
+    });
   };
 
   const handleSaveCurrentPreset = () => {
@@ -1064,8 +1082,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     setCustomPresets(updated);
     setActivePresetId(newPreset.id);
     setNewPresetName('');
-    setPresetUploadStatus(`Preset "${name}" saved to library!`);
-    setTimeout(() => setPresetUploadStatus(null), 4000);
+    showPresetUploadStatus({
+      text: `Preset "${name}" saved to library!`,
+      error: false,
+    });
   };
 
   const handleDeletePreset = (id: string, e?: React.MouseEvent) => {
@@ -1082,17 +1102,22 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
   const handleFileUpload = async (file: File) => {
     try {
-      setPresetUploadStatus('Parsing preset file...');
+      showPresetUploadStatus({ text: 'Parsing preset file...', error: false });
       const parsedPreset = await PresetService.parsePresetFile(file);
       const updated = PresetService.saveCustomPreset(parsedPreset);
       setCustomPresets(updated);
       handleApplyCustomPreset(parsedPreset);
-      setPresetUploadStatus(`Preset "${parsedPreset.name}" successfully uploaded and activated!`);
+      showPresetUploadStatus({
+        text: `Preset "${parsedPreset.name}" successfully uploaded and activated!`,
+        error: false,
+      });
     } catch (err: any) {
       console.error('Preset upload error:', err);
-      setPresetUploadStatus(`Upload failed: ${err.message || 'Invalid format'}`);
+      showPresetUploadStatus({
+        text: `Upload failed: ${err?.message || 'Invalid format'}`,
+        error: true,
+      });
     }
-    setTimeout(() => setPresetUploadStatus(null), 5000);
   };
 
   const handlePresetFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2919,12 +2944,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       const bundle = await api.exportPersona(voiceId);
       const jsonStr = JSON.stringify(bundle, null, 2);
       const blob = new Blob([jsonStr], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${voiceId}.voxpersona`;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, `${voiceId}.voxpersona`);
     } catch (err: any) {
       flashToast(`Persona export failed: ${err.message || err}`, true);
     }
@@ -3305,7 +3325,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           <div className="flex-1 p-4 lg:p-5 overflow-y-auto vf-scroll">
             <div className="w-full max-w-4xl mx-auto space-y-3.5">
               {refineStatus && (
-                <div className="p-2 rounded-lg bg-well border border-line text-content-secondary text-2xs font-mono">
+                <div
+                  role={refineStatus.startsWith('Refinement failed') ? 'alert' : 'status'}
+                  className={`p-2 rounded-lg bg-well border text-2xs font-mono ${
+                    refineStatus.startsWith('Refinement failed')
+                      ? 'border-danger/30 text-danger'
+                      : 'border-line text-content-secondary'
+                  }`}
+                >
                   {refineStatus}
                 </div>
               )}
@@ -3526,10 +3553,21 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
             <>
 
           {presetUploadStatus && (
-            <div className="p-3 rounded-lg bg-well border border-line text-content-secondary text-xs font-mono flex items-center justify-between animate-in fade-in duration-150">
+            <div
+              role={presetUploadStatus.error ? 'alert' : 'status'}
+              className={`p-3 rounded-lg bg-well border text-xs font-mono flex items-center justify-between animate-in fade-in duration-150 ${
+                presetUploadStatus.error
+                  ? 'border-danger/30 text-danger'
+                  : 'border-line text-content-secondary'
+              }`}
+            >
               <div className="flex items-center space-x-2">
-                <CheckCircle2 className="w-4 h-4 text-content-secondary shrink-0" />
-                <span>{presetUploadStatus}</span>
+                {presetUploadStatus.error ? (
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 text-content-secondary shrink-0" />
+                )}
+                <span>{presetUploadStatus.text}</span>
               </div>
               <button
                 type="button"
