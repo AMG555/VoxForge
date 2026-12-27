@@ -15,6 +15,10 @@ use crate::state::AppState;
 pub struct PipelineExecuteRequest {
     pub pipeline: PipelineDefinition,
     pub input_text: Option<String>,
+    /// Optional base64-encoded WAV (or raw 16-bit PCM) used as the pipeline's
+    /// input audio, enabling ASR / dubbing workflows from the canvas.
+    #[serde(default)]
+    pub input_audio_base64: Option<String>,
 }
 
 pub async fn execute_pipeline(
@@ -55,9 +59,38 @@ pub async fn execute_pipeline(
             return Err((StatusCode::BAD_REQUEST, Json(err)));
         }
     }
-    let wav_bytes = state
+    let input_audio = match payload.input_audio_base64.as_deref().map(str::trim) {
+        Some(raw) if !raw.is_empty() => {
+            if raw.len() > crate::routes::conversion::MAX_AUDIO_PAYLOAD_CHARS {
+                let err = ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/payload-too-large".to_string(),
+                    title: "Input Audio Too Large".to_string(),
+                    status: StatusCode::BAD_REQUEST.as_u16(),
+                    detail: "The 'input_audio_base64' payload exceeds the 32MB limit".to_string(),
+                    instance: "/v1/pipeline/execute".to_string(),
+                };
+                return Err((StatusCode::BAD_REQUEST, Json(err)));
+            }
+            let (samples, sample_rate, _channels) = crate::routes::cloning::decode_b64_to_pcm(raw)
+                .map_err(|detail| {
+                    let err = ProblemDetails {
+                        problem_type: "https://voxforge.org/errors/invalid-audio".to_string(),
+                        title: "Invalid Input Audio".to_string(),
+                        status: StatusCode::BAD_REQUEST.as_u16(),
+                        detail,
+                        instance: "/v1/pipeline/execute".to_string(),
+                    };
+                    (StatusCode::BAD_REQUEST, Json(err))
+                })?;
+            Some((samples, sample_rate))
+        }
+        _ => None,
+    };
+
+    let exec_started = std::time::Instant::now();
+    let output = state
         .pipeline_executor
-        .execute(&payload.pipeline, payload.input_text)
+        .execute_detailed(&payload.pipeline, payload.input_text, input_audio)
         .await
         .map_err(|e| {
             let problem = e.to_problem_details("/v1/pipeline/execute");
@@ -66,6 +99,8 @@ pub async fn execute_pipeline(
                 Json(problem),
             )
         })?;
+    let total_ms = exec_started.elapsed().as_millis() as u64;
+    let wav_bytes = output.wav_bytes;
 
     // Persisting the definition is a convenience side effect of running it, so a
     // failure must not fail an already-rendered response — but it must not be
@@ -78,20 +113,37 @@ pub async fn execute_pipeline(
         );
     }
 
-    let response = Response::builder()
+    let telemetry = serde_json::json!({
+        "total_ms": total_ms,
+        "stages": output
+            .stages
+            .iter()
+            .map(|stage| serde_json::json!({
+                "node_id": stage.node_id,
+                "latency_ms": stage.latency_ms,
+            }))
+            .collect::<Vec<_>>(),
+    });
+    let telemetry_b64 = voxforge_engine::base64::encode(telemetry.to_string().as_bytes());
+
+    let mut builder = Response::builder()
         .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, HeaderValue::from_static("audio/wav"))
-        .body(Body::from(wav_bytes))
-        .map_err(|e| {
-            let err = ProblemDetails {
-                problem_type: "https://voxforge.org/errors/internal".to_string(),
-                title: "Internal Error".to_string(),
-                status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
-                detail: e.to_string(),
-                instance: "/v1/pipeline/execute".to_string(),
-            };
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
-        })?;
+        .header(header::CONTENT_TYPE, HeaderValue::from_static("audio/wav"));
+    // Base64 keeps the header ASCII-safe for arbitrary node IDs; clients decode
+    // it to obtain measured per-stage timings rather than guessed values.
+    if let Ok(value) = HeaderValue::from_str(&telemetry_b64) {
+        builder = builder.header("x-voxforge-pipeline-telemetry", value);
+    }
+    let response = builder.body(Body::from(wav_bytes)).map_err(|e| {
+        let err = ProblemDetails {
+            problem_type: "https://voxforge.org/errors/internal".to_string(),
+            title: "Internal Error".to_string(),
+            status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+            detail: e.to_string(),
+            instance: "/v1/pipeline/execute".to_string(),
+        };
+        (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
+    })?;
 
     Ok(response)
 }

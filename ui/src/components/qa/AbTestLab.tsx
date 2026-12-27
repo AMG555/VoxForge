@@ -4,6 +4,8 @@ import { AbTestComparison, Voice } from '../../types';
 import { ScreenHeader } from '../common/ScreenHeader';
 import { StudioAudioDeck, StudioFader, StudioSelect, StudioSelectOption } from '../common/StudioControls';
 import { api, isAbortError } from '../../services/api';
+import { useAppSelector } from '../../store';
+import { sortVoicesFavoritesFirst } from '../../utils/voiceFavorites';
 
 interface AbTestLabProps {
   voices: Voice[];
@@ -39,6 +41,7 @@ function base64ToWavBlob(encoded: string): Blob {
 }
 
 export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
+  const favoriteVoiceIds = useAppSelector((s) => s.ui.favoriteVoiceIds);
   const [text, setText] = useState<string>(
     '"Do you see how the morning sun transforms the room into a golden paradise?" he whispered with wonder in his voice as his eyes watched the play of light on the old wooden floorboards.'
   );
@@ -76,13 +79,14 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
   const usableVoices = useMemo(() => voices.filter((v) => v.engine_id !== 'mock-tts'), [voices]);
   const voiceOptions = useMemo<StudioSelectOption<string>[]>(
     () =>
-      (usableVoices.length > 0 ? usableVoices : voices).map((v) => ({
+      sortVoicesFavoritesFirst(usableVoices.length > 0 ? usableVoices : voices, favoriteVoiceIds).map((v) => ({
         value: v.id,
         label: v.name,
         badge: v.language,
         keywords: `${v.engine_id} ${v.language}`,
+        favorite: favoriteVoiceIds.includes(v.id),
       })),
-    [usableVoices, voices]
+    [usableVoices, voices, favoriteVoiceIds]
   );
 
   // Keep selections valid if the voice catalog loads asynchronously or changes.

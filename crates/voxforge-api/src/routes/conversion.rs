@@ -557,30 +557,64 @@ async fn synthesize_standard_sts(
         })?;
     let backend = engine.id().to_string();
 
-    let synth_req = SynthesisRequest {
-        text: state
-            .pronunciation
-            .process_with_language(text, eff_lang.or(Some(voice.language.as_str()))),
-        voice_id: voice.id.clone(),
-        speed: target_speed,
-        pitch: 0.0,
-        format: payload.response_format,
+    let stripped = voxforge_audio::strip_paralinguistic_tags(text);
+    let tag_only = stripped.is_empty() && voxforge_audio::has_paralinguistic_tags(text);
+    let spoken_text = if stripped.is_empty() && !tag_only {
+        text
+    } else {
+        stripped.as_str()
+    };
+    let rate_scale = payload
+        .instruct
+        .as_deref()
+        .map(|ins| voxforge_audio::InstructModulation::from_str_opt(Some(ins)).rate_scale)
+        .unwrap_or(1.0);
+
+    let mut chunk = if tag_only {
+        voxforge_core::models::AudioChunk {
+            pcm_data: Vec::new(),
+            sample_rate: voice.sample_rate_hz.max(8_000),
+            channels: 1,
+            is_final: true,
+        }
+    } else {
+        let synth_req = SynthesisRequest {
+            text: state
+                .pronunciation
+                .process_with_language(spoken_text, eff_lang.or(Some(voice.language.as_str()))),
+            voice_id: voice.id.clone(),
+            speed: (target_speed.clamp(0.25, 4.0) * rate_scale).clamp(0.25, 4.0),
+            pitch: 0.0,
+            format: payload.response_format,
+        };
+
+        state
+            .engine_registry
+            .synthesize_cached(engine, &synth_req)
+            .await
+            .map_err(|e| {
+                let err = ProblemDetails {
+                    problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
+                    title: "Voice Conversion Synthesis Failed".to_string(),
+                    status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+                    detail: e.to_string(),
+                    instance: "/v1/audio/speech-to-speech".to_string(),
+                };
+                (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
+            })?
     };
 
-    let chunk = state
-        .engine_registry
-        .synthesize_cached(engine, &synth_req)
-        .await
-        .map_err(|e| {
-            let err = ProblemDetails {
-                problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
-                title: "Voice Conversion Synthesis Failed".to_string(),
-                status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
-                detail: e.to_string(),
-                instance: "/v1/audio/speech-to-speech".to_string(),
-            };
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(err))
-        })?;
+    if let Some(ins) = payload
+        .instruct
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if !chunk.pcm_data.is_empty() {
+            voxforge_audio::apply_instruct_style(&mut chunk.pcm_data, chunk.sample_rate, ins);
+        }
+    }
+    voxforge_audio::apply_paralinguistic_effects(&mut chunk.pcm_data, chunk.sample_rate, text);
 
     let wav_bytes = WavEncoder::encode_pcm_to_wav_with_precision(
         &chunk.pcm_data,

@@ -198,6 +198,20 @@ pub async fn design_voice(
         ));
     }
 
+    let mut payload = payload;
+    if let Some(dir) = payload.director {
+        if !dir.is_finite_all() {
+            return Err(problem(
+                StatusCode::BAD_REQUEST,
+                "Invalid Director Controls",
+                "Director controls must be finite numbers between -1.0 and 1.0".to_string(),
+                "/v1/voices/design",
+            ));
+        }
+        // Clamp out-of-range controls before they influence archetype weights.
+        payload.director = Some(dir.clamped());
+    }
+
     let bank = voxforge_engine::ArchetypeBank::new();
     let profile = bank.design_voice(&payload);
 

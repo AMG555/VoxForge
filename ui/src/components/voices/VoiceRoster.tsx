@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { ArrowRightLeft, FolderDown, Mic, Plus, Search, SlidersHorizontal, Trash2, Check, X } from 'lucide-react';
+import { ArrowRightLeft, FolderDown, Mic, Plus, Search, SlidersHorizontal, Star, Trash2, Check, X } from 'lucide-react';
 import { Voice } from '../../types';
 import { compactEngineCode, isCustomVoice } from '../../utils/voiceHelpers';
 import { StudioSelect, StudioSelectOption } from '../common/StudioControls';
 
 export type VoiceSortMode = 'recommended' | 'fidelity' | 'az' | 'za' | 'language';
+export type VoiceRosterFilter = 'all' | 'favorites' | 'cloned' | 'neural' | 'offline';
 
 interface VoiceRosterProps {
   showMobileDrawer: boolean;
@@ -19,13 +20,16 @@ interface VoiceRosterProps {
   onTriggerImport: () => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
-  rosterFilter: 'all' | 'cloned' | 'neural' | 'offline';
-  onRosterFilterChange: (f: 'all' | 'cloned' | 'neural' | 'offline') => void;
+  rosterFilter: VoiceRosterFilter;
+  onRosterFilterChange: (f: VoiceRosterFilter) => void;
   langFilter: string;
   onLangFilterChange: (lang: string) => void;
   availableLanguages: string[];
   sortBy: VoiceSortMode;
   onSortByChange: (s: VoiceSortMode) => void;
+  favoriteVoiceIds: string[];
+  favoriteVoiceCount: number;
+  onToggleFavoriteVoice: (voiceId: string) => void;
   simpleMode?: boolean;
 }
 
@@ -57,9 +61,13 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
   availableLanguages,
   sortBy,
   onSortByChange,
+  favoriteVoiceIds,
+  favoriteVoiceCount,
+  onToggleFavoriteVoice,
   simpleMode = false,
 }) => {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const favoriteSet = new Set(favoriteVoiceIds);
 
   const langOptions: StudioSelectOption<string>[] = [
     { value: 'all', label: 'All langs' },
@@ -140,10 +148,11 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
           />
         </div>
 
-        <div className="vf-segment w-full grid grid-cols-4" role="tablist" aria-label="Voice category">
+        <div className="vf-segment w-full grid grid-cols-5" role="tablist" aria-label="Voice category">
           {(
             [
               { id: 'all', label: 'All' },
+              { id: 'favorites', label: 'Favorites' },
               { id: 'cloned', label: 'Cloned' },
               { id: 'neural', label: 'Neural' },
               { id: 'offline', label: 'Local' },
@@ -154,12 +163,35 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
               type="button"
               role="tab"
               aria-selected={rosterFilter === tab.id}
+              aria-label={
+                tab.id === 'favorites' ? `Favorites (${favoriteVoiceCount})` : tab.label
+              }
+              title={
+                tab.id === 'favorites'
+                  ? 'Show favorite voices'
+                  : undefined
+              }
               onClick={() => onRosterFilterChange(tab.id)}
-              className={`vf-segment-item justify-center px-1 text-2xs ${
+              className={`vf-segment-item justify-center px-0.5 text-2xs ${
                 rosterFilter === tab.id ? 'is-active' : ''
               }`}
             >
-              {tab.label}
+              {tab.id === 'favorites' ? (
+                <span className="inline-flex items-center gap-0.5">
+                  <Star
+                    className={`w-3 h-3 ${
+                      rosterFilter === 'favorites' ? 'text-brand' : 'text-content-muted'
+                    }`}
+                    fill={rosterFilter === 'favorites' ? 'currentColor' : 'none'}
+                    aria-hidden
+                  />
+                  {favoriteVoiceCount > 0 && (
+                    <span className="font-mono text-[10px] vf-tnum">{favoriteVoiceCount}</span>
+                  )}
+                </span>
+              ) : (
+                tab.label
+              )}
             </button>
           ))}
         </div>
@@ -194,8 +226,21 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
         {filteredVoices.length === 0 ? (
           <div className="p-5 text-center space-y-2.5">
             <p className="text-xs text-content-muted">
-              {rosterFilter === 'cloned' ? 'No cloned voices yet.' : 'No matching voices found.'}
+              {rosterFilter === 'favorites' && favoriteVoiceCount === 0
+                ? 'No favorite voices yet. Tap the star on any voice to pin it here.'
+                : rosterFilter === 'cloned'
+                ? 'No cloned voices yet.'
+                : 'No matching voices found.'}
             </p>
+            {rosterFilter === 'favorites' && favoriteVoiceCount === 0 && (
+              <button
+                type="button"
+                onClick={() => onRosterFilterChange('all')}
+                className="vf-btn h-7 text-2xs mx-auto"
+              >
+                Browse all voices
+              </button>
+            )}
             {rosterFilter === 'cloned' && (
               <button
                 type="button"
@@ -211,6 +256,7 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
           filteredVoices.map((voice) => {
             const selected = selectedVoiceId === voice.id;
             const custom = isCustomVoice(voice);
+            const isFavorite = favoriteSet.has(voice.id);
             const isConfirming = confirmDeleteId === voice.id;
             const engineTag = compactEngineCode(voice.engine_id);
             const isLow =
@@ -275,6 +321,29 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
                         )}
                       </span>
                     </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onToggleFavoriteVoice(voice.id)}
+                    aria-pressed={isFavorite}
+                    aria-label={
+                      isFavorite
+                        ? `Remove ${voice.name} from favorites`
+                        : `Add ${voice.name} to favorites`
+                    }
+                    title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+                    className={`vf-icon-btn w-6 h-6 shrink-0 transition-opacity ${
+                      isFavorite
+                        ? 'text-brand opacity-100'
+                        : 'text-content-muted hover:text-brand opacity-60 group-hover:opacity-100 focus-visible:opacity-100'
+                    }`}
+                  >
+                    <Star
+                      className="w-3 h-3"
+                      fill={isFavorite ? 'currentColor' : 'none'}
+                      aria-hidden
+                    />
                   </button>
 
                   {custom && (

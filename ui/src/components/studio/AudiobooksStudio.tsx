@@ -29,6 +29,7 @@ import { ConsentModal } from '../common/ConsentModal';
 import { GenerationProgress } from '../common/GenerationProgress';
 import { StudioSelect } from '../common/StudioControls';
 import { isCustomVoice } from '../../utils/voiceHelpers';
+import { sortVoicesFavoritesFirst } from '../../utils/voiceFavorites';
 import {
   acknowledgeEdgeCloud,
   buildStoreZip,
@@ -126,6 +127,7 @@ function formatDurationLabel(minutes: number): string {
 export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) => {
   const uiMode = useAppSelector((s) => s.ui.uiMode);
   const isSimpleMode = uiMode === 'simple';
+  const favoriteVoiceIds = useAppSelector((s) => s.ui.favoriteVoiceIds);
   const [manuscriptText, setManuscriptText] = useState<string>('');
   const [title, setTitle] = useState<string>('');
   const [defaultVoiceId, setDefaultVoiceId] = useState<string>('');
@@ -179,13 +181,14 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
 
   const voiceOptions = useMemo(
     () =>
-      voices.map((voice) => ({
+      sortVoicesFavoritesFirst(voices, favoriteVoiceIds).map((voice) => ({
         value: voice.id,
         label: voice.name,
         sublabel: `${voice.engine_id} · ${voice.language}`,
         badge: voice.engine_id === 'edge-tts' ? 'CLOUD' : undefined,
+        favorite: favoriteVoiceIds.includes(voice.id),
       })),
-    [voices]
+    [voices, favoriteVoiceIds]
   );
 
   const revokeAllAudioUrls = useCallback(() => {

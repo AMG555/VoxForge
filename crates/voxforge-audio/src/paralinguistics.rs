@@ -51,6 +51,103 @@ pub fn apply_whisper_style(pcm: &mut [i16], sample_rate: u32) {
     crate::dsp::ModulationTransfer::apply(pcm, sample_rate, None, Some("whisper soft"));
 }
 
+/// Return the speakable text with recognized paralinguistic markup removed.
+///
+/// Engines that cannot interpret `[laugh]`, `[whisper]`, `[pause:...]` markup
+/// (Edge-TTS, F5-TTS, Chatterbox, Piper, ...) must synthesize this clean text
+/// instead of reading the bracketed tokens aloud. Unknown bracketed text is
+/// preserved verbatim because it may be a pronunciation override.
+pub fn strip_paralinguistic_tags(input: &str) -> String {
+    if !has_paralinguistic_tags(input) {
+        return input.trim().to_string();
+    }
+    let mut out = String::with_capacity(input.len());
+    for segment in parse_paralinguistic_text(input) {
+        match segment {
+            ParalinguisticSegment::Text(text) | ParalinguisticSegment::Whisper(text) => {
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if !out.is_empty() && !out.ends_with(' ') {
+                    out.push(' ');
+                }
+                out.push_str(trimmed);
+            }
+            ParalinguisticSegment::Emotion(_) => {}
+        }
+    }
+    out.trim().to_string()
+}
+
+/// Splice procedural emotion events and whisper styling into already-synthesized
+/// PCM using the markup in `input`.
+///
+/// Used by engines/paths that receive clean text but still need the non-verbal
+/// cues and `[whisper]` delivery spans rendered. Placement is proportional to
+/// speakable character counts, matching the cloned local-DSP pipeline. Returns
+/// `true` when markup was present and the waveform was updated.
+pub fn apply_paralinguistic_effects(pcm: &mut Vec<i16>, sample_rate: u32, input: &str) -> bool {
+    if !has_paralinguistic_tags(input) {
+        return false;
+    }
+    let sr = sample_rate.clamp(8_000, 192_000);
+    let segments = parse_paralinguistic_text(input);
+    let total_chars: usize = segments
+        .iter()
+        .filter_map(|s| match s {
+            ParalinguisticSegment::Text(t) | ParalinguisticSegment::Whisper(t) => {
+                Some(t.chars().count())
+            }
+            _ => None,
+        })
+        .sum::<usize>()
+        .max(1);
+    let pcm_len = pcm.len();
+    let mut assembled: Vec<i16> = Vec::with_capacity(pcm_len + sr as usize);
+    let mut chars_seen = 0usize;
+
+    for segment in &segments {
+        match segment {
+            ParalinguisticSegment::Text(text) | ParalinguisticSegment::Whisper(text) => {
+                let whispered = matches!(segment, ParalinguisticSegment::Whisper(_));
+                let char_count = text.chars().count();
+                let start = ((pcm_len as f32 * chars_seen as f32 / total_chars as f32).round()
+                    as usize)
+                    .min(pcm_len);
+                let end = if chars_seen + char_count >= total_chars {
+                    pcm_len
+                } else {
+                    ((pcm_len as f32 * (chars_seen + char_count) as f32 / total_chars as f32)
+                        .round() as usize)
+                        .min(pcm_len)
+                };
+                if end > start {
+                    let mut span = pcm[start..end].to_vec();
+                    if whispered {
+                        apply_whisper_style(&mut span, sr);
+                    }
+                    assembled.extend_from_slice(&span);
+                }
+                chars_seen += char_count;
+            }
+            ParalinguisticSegment::Emotion(tag) => {
+                let mut event = ParalinguisticSynthesizer::synthesize_event(*tag, sr);
+                crate::SoftEnvelope::process(&mut event, sr, 4.0, 8.0);
+                assembled.extend_from_slice(&event);
+            }
+        }
+    }
+
+    if assembled.len() >= pcm_len / 2 {
+        crate::BrickwallLimiter::process_sr(&mut assembled, -0.5, sr);
+        *pcm = assembled;
+        true
+    } else {
+        false
+    }
+}
+
 /// Apply an instruct-driven delivery style (e.g. `"whisper"`, `"urgent"`,
 /// `"cheerful"`) to already-synthesized speech.
 ///
@@ -480,5 +577,61 @@ mod tests {
             ParalinguisticSynthesizer::synthesize_event(ParalinguisticTag::PauseMs(250), 24000);
         assert_eq!(pause.len(), 6000);
         assert!(pause.iter().all(|&s| s == 0));
+    }
+
+    #[test]
+    fn test_strip_paralinguistic_tags_removes_known_markup_and_keeps_unknown() {
+        assert_eq!(
+            strip_paralinguistic_tags("Hello [laugh] world [sigh]!"),
+            "Hello world !"
+        );
+        assert_eq!(
+            strip_paralinguistic_tags("[whisper]secret[/whisper] [pause:250ms] now"),
+            "secret now"
+        );
+        // Unknown bracket tokens may be pronunciation overrides; never strip them.
+        assert_eq!(
+            strip_paralinguistic_tags("Say [route] [laugh] now"),
+            "Say [route] now"
+        );
+        assert_eq!(strip_paralinguistic_tags("[laugh] [sigh]"), "");
+        assert_eq!(strip_paralinguistic_tags("plain text"), "plain text");
+    }
+
+    #[test]
+    fn test_apply_paralinguistic_effects_splices_events_and_whisper() {
+        let sr = 24000u32;
+        let make = || -> Vec<i16> {
+            (0..sr / 2)
+                .map(|i| {
+                    let t = i as f32 / sr as f32;
+                    (12000.0 * (2.0 * std::f32::consts::PI * 180.0 * t).sin()) as i16
+                })
+                .collect()
+        };
+
+        let mut no_tags = make();
+        let no_tags_before = no_tags.clone();
+        assert!(!apply_paralinguistic_effects(&mut no_tags, sr, "plain"));
+        assert_eq!(no_tags, no_tags_before);
+
+        let mut with_laugh = make();
+        assert!(apply_paralinguistic_effects(
+            &mut with_laugh,
+            sr,
+            "Hi [laugh] there"
+        ));
+        assert!(
+            with_laugh.len() > no_tags_before.len(),
+            "laugh event must extend the waveform"
+        );
+
+        let mut whispered = make();
+        assert!(apply_paralinguistic_effects(
+            &mut whispered,
+            sr,
+            "[whisper]quiet[/whisper]"
+        ));
+        assert_ne!(whispered, no_tags_before);
     }
 }

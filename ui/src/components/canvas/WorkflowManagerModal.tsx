@@ -16,6 +16,7 @@ import {
   FolderOpen,
 } from 'lucide-react';
 import { StoredWorkflow, WorkflowStorage } from '../../services/workflowStorage';
+import { buildImportedWorkflow, parsePipelineClipboardJson } from '../../utils/pipelineImport';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 
 interface WorkflowManagerModalProps {
@@ -136,33 +137,26 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
           setModalNotice('Could not read the workflow file as text.');
           return;
         }
-        const parsed = JSON.parse(text);
-        if (Array.isArray(parsed.nodes) && Array.isArray(parsed.edges)) {
-          if (parsed.nodes.length > 500) {
-            setModalNotice('Workflow exceeds maximum allowed 500 nodes limit.');
-            return;
-          }
-          if (parsed.edges.length > 2000) {
-            setModalNotice('Workflow exceeds maximum allowed 2000 edges limit.');
-            return;
-          }
-          const freshId = `wf-${Date.now()}`;
-          const imported: StoredWorkflow = {
-            ...parsed,
-            id: freshId,
-            name: parsed.name ? `${parsed.name.slice(0, 100)} (Imported)` : 'Imported Workflow',
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-          };
-          const list = WorkflowStorage.getWorkflows();
-          list.unshift(imported);
-          WorkflowStorage.saveWorkflows(list);
-          onWorkflowListChange();
-          onSelectWorkflow(freshId);
-          onClose();
-        } else {
-          setModalNotice('Invalid pipeline JSON: missing nodes or edges array.');
+        const payload = parsePipelineClipboardJson(text);
+        if (payload.kind !== 'workflow' || !payload.workflow) {
+          setModalNotice('Invalid pipeline JSON: expected a workflow object with a nodes array.');
+          return;
         }
+        const imported = buildImportedWorkflow(
+          {
+            ...payload.workflow,
+            name: payload.workflow.name
+              ? `${String(payload.workflow.name).slice(0, 100)} (Imported)`
+              : 'Imported Workflow',
+          },
+          'Imported Workflow'
+        );
+        const list = WorkflowStorage.getWorkflows();
+        list.unshift(imported);
+        WorkflowStorage.saveWorkflows(list);
+        onWorkflowListChange();
+        onSelectWorkflow(imported.id);
+        onClose();
       } catch (err: any) {
         setModalNotice(`Failed to import workflow: ${err?.message || 'invalid JSON'}`);
       }

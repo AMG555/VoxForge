@@ -1,4 +1,9 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
+import {
+  normalizeFavoriteVoiceIds,
+  persistFavoriteVoiceIds,
+  readStoredFavoriteVoiceIds,
+} from '../utils/voiceFavorites';
 
 export type WorkspaceUiMode = 'simple' | 'studio';
 
@@ -13,17 +18,19 @@ export function readInitialUiMode(): WorkspaceUiMode {
       return 'studio';
     }
   } catch {
-    // Private mode / blocked storage falls back to calm Simple mode.
+    // Private mode / blocked storage falls back to calm Essentials mode.
   }
   return 'simple';
 }
 
 export interface UiState {
   uiMode: WorkspaceUiMode;
+  favoriteVoiceIds: string[];
 }
 
 const initialState: UiState = {
   uiMode: readInitialUiMode(),
+  favoriteVoiceIds: readStoredFavoriteVoiceIds(),
 };
 
 const uiSlice = createSlice({
@@ -40,9 +47,30 @@ const uiSlice = createSlice({
         }
       }
     },
+    toggleFavoriteVoice(state, action: PayloadAction<string>) {
+      const id = action.payload.trim();
+      if (!id) return;
+      const next = normalizeFavoriteVoiceIds(state.favoriteVoiceIds);
+      const idx = next.indexOf(id);
+      if (idx >= 0) {
+        next.splice(idx, 1);
+      } else {
+        next.push(id);
+      }
+      state.favoriteVoiceIds = next;
+      persistFavoriteVoiceIds(next);
+    },
+    removeFavoriteVoice(state, action: PayloadAction<string>) {
+      const id = action.payload.trim();
+      if (!id || !state.favoriteVoiceIds.includes(id)) return;
+      state.favoriteVoiceIds = normalizeFavoriteVoiceIds(
+        state.favoriteVoiceIds.filter((existing) => existing !== id)
+      );
+      persistFavoriteVoiceIds(state.favoriteVoiceIds);
+    },
   },
 });
 
-export const { setUiMode } = uiSlice.actions;
+export const { setUiMode, toggleFavoriteVoice, removeFavoriteVoice } = uiSlice.actions;
 
 export default uiSlice.reducer;

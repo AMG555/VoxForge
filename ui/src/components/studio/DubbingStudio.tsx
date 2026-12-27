@@ -16,11 +16,13 @@ import {
 } from 'lucide-react';
 import type { DubResponse, Voice } from '../../types';
 import { api, isAbortError } from '../../services/api';
-import { useAppSelector } from '../../store';
+import { useAppDispatch, useAppSelector } from '../../store';
+import { setUiMode } from '../../store/uiSlice';
 import { ScreenHeader } from '../common/ScreenHeader';
 import { ConsentModal } from '../common/ConsentModal';
 import { GenerationProgress } from '../common/GenerationProgress';
 import { StudioSelect, StudioSwitch } from '../common/StudioControls';
+import { sortVoicesFavoritesFirst } from '../../utils/voiceFavorites';
 import {
   acknowledgeEdgeCloud,
   base64ToBlob,
@@ -147,8 +149,10 @@ function dubStageDetail(progress: DubbingProgressState): string {
 }
 
 export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate }) => {
+  const dispatch = useAppDispatch();
   const uiMode = useAppSelector((s) => s.ui.uiMode);
   const isSimpleMode = uiMode === 'simple';
+  const favoriteVoiceIds = useAppSelector((s) => s.ui.favoriteVoiceIds);
   const initialDraft = useMemo(loadDraft, []);
   const [rawScript, setRawScript] = useState<string>(
     typeof initialDraft.rawScript === 'string' ? initialDraft.rawScript : SAMPLE_SCRIPT
@@ -236,13 +240,14 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
 
   const voiceOptions = useMemo(
     () =>
-      voices.map((voice) => ({
+      sortVoicesFavoritesFirst(voices, favoriteVoiceIds).map((voice) => ({
         value: voice.id,
         label: voice.name,
         sublabel: `${voice.engine_id} · ${voice.language}`,
         badge: voice.engine_id === 'edge-tts' ? 'CLOUD' : undefined,
+        favorite: favoriteVoiceIds.includes(voice.id),
       })),
-    [voices]
+    [voices, favoriteVoiceIds]
   );
 
   const resolvedVoiceId = useCallback(
@@ -411,7 +416,11 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
         overline="Dialogue"
         title="Dubbing"
         icon={<Film className="w-4 h-4 text-brand" />}
-        description="Turn a multi-speaker script into a timed, mixed WAV with per-line timing and a matching SRT caption track."
+        description={
+          isSimpleMode
+            ? 'Turn a multi-speaker script into a mixed WAV and matching SRT captions.'
+            : 'Turn a multi-speaker script into a timed, mixed WAV with per-line timing and a matching SRT caption track.'
+        }
         actions={
           <>
             {onNavigate && (
@@ -651,9 +660,18 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
                       </span>
                     </label>
                   ) : (
-                    <p className="text-2xs text-content-muted">
-                      Pitch, mastering, and cloned-voice fallback are available in Studio mode.
-                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-content-muted">
+                      <span>
+                        Pitch, broadcast mastering, and cloned-voice fallback live in Studio layout.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => dispatch(setUiMode('studio'))}
+                        className="text-content-secondary hover:text-content underline underline-offset-2"
+                      >
+                        Open Studio layout
+                      </button>
+                    </div>
                   )}
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <button

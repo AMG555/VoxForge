@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
+import React, { useCallback, useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { Navigation, TopContextBar, TabId, TAB_META } from './components/Navigation';
 import { DictationBar } from './components/dictation/DictationBar';
 import { FirstRunWizard } from './components/setup/FirstRunWizard';
@@ -122,6 +122,23 @@ export const App: React.FC = () => {
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState<boolean>(false);
   const autoOpenedWizardRef = useRef<boolean>(false);
+  const canvasLeaveGuardRef = useRef<(() => boolean) | null>(null);
+  const activeTabRef = useRef<TabId>(activeTab);
+  activeTabRef.current = activeTab;
+
+  const handleCanvasLeaveGuardChange = useCallback((guard: (() => boolean) | null) => {
+    canvasLeaveGuardRef.current = guard;
+  }, []);
+
+  const navigateToTab = useCallback((next: TabId): boolean => {
+    if (next === activeTabRef.current) return true;
+    if (activeTabRef.current === 'canvas') {
+      const guard = canvasLeaveGuardRef.current;
+      if (guard && !guard()) return false;
+    }
+    setActiveTab(next);
+    return true;
+  }, []);
 
   // Tab state used to live only in React, so the browser/desktop Back button did
   // nothing (or left the app). The hash now holds the current tab: browser Back
@@ -148,7 +165,15 @@ export const App: React.FC = () => {
         fromState && Object.prototype.hasOwnProperty.call(TAB_META, fromState)
           ? (fromState as TabId)
           : resolveTabFromHash(window.location.hash);
-      if (next) setActiveTab(next);
+      if (!next) return;
+      if (activeTabRef.current === 'canvas' && next !== 'canvas') {
+        const guard = canvasLeaveGuardRef.current;
+        if (guard && !guard()) {
+          window.history.pushState({ tab: activeTabRef.current }, '', `#/${activeTabRef.current}`);
+          return;
+        }
+      }
+      setActiveTab(next);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -470,7 +495,7 @@ export const App: React.FC = () => {
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <Navigation
           activeTab={activeTab}
-          setActiveTab={setActiveTab}
+          setActiveTab={navigateToTab}
           hardware={hardware}
           updateInfo={updateInfo}
           onOpenUpdateCenter={openUpdateCenter}
@@ -484,7 +509,7 @@ export const App: React.FC = () => {
           <TopContextBar
             activeTab={activeTab}
             hardware={hardware}
-            onNavigate={setActiveTab}
+            onNavigate={navigateToTab}
             onToggleDictation={() => setIsDictationOpen(!isDictationOpen)}
             isDictationOpen={isDictationOpen}
             onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
@@ -505,13 +530,14 @@ export const App: React.FC = () => {
             voices={voices}
             initialWorkflowId={activeWorkflowId}
             onBackToWorkflows={() => setActiveTab('workflows')}
+            onLeaveGuardChange={handleCanvasLeaveGuardChange}
           />
         )}
         {activeTab === 'timeline' && <MultiTrackTimeline voices={voices} />}
         {activeTab === 'dubbing' && (
           <DubbingStudio
             voices={voices}
-            onNavigate={(tab) => setActiveTab(tab)}
+            onNavigate={(tab) => navigateToTab(tab)}
           />
         )}
         {activeTab === 'audiobooks' && <AudiobooksStudio voices={voices} />}
@@ -521,7 +547,7 @@ export const App: React.FC = () => {
             hardware={hardware}
             onVoiceCreated={handleVoiceCreated}
             onVoiceDeleted={handleVoiceDeleted}
-            onNavigateTab={setActiveTab}
+            onNavigateTab={navigateToTab}
             initialText={voiceLabInitialText}
             onInitialTextConsumed={() => setVoiceLabInitialText('')}
             initialVoiceId={voiceLabSelectedVoiceId}
@@ -532,7 +558,7 @@ export const App: React.FC = () => {
         {activeTab === 'hardware' && (
           <HardwareInspector
             hardware={hardware}
-            onNavigateTab={setActiveTab}
+            onNavigateTab={navigateToTab}
             updateInfo={updateInfo}
             onOpenUpdates={openUpdateCenter}
             onOpenRuntimeSetup={() => dispatch(setWizardOpen(true))}
@@ -550,7 +576,7 @@ export const App: React.FC = () => {
           <CommandPalette
             isOpen={isCommandPaletteOpen}
             onClose={() => setIsCommandPaletteOpen(false)}
-            onNavigate={setActiveTab}
+            onNavigate={navigateToTab}
             onToggleDictation={() => setIsDictationOpen((prev) => !prev)}
             onOpenUpdates={openUpdateCenter}
             onOpenRuntimeSetup={() => dispatch(setWizardOpen(true))}
@@ -583,8 +609,9 @@ export const App: React.FC = () => {
         onOpen={() => setIsDictationOpen(true)}
         onSendToVoiceLab={(text) => {
           if (text) setVoiceLabInitialText(text);
-          setActiveTab('voices');
-          setIsDictationOpen(false);
+          if (navigateToTab('voices')) {
+            setIsDictationOpen(false);
+          }
         }}
       />
 

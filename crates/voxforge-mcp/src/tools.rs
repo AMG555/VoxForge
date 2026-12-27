@@ -261,6 +261,10 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                         "type": "boolean",
                         "description": "Whether to preserve the exact duration of the source speech"
                     },
+                    "instruct": {
+                        "type": "string",
+                        "description": "Optional expressive delivery instruction (e.g. cheerful, whisper, storytelling)"
+                    },
                     "allow_tone_match": {
                         "type": "boolean",
                         "description": "Explicitly opt in to non-neural Tone Match (Edge-TTS + DSP) for cloned targets when no cloning-capable neural sidecar is ready. Default false (fails closed)."

@@ -583,6 +583,7 @@ impl ArchetypeBank {
 
     /// Synthesizes a 512-D handcrafted acoustic feature profile from text description and Director controls.
     pub fn design_voice(&self, req: &VoiceDesignRequest) -> VoiceProfile {
+        let director = req.director.map(|d| d.clamped());
         let prompt_lower = req.prompt.to_lowercase();
         let words: Vec<&str> = prompt_lower
             .split(|c: char| !c.is_alphanumeric() && c != '_')
@@ -616,7 +617,7 @@ impl ArchetypeBank {
         }
 
         // Apply Director taxonomy modifiers to archetype weights
-        if let Some(dir) = req.director {
+        if let Some(dir) = director {
             for (i, arc) in self.archetypes.iter().enumerate() {
                 if dir.energy.is_finite() {
                     if dir.energy > 0.3
@@ -658,6 +659,23 @@ impl ArchetypeBank {
                             || arc.name.contains("cheerful"))
                     {
                         weights[i] += (-dir.formality) * 2.0;
+                    }
+                }
+                if dir.pace.is_finite() {
+                    if dir.pace > 0.3
+                        && (arc.name.contains("energetic")
+                            || arc.name.contains("urgent")
+                            || arc.name.contains("hype")
+                            || arc.name.contains("commentator"))
+                    {
+                        weights[i] += dir.pace * 2.0;
+                    } else if dir.pace < -0.3
+                        && (arc.name.contains("meditation")
+                            || arc.name.contains("mindfulness")
+                            || arc.name.contains("asmr")
+                            || arc.name.contains("gentle"))
+                    {
+                        weights[i] += (-dir.pace) * 2.0;
                     }
                 }
                 if dir.emotion.is_finite() {
@@ -730,29 +748,36 @@ impl ArchetypeBank {
 
         let mut metadata = HashMap::new();
         metadata.insert("design_prompt".to_string(), req.prompt.clone());
-        if let Some(dir) = req.director {
+        if let Some(dir) = director {
+            let clamped = |v: f32| v.clamp(-1.0, 1.0);
             if dir.energy.is_finite() {
-                metadata.insert("director_energy".to_string(), format!("{:.2}", dir.energy));
+                metadata.insert(
+                    "director_energy".to_string(),
+                    format!("{:.2}", clamped(dir.energy)),
+                );
             }
             if dir.pace.is_finite() {
-                metadata.insert("director_pace".to_string(), format!("{:.2}", dir.pace));
+                metadata.insert(
+                    "director_pace".to_string(),
+                    format!("{:.2}", clamped(dir.pace)),
+                );
             }
             if dir.intimacy.is_finite() {
                 metadata.insert(
                     "director_intimacy".to_string(),
-                    format!("{:.2}", dir.intimacy),
+                    format!("{:.2}", clamped(dir.intimacy)),
                 );
             }
             if dir.formality.is_finite() {
                 metadata.insert(
                     "director_formality".to_string(),
-                    format!("{:.2}", dir.formality),
+                    format!("{:.2}", clamped(dir.formality)),
                 );
             }
             if dir.emotion.is_finite() {
                 metadata.insert(
                     "director_emotion".to_string(),
-                    format!("{:.2}", dir.emotion),
+                    format!("{:.2}", clamped(dir.emotion)),
                 );
             }
         }

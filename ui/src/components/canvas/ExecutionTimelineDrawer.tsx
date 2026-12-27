@@ -7,6 +7,7 @@ import {
   Volume2,
   Activity,
   X,
+  Loader2,
 } from 'lucide-react';
 import { NodeExecutionState } from '../../types';
 import { AudioVisualizer } from '../common/AudioVisualizer';
@@ -44,7 +45,7 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
     setAudioEl(el);
   };
 
-  if (!isOpen && !audioUrl && !isRunning) return null;
+  if (!isOpen) return null;
 
   return (
     <div
@@ -65,10 +66,17 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
 
           <div className="flex items-center space-x-2 text-2xs text-content-secondary vf-tnum shrink-0">
             <span>·</span>
-            <span className="flex items-center space-x-1">
-              <Clock className="w-3 h-3 text-content-muted" />
-              <span>{totalTimeMs}ms</span>
-            </span>
+            {isRunning ? (
+              <span className="flex items-center space-x-1 text-brand">
+                <Loader2 className="w-3 h-3 animate-spin" />
+                <span>Executing…</span>
+              </span>
+            ) : (
+              <span className="flex items-center space-x-1">
+                <Clock className="w-3 h-3 text-content-muted" />
+                <span>{totalTimeMs}ms</span>
+              </span>
+            )}
             <span>·</span>
             <span className="flex items-center space-x-1 text-content-secondary">
               <CheckCircle2 className="w-3 h-3" />
@@ -113,13 +121,19 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
         <div className="px-4 py-2.5 h-[calc(100%-2.25rem)] flex flex-col md:flex-row items-stretch gap-4 overflow-hidden">
           {/* Left: Step-by-step Gantt Timeline */}
           <div className="flex-1 overflow-y-auto divide-y divide-line/50 pr-1 vf-scroll min-w-0">
-            <div className="vf-label pb-1.5">Stage progression &amp; latencies</div>
+            <div className="vf-label pb-1.5">Stage progression &amp; measured latencies</div>
 
             {stages.map((stage, idx) => {
               const status = stage.state?.status || 'idle';
-              const latency = stage.state?.latencyMs || 0;
-              const maxLatency = Math.max(...stages.map((s) => s.state?.latencyMs || 1), 100);
-              const barWidth = Math.max(8, Math.min(100, (latency / maxLatency) * 100));
+              const latency = stage.state?.latencyMs;
+              const measured = typeof latency === 'number';
+              const maxLatency = Math.max(
+                ...stages.map((s) => (typeof s.state?.latencyMs === 'number' ? s.state.latencyMs : 0)),
+                100
+              );
+              const barWidth = measured
+                ? Math.max(8, Math.min(100, (latency! / maxLatency) * 100))
+                : 0;
 
               return (
                 <div
@@ -149,7 +163,16 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
                           ? 'bg-raised border-dashed border border-line-strong'
                           : 'bg-line'
                       }`}
-                      style={{ width: status === 'running' ? '100%' : status === 'bypassed' ? '100%' : `${barWidth}%` }}
+                      style={{
+                        width:
+                          status === 'running' || status === 'bypassed'
+                            ? '100%'
+                            : status === 'success' && measured
+                            ? `${barWidth}%`
+                            : status === 'success'
+                            ? '100%'
+                            : '0%',
+                      }}
                     />
                   </div>
 
@@ -158,8 +181,13 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
                     {status === 'running' && (
                       <span className="text-brand text-2xs">Running…</span>
                     )}
+                    {status === 'waiting' && (
+                      <span className="text-content-muted text-2xs">Queued</span>
+                    )}
                     {status === 'success' && (
-                      <span className="text-success text-2xs font-medium">{latency}ms</span>
+                      <span className="text-success text-2xs font-medium">
+                        {measured ? `${latency}ms` : 'Done'}
+                      </span>
                     )}
                     {status === 'error' && (
                       <span className="text-danger text-2xs font-medium">Failed</span>
@@ -184,7 +212,7 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
                   <Volume2 className="w-3.5 h-3.5" />
                   <span>Master Audio Output</span>
                 </span>
-                <span className="text-2xs text-content-muted">RIFF WAV 24kHz</span>
+                <span className="text-2xs text-content-muted">RIFF WAV</span>
               </div>
 
               <audio

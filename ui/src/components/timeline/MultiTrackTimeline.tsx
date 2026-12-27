@@ -86,6 +86,7 @@ import {
   generateCryptoSafeId,
   insertTagAtSelection,
 } from '../../utils/voiceHelpers';
+import { sortVoicesFavoritesFirst } from '../../utils/voiceFavorites';
 
 interface MultiTrackTimelineProps {
   voices: Voice[];
@@ -174,6 +175,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   const dispatch = useAppDispatch();
   const uiMode = useAppSelector((s) => s.ui.uiMode);
   const isSimpleMode = uiMode === 'simple';
+  const favoriteVoiceIds = useAppSelector((s) => s.ui.favoriteVoiceIds);
   const {
     projectName,
     zoomPxPerSec,
@@ -1221,7 +1223,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     setTimelineStatus({ text: 'Loaded sample dialogue.' });
   };
 
-  const voiceOptions: StudioSelectOption<string>[] = voicePool.map((v) => ({
+  const voiceOptions: StudioSelectOption<string>[] = sortVoicesFavoritesFirst(
+    voicePool,
+    favoriteVoiceIds
+  ).map((v) => ({
     value: v.id,
     label: v.name,
     sublabel:
@@ -1238,6 +1243,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         : v.engine_id,
     badge: v.language,
     keywords: `${v.engine_id} ${v.language}`,
+    favorite: favoriteVoiceIds.includes(v.id),
   }));
 
   const trackSelectOptions: StudioSelectOption<string>[] = tracks.map((t) => ({
@@ -1349,7 +1355,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                 </span>
               </div>
               <p className="text-2xs text-content-secondary truncate hidden sm:block">
-                Stories &amp; podcast scenes auto-save locally across sessions.
+                {isSimpleMode
+                  ? 'Scenes auto-save locally across sessions.'
+                  : 'Stories & podcast scenes auto-save locally across sessions.'}
               </p>
             </div>
           </div>

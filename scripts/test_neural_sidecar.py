@@ -3683,6 +3683,32 @@ def test_parse_omnivoice_segments_maps_native_tags_whisper_and_pauses():
     assert d_only_tag >= 1.2
 
 
+def test_strip_paralinguistic_tags_for_tts_keeps_unknown_brackets():
+    assert (
+        sidecar.strip_paralinguistic_tags_for_tts("Hello [laugh] world [sigh]!")
+        == "Hello world !"
+    )
+    assert (
+        sidecar.strip_paralinguistic_tags_for_tts(
+            "[whisper]secret[/whisper] [pause:250ms] now"
+        )
+        == "secret now"
+    )
+    # Unknown bracket tokens (pronunciation overrides etc.) are preserved.
+    assert (
+        sidecar.strip_paralinguistic_tags_for_tts("Say [route] [laugh] now")
+        == "Say [route] now"
+    )
+    assert sidecar.strip_paralinguistic_tags_for_tts("[laugh] [sigh]") == ""
+    assert sidecar.strip_paralinguistic_tags_for_tts("plain text") == "plain text"
+
+
+def test_non_omnivoice_synthesize_rejects_tag_only_input(monkeypatch):
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "f5tts")
+    with pytest.raises(ValueError, match="no speakable content"):
+        sidecar.synthesize({"text": "[laugh] [sigh]", "mastering": False})
+
+
 def test_omnivoice_synthesize_applies_whisper_instruct_and_pause_silence(monkeypatch):
     calls = []
 

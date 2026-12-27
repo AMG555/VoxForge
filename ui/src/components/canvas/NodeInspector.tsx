@@ -3,6 +3,8 @@ import { X, Sliders, Trash2, ArrowRightLeft, Volume2, Mic, Copy, Clipboard, File
 import { PipelineNode, Voice } from '../../types';
 import { StudioFader, StudioSelect, StudioSelectOption, StudioSwitch } from '../common/StudioControls';
 import { ALL_646_LANGUAGES } from '../../services/languageDetector';
+import { useAppSelector } from '../../store';
+import { sortVoicesFavoritesFirst } from '../../utils/voiceFavorites';
 
 function computeInspectorEqCurve(lowDb: number, midDb: number, highDb: number, width = 260, height = 46): string {
   const pts: string[] = [];
@@ -50,17 +52,19 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   const [newSpeakerName, setNewSpeakerName] = useState('');
   const [showAddSpeaker, setShowAddSpeaker] = useState(false);
   const [inspectorHint, setInspectorHint] = useState<string | null>(null);
+  const favoriteVoiceIds = useAppSelector((s) => s.ui.favoriteVoiceIds);
   const usableVoices = voices.filter((v) => v.engine_id !== 'mock-tts');
 
   const voiceOptions = useMemo<StudioSelectOption<string>[]>(
     () =>
-      (usableVoices.length > 0 ? usableVoices : voices).map((v) => ({
+      sortVoicesFavoritesFirst(usableVoices.length > 0 ? usableVoices : voices, favoriteVoiceIds).map((v) => ({
         value: v.id,
         label: v.name,
         badge: v.language,
         keywords: `${v.engine_id} ${v.language}`,
+        favorite: favoriteVoiceIds.includes(v.id),
       })),
-    [usableVoices, voices]
+    [usableVoices, voices, favoriteVoiceIds]
   );
 
   const asrLanguageOptions = useMemo<StudioSelectOption<string>[]>(
@@ -715,10 +719,10 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           <div className="space-y-3.5">
             <div>
               <label className="block text-2xs font-mono text-content-secondary mb-1">
-                Default Voice Override
+                Fallback Voice (when no upstream assignment)
               </label>
               <StudioSelect
-                aria-label="Synthesizer voice override"
+                aria-label="Synthesizer fallback voice"
                 searchable
                 size="sm"
                 value={node.params.voice || 'en-US-AriaNeural'}
@@ -798,23 +802,21 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           <div className="space-y-3 bg-well p-3 rounded-md border border-line">
             <div className="flex items-center gap-2 text-content font-semibold text-xs">
               <Volume2 className="w-3.5 h-3.5 text-content-muted" />
-              <span>Master Output Audio Sink</span>
+              <span>Master Audio Output</span>
             </div>
             <p className="text-2xs text-content-secondary leading-relaxed">
-              Consolidates and encodes all processed multi-speaker branches into the final broadcast master.
+              Finalizes the run: if the synthesized segments have not been merged yet, they are
+              joined with a 100 ms pause into the master WAV. The pipeline endpoint always encodes
+              the final master as 16-bit WAV.
             </p>
             <div className="space-y-1.5 pt-1 text-2xs font-mono text-content-secondary border-t border-line">
               <div className="flex justify-between">
-                <span>Container:</span>
-                <span className="text-content">{String(node.params.format || 'RIFF WAV').toUpperCase()}</span>
+                <span>Output:</span>
+                <span className="text-content">RIFF WAV · PCM 16-bit</span>
               </div>
               <div className="flex justify-between">
-                <span>Encoding:</span>
-                <span className="text-content">PCM Linear 16-bit</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Sample Rate:</span>
-                <span className="text-content">24,000 Hz</span>
+                <span>Sample rate:</span>
+                <span className="text-content">Pipeline mix rate</span>
               </div>
             </div>
           </div>
@@ -870,8 +872,12 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           <div className="space-y-3.5 bg-well p-3 rounded-md border border-line">
             <div className="flex items-center gap-2 text-content font-semibold text-xs border-b border-line pb-2">
               <Users className="w-3.5 h-3.5 text-content-muted" />
-              <span>Multi-Speaker Diarization</span>
+              <span>Speaker Label Rotation</span>
             </div>
+            <p className="text-2xs text-content-secondary leading-relaxed">
+              Heuristic labeling only: assigns placeholder speaker labels round-robin to
+              narrators/unlabeled segments. It does not analyze voice acoustics.
+            </p>
             <StudioFader
               compact
               label="Max speakers"
@@ -902,36 +908,25 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           <div className="space-y-3.5 bg-well p-3 rounded-md border border-line">
             <div className="flex items-center gap-2 text-content font-semibold text-xs border-b border-line pb-2">
               <FileText className="w-3.5 h-3.5 text-content-muted" />
-              <span>Document &amp; Text Chunker</span>
+              <span>Script Segment Splitter</span>
             </div>
+            <p className="text-2xs text-content-secondary leading-relaxed">
+              Splits the current script line-by-line into segments, recognizing{' '}
+              <code className="font-mono text-content">Speaker: line</code> prefixes. Lines
+              without a speaker prefix use the default speaker below.
+            </p>
             <div>
               <label className="block text-2xs font-mono text-content-secondary mb-1">
-                Splitting Strategy
+                Default Speaker
               </label>
-              <StudioSelect
-                aria-label="Splitting strategy"
-                searchable={false}
-                size="sm"
-                value={node.params.chunk_strategy || 'by_sentence'}
-                onChange={(v) => handleChange('chunk_strategy', v)}
-                options={[
-                  { value: 'by_sentence', label: 'By Sentence (Natural Flow)' },
-                  { value: 'by_paragraph', label: 'By Paragraph / Scene' },
-                  { value: 'by_token_limit', label: 'Token Window Budget' },
-                ]}
+              <input
+                type="text"
+                value={node.params.default_speaker || 'Narrator'}
+                onChange={(e) => handleChange('default_speaker', e.target.value)}
+                placeholder="Narrator"
+                className="vf-input h-8 px-2.5 text-content text-xs font-mono"
               />
             </div>
-            <StudioFader
-              compact
-              label="Max chunk size (chars)"
-              min={100}
-              max={3000}
-              step={50}
-              defaultValue={600}
-              value={node.params.max_chunk_chars ?? 600}
-              onChange={(v) => handleChange('max_chunk_chars', Math.round(v))}
-              valueDisplay={`${node.params.max_chunk_chars ?? 600}`}
-            />
           </div>
         )}
 
@@ -952,12 +947,9 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               onChange={(v) => handleChange('stretch_ratio', v)}
               valueDisplay={`${(node.params.stretch_ratio ?? 1.0).toFixed(2)}x`}
             />
-            <StudioSwitch
-              size="sm"
-              checked={node.params.preserve_pitch ?? true}
-              onChange={(on) => handleChange('preserve_pitch', on)}
-              label="Preserve Pitch"
-            />
+            <p className="text-2xs text-content-secondary leading-relaxed">
+              Uses WSOLA time stretching, so pitch is always preserved.
+            </p>
           </div>
         )}
 
@@ -965,36 +957,52 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           <div className="space-y-3.5 bg-well p-3 rounded-md border border-line">
             <div className="flex items-center gap-2 text-content font-semibold text-xs border-b border-line pb-2">
               <Layers className="w-3.5 h-3.5 text-content-muted" />
-              <span>Multi-Track Audio MUX</span>
-            </div>
-            <div>
-              <label className="block text-2xs font-mono text-content-secondary mb-1">
-                Mix Routing
-              </label>
-              <StudioSelect
-                aria-label="Audio mux routing"
-                searchable={false}
-                size="sm"
-                value={node.params.mix_mode || 'stereo_master'}
-                onChange={(v) => handleChange('mix_mode', v)}
-                options={[
-                  { value: 'stereo_master', label: 'Stereo Master (Combined L/R)' },
-                  { value: 'stems_export', label: 'Individual Stems (Isolated)' },
-                  { value: 'binaural', label: '3D Binaural Spatial' },
-                ]}
-              />
+              <span>Background Audio Mixer</span>
             </div>
             <StudioFader
               compact
-              label="Ducking attenuation"
-              min={-30}
-              max={0}
-              step={1}
-              defaultValue={-12}
-              value={node.params.ducking_db ?? -12}
-              onChange={(v) => handleChange('ducking_db', Math.round(v))}
-              valueDisplay={`${node.params.ducking_db ?? -12} dB`}
+              label="Voice volume"
+              min={0}
+              max={2}
+              step={0.05}
+              defaultValue={1.0}
+              value={node.params.voice_volume ?? 1.0}
+              onChange={(v) => handleChange('voice_volume', v)}
+              valueDisplay={`${(node.params.voice_volume ?? 1.0).toFixed(2)}×`}
             />
+            <StudioFader
+              compact
+              label="Background volume"
+              min={0}
+              max={1}
+              step={0.01}
+              defaultValue={0.15}
+              value={node.params.background_volume ?? 0.15}
+              onChange={(v) => handleChange('background_volume', v)}
+              valueDisplay={`${(node.params.background_volume ?? 0.15).toFixed(2)}×`}
+            />
+            <StudioSwitch
+              size="sm"
+              checked={node.params.ducking ?? true}
+              onChange={(on) => handleChange('ducking', on)}
+              label="Duck background under speech"
+            />
+            <div>
+              <label className="block text-2xs font-mono text-content-secondary mb-1">
+                Background WAV path (server-local, optional)
+              </label>
+              <input
+                type="text"
+                value={node.params.background_audio_path || ''}
+                onChange={(e) => handleChange('background_audio_path', e.target.value)}
+                placeholder="C:\\audio\\music.wav"
+                className="vf-input h-8 px-2.5 text-content text-xs font-mono"
+              />
+              <p className="text-2xs text-content-muted mt-1 leading-relaxed">
+                Mixes a .wav file readable by the VoxForge server. Without one, this node only
+                merges synthesized segments with a 100 ms pause.
+              </p>
+            </div>
           </div>
         )}
 

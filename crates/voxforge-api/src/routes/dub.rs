@@ -777,26 +777,18 @@ pub(crate) async fn synthesize_script_line(
         }
     }
 
-    synthesize_via_registry(
-        state,
-        line.speaker,
-        line.text,
-        line.language,
-        line.speed,
-        line.pitch,
-        line.format,
-    )
-    .await
-    .map(|(pcm, rate)| (pcm, rate, ClonedSynthesisMeta::default()))
-    .map_err(|(status, Json(mut problem))| {
-        problem.instance = line.instance.to_string();
-        problem.title = if status == StatusCode::NOT_FOUND {
-            "Speaker Not Found".to_string()
-        } else {
-            "Synthesis Error".to_string()
-        };
-        (status, Json(problem))
-    })
+    synthesize_via_registry(state, &line)
+        .await
+        .map(|(pcm, rate)| (pcm, rate, ClonedSynthesisMeta::default()))
+        .map_err(|(status, Json(mut problem))| {
+            problem.instance = line.instance.to_string();
+            problem.title = if status == StatusCode::NOT_FOUND {
+                "Speaker Not Found".to_string()
+            } else {
+                "Synthesis Error".to_string()
+            };
+            (status, Json(problem))
+        })
 }
 
 /// Resample a synthesized line from its engine rate to the canonical mix rate.
@@ -817,13 +809,17 @@ pub(crate) fn resample_line(pcm: Vec<i16>, src_rate: u32, mix_rate: u32) -> Vec<
 /// Synthesize a single line via the engine registry (non-cloned path).
 async fn synthesize_via_registry(
     state: &AppState,
-    speaker: &str,
-    text: &str,
-    language: Option<&str>,
-    speed: f32,
-    pitch: f32,
-    format: AudioContainerFormat,
+    line: &ScriptLineSynthesis<'_>,
 ) -> Result<(Vec<i16>, u32), (StatusCode, Json<ProblemDetails>)> {
+    let (speaker, text, language, speed, pitch, format, instruct) = (
+        line.speaker,
+        line.text,
+        line.language,
+        line.speed,
+        line.pitch,
+        line.format,
+        line.instruct,
+    );
     // Resolve the named speaker exactly. A name that does not resolve must be a
     // 404: silently synthesizing with the first registered voice would return
     // the wrong speaker with HTTP 200 and no indication anything was wrong.
@@ -856,32 +852,56 @@ async fn synthesize_via_registry(
                 .then(|| voice_lang.to_string())
         })
         .or_else(|| voxforge_engine::qwen3::resolve_pronunciation_language(None, text));
-    let req = SynthesisRequest {
-        text: state
-            .pronunciation
-            .process_with_language(text, eff_lang.as_deref()),
-        voice_id: voice.id,
-        speed,
-        pitch,
-        format,
+    // Strip recognized [laugh]/[whisper]/[pause:...] markup before synthesis so
+    // generic engines never read bracket tokens aloud, then re-apply the
+    // procedural events / whisper spans and delivery style to the rendered PCM.
+    let stripped = voxforge_audio::strip_paralinguistic_tags(text);
+    let spoken_text = stripped.as_str();
+    let rate_scale = instruct
+        .map(|ins| voxforge_audio::InstructModulation::from_str_opt(Some(ins)).rate_scale)
+        .unwrap_or(1.0);
+    let mut chunk = if spoken_text.is_empty() {
+        voxforge_core::models::AudioChunk {
+            pcm_data: Vec::new(),
+            sample_rate: voice.sample_rate_hz.max(8_000),
+            channels: 1,
+            is_final: true,
+        }
+    } else {
+        let req = SynthesisRequest {
+            text: state
+                .pronunciation
+                .process_with_language(spoken_text, eff_lang.as_deref()),
+            voice_id: voice.id,
+            speed: (speed.clamp(0.25, 4.0) * rate_scale).clamp(0.25, 4.0),
+            pitch,
+            format,
+        };
+
+        state
+            .engine_registry
+            .synthesize_cached(engine, &req)
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(ProblemDetails {
+                        problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
+                        title: "Synthesis Error".to_string(),
+                        status: 500,
+                        detail: e.to_string(),
+                        instance: "/v1/audio/dub".to_string(),
+                    }),
+                )
+            })?
     };
 
-    let chunk = state
-        .engine_registry
-        .synthesize_cached(engine, &req)
-        .await
-        .map_err(|e| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
-                    title: "Synthesis Error".to_string(),
-                    status: 500,
-                    detail: e.to_string(),
-                    instance: "/v1/audio/dub".to_string(),
-                }),
-            )
-        })?;
+    if let Some(ins) = instruct.map(str::trim).filter(|s| !s.is_empty()) {
+        if !chunk.pcm_data.is_empty() {
+            voxforge_audio::apply_instruct_style(&mut chunk.pcm_data, chunk.sample_rate, ins);
+        }
+    }
+    voxforge_audio::apply_paralinguistic_effects(&mut chunk.pcm_data, chunk.sample_rate, text);
 
     Ok((chunk.pcm_data, chunk.sample_rate))
 }

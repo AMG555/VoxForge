@@ -65,6 +65,73 @@ fn sidecar_base_url(url: &str) -> String {
     base.trim_end_matches('/').to_string()
 }
 
+/// Resolve the effective delivery directive for a cloned profile request.
+///
+/// Priority: explicit request `instruct` > profile `metadata["instruct"]` >
+/// directive derived from Voice Design Studio `director_*` metadata. Without
+/// this fallback the Voice Design sliders would be stored on the profile but
+/// never steer actual synthesis.
+fn effective_cloned_instruct(profile: &VoiceProfile, explicit: Option<&str>) -> Option<String> {
+    if let Some(raw) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(raw.to_string());
+    }
+    if let Some(raw) = profile
+        .metadata
+        .get("instruct")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        return Some(raw.to_string());
+    }
+    let axis = |key: &str| -> Option<f32> {
+        profile
+            .metadata
+            .get(key)
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(-1.0, 1.0))
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    if let Some(energy) = axis("director_energy") {
+        if energy > 0.25 {
+            parts.push("energetic");
+        } else if energy < -0.25 {
+            parts.push("gentle");
+        }
+    }
+    if let Some(pace) = axis("director_pace") {
+        if pace > 0.25 {
+            parts.push("fast pace");
+        } else if pace < -0.25 {
+            parts.push("slow pace");
+        }
+    }
+    if let Some(intimacy) = axis("director_intimacy") {
+        if intimacy > 0.25 {
+            parts.push("intimate");
+        }
+    }
+    if let Some(formality) = axis("director_formality") {
+        if formality > 0.25 {
+            parts.push("formal");
+        } else if formality < -0.25 {
+            parts.push("casual");
+        }
+    }
+    if let Some(emotion) = axis("director_emotion") {
+        if emotion > 0.25 {
+            parts.push("expressive");
+        } else if emotion < -0.25 {
+            parts.push("somber");
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(", "))
+    }
+}
+
 /// VoxForge Studio Engine — honest display name for the `qwen3-tts` engine ID.
 ///
 /// The legacy ID stays `qwen3-tts` for API, profile, and alias compatibility.
@@ -1642,10 +1709,7 @@ impl Qwen3TtsEngine {
                         .and_then(|s| s.parse().ok())
                 })
                 .unwrap_or(32);
-            let instruct = request
-                .instruct
-                .clone()
-                .or_else(|| request.profile.metadata.get("instruct").cloned());
+            let instruct = effective_cloned_instruct(&request.profile, request.instruct.as_deref());
             let seed: Option<u64> = request.seed.or_else(|| {
                 request
                     .profile
@@ -1669,8 +1733,59 @@ impl Qwen3TtsEngine {
                 .reference_audio_base64
                 .as_deref()
                 .map(normalize_reference_audio_for_sidecar);
+            let sidecar_backend_label = cloning_mode.backend.clone();
+            let sidecar_handles_tags = sidecar_backend_label
+                .as_deref()
+                .map(|b| b.eq_ignore_ascii_case("omnivoice"))
+                .unwrap_or(false);
+            let request_has_paralinguistic_tags =
+                voxforge_audio::has_paralinguistic_tags(&request.text);
+            let stripped_for_sidecar = voxforge_audio::strip_paralinguistic_tags(&request.text);
+            // Non-OmniVoice sidecars reject tag-only input ("no speakable
+            // content"), even though the markup still carries procedural
+            // events. Render those events locally instead of failing.
+            if request_has_paralinguistic_tags
+                && !sidecar_handles_tags
+                && stripped_for_sidecar.is_empty()
+            {
+                let sr = 24_000u32;
+                let mut pcm = Vec::new();
+                voxforge_audio::apply_paralinguistic_effects(&mut pcm, sr, &request.text);
+                let meta = ClonedSynthesisMeta {
+                    backend: sidecar_backend_label.clone(),
+                    device: cloning_mode.device.clone(),
+                    warnings: Vec::new(),
+                    ..Default::default()
+                };
+                return Ok((
+                    AudioChunk {
+                        sample_rate: sr,
+                        channels: 1,
+                        pcm_data: pcm,
+                        is_final: true,
+                    },
+                    None,
+                    meta,
+                ));
+            }
+            let apply_sidecar_tag_effects = |pcm: &mut Vec<i16>, sr: u32| -> bool {
+                if request_has_paralinguistic_tags && !sidecar_handles_tags {
+                    voxforge_audio::apply_paralinguistic_effects(pcm, sr, &request.text)
+                } else {
+                    false
+                }
+            };
+
+            // OmniVoice renders emotion tags natively; every other backend
+            // receives clean text (stripped here and again by the sidecar) and
+            // gets procedural events spliced back in on the Rust side below.
+            let sidecar_text: &str = if sidecar_handles_tags || stripped_for_sidecar.is_empty() {
+                request.text.as_str()
+            } else {
+                stripped_for_sidecar.as_str()
+            };
             let payload = serde_json::json!({
-                "text": request.text,
+                "text": sidecar_text,
                 "voice_profile_id": request.profile.id,
                 "reference_audio": normalized_ref_audio,
                 "reference_transcript": request.profile.reference_transcript,
@@ -1736,7 +1851,7 @@ impl Qwen3TtsEngine {
                             Ok(bytes) if bytes.starts_with(b"RIFF") => {
                                 match voxforge_audio::WavEncoder::decode_wav_to_mono_f32(&bytes) {
                                     Ok((samples_f32, sr)) if !samples_f32.is_empty() => {
-                                        let pcm: Vec<i16> = samples_f32
+                                        let mut pcm: Vec<i16> = samples_f32
                                             .iter()
                                             .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16)
                                             .collect();
@@ -1761,6 +1876,13 @@ impl Qwen3TtsEngine {
                                                 ),
                                             ));
                                         }
+                                        let effects_applied =
+                                            apply_sidecar_tag_effects(&mut pcm, sr);
+                                        let samples_out = if effects_applied {
+                                            Some(pcm.iter().map(|&s| s as f32 / 32767.0).collect())
+                                        } else {
+                                            Some(samples_f32)
+                                        };
                                         return Ok((
                                             AudioChunk {
                                                 sample_rate: sr,
@@ -1768,7 +1890,7 @@ impl Qwen3TtsEngine {
                                                 pcm_data: pcm,
                                                 is_final: true,
                                             },
-                                            Some(samples_f32),
+                                            samples_out,
                                             sidecar_meta.clone(),
                                         ));
                                     }
@@ -1790,7 +1912,7 @@ impl Qwen3TtsEngine {
                                     }
                                     Err(err) => {
                                         tracing::warn!(url = %url, error = %err, "Failed to decode sidecar RIFF WAV as float; trying PCM16 decoder");
-                                        if let Ok((pcm, sr)) =
+                                        if let Ok((mut pcm, sr)) =
                                             voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(
                                                 &bytes,
                                             )
@@ -1818,6 +1940,7 @@ impl Qwen3TtsEngine {
                                                     ),
                                                 ));
                                             }
+                                            apply_sidecar_tag_effects(&mut pcm, sr);
                                             return Ok((
                                                 AudioChunk {
                                                     sample_rate: sr,
@@ -1846,10 +1969,11 @@ impl Qwen3TtsEngine {
                                     || content_type.contains("l16")
                                     || content_type.contains("raw");
                                 if is_raw_pcm {
-                                    let pcm: Vec<i16> = bytes
+                                    let mut pcm: Vec<i16> = bytes
                                         .chunks_exact(2)
                                         .map(|c| i16::from_le_bytes([c[0], c[1]]))
                                         .collect();
+                                    apply_sidecar_tag_effects(&mut pcm, self.sample_rate);
                                     return Ok((
                                         AudioChunk {
                                             sample_rate: self.sample_rate,
@@ -1920,6 +2044,38 @@ impl Qwen3TtsEngine {
                     )));
                 }
             }
+        }
+
+        // Tag-only markup (e.g. "[laugh]") carries no speakable text. Render
+        // procedural events without calling Edge-TTS, which would otherwise be
+        // fed the literal bracket tokens.
+        let stripped_request_text = voxforge_audio::strip_paralinguistic_tags(&request.text);
+        if stripped_request_text.is_empty()
+            && voxforge_audio::has_paralinguistic_tags(&request.text)
+        {
+            let sr = 24_000u32;
+            let mut pcm = Vec::new();
+            voxforge_audio::apply_paralinguistic_effects(&mut pcm, sr, &request.text);
+            let mut warnings = local_dsp_synthesis_warnings(request.isolate_vocals);
+            if let Some(ref mode_warning) = cloning_mode.warning {
+                warnings.insert(0, mode_warning.clone());
+            } else {
+                warnings.insert(0, TONE_MATCH_MODE_WARNING.to_string());
+            }
+            return Ok((
+                AudioChunk {
+                    sample_rate: sr,
+                    channels: 1,
+                    pcm_data: pcm,
+                    is_final: true,
+                },
+                None,
+                ClonedSynthesisMeta {
+                    backend: Some("local-dsp".to_string()),
+                    warnings,
+                    ..Default::default()
+                },
+            ));
         }
 
         // 2. Decode reference audio PCM if present
@@ -2074,18 +2230,9 @@ impl Qwen3TtsEngine {
             }
         }
 
-        let instruct_opt = request
-            .instruct
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| {
-                request
-                    .profile
-                    .metadata
-                    .get("instruct")
-                    .map(|s| s.as_str())
-                    .filter(|s| !s.trim().is_empty())
-            });
+        let effective_instruct =
+            effective_cloned_instruct(&request.profile, request.instruct.as_deref());
+        let instruct_opt = effective_instruct.as_deref();
         let instruct_mod = voxforge_audio::InstructModulation::from_str_opt(instruct_opt);
 
         // 4. Determine acoustic gender & base voice (honor explicit Female/Male choice over F0 inference)
@@ -2094,8 +2241,18 @@ impl Qwen3TtsEngine {
             ref_features_opt.as_ref().map(|f| f.f0_mean_hz),
         );
 
+        // Strip recognized [laugh]/[whisper]/[pause:...] markup before script /
+        // voice detection and Edge-TTS so tags are never spoken literally and
+        // bracketed Latin tokens cannot misroute Malayalam/Indic voice choice.
+        let speech_text = voxforge_audio::strip_paralinguistic_tags(&request.text);
+        let tts_text = if speech_text.is_empty() {
+            request.text.as_str()
+        } else {
+            speech_text.as_str()
+        };
+
         let fallback_voice =
-            resolve_cross_lingual_base_voice(Some(&acoustic_gender), &request.text, &target_lang);
+            resolve_cross_lingual_base_voice(Some(&acoustic_gender), tts_text, &target_lang);
 
         // 5. Calculate pitch delta matching the cloned speaker's exact fundamental pitch + instruct offset
         let mut pitch_offset = request.pitch + instruct_mod.pitch_offset_st * 2.0;
@@ -2149,12 +2306,12 @@ impl Qwen3TtsEngine {
             .map(|f| f.syllable_rate)
             .unwrap_or(4.2);
 
-        let sentences = split_text_to_sentences(&request.text);
+        let sentences = split_text_to_sentences(tts_text);
         let pause_ms = ((145.0 / (ref_syl_rate / 4.2).clamp(0.70, 1.40)) * instruct_mod.pause_scale)
             .round()
             .clamp(60.0, 380.0) as u32;
 
-        let mut chunk = if sentences.len() > 1 || request.text.len() > 400 {
+        let mut chunk = if sentences.len() > 1 || tts_text.len() > 400 {
             let clause_total = sentences.len().max(1);
             let mut chunks: Vec<AudioChunk> = Vec::with_capacity(clause_total);
             for (idx, sentence) in sentences.iter().enumerate() {
@@ -2207,7 +2364,7 @@ impl Qwen3TtsEngine {
             }
             if chunks.is_empty() {
                 let synth_req = SynthesisRequest {
-                    text: request.text.clone(),
+                    text: tts_text.to_string(),
                     voice_id: fallback_voice.to_string(),
                     speed,
                     pitch: pitch_offset,
@@ -2233,7 +2390,7 @@ impl Qwen3TtsEngine {
             }
         } else {
             let synth_req = SynthesisRequest {
-                text: request.text.clone(),
+                text: tts_text.to_string(),
                 voice_id: fallback_voice.to_string(),
                 speed,
                 pitch: pitch_offset,
@@ -2447,67 +2604,15 @@ impl Qwen3TtsEngine {
         }
 
         // 14. Paralinguistic event injection from text markup.
-        // Parses [laugh], [sigh], [gasp], [cough], [pause:Xms] tags in the input text
-        // and inserts synthesized acoustic events at the correct positions.
-        // This runs after all realism processing so event audio matches the cloned voice's sample rate.
-        if voxforge_audio::has_paralinguistic_tags(&request.text) {
-            let sr = chunk.sample_rate;
-            let segments = voxforge_audio::parse_paralinguistic_text(&request.text);
-
-            // Count the non-tag text segments to estimate proportional placement
-            let text_parts: Vec<&str> = segments
-                .iter()
-                .filter_map(|s| match s {
-                    voxforge_audio::ParalinguisticSegment::Text(t)
-                    | voxforge_audio::ParalinguisticSegment::Whisper(t) => Some(t.as_str()),
-                    _ => None,
-                })
-                .collect();
-            let total_text_chars: usize = text_parts.iter().map(|t| t.len()).sum::<usize>().max(1);
-
-            // Rebuild PCM with emotion events spliced in at proportional positions
-            let mut assembled: Vec<i16> = Vec::with_capacity(chunk.pcm_data.len() + sr as usize);
-            let mut text_chars_seen = 0usize;
-
-            for segment in &segments {
-                match segment {
-                    voxforge_audio::ParalinguisticSegment::Text(text)
-                    | voxforge_audio::ParalinguisticSegment::Whisper(text) => {
-                        let whispered =
-                            matches!(segment, voxforge_audio::ParalinguisticSegment::Whisper(_));
-                        // Slice the proportional chunk of speech audio for this text segment
-                        let char_fraction = text.len() as f32 / total_text_chars as f32;
-                        let sample_count =
-                            (chunk.pcm_data.len() as f32 * char_fraction).round() as usize;
-                        let start = (chunk.pcm_data.len() as f32
-                            * (text_chars_seen as f32 / total_text_chars as f32))
-                            .round() as usize;
-                        let end = (start + sample_count).min(chunk.pcm_data.len());
-                        if whispered {
-                            let mut seg = chunk.pcm_data[start..end].to_vec();
-                            voxforge_audio::apply_whisper_style(&mut seg, sr);
-                            assembled.extend_from_slice(&seg);
-                        } else {
-                            assembled.extend_from_slice(&chunk.pcm_data[start..end]);
-                        }
-                        text_chars_seen += text.len();
-                    }
-                    voxforge_audio::ParalinguisticSegment::Emotion(tag) => {
-                        let mut event =
-                            voxforge_audio::ParalinguisticSynthesizer::synthesize_event(*tag, sr);
-                        // Apply soft envelope to the event so it blends cleanly
-                        voxforge_audio::SoftEnvelope::process(&mut event, sr, 4.0, 8.0);
-                        assembled.extend_from_slice(&event);
-                    }
-                }
-            }
-
-            // Only replace if assembly produced a plausible result
-            if assembled.len() >= chunk.pcm_data.len() / 2 {
-                voxforge_audio::BrickwallLimiter::process_sr(&mut assembled, -0.5, sr);
-                chunk.pcm_data = assembled;
-            }
-        }
+        // Parses [laugh], [sigh], [gasp], [cough], [pause:Xms] tags and
+        // [whisper] spans, splicing synthesized acoustic events and whisper DSP
+        // into the already-rendered clean-speech waveform. Runs after realism
+        // processing so event audio matches the cloned voice's sample rate.
+        voxforge_audio::apply_paralinguistic_effects(
+            &mut chunk.pcm_data,
+            chunk.sample_rate,
+            &request.text,
+        );
 
         // 15. EBU R128 / LUFS loudness normalization calibrated to instruct target (e.g. -20.5 whisper vs -16 default)
         let target_lufs = if (instruct_mod.target_lufs - (-16.0)).abs() > 0.25 {
@@ -3106,11 +3211,16 @@ mod tests {
     struct MockSidecar {
         base_url: String,
         handle: tokio::task::JoinHandle<()>,
+        requests: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     }
 
     impl MockSidecar {
         fn endpoint(&self) -> String {
             format!("{}/synthesize", self.base_url)
+        }
+
+        fn post_bodies(&self) -> Vec<String> {
+            self.requests.lock().unwrap().clone()
         }
     }
 
@@ -3122,7 +3232,8 @@ mod tests {
 
     /// Hermetic loopback sidecar for cloning-mode tests. Serves `health_status`
     /// and `health_body` on every GET, and when `wav` is Some serves a WAV on
-    /// POST with the supplied sidecar metadata headers.
+    /// POST with the supplied sidecar metadata headers. The synthesis backend
+    /// header mirrors the `"backend"` field in `health_body` (default omnivoice).
     async fn spawn_mock_sidecar(
         health_status: u16,
         health_body: &'static str,
@@ -3130,8 +3241,16 @@ mod tests {
     ) -> MockSidecar {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+        let backend = health_body
+            .split("\"backend\":\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or("omnivoice")
+            .to_string();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let requests_for_task = requests.clone();
         let handle = tokio::spawn(async move {
             loop {
                 let Ok((mut socket, _)) = listener.accept().await else {
@@ -3170,6 +3289,13 @@ mod tests {
                     }
                 }
                 let is_get = head.starts_with("GET ");
+                if !is_get {
+                    let body_text = String::from_utf8_lossy(
+                        &buf[header_end..(header_end + content_length).min(buf.len())],
+                    )
+                    .to_string();
+                    requests_for_task.lock().unwrap().push(body_text);
+                }
                 let (status_line, headers, body): (&str, String, Vec<u8>) = if is_get {
                     (
                         if health_status == 200 {
@@ -3183,12 +3309,13 @@ mod tests {
                 } else if let Some(ref wav_bytes) = wav {
                     (
                         "HTTP/1.1 200 OK",
-                        "Content-Type: audio/wav\r\n\
-                         X-VoxForge-Backend: omnivoice\r\n\
-                         X-VoxForge-Device: cpu\r\n\
-                         X-VoxForge-Transcript-Source: auto\r\n\
-                         X-VoxForge-Warnings: prompt cache miss | transcript reviewed\r\n"
-                            .to_string(),
+                        format!(
+                            "Content-Type: audio/wav\r\n\
+                             X-VoxForge-Backend: {backend}\r\n\
+                             X-VoxForge-Device: cpu\r\n\
+                             X-VoxForge-Transcript-Source: auto\r\n\
+                             X-VoxForge-Warnings: prompt cache miss | transcript reviewed\r\n"
+                        ),
                         wav_bytes.clone(),
                     )
                 } else {
@@ -3210,6 +3337,7 @@ mod tests {
         MockSidecar {
             base_url: format!("http://{addr}"),
             handle,
+            requests,
         }
     }
 
@@ -4718,5 +4846,124 @@ mod tests {
         // Verify refinement rejects empty audio
         let err = engine.refine_voice_embedding(&profile_v3, "", None).await;
         assert!(err.is_err());
+    }
+
+    fn metadata_test_profile(metadata: &[(&str, &str)]) -> VoiceProfile {
+        VoiceProfile {
+            id: "test-profile".to_string(),
+            name: "Test Profile".to_string(),
+            engine_id: "qwen3-tts".to_string(),
+            description: None,
+            language: "en-US".to_string(),
+            gender: Some(Gender::Female),
+            reference_audio_path: None,
+            reference_audio_base64: None,
+            reference_transcript: None,
+            embedding: None,
+            clone_capabilities: None,
+            similarity_score: None,
+            sample_count: 0,
+            version: 0,
+            metadata: metadata
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            created_at: chrono::Utc::now(),
+            refined_at: None,
+        }
+    }
+
+    #[test]
+    fn test_effective_cloned_instruct_precedence_and_director_derivation() {
+        // Explicit request directive wins over stored profile metadata.
+        let profile = metadata_test_profile(&[
+            ("instruct", "stored instruction"),
+            ("director_energy", "0.9"),
+        ]);
+        assert_eq!(
+            effective_cloned_instruct(&profile, Some("  explicit  ")).as_deref(),
+            Some("explicit")
+        );
+        // Profile-stored instruct wins over derived director axes.
+        assert_eq!(
+            effective_cloned_instruct(&profile, None).as_deref(),
+            Some("stored instruction")
+        );
+        // Director axes derive a deterministic directive when no instruct exists.
+        let director = metadata_test_profile(&[
+            ("director_energy", "0.8"),
+            ("director_pace", "-0.7"),
+            ("director_intimacy", "0.6"),
+            ("director_formality", "0.9"),
+            ("director_emotion", "0.5"),
+        ]);
+        let derived = effective_cloned_instruct(&director, None).expect("director axes derive");
+        for token in ["energetic", "slow pace", "intimate", "formal", "expressive"] {
+            assert!(derived.contains(token), "missing {token} in {derived}");
+        }
+        // Non-finite / below-threshold axes are ignored rather than emitted.
+        let ignored = metadata_test_profile(&[
+            ("director_energy", "NaN"),
+            ("director_pace", "0.1"),
+            ("director_emotion", "inf"),
+        ]);
+        assert_eq!(effective_cloned_instruct(&ignored, None), None);
+        // Explicit blank directive falls through to profile/director values.
+        assert_eq!(
+            effective_cloned_instruct(&director, Some("   ")),
+            Some(derived)
+        );
+    }
+
+    #[tokio::test]
+    async fn test_non_omnivoice_sidecar_gets_clean_text_and_local_emotion_effects() {
+        let pcm: Vec<i16> = (0..2400).map(|i| ((i % 200) - 100) as i16 * 80).collect();
+        let wav = voxforge_audio::WavEncoder::encode_pcm16_to_wav(&pcm, 24000, 1).unwrap();
+        let mock = spawn_mock_sidecar(
+            200,
+            r#"{"status":"ready","ready":true,"backend":"f5tts","cloning_capable":true,"device":"cpu"}"#,
+            Some(wav),
+        )
+        .await;
+        let engine = Qwen3TtsEngine::default().with_endpoint(mock.endpoint());
+        let profile = engine
+            .clone_voice(&clone_request_for_tests(&valid_clone_pcm(), false))
+            .await
+            .expect("f5tts sidecar clone must succeed");
+
+        let mut req = synth_request_for_profile(profile, false);
+        req.text = "Hello [laugh] there".to_string();
+        let (chunk, _, meta) = engine
+            .synthesize_cloned_hq_with_meta(&req)
+            .await
+            .expect("non-omni sidecar synthesis must succeed");
+        assert_eq!(meta.backend.as_deref(), Some("f5tts"));
+        assert!(
+            chunk.pcm_data.len() > pcm.len(),
+            "procedural laugh event must be spliced into sidecar output"
+        );
+        let bodies = mock.post_bodies();
+        assert_eq!(bodies.len(), 1);
+        let sent: serde_json::Value = serde_json::from_str(&bodies[0]).unwrap();
+        assert_eq!(sent["text"], "Hello there");
+        assert!(sent.get("instruct").is_some());
+
+        // Tag-only input must not call the sidecar at all; events render locally.
+        let mut tag_only = synth_request_for_profile(profile_from_meta(&meta), false);
+        tag_only.text = "[laugh]".to_string();
+        let (tag_chunk, _, _) = engine
+            .synthesize_cloned_hq_with_meta(&tag_only)
+            .await
+            .expect("tag-only non-omni input must render locally");
+        assert!(!tag_chunk.pcm_data.is_empty());
+        assert_eq!(
+            mock.post_bodies().len(),
+            1,
+            "tag-only input must not POST to the sidecar"
+        );
+    }
+
+    fn profile_from_meta(_meta: &ClonedSynthesisMeta) -> VoiceProfile {
+        metadata_test_profile(&[("cloning_mode", "neural-sidecar")])
     }
 }

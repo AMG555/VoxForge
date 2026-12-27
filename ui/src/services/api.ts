@@ -81,6 +81,16 @@ export interface BatchRenderDownload {
 
 let BASE_URL = '';
 
+export interface PipelineStageTiming {
+  node_id: string;
+  latency_ms: number;
+}
+
+export interface PipelineTelemetry {
+  total_ms: number;
+  stages: PipelineStageTiming[];
+}
+
 export const getApiBaseUrl = (): string => BASE_URL;
 
 export const setApiBaseUrl = (url: string): void => {
@@ -389,16 +399,16 @@ export const api = {
 
   async executePipeline(
     pipeline: PipelineDefinition,
-    text?: string,
-    signal?: AbortSignal
-  ): Promise<Blob> {
+    options: { text?: string; inputAudioBase64?: string; signal?: AbortSignal } = {}
+  ): Promise<{ blob: Blob; telemetry: PipelineTelemetry | null }> {
     const res = await longRequest(`${BASE_URL}/v1/pipeline/execute`, {
       method: 'POST',
-      signal,
+      signal: options.signal,
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         pipeline,
-        input_text: text,
+        input_text: options.text,
+        input_audio_base64: options.inputAudioBase64,
       }),
     });
 
@@ -406,7 +416,41 @@ export const api = {
       throw new Error(await apiError(res, 'Pipeline execution failed'));
     }
 
-    return res.blob();
+    let telemetry: PipelineTelemetry | null = null;
+    const rawTelemetry = res.headers.get('x-voxforge-pipeline-telemetry');
+    if (rawTelemetry) {
+      try {
+        const binary = atob(rawTelemetry);
+        const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+        const parsed = JSON.parse(new TextDecoder().decode(bytes));
+        if (
+          parsed &&
+          typeof parsed.total_ms === 'number' &&
+          Array.isArray(parsed.stages)
+        ) {
+          telemetry = {
+            total_ms: parsed.total_ms,
+            stages: parsed.stages
+              .filter(
+                (stage: unknown): stage is { node_id: string; latency_ms: number } =>
+                  typeof stage === 'object' &&
+                  stage !== null &&
+                  typeof (stage as { node_id?: unknown }).node_id === 'string' &&
+                  typeof (stage as { latency_ms?: unknown }).latency_ms === 'number'
+              )
+              .map((stage: { node_id: string; latency_ms: number }) => ({
+                node_id: stage.node_id,
+                latency_ms: stage.latency_ms,
+              })),
+          };
+        }
+      } catch (err) {
+        console.warn('Could not decode pipeline telemetry header', err);
+      }
+    }
+
+    const blob = await res.blob();
+    return { blob, telemetry };
   },
 
   async runAbTest(

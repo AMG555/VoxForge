@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef, useEffect } from 'react';
+import React, { useState, useCallback, useRef, useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Play,
@@ -63,13 +63,24 @@ import {
   StickyNoteData,
 } from '../../services/workflowStorage';
 import { api, isAbortError } from '../../services/api';
-import { parsePipelineClipboardJson, ParsedPipelineClipboard } from '../../utils/pipelineImport';
+import {
+  assertSupportedNodeTypes,
+  buildImportedWorkflow,
+  makeLocalId,
+  parsePipelineClipboardJson,
+  ParsedPipelineClipboard,
+} from '../../utils/pipelineImport';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 
 interface PipelineCanvasProps {
   voices: Voice[];
   initialWorkflowId?: string;
   onBackToWorkflows?: () => void;
+  /**
+   * Registers a leave guard for in-app tab navigation. The guard returns true
+   * when navigation may proceed (after asking to save dirty edits).
+   */
+  onLeaveGuardChange?: (guard: (() => boolean) | null) => void;
 }
 
 const NODE_TEMPLATES = [
@@ -107,9 +118,9 @@ const NODE_TEMPLATES = [
     type: 'document_chunker' as NodeType,
     name: 'Document Chunker',
     category: 'Preprocessing',
-    description: 'Split long scripts cleanly into synthesis-sized chunks',
+    description: 'Split a script line-by-line into speaker segments',
     icon: <FileText className="w-3.5 h-3.5 text-content-muted" />,
-    defaultParams: { chunk_size: 500, overlap_words: 30 },
+    defaultParams: { default_speaker: 'Narrator' },
   },
   {
     type: 'speaker_parser' as NodeType,
@@ -121,9 +132,9 @@ const NODE_TEMPLATES = [
   },
   {
     type: 'diarization' as NodeType,
-    name: 'Speaker Diarization',
+    name: 'Speaker Label Rotation',
     category: 'Analysis',
-    description: 'Label who spoke when across multi-speaker transcripts',
+    description: 'Assign placeholder speaker labels round-robin to unlabeled lines',
     icon: <UserCheck className="w-3.5 h-3.5 text-content-muted" />,
     defaultParams: { max_speakers: 2, speaker_prefix: 'Speaker' },
   },
@@ -155,9 +166,9 @@ const NODE_TEMPLATES = [
     type: 'audio_time_stretch' as NodeType,
     name: 'Audio Time Stretch',
     category: 'DSP Warp',
-    description: 'Speed up or slow down audio while preserving pitch',
+    description: 'Speed up or slow down audio while preserving pitch (WSOLA)',
     icon: <Clock className="w-3.5 h-3.5 text-content-muted" />,
-    defaultParams: { stretch_ratio: 1.05, preserve_pitch: true },
+    defaultParams: { stretch_ratio: 1.05 },
   },
   {
     type: 'voice_conversion' as NodeType,
@@ -179,17 +190,17 @@ const NODE_TEMPLATES = [
     type: 'audio_merge' as NodeType,
     name: 'Audio Track Merge',
     category: 'Mastering',
-    description: 'Join segments cleanly with pauses and crossfades',
+    description: 'Join segments in order with a fixed pause gap',
     icon: <Layers className="w-3.5 h-3.5 text-content-muted" />,
     defaultParams: { pause_ms: 150 },
   },
   {
     type: 'audio_mux' as NodeType,
-    name: 'Audio/Video Muxer',
+    name: 'Background Audio Mixer',
     category: 'Video Dubbing',
-    description: 'Mix voice over background track with auto-ducking',
+    description: 'Mix voice with a server-side WAV background and ducking',
     icon: <Film className="w-3.5 h-3.5 text-content-muted" />,
-    defaultParams: { mix_mode: 'stereo_master', ducking_db: -12 },
+    defaultParams: { voice_volume: 1.0, background_volume: 0.15, ducking: true },
   },
   {
     type: 'output_sink' as NodeType,
@@ -282,10 +293,221 @@ function computeQuickAddLayout(pos: { clientX: number; clientY: number }): {
   };
 }
 
+interface AnchoredMenuLayout {
+  left: number;
+  top?: number;
+  bottom?: number;
+  width: number;
+  maxHeight: number;
+}
+
+/**
+ * Fixed-position layout for a menu anchored to a toolbar trigger. Menus are
+ * portaled to document.body so canvas overlays (minimap, toast, selected
+ * nodes) cannot paint over them and narrow toolbars cannot clip them.
+ */
+function computeAnchoredMenuLayout(
+  trigger: HTMLElement | null,
+  preferredWidth: number,
+  maxHeightLimit: number
+): AnchoredMenuLayout {
+  const margin = 8;
+  const gap = 6;
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+  const width = Math.min(preferredWidth, Math.max(200, vw - margin * 2));
+  const rect = trigger?.getBoundingClientRect();
+  const anchorRight = rect ? rect.right : vw - margin;
+  const anchorBottom = rect ? rect.bottom : 44;
+  const anchorTop = rect ? rect.top : 44;
+  const left = Math.min(
+    Math.max(margin, anchorRight - width),
+    Math.max(margin, vw - width - margin)
+  );
+  const spaceBelow = vh - anchorBottom - gap - margin;
+  const spaceAbove = anchorTop - gap - margin;
+  const placeAbove = spaceBelow < 240 && spaceAbove > spaceBelow;
+  const maxHeight = Math.max(
+    140,
+    Math.min(maxHeightLimit, placeAbove ? spaceAbove : spaceBelow)
+  );
+  if (placeAbove) {
+    return {
+      left: Math.round(left),
+      bottom: Math.round(Math.max(margin, vh - anchorTop + gap)),
+      width: Math.round(width),
+      maxHeight: Math.round(maxHeight),
+    };
+  }
+  return {
+    left: Math.round(left),
+    top: Math.round(Math.max(margin, anchorBottom + gap)),
+    width: Math.round(width),
+    maxHeight: Math.round(maxHeight),
+  };
+}
+
+function useAnchoredMenuLayout(
+  open: boolean,
+  triggerRef: React.RefObject<HTMLElement | null>,
+  preferredWidth: number,
+  maxHeightLimit: number
+): AnchoredMenuLayout | null {
+  const [layout, setLayout] = useState<AnchoredMenuLayout | null>(null);
+  const updateLayout = useCallback(() => {
+    setLayout(computeAnchoredMenuLayout(triggerRef.current, preferredWidth, maxHeightLimit));
+  }, [triggerRef, preferredWidth, maxHeightLimit]);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setLayout(null);
+      return;
+    }
+    updateLayout();
+    window.addEventListener('resize', updateLayout);
+    window.addEventListener('scroll', updateLayout, true);
+    return () => {
+      window.removeEventListener('resize', updateLayout);
+      window.removeEventListener('scroll', updateLayout, true);
+    };
+  }, [open, updateLayout]);
+
+  return layout;
+}
+
+function getPipelinePreflightIssues(
+  pipeline: StoredWorkflow,
+  hasInputAudio: boolean
+): Array<{ nodeId?: string; message: string }> {
+  const issues: Array<{ nodeId?: string; message: string }> = [];
+  const activeNodes = pipeline.nodes.filter((n) => !n.disabled);
+  const disabledNodes = pipeline.nodes.filter((n) => n.disabled);
+  if (pipeline.nodes.length === 0) {
+    issues.push({ message: 'Add a node to begin' });
+    return issues;
+  }
+  if (activeNodes.length === 0) {
+    issues.push({ message: 'All nodes are bypassed' });
+    return issues;
+  }
+
+  const activeIds = new Set(activeNodes.map((n) => n.id));
+  // Mirror the execution graph: bypassed nodes are removed and their incoming
+  // and outgoing wires are bridged.
+  const disabledIds = new Set(disabledNodes.map((n) => n.id));
+  let bridgedEdges = pipeline.edges.map((e) => ({ ...e }));
+  for (const dId of disabledIds) {
+    const incoming = bridgedEdges.filter((e) => e.to_node === dId);
+    const outgoing = bridgedEdges.filter((e) => e.from_node === dId);
+    const remaining = bridgedEdges.filter((e) => e.from_node !== dId && e.to_node !== dId);
+    incoming.forEach((inc) => {
+      outgoing.forEach((out) => {
+        if (inc.from_node !== out.to_node) {
+          remaining.push({
+            id: `${inc.id}-${out.id}`,
+            from_node: inc.from_node,
+            to_node: out.to_node,
+          });
+        }
+      });
+    });
+    bridgedEdges = remaining;
+  }
+  const activeEdges = bridgedEdges.filter(
+    (e) => activeIds.has(e.from_node) && activeIds.has(e.to_node)
+  );
+
+  const inDegree = new Map<string, number>();
+  const adj = new Map<string, string[]>();
+  activeNodes.forEach((n) => {
+    inDegree.set(n.id, 0);
+    adj.set(n.id, []);
+  });
+  activeEdges.forEach((e) => {
+    inDegree.set(e.to_node, (inDegree.get(e.to_node) || 0) + 1);
+    adj.get(e.from_node)!.push(e.to_node);
+  });
+  const queue = activeNodes.filter((n) => (inDegree.get(n.id) || 0) === 0).map((n) => n.id);
+  let visited = 0;
+  while (queue.length > 0) {
+    const u = queue.shift()!;
+    visited += 1;
+    adj.get(u)?.forEach((v) => {
+      const next = (inDegree.get(v) || 1) - 1;
+      inDegree.set(v, next);
+      if (next === 0) queue.push(v);
+    });
+  }
+  if (visited !== activeNodes.length) {
+    issues.push({ message: 'Wires form a cycle - remove circular connections' });
+  }
+
+  const hasProducer = activeNodes.some(
+    (n) => n.node_type === 'synthesizer' || n.node_type === 'character_voice'
+  );
+  if (!hasProducer) {
+    issues.push({ message: 'No speech node to render audio' });
+  }
+
+  const hasScriptText = activeNodes.some(
+    (n) =>
+      (n.node_type === 'text_input' || n.node_type === 'character_voice') &&
+      typeof n.params?.text === 'string' &&
+      n.params.text.trim().length > 0
+  );
+
+  if (activeNodes.length > 1) {
+    const connectedIds = new Set<string>();
+    activeEdges.forEach((e) => {
+      connectedIds.add(e.from_node);
+      connectedIds.add(e.to_node);
+    });
+    activeNodes.forEach((n) => {
+      if (!connectedIds.has(n.id)) {
+        issues.push({
+          nodeId: n.id,
+          message: `${n.name} has no wires (runs in declaration order)`,
+        });
+      }
+    });
+  }
+
+  activeNodes.forEach((n) => {
+    if (n.node_type === 'audio_mux') {
+      const bgPath = typeof n.params?.background_audio_path === 'string'
+        ? n.params.background_audio_path.trim()
+        : '';
+      if (!bgPath) {
+        issues.push({
+          nodeId: n.id,
+          message: `${n.name} has no background WAV path (will apply voice volume only)`,
+        });
+      }
+    }
+    if (n.node_type === 'asr_transcriber') {
+      if (!hasInputAudio && !hasScriptText) {
+        issues.push({
+          nodeId: n.id,
+          message: `${n.name} needs input audio or a script with text`,
+        });
+      }
+      if (n.params?.model === 'whisper-large-v3') {
+        issues.push({
+          nodeId: n.id,
+          message: `${n.name} uses external-only whisper-large-v3`,
+        });
+      }
+    }
+  });
+
+  return issues;
+}
+
 export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
   voices,
   initialWorkflowId,
   onBackToWorkflows,
+  onLeaveGuardChange,
 }) => {
   // ── Multi-Workflow Storage & Active Project State ────────────────────────
   const [pipeline, setPipeline] = useState<StoredWorkflow>(() => {
@@ -309,16 +531,44 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     if (initialWorkflowId && initialWorkflowId !== pipeline.id) {
       const target = WorkflowStorage.getWorkflows().find((w) => w.id === initialWorkflowId);
       if (target) {
-        setPipeline(JSON.parse(JSON.stringify(target)));
+        pipelineAbortRef.current?.abort();
+        pipelineAbortRef.current = null;
+        const next = JSON.parse(JSON.stringify(target)) as StoredWorkflow;
+        setPipeline(next);
+        resetHistory(next);
         setIsDirty(false);
+        setSelectedNodeIds(next.nodes[0] ? new Set([next.nodes[0].id]) : new Set());
+        setExecutionStates({});
+        setExecutionOrder([]);
+        setExecutionTotalMs(0);
+        setActiveEdgeIds(new Set());
+        setAudioUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return null;
+        });
+        setShowExecutionDrawer(false);
+        setInputAudioBase64(null);
+        setInputAudioName(null);
         setOpenTabs((tabs) => (tabs.includes(initialWorkflowId) ? tabs : [...tabs, initialWorkflowId]));
       }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialWorkflowId]);
 
   // Undo / Redo History Stack
   const historyRef = useRef<StoredWorkflow[]>([]);
   const historyIndexRef = useRef<number>(-1);
+
+  const resetHistory = useCallback((workflow: StoredWorkflow) => {
+    if (noteHistoryTimerRef.current) {
+      clearTimeout(noteHistoryTimerRef.current);
+      noteHistoryTimerRef.current = null;
+    }
+    pendingNoteSnapshotRef.current = null;
+    const snapshot = JSON.parse(JSON.stringify(workflow)) as StoredWorkflow;
+    historyRef.current = [snapshot];
+    historyIndexRef.current = 0;
+  }, []);
 
   const pushHistory = useCallback((newWorkflow: StoredWorkflow) => {
     const history = historyRef.current.slice(0, historyIndexRef.current + 1);
@@ -414,8 +664,11 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
   const [executionStates, setExecutionStates] = useState<Record<string, NodeExecutionState>>({});
   const [activeEdgeIds, setActiveEdgeIds] = useState<Set<string>>(new Set());
   const [executionTotalMs, setExecutionTotalMs] = useState<number>(0);
+  const [executionOrder, setExecutionOrder] = useState<string[]>([]);
   const [showExecutionDrawer, setShowExecutionDrawer] = useState<boolean>(false);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const [inputAudioBase64, setInputAudioBase64] = useState<string | null>(null);
+  const [inputAudioName, setInputAudioName] = useState<string | null>(null);
 
   // ── UI Dropdowns & Modals ────────────────────────────────────────────────
   const [showAddMenu, setShowAddMenu] = useState(false);
@@ -433,11 +686,16 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const audioInputRef = useRef<HTMLInputElement | null>(null);
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const pipelineAbortRef = useRef<AbortController | null>(null);
   const addMenuRef = useRef<HTMLDivElement | null>(null);
+  const addMenuPanelRef = useRef<HTMLDivElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const moreMenuPanelRef = useRef<HTMLDivElement | null>(null);
   const quickAddRef = useRef<HTMLDivElement | null>(null);
+  const addMenuLayout = useAnchoredMenuLayout(showAddMenu, addMenuRef, 288, 448);
+  const moreMenuLayout = useAnchoredMenuLayout(showMoreMenu, moreMenuRef, 208, 360);
   // Always-current pipeline, for deferred work (fit-to-view timeout, debounced
   // sticky-note history) that must not capture a stale render.
   const pipelineRef = useRef(pipeline);
@@ -445,6 +703,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
   const fitToViewRef = useRef<() => void>(() => {});
   const fitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noteHistoryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingNoteSnapshotRef = useRef<StoredWorkflow | null>(null);
   const initialFitDoneRef = useRef(false);
   const zoomRef = useRef(zoom);
   const panRef = useRef(pan);
@@ -468,11 +727,11 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     if (!showAddMenu && !showMoreMenu && !quickAddPos) return;
     const handleOutsidePointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
-      if (showAddMenu && !addMenuRef.current?.contains(target)) {
+      if (showAddMenu && !addMenuRef.current?.contains(target) && !addMenuPanelRef.current?.contains(target)) {
         setShowAddMenu(false);
         setNodeSearchQuery('');
       }
-      if (showMoreMenu && !moreMenuRef.current?.contains(target)) {
+      if (showMoreMenu && !moreMenuRef.current?.contains(target) && !moreMenuPanelRef.current?.contains(target)) {
         setShowMoreMenu(false);
       }
       if (quickAddPos && !quickAddRef.current?.contains(target)) {
@@ -511,6 +770,34 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     };
   }, []);
 
+  // Warn before closing/reloading the tab with unsaved canvas edits.
+  useEffect(() => {
+    if (!isDirty) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isDirty]);
+
+  // Also guard in-app navigation (sidebar, command palette, browser history)
+  // so leaving the canvas cannot silently discard unsaved workflow edits.
+  useEffect(() => {
+    if (!onLeaveGuardChange) return;
+    onLeaveGuardChange(() => {
+      if (!isDirty) return true;
+      const shouldSave = window.confirm(
+        `Save changes to "${pipeline.name}" before leaving the canvas?`
+      );
+      if (!shouldSave) return false;
+      WorkflowStorage.saveWorkflow(pipeline);
+      setIsDirty(false);
+      return true;
+    });
+    return () => onLeaveGuardChange(null);
+  }, [isDirty, onLeaveGuardChange, pipeline]);
+
   // Update master audio source safely
   useEffect(() => {
     if (audioRef.current && audioUrl) {
@@ -525,43 +812,69 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       ? Array.from(selectedNodeIds)[selectedNodeIds.size - 1]
       : null;
   const selectedNode = pipeline.nodes.find((n) => n.id === primarySelectedId) || null;
+  // Imported (or otherwise unsaved) workflows get a fresh local id before
+  // they exist in WorkflowStorage's open-tab list; keep that in-progress tab
+  // visible and highlighted so imports don't look like a stray project.
+  const displayedTabIds = openTabs.includes(pipeline.id)
+    ? openTabs
+    : [...openTabs, pipeline.id];
 
   // ── Workflow Storage Actions (Save, Switch, New) ─────────────────────────
   const handleSaveWorkflow = useCallback(() => {
     const saved = WorkflowStorage.saveWorkflow(pipeline);
+    WorkflowStorage.setActiveWorkflowId(saved.id);
     setPipeline(saved);
+    resetHistory(saved);
+    setOpenTabs(WorkflowStorage.getOpenTabs());
     setIsDirty(false);
     showToast(`Workflow "${saved.name}" saved!`, 'info');
-  }, [pipeline, showToast]);
+  }, [pipeline, resetHistory, showToast]);
 
   const handleSelectWorkflow = useCallback(
     (workflowId: string) => {
-      if (isDirty) {
+      if (workflowId === pipeline.id) return;
+      const previousName = pipeline.name;
+      const hadUnsaved = isDirty;
+      if (hadUnsaved) {
+        // Save explicitly and tell the user instead of silently discarding or
+        // hiding the write.
         WorkflowStorage.saveWorkflow(pipeline);
       }
+      pipelineAbortRef.current?.abort();
+      pipelineAbortRef.current = null;
       WorkflowStorage.setActiveWorkflowId(workflowId);
       const target = WorkflowStorage.getActiveWorkflow();
       setPipeline(target);
+      resetHistory(target);
       setOpenTabs(WorkflowStorage.getOpenTabs());
       setSelectedNodeIds(target.nodes[0] ? new Set([target.nodes[0].id]) : new Set());
       setExecutionStates({});
+      setExecutionOrder([]);
+      setExecutionTotalMs(0);
+      setIsRunning(false);
       setActiveEdgeIds(new Set());
-      if (audioUrl) {
-        URL.revokeObjectURL(audioUrl);
-        setAudioUrl(null);
-      }
+      setAudioUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
+      setShowExecutionDrawer(false);
+      setInputAudioBase64(null);
+      setInputAudioName(null);
       setIsDirty(false);
       setQuickAddPos(null);
       setQuickAddQuery('');
       setShowAddMenu(false);
       setShowMoreMenu(false);
-      pushHistory(target);
       // Fit after the switch has painted; the ref always calls the latest
       // handleFitToView (bound to the new pipeline), not this render's stale one.
       scheduleFitToView();
-      showToast(`Switched to "${target.name}"`);
+      showToast(
+        hadUnsaved
+          ? `Saved "${previousName}" and switched to "${target.name}"`
+          : `Switched to "${target.name}"`
+      );
     },
-    [isDirty, pipeline, audioUrl, pushHistory, scheduleFitToView, showToast]
+    [isDirty, pipeline, resetHistory, scheduleFitToView, showToast]
   );
 
   const handleCloseTab = (e: React.MouseEvent, tabId: string) => {
@@ -575,15 +888,68 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
   };
 
   const handleCreateNewWorkflow = () => {
+    const hadUnsaved = isDirty;
+    if (hadUnsaved) {
+      // Mirror workflow switching: persist the active project before creating
+      // the next tab so dirty canvas edits are never silently dropped.
+      WorkflowStorage.saveWorkflow(pipeline);
+    }
     const created = WorkflowStorage.createWorkflow('Untitled Studio Workflow');
+    pipelineAbortRef.current?.abort();
+    pipelineAbortRef.current = null;
     setOpenTabs(WorkflowStorage.getOpenTabs());
     setPipeline(created);
+    resetHistory(created);
     setSelectedNodeIds(new Set());
+    setExecutionStates({});
+    setExecutionOrder([]);
+    setExecutionTotalMs(0);
+    setIsRunning(false);
+    setActiveEdgeIds(new Set());
+    setAudioUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setShowExecutionDrawer(false);
+    setInputAudioBase64(null);
+    setInputAudioName(null);
     setIsDirty(false);
-    pushHistory(created);
     scheduleFitToView();
-    showToast('Created new workflow project');
+    showToast(
+      hadUnsaved
+        ? `Saved "${pipeline.name}" and created new workflow project`
+        : 'Created new workflow project'
+    );
   };
+
+  const handleRenameWorkflow = useCallback(
+    (rawName: string) => {
+      const name = rawName.trim();
+      if (!name) return;
+      setPipeline((prev) => {
+        if (prev.name === name) return prev;
+        const updated = { ...prev, name };
+        setIsDirty(true);
+        pushHistory(updated);
+        return updated;
+      });
+    },
+    [pushHistory]
+  );
+
+  const handleBackToWorkflows = useCallback(() => {
+    if (!onBackToWorkflows) return;
+    if (isDirty) {
+      const shouldSave = window.confirm(
+        `Save changes to "${pipeline.name}" before leaving the canvas?`
+      );
+      if (!shouldSave) return;
+      WorkflowStorage.saveWorkflow(pipeline);
+      setIsDirty(false);
+    }
+    pipelineAbortRef.current?.abort();
+    onBackToWorkflows();
+  }, [isDirty, onBackToWorkflows, pipeline]);
 
   // ── Node & Edge Modifications ────────────────────────────────────────────
   const handleUpdateParams = (nodeId: string, params: Record<string, any>) => {
@@ -605,9 +971,10 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         nodes: prev.nodes.map((n) => (n.id === nodeId ? { ...n, name } : n)),
       };
       setIsDirty(true);
+      pushHistory(updated);
       return updated;
     });
-  }, []);
+  }, [pushHistory]);
 
   const handleToggleDisableNode = useCallback((nodeId: string) => {
     setPipeline((prev) => {
@@ -696,7 +1063,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     const targetNode = pipeline.nodes.find((n) => n.id === nodeId);
     if (!targetNode) return;
 
-    const freshId = `node-${Date.now()}`;
+    const freshId = makeLocalId('node');
     const pos = targetNode.position || { x: 100, y: 100 };
     const duplicatedNode: PipelineNode = {
       ...targetNode,
@@ -730,7 +1097,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     const duplicatedNodes: PipelineNode[] = [];
 
     targetNodes.forEach((node) => {
-      const freshId = `node-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+      const freshId = makeLocalId('node');
       idMap.set(node.id, freshId);
       const pos = getNodePos(node);
       duplicatedNodes.push({
@@ -744,7 +1111,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     const internalEdges = pipeline.edges
       .filter((e) => selectedNodeIds.has(e.from_node) && selectedNodeIds.has(e.to_node))
       .map((e) => ({
-        id: `edge-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        id: makeLocalId('edge'),
         from_node: idMap.get(e.from_node)!,
         to_node: idMap.get(e.to_node)!,
       }));
@@ -826,32 +1193,36 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
   const applyImportedWorkflow = useCallback(
     (parsed: Record<string, any>, fallbackName = 'Pasted') => {
-      const imported: StoredWorkflow = {
-        id: parsed.id || `wf-${Date.now()}`,
-        name: (parsed.name || fallbackName).toString().slice(0, 100),
-        description: (parsed.description || 'Imported workflow').toString().slice(0, 500),
-        category: parsed.category === 'Radio' ? 'Comms' : parsed.category || 'General',
-        tags: Array.isArray(parsed.tags) ? parsed.tags.slice(0, 10).map(String) : ['imported'],
-        nodes: parsed.nodes,
-        edges: parsed.edges || [],
-        sticky_notes: Array.isArray(parsed.sticky_notes) ? parsed.sticky_notes.slice(0, 50) : [],
-        created_at: parsed.created_at || new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      };
+      const imported = buildImportedWorkflow(parsed, fallbackName);
+      pipelineAbortRef.current?.abort();
+      pipelineAbortRef.current = null;
       setPipeline(imported);
+      resetHistory(imported);
+      setSelectedNodeIds(new Set());
+      setExecutionStates({});
+      setExecutionOrder([]);
+      setExecutionTotalMs(0);
+      setIsRunning(false);
+      setActiveEdgeIds(new Set());
+      setAudioUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
+      setShowExecutionDrawer(false);
+      setInputAudioBase64(null);
+      setInputAudioName(null);
       setIsDirty(true);
-      pushHistory(imported);
       scheduleFitToView(80);
       showToast(`Imported workflow "${imported.name}" (${imported.nodes.length} nodes)`);
     },
-    [pushHistory, scheduleFitToView, showToast]
+    [resetHistory, scheduleFitToView, showToast]
   );
 
   const applyPastedNodes = useCallback(
     (incomingNodes: PipelineNode[], incomingEdges: any[], label?: string) => {
       const idMap = new Map<string, string>();
       const pastedNodes: PipelineNode[] = incomingNodes.map((n) => {
-        const freshId = `node-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+        const freshId = makeLocalId('node');
         idMap.set(n.id, freshId);
         const pos = getNodePos(n);
         return {
@@ -865,7 +1236,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       const pastedEdges = incomingEdges
         .filter((e) => idMap.has(e.from_node) && idMap.has(e.to_node))
         .map((e) => ({
-          id: `edge-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+          id: makeLocalId('edge'),
           from_node: idMap.get(e.from_node)!,
           to_node: idMap.get(e.to_node)!,
         }));
@@ -894,6 +1265,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       if (payload.kind === 'workflow' && payload.workflow) {
         applyImportedWorkflow(payload.workflow, 'Pasted');
       } else {
+        assertSupportedNodeTypes(payload.nodes);
         applyPastedNodes(
           payload.nodes as unknown as PipelineNode[],
           payload.edges,
@@ -1223,7 +1595,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     const centerY = rect ? (rect.height / 2 - pan.y) / zoom - 60 : 150;
 
     const newNote: StickyNoteData = {
-      id: `note-${Date.now()}`,
+      id: makeLocalId('note'),
       title: 'Workflow Note',
       content: 'Add implementation notes, documentation, or stage instructions here.',
       color: 'amber',
@@ -1270,13 +1642,19 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         ...prev,
         sticky_notes: (prev.sticky_notes || []).map((n) => (n.id === updatedNote.id ? updatedNote : n)),
       };
+      // Capture the produced workflow itself; reading pipelineRef.current when
+      // the debounce fires could snapshot a render that predates this update.
+      pendingNoteSnapshotRef.current = updated;
       setIsDirty(true);
       return updated;
     });
     // Coalesce rapid edits (typing) into a single undo step instead of one per key.
     if (noteHistoryTimerRef.current) clearTimeout(noteHistoryTimerRef.current);
     noteHistoryTimerRef.current = setTimeout(() => {
-      pushHistory(pipelineRef.current);
+      const snapshot = pendingNoteSnapshotRef.current;
+      pendingNoteSnapshotRef.current = null;
+      noteHistoryTimerRef.current = null;
+      if (snapshot) pushHistory(snapshot);
     }, 600);
   };
 
@@ -1320,7 +1698,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             edges: [
               ...prev.edges,
               {
-                id: `edge-${Date.now()}`,
+                id: makeLocalId('edge'),
                 from_node: connectingFrom,
                 to_node: targetNodeId,
               },
@@ -1768,7 +2146,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       posY = rect ? Math.round((rect.height / 2 - pan.y) / zoom - 60) : 150;
     }
 
-    const newNodeId = `node-${Date.now()}`;
+    const newNodeId = makeLocalId('node');
     const newNode: PipelineNode = {
       id: newNodeId,
       name: template.name,
@@ -1781,7 +2159,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     const sourceId = connectFrom || (selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null);
     if (sourceId && pipeline.nodes.some((n) => n.id === sourceId)) {
       newEdges.push({
-        id: `edge-${Date.now()}`,
+        id: makeLocalId('edge'),
         from_node: sourceId,
         to_node: newNodeId,
       });
@@ -1819,10 +2197,12 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       setIsRunning(true);
       setShowExecutionDrawer(true);
       setActiveEdgeIds(new Set());
-      if (audioUrl) {
-        URL.revokeObjectURL(audioUrl);
-        setAudioUrl(null);
-      }
+      setExecutionOrder([]);
+      setExecutionTotalMs(0);
+      setAudioUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
 
       const activeNodes = pipeline.nodes.filter((n) => !n.disabled);
       const disabledNodes = pipeline.nodes.filter((n) => n.disabled);
@@ -1902,11 +2282,12 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
       const startTime = performance.now();
 
-      // Mark active DAG stages queued -> running while real backend executes
+      // The backend executes the whole graph in one request and only returns
+      // measured stage timings at the end, so mark stages as queued while it runs.
       sortedActiveNodes.forEach((node) => {
         setExecutionStates((prev) => ({
           ...prev,
-          [node.id]: { status: 'running' },
+          [node.id]: { status: 'waiting' },
         }));
       });
       setActiveEdgeIds(new Set(activeEdges.map((e) => e.id)));
@@ -1917,23 +2298,55 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         edges: activeEdges,
       };
 
-      const blob = await api.executePipeline(executablePipeline, undefined, controller.signal);
+      const { blob, telemetry } = await api.executePipeline(executablePipeline, {
+        inputAudioBase64: inputAudioBase64 || undefined,
+        signal: controller.signal,
+      });
 
       const totalElapsed = Math.round(performance.now() - startTime);
-      const perNodeMs = Math.max(1, Math.round(totalElapsed / Math.max(1, sortedActiveNodes.length)));
-      setExecutionTotalMs(totalElapsed);
+      const measuredLatency = new Map<string, number>();
+      telemetry?.stages.forEach((stage) => {
+        if (activeIds.has(stage.node_id) && Number.isFinite(stage.latency_ms)) {
+          measuredLatency.set(stage.node_id, stage.latency_ms);
+        }
+      });
+      const measuredOrder = telemetry
+        ? telemetry.stages
+            .map((stage) => stage.node_id)
+            .filter((id) => activeIds.has(id))
+        : [];
+      const orderedIds = [
+        ...measuredOrder,
+        ...sortedActiveNodes.map((n) => n.id).filter((id) => !measuredOrder.includes(id)),
+      ];
+      setExecutionOrder(orderedIds);
+      const totalMs = telemetry ? telemetry.total_ms : totalElapsed;
+      setExecutionTotalMs(totalMs);
 
       const doneStates: Record<string, NodeExecutionState> = { ...initStates };
       sortedActiveNodes.forEach((node) => {
-        doneStates[node.id] = { status: 'success', latencyMs: perNodeMs };
+        const latency = measuredLatency.get(node.id);
+        doneStates[node.id] = {
+          status: 'success',
+          ...(typeof latency === 'number' ? { latencyMs: latency } : {}),
+        };
       });
       setExecutionStates(doneStates);
 
       const url = URL.createObjectURL(blob);
       setAudioUrl(url);
-      showToast(`Pipeline executed successfully in ${totalElapsed}ms!`, 'info');
+      showToast(`Pipeline executed successfully in ${totalMs}ms!`, 'info');
     } catch (err: any) {
       if (isAbortError(err)) {
+        setExecutionStates((prev) => {
+          const next = { ...prev };
+          Object.keys(next).forEach((k) => {
+            if (next[k]?.status === 'running' || next[k]?.status === 'waiting') {
+              next[k] = { status: 'idle' };
+            }
+          });
+          return next;
+        });
         showToast('Pipeline execution cancelled', 'info');
       } else {
         const errMsg = err?.message || 'Pipeline execution failed';
@@ -1957,28 +2370,47 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     }
   };
 
-  // Single Node Test Step
-  const handleTestStep = async (nodeId: string) => {
-    const node = pipeline.nodes.find((n) => n.id === nodeId);
-    if (!node) return;
-
-    setExecutionStates((prev) => ({
-      ...prev,
-      [nodeId]: { status: 'running' },
-    }));
-
-    const start = performance.now();
-    await new Promise((r) => setTimeout(r, 140));
-    const elapsed = Math.round(performance.now() - start);
-
-    setExecutionStates((prev) => ({
-      ...prev,
-      [nodeId]: { status: 'success', latencyMs: elapsed },
-    }));
-    showToast(`Tested step "${node.name}" (${elapsed}ms)`);
+  const handleCloseExecutionDrawer = () => {
+    audioRef.current?.pause();
+    setShowExecutionDrawer(false);
   };
 
+  const handleInputAudioFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const lowerName = file.name.toLowerCase();
+    const looksWav = lowerName.endsWith('.wav') || lowerName.endsWith('.wave');
+    const looksRawPcm = lowerName.endsWith('.pcm');
+    if (!looksWav && !looksRawPcm) {
+      showToast('Input audio must be a .wav (or raw 16-bit .pcm) file.', 'error');
+      return;
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      showToast('Input audio exceeds the 20MB limit.', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (!result || !result.includes(',')) {
+        showToast('Could not encode the selected audio file.', 'error');
+        return;
+      }
+      setInputAudioBase64(result);
+      setInputAudioName(file.name);
+      showToast(`Loaded input audio "${file.name}"`);
+    };
+    reader.onerror = () => showToast('Could not read the selected audio file.', 'error');
+    reader.onabort = () => showToast('Audio file read was cancelled.', 'error');
+    reader.readAsDataURL(file);
+  };
 
+  const handleClearInputAudio = () => {
+    setInputAudioBase64(null);
+    setInputAudioName(null);
+    showToast('Cleared pipeline input audio');
+  };
 
   // Handle Direct JSON File Import
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2026,6 +2458,13 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         accept=".json"
         className="hidden"
       />
+      <input
+        type="file"
+        ref={audioInputRef}
+        onChange={handleInputAudioFile}
+        accept=".wav,.wave,.pcm,audio/wav,audio/x-wav"
+        className="hidden"
+      />
 
       {/* Main Interactive Studio Canvas */}
       <div className="flex-1 flex flex-col h-full bg-app relative overflow-hidden">
@@ -2033,18 +2472,27 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         <h1 className="sr-only">Pipeline Canvas</h1>
         {/* Consolidated Top Workflow Tab Strip + Workstation Bar */}
         <div className="h-9 border-b border-line bg-well px-2 flex items-center justify-between gap-2 z-20 overflow-x-auto vf-scroll shrink-0">
-          <div className="flex items-center gap-1 min-w-0">
-            {openTabs.map((tabId) => {
+          <div className="flex items-center gap-1 min-w-0" role="tablist" aria-label="Open workflows">
+            {displayedTabIds.map((tabId) => {
               const tabWf = WorkflowStorage.getWorkflows().find((w) => w.id === tabId) || {
                 id: tabId,
-                name: 'Workflow',
+                name: tabId === pipeline.id ? pipeline.name : 'Workflow',
               };
               const isTabActive = tabId === pipeline.id;
 
               return (
                 <div
                   key={tabId}
+                  role="tab"
+                  tabIndex={0}
+                  aria-selected={isTabActive}
                   onClick={() => handleSelectWorkflow(tabId)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleSelectWorkflow(tabId);
+                    }
+                  }}
                   className={`flex items-center gap-1.5 px-2.5 h-7 rounded border text-xs font-mono cursor-pointer transition-colors ${
                     isTabActive
                       ? 'bg-surface border-line-strong text-content font-semibold'
@@ -2055,7 +2503,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                   {isTabActive && isDirty && (
                     <span className="w-1.5 h-1.5 rounded-full bg-brand shrink-0" title="Unsaved changes" />
                   )}
-                  {openTabs.length > 1 && (
+                  {displayedTabIds.length > 1 && (
                     <button
                       type="button"
                       onClick={(e) => handleCloseTab(e, tabId)}
@@ -2109,7 +2557,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
           <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 min-w-0">
             {onBackToWorkflows && (
               <button
-                onClick={onBackToWorkflows}
+                onClick={handleBackToWorkflows}
                 className="flex items-center gap-1.5 px-2 py-1 rounded bg-elevated hover:bg-line text-content-secondary hover:text-content text-xs font-mono border border-line transition-colors group shrink-0 whitespace-nowrap"
                 title="Back to Workflows Dashboard"
               >
@@ -2127,10 +2575,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                   onChange={(e) => setNameInput(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
-                      if (nameInput.trim()) {
-                        setPipeline((p) => ({ ...p, name: nameInput.trim() }));
-                        setIsDirty(true);
-                      }
+                      handleRenameWorkflow(nameInput);
                       setIsEditingName(false);
                     }
                     if (e.key === 'Escape') setIsEditingName(false);
@@ -2140,10 +2585,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                 />
                 <button
                   onClick={() => {
-                    if (nameInput.trim()) {
-                      setPipeline((p) => ({ ...p, name: nameInput.trim() }));
-                      setIsDirty(true);
-                    }
+                    handleRenameWorkflow(nameInput);
                     setIsEditingName(false);
                   }}
                   className="p-1 text-content-secondary hover:text-content"
@@ -2174,40 +2616,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             </span>
 
             {(() => {
-              const activeNodes = pipeline.nodes.filter((n) => !n.disabled);
-              const connectedIds = new Set<string>();
-              pipeline.edges.forEach((e) => {
-                connectedIds.add(e.from_node);
-                connectedIds.add(e.to_node);
-              });
-              const issues: { nodeId?: string; message: string }[] = [];
-              if (pipeline.nodes.length === 0) {
-                issues.push({ message: 'Add a node to begin' });
-              } else if (activeNodes.length === 0) {
-                issues.push({ message: 'All nodes are bypassed' });
-              } else {
-                const hasProducer = activeNodes.some(
-                  (n) => n.node_type === 'synthesizer' || n.node_type === 'character_voice'
-                );
-                if (!hasProducer) {
-                  issues.push({ message: 'No speech node to render audio' });
-                }
-                if (activeNodes.length > 1) {
-                  activeNodes.forEach((n) => {
-                    if (!connectedIds.has(n.id)) {
-                      issues.push({ nodeId: n.id, message: `${n.name} is disconnected` });
-                    }
-                  });
-                }
-                activeNodes.forEach((n) => {
-                  if (n.node_type === 'asr_transcriber' && n.params.model === 'whisper-large-v3') {
-                    issues.push({
-                      nodeId: n.id,
-                      message: `${n.name} uses external-only whisper-large-v3`,
-                    });
-                  }
-                });
-              }
+              const issues = getPipelinePreflightIssues(pipeline, Boolean(inputAudioBase64));
               if (issues.length === 0) {
                 return (
                   <span
@@ -2306,7 +2715,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                 <span>Add Node</span>
               </button>
 
-              {showAddMenu && (() => {
+              {showAddMenu && addMenuLayout && (() => {
                 const query = nodeSearchQuery.trim().toLowerCase();
                 const matches = NODE_TEMPLATES.filter(
                   (tmpl) =>
@@ -2314,11 +2723,20 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                     tmpl.name.toLowerCase().includes(query) ||
                     tmpl.category.toLowerCase().includes(query)
                 );
-                return (
+                return createPortal(
                   <div
+                    ref={addMenuPanelRef}
                     role="menu"
                     aria-label="Add node"
-                    className="absolute right-0 top-full mt-1.5 w-[min(18rem,calc(100vw-2rem))] bg-surface border border-line-strong rounded-lg shadow-xl z-50 p-2 font-mono text-xs max-h-[min(28rem,calc(100vh-8rem))] flex flex-col animate-in fade-in zoom-in-95"
+                    style={{
+                      position: 'fixed',
+                      top: addMenuLayout.top,
+                      bottom: addMenuLayout.bottom,
+                      left: addMenuLayout.left,
+                      width: addMenuLayout.width,
+                      maxHeight: addMenuLayout.maxHeight,
+                    }}
+                    className="z-[80] bg-surface border border-line-strong rounded-lg shadow-xl p-2 font-mono text-xs flex flex-col overflow-hidden animate-in fade-in zoom-in-95"
                   >
                     <div className="relative mb-2 shrink-0">
                       <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-content-muted" />
@@ -2349,7 +2767,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                       <span className="text-2xs text-content-muted">/ to open</span>
                     </div>
 
-                    <div className="overflow-y-auto space-y-1 mt-1 max-h-[min(18rem,calc(100vh-15rem))]">
+                    <div className="flex-1 min-h-0 overflow-y-auto space-y-1 mt-1 vf-scroll">
                       {matches.length === 0 ? (
                         <div className="px-2 py-4 text-center text-2xs text-content-muted">
                           No nodes match “{nodeSearchQuery.trim()}”
@@ -2381,7 +2799,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                         ))
                       )}
                     </div>
-                  </div>
+                  </div>,
+                  document.body
                 );
               })()}
             </div>
@@ -2450,12 +2869,23 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                 <MoreHorizontal className="w-4 h-4" />
               </button>
 
-              {showMoreMenu && (
-                <div
-                  role="menu"
-                  aria-label="More canvas actions"
-                  className="absolute right-0 top-full mt-1.5 w-52 bg-surface border border-line-strong rounded-lg shadow-xl z-50 py-1.5 font-mono text-xs"
-                >
+              {showMoreMenu &&
+                moreMenuLayout &&
+                createPortal(
+                  <div
+                    ref={moreMenuPanelRef}
+                    role="menu"
+                    aria-label="More canvas actions"
+                    style={{
+                      position: 'fixed',
+                      top: moreMenuLayout.top,
+                      bottom: moreMenuLayout.bottom,
+                      left: moreMenuLayout.left,
+                      width: moreMenuLayout.width,
+                      maxHeight: moreMenuLayout.maxHeight,
+                    }}
+                    className="z-[80] bg-surface border border-line-strong rounded-lg shadow-xl py-1.5 font-mono text-xs overflow-y-auto overflow-x-hidden overscroll-contain vf-scroll"
+                  >
                   <button
                     type="button"
                     role="menuitem"
@@ -2504,8 +2934,36 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                     <Clipboard className="w-3.5 h-3.5" />
                     <span>Paste JSON (Ctrl+V)</span>
                   </button>
-                </div>
-              )}
+                  <div className="my-1 border-t border-line" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      audioInputRef.current?.click();
+                    }}
+                    className="w-full px-3 py-2 text-left hover:bg-elevated flex items-center space-x-2 text-content-secondary hover:text-content"
+                  >
+                    <Headphones className="w-3.5 h-3.5 text-content-muted" />
+                    <span>{inputAudioBase64 ? 'Replace Input Audio...' : 'Load Input Audio...'}</span>
+                  </button>
+                  {inputAudioBase64 && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        handleClearInputAudio();
+                      }}
+                      className="w-full px-3 py-2 text-left hover:bg-elevated flex items-center space-x-2 text-content-secondary hover:text-danger"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Clear Input Audio</span>
+                    </button>
+                  )}
+                  </div>,
+                  document.body
+                )}
             </div>
           </div>
         </div>
@@ -2688,7 +3146,6 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                     onPointerDown={handleNodePointerDown}
                     onConnectStart={handleConnectStart}
                     onConnectEnd={handleConnectEnd}
-                    onTestStep={handleTestStep}
                     onToggleDisable={handleToggleDisableNode}
                     style={{
                       left: `${pos.x}px`,
@@ -2901,12 +3358,42 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         <div className="h-8 shrink-0 border-t border-line bg-ink-900 px-3 flex items-center justify-between gap-2 select-none z-20">
           <div className="flex items-center gap-2 text-2xs font-mono text-content-muted min-w-0">
             <Move className="w-3 h-3 shrink-0" />
-            <span className="truncate hidden sm:inline">
-              Scroll to pan · Ctrl+scroll to zoom · Space+drag to move
+            <span className="truncate hidden lg:inline">
+              Wires order execution (shared context) · Scroll to pan · Ctrl+scroll to zoom
             </span>
+            {inputAudioName && (
+              <span className="inline-flex items-center gap-1 rounded border border-line bg-surface px-1.5 py-0.5 text-content-secondary max-w-[200px] shrink-0">
+                <Headphones className="w-3 h-3 shrink-0" />
+                <span className="truncate" title={inputAudioName}>{inputAudioName}</span>
+                <button
+                  type="button"
+                  onClick={handleClearInputAudio}
+                  aria-label="Clear pipeline input audio"
+                  title="Clear input audio"
+                  className="p-0.5 rounded hover:bg-elevated text-content-muted hover:text-content shrink-0"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            {(audioUrl || isRunning || executionOrder.length > 0) && (
+              <button
+                type="button"
+                onClick={() => setShowExecutionDrawer((prev) => !prev)}
+                className={`px-2 py-0.5 rounded text-2xs font-mono transition-colors ${
+                  showExecutionDrawer
+                    ? 'bg-elevated text-content'
+                    : 'text-content-muted hover:text-content hover:bg-elevated'
+                }`}
+                title={showExecutionDrawer ? 'Hide execution telemetry' : 'Show execution telemetry'}
+                aria-pressed={showExecutionDrawer}
+              >
+                Telemetry
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowMiniMap((m) => !m)}
@@ -2935,15 +3422,27 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         {/* Execution Timeline & Master Audio Drawer (Sliding bottom dock) */}
         <ExecutionTimelineDrawer
           isOpen={showExecutionDrawer}
-          onClose={() => setShowExecutionDrawer(false)}
+          onClose={handleCloseExecutionDrawer}
           isRunning={isRunning}
           totalTimeMs={executionTotalMs}
-          stages={pipeline.nodes.map((n) => ({
-            id: n.id,
-            name: n.name,
-            nodeType: n.node_type,
-            state: executionStates[n.id],
-          }))}
+          stages={(() => {
+            const nodesById = new Map(pipeline.nodes.map((n) => [n.id, n]));
+            const ordered: PipelineNode[] = [];
+            executionOrder.forEach((id) => {
+              const node = nodesById.get(id);
+              if (node) {
+                ordered.push(node);
+                nodesById.delete(id);
+              }
+            });
+            nodesById.forEach((node) => ordered.push(node));
+            return ordered.map((n) => ({
+              id: n.id,
+              name: n.name,
+              nodeType: n.node_type,
+              state: executionStates[n.id],
+            }));
+          })()}
           audioUrl={audioUrl}
           audioRef={audioRef}
         />
@@ -3164,8 +3663,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                       <span className="text-content font-semibold">Ctrl + Y</span>
                     </div>
                       <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
-                        <span className="text-content-secondary">Test Single Node</span>
-                      <span className="text-content font-semibold">Play Icon on Node</span>
+                        <span className="text-content-secondary">Wires</span>
+                      <span className="text-content font-semibold">Execution order (shared context)</span>
                     </div>
                       <div className="p-2.5 rounded-lg bg-app border border-line flex justify-between items-center">
                         <span className="text-content-secondary">Sticky Notes</span>
@@ -3216,7 +3715,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
       {/* Floating Multi-Node Selection Pill (n8n Style) */}
       {selectedNodeIds.size > 1 && (
-        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center space-x-3 px-4 py-2 rounded-lg bg-surface border border-line-strong shadow-xl animate-in fade-in slide-in-from-bottom-3 duration-150 text-xs font-mono text-content">
+        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-40 flex items-center space-x-2 sm:space-x-3 px-3 sm:px-4 py-2 rounded-lg bg-surface border border-line-strong shadow-xl animate-in fade-in slide-in-from-bottom-3 duration-150 text-xs font-mono text-content max-w-[calc(100vw-1rem)] overflow-x-auto vf-scroll whitespace-nowrap">
           <div className="flex items-center space-x-2">
             <span className="w-2 h-2 rounded-full bg-brand" />
             <span className="font-semibold text-content">{selectedNodeIds.size} nodes selected</span>

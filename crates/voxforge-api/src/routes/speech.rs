@@ -773,6 +773,7 @@ pub async fn synthesize_speech(
 
     if has_paralinguistic_tags(&payload.input) {
         let segments = parse_paralinguistic_text(&payload.input);
+        let generic_speed = effective_generic_speed(payload.speed, payload.instruct.as_deref());
         for seg in &segments {
             let (text, whispered) = match seg {
                 ParalinguisticSegment::Emotion(tag) => {
@@ -799,7 +800,7 @@ pub async fn synthesize_speech(
                         .pronunciation
                         .process_with_language(&chunk_text, synth_lang.as_deref()),
                     voice_id: voice.id.clone(),
-                    speed: payload.speed,
+                    speed: generic_speed,
                     pitch: payload.pitch.unwrap_or(0.0),
                     format: payload.response_format,
                 };
@@ -830,8 +831,12 @@ pub async fn synthesize_speech(
                         )
                     })?;
                 let mut pcm = chunk.pcm_data;
-                if whispered {
-                    voxforge_audio::apply_whisper_style(&mut pcm, chunk.sample_rate);
+                let seg_instruct =
+                    combined_segment_instruct(payload.instruct.as_deref(), whispered);
+                if let Some(ins) = seg_instruct.as_deref() {
+                    if !pcm.is_empty() {
+                        voxforge_audio::apply_instruct_style(&mut pcm, chunk.sample_rate, ins);
+                    }
                 }
                 sample_rate = chunk.sample_rate;
                 channels = chunk.channels;
@@ -840,6 +845,7 @@ pub async fn synthesize_speech(
         }
     } else {
         let chunks = split_text_into_chunks(&payload.input, 800);
+        let generic_speed = effective_generic_speed(payload.speed, payload.instruct.as_deref());
         let eff_lang = payload
             .language
             .as_deref()
@@ -852,7 +858,7 @@ pub async fn synthesize_speech(
                     .pronunciation
                     .process_with_language(&chunk_text, synth_lang.as_deref()),
                 voice_id: voice.id.clone(),
-                speed: payload.speed,
+                speed: generic_speed,
                 pitch: payload.pitch.unwrap_or(0.0),
                 format: payload.response_format,
             };
@@ -895,12 +901,15 @@ pub async fn synthesize_speech(
         AudioMerger::concatenate_with_equal_power_crossfade(&slices, sample_rate, crossfade_ms)
     };
 
-    // The cloned-voice path consumed `instruct` inside the engine; every engine
-    // reaching this generic path does not, so apply the delivery style here to
-    // keep the studio delivery control meaningful on cloud/base voices.
-    if let Some(instruct) = payload.instruct.as_deref().filter(|s| !s.trim().is_empty()) {
-        if !final_pcm.is_empty() {
-            voxforge_audio::apply_instruct_style(&mut final_pcm, sample_rate, instruct);
+    // The cloned-voice path consumed `instruct` inside the engine, and the
+    // tagged generic path already applied per-segment style while splitting
+    // whisper spans; every other engine reaching here does not consume it, so
+    // apply delivery style once to keep the studio control meaningful.
+    if !has_paralinguistic_tags(&payload.input) {
+        if let Some(instruct) = payload.instruct.as_deref().filter(|s| !s.trim().is_empty()) {
+            if !final_pcm.is_empty() {
+                voxforge_audio::apply_instruct_style(&mut final_pcm, sample_rate, instruct);
+            }
         }
     }
 
@@ -926,6 +935,52 @@ pub async fn synthesize_speech(
 
 fn split_text_into_chunks(text: &str, max_chunk_chars: usize) -> Vec<String> {
     voxforge_pronunciation::chunk_text(text, max_chunk_chars)
+}
+
+/// Scale a generic-engine speed request by the instruct `rate_scale` so
+/// delivery directives like "urgent" / "slow pace" also change pace on
+/// engines that only receive a speed multiplier (Edge, Kokoro, Piper, ...).
+fn effective_generic_speed(speed: f32, instruct: Option<&str>) -> f32 {
+    let scale = voxforge_audio::InstructModulation::from_str_opt(instruct).rate_scale;
+    (speed.clamp(0.25, 4.0) * scale).clamp(0.25, 4.0)
+}
+
+/// Combine a request-level delivery directive with an inline `[whisper]` span
+/// into one directive string so modulation is applied once (never twice).
+fn combined_segment_instruct(base: Option<&str>, whispered: bool) -> Option<String> {
+    let base = base.map(str::trim).filter(|s| !s.is_empty());
+    match (base, whispered) {
+        (Some(b), true) => {
+            if b.to_ascii_lowercase().contains("whisper") {
+                Some(b.to_string())
+            } else {
+                Some(format!("{b}, whisper"))
+            }
+        }
+        (Some(b), false) => Some(b.to_string()),
+        (None, true) => Some("whisper soft".to_string()),
+        (None, false) => None,
+    }
+}
+
+/// Track `[whisper]` / `[/whisper]` span state across chunk boundaries.
+fn whisper_state_after(text: &str, mut open: bool) -> bool {
+    let mut cursor = 0usize;
+    while let Some(open_idx) = text[cursor..].find('[') {
+        let tag_start = cursor + open_idx;
+        let Some(close_idx) = text[tag_start..].find(']') else {
+            break;
+        };
+        let tag_end = tag_start + close_idx;
+        let tag = text[tag_start + 1..tag_end].trim().to_ascii_lowercase();
+        match tag.as_str() {
+            "whisper" | "whispered" => open = true,
+            "/whisper" | "/whispered" => open = false,
+            _ => {}
+        }
+        cursor = tag_end + 1;
+    }
+    open
 }
 
 fn validate_stream_format(
@@ -988,6 +1043,7 @@ async fn synthesize_cloned_profile_chunks(
         .filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("AUTO"))
         .map(voxforge_engine::qwen3::normalize_cloned_target_language);
     let chunks = split_text_into_chunks(&payload.input, 800);
+    let mut whisper_open = false;
     let crossfade_ms = payload.crossfade_ms.unwrap_or(30);
     let mut pcm_chunks: Vec<Vec<i16>> = Vec::with_capacity(chunks.len());
     let mut f32_chunks: Vec<Vec<f32>> = Vec::with_capacity(chunks.len());
@@ -996,7 +1052,15 @@ async fn synthesize_cloned_profile_chunks(
     let mut channels = 1;
     let mut synthesis_meta = ClonedSynthesisMeta::default();
 
-    for chunk_text in chunks {
+    for raw_chunk_text in chunks {
+        // Carry an open [whisper] span across the 800-char chunk boundary so
+        // the next chunk continues whispering instead of reverting to voice.
+        let chunk_text = if whisper_open {
+            format!("[whisper] {raw_chunk_text}")
+        } else {
+            raw_chunk_text.clone()
+        };
+        whisper_open = whisper_state_after(&raw_chunk_text, whisper_open);
         let norm_lang = effective_pronunciation_language(
             &chunk_text,
             effective_lang
@@ -1165,7 +1229,7 @@ pub async fn synthesize_speech_stream(
                     .pronunciation
                     .process_with_language(&payload.input, synth_lang.as_deref()),
                 voice_id: voice.id.clone(),
-                speed: payload.speed,
+                speed: effective_generic_speed(payload.speed, payload.instruct.as_deref()),
                 pitch: payload.pitch.unwrap_or(0.0),
                 format: payload.response_format,
             };
@@ -1188,7 +1252,11 @@ pub async fn synthesize_speech_stream(
                 )
             })?
         };
-        (rx, None, true)
+        // Tagged streams apply the combined request+whisper directive per
+        // segment inside stream_tagged_segments; applying it again here would
+        // modulate whisper spans twice and diverge from the non-stream path.
+        let apply_instruct = !has_paralinguistic_tags(&payload.input);
+        (rx, None, apply_instruct)
     };
 
     // Wait for the first chunk before committing HTTP 200 so chunk-1 errors return
@@ -1356,6 +1424,8 @@ async fn stream_tagged_segments(
             .as_deref()
             .filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("AUTO"))
             .or(Some(voice.language.as_str()));
+        let seg_instruct = combined_segment_instruct(payload.instruct.as_deref(), whispered);
+        let generic_speed = effective_generic_speed(payload.speed, payload.instruct.as_deref());
         for chunk_text in split_text_into_chunks(&text, 800) {
             let synth_lang = effective_pronunciation_language(&chunk_text, eff_lang);
             let synth_req = SynthesisRequest {
@@ -1363,7 +1433,7 @@ async fn stream_tagged_segments(
                     .pronunciation
                     .process_with_language(&chunk_text, synth_lang.as_deref()),
                 voice_id: voice.id.clone(),
-                speed: payload.speed,
+                speed: generic_speed,
                 pitch: payload.pitch.unwrap_or(0.0),
                 format: payload.response_format,
             };
@@ -1378,11 +1448,14 @@ async fn stream_tagged_segments(
             while let Some(chunk_res) = rx.recv().await {
                 match chunk_res {
                     Ok(mut chunk) => {
-                        if whispered {
-                            voxforge_audio::apply_whisper_style(
-                                &mut chunk.pcm_data,
-                                chunk.sample_rate,
-                            );
+                        if let Some(ins) = seg_instruct.as_deref() {
+                            if !chunk.pcm_data.is_empty() {
+                                voxforge_audio::apply_instruct_style(
+                                    &mut chunk.pcm_data,
+                                    chunk.sample_rate,
+                                    ins,
+                                );
+                            }
                         }
                         sample_rate = chunk.sample_rate;
                         channels = chunk.channels;
@@ -1522,7 +1595,10 @@ async fn handle_speech_socket(mut socket: WebSocket, state: AppState) {
                                 .pronunciation
                                 .process_with_language(&req.input, synth_lang.as_deref()),
                             voice_id: voice.id,
-                            speed: req.speed.clamp(0.25, 4.0),
+                            speed: effective_generic_speed(
+                                req.speed.clamp(0.25, 4.0),
+                                req.instruct.as_deref(),
+                            ),
                             pitch: req.pitch.unwrap_or(0.0).clamp(-50.0, 50.0),
                             format: req.response_format,
                         };
@@ -1538,7 +1614,8 @@ async fn handle_speech_socket(mut socket: WebSocket, state: AppState) {
                             }
                         }
                     };
-                    (rx, None, true)
+                    let ws_apply_instruct = !has_paralinguistic_tags(&req.input);
+                    (rx, None, ws_apply_instruct)
                 };
 
                 let ws_instruct = if apply_ws_instruct {
@@ -1770,5 +1847,53 @@ mod tests {
             assert_eq!(status, StatusCode::NOT_ACCEPTABLE);
             assert!(body.0.detail.contains("audio/pcm"));
         }
+    }
+
+    #[test]
+    fn test_effective_generic_speed_scales_with_instruct_rate() {
+        assert!((effective_generic_speed(1.0, None) - 1.0).abs() < 1e-5);
+        let fast = effective_generic_speed(1.0, Some("fast pace"));
+        let slow = effective_generic_speed(1.0, Some("slow pace"));
+        assert!(fast > 1.0, "fast pace should raise speed, got {fast}");
+        assert!(slow < 1.0, "slow pace should lower speed, got {slow}");
+        assert!(effective_generic_speed(4.0, Some("fast pace")) <= 4.0);
+        assert!(effective_generic_speed(0.25, Some("slow pace")) >= 0.25);
+    }
+
+    #[test]
+    fn test_combined_segment_instruct_merges_without_duplicating_whisper() {
+        assert_eq!(combined_segment_instruct(None, false), None);
+        assert_eq!(
+            combined_segment_instruct(None, true).as_deref(),
+            Some("whisper soft")
+        );
+        assert_eq!(combined_segment_instruct(Some("  "), false), None);
+        assert_eq!(
+            combined_segment_instruct(Some("cheerful"), false).as_deref(),
+            Some("cheerful")
+        );
+        assert_eq!(
+            combined_segment_instruct(Some("cheerful"), true).as_deref(),
+            Some("cheerful, whisper")
+        );
+        assert_eq!(
+            combined_segment_instruct(Some("whisper soft"), true).as_deref(),
+            Some("whisper soft")
+        );
+        assert_eq!(
+            combined_segment_instruct(Some("WHISPER"), true).as_deref(),
+            Some("WHISPER")
+        );
+    }
+
+    #[test]
+    fn test_whisper_state_tracks_tags_across_chunk_boundaries() {
+        assert!(!whisper_state_after("plain text", false));
+        assert!(whisper_state_after("[whisper] starts", false));
+        assert!(!whisper_state_after("[whisper] a [/whisper] b", false));
+        assert!(whisper_state_after("still [whispered] open", false));
+        assert!(!whisper_state_after("closing [/whisper]", true));
+        // Already-open span stays open when next chunk has no tags.
+        assert!(whisper_state_after("no tags here", true));
     }
 }

@@ -511,7 +511,7 @@ export const DictationBar: React.FC<DictationBarProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 w-full max-w-2xl px-4 animate-in fade-in slide-in-from-bottom-4 duration-200">
+    <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 w-full max-w-2xl px-4 animate-in fade-in slide-in-from-bottom-4 duration-200">
       <div className="bg-surface border border-line-strong rounded-lg shadow-xl p-5 text-content">
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-line">

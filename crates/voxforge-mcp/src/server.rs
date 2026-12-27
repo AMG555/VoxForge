@@ -723,62 +723,101 @@ impl McpServer {
                         let voice_lang_opt = (!voice_lang.is_empty()
                             && !voice_lang.eq_ignore_ascii_case("AUTO"))
                         .then_some(voice_lang);
+                        let stripped = voxforge_audio::strip_paralinguistic_tags(text);
+                        let tag_only =
+                            stripped.is_empty() && voxforge_audio::has_paralinguistic_tags(text);
+                        let spoken_text = if stripped.is_empty() && !tag_only {
+                            text
+                        } else {
+                            stripped.as_str()
+                        };
                         let eff_lang = voxforge_engine::qwen3::resolve_pronunciation_language(
                             language.as_deref().or(voice_lang_opt),
+                            spoken_text,
+                        );
+                        let rate_scale = instruct
+                            .as_deref()
+                            .map(|ins| {
+                                voxforge_audio::InstructModulation::from_str_opt(Some(ins))
+                                    .rate_scale
+                            })
+                            .unwrap_or(1.0);
+                        let mut chunk = if tag_only {
+                            voxforge_core::models::AudioChunk {
+                                pcm_data: Vec::new(),
+                                sample_rate: voice_info.sample_rate_hz.max(8_000),
+                                channels: 1,
+                                is_final: true,
+                            }
+                        } else {
+                            let req = SynthesisRequest {
+                                text: self
+                                    .pronunciation
+                                    .process_with_language(spoken_text, eff_lang.as_deref()),
+                                voice_id: voice_info.id.clone(),
+                                speed: (speed * rate_scale).clamp(0.25, 4.0),
+                                pitch,
+                                format: AudioContainerFormat::Wav,
+                            };
+                            match engine.synthesize(&req).await {
+                                Ok(c) => c,
+                                Err(e) => {
+                                    return ToolCallResult::error(format!("Synthesis failed: {e}"))
+                                }
+                            }
+                        };
+                        if let Some(ins) =
+                            instruct.as_deref().map(str::trim).filter(|s| !s.is_empty())
+                        {
+                            if !chunk.pcm_data.is_empty() {
+                                voxforge_audio::apply_instruct_style(
+                                    &mut chunk.pcm_data,
+                                    chunk.sample_rate,
+                                    ins,
+                                );
+                            }
+                        }
+                        voxforge_audio::apply_paralinguistic_effects(
+                            &mut chunk.pcm_data,
+                            chunk.sample_rate,
                             text,
                         );
-                        let req = SynthesisRequest {
-                            text: self
-                                .pronunciation
-                                .process_with_language(text, eff_lang.as_deref()),
-                            voice_id: voice_info.id.clone(),
-                            speed,
-                            pitch,
-                            format: AudioContainerFormat::Wav,
+                        let wav_bytes = match WavEncoder::encode_pcm_to_wav_with_precision(
+                            &chunk.pcm_data,
+                            chunk.sample_rate,
+                            1,
+                            precision.unwrap_or(16),
+                        ) {
+                            Ok(b) => b,
+                            Err(e) => return ToolCallResult::error(e.to_string()),
                         };
-                        match engine.synthesize(&req).await {
-                            Ok(chunk) => {
-                                let wav_bytes = match WavEncoder::encode_pcm_to_wav_with_precision(
-                                    &chunk.pcm_data,
-                                    chunk.sample_rate,
-                                    1,
-                                    precision.unwrap_or(16),
-                                ) {
-                                    Ok(b) => b,
-                                    Err(e) => return ToolCallResult::error(e.to_string()),
-                                };
-                                let duration =
-                                    chunk.pcm_data.len() as f32 / chunk.sample_rate as f32;
+                        let duration = chunk.pcm_data.len() as f32 / chunk.sample_rate as f32;
 
-                                if let Some(ref out_path) = safe_out_path {
-                                    if let Err(e) =
-                                        write_file_blocking(out_path.clone(), wav_bytes.clone())
-                                            .await
-                                    {
-                                        return ToolCallResult::error(e);
-                                    }
-                                    return ToolCallResult::json(&serde_json::json!({
-                                        "status": "success",
-                                        "voice": voice_info.name,
-                                        "engine": voice_info.engine_id,
-                                        "duration_seconds": duration,
-                                        "output_file": out_path.to_string_lossy(),
-                                        "size_bytes": wav_bytes.len(),
-                                        "sample_rate": chunk.sample_rate
-                                    }));
-                                }
-
-                                ToolCallResult::json(&serde_json::json!({
-                                    "status": "success",
-                                    "voice": voice_info.name,
-                                    "engine": voice_info.engine_id,
-                                    "duration_seconds": duration,
-                                    "audio_wav_hex": hex::encode(&wav_bytes),
-                                    "sample_rate": chunk.sample_rate
-                                }))
+                        if let Some(ref out_path) = safe_out_path {
+                            if let Err(e) =
+                                write_file_blocking(out_path.clone(), wav_bytes.clone()).await
+                            {
+                                return ToolCallResult::error(e);
                             }
-                            Err(e) => ToolCallResult::error(format!("Synthesis failed: {e}")),
+                            return ToolCallResult::json(&serde_json::json!({
+                                "status": "success",
+                                "voice": voice_info.name,
+                                "engine": voice_info.engine_id,
+                                "duration_seconds": duration,
+                                "output_file": out_path.to_string_lossy(),
+                                "size_bytes": wav_bytes.len(),
+                                "sample_rate": chunk.sample_rate
+                            }));
                         }
+
+                        ToolCallResult::json(&serde_json::json!({
+                            "status": "success",
+                            "voice": voice_info.name,
+                            "engine": voice_info.engine_id,
+                            "duration_seconds": duration,
+                            "audio_wav_hex": hex::encode(&wav_bytes),
+                            "sample_rate": chunk.sample_rate
+                        }))
                     }
                     Err(e) => ToolCallResult::error(format!("Voice resolution error: {e}")),
                 }
@@ -1424,6 +1463,12 @@ impl McpServer {
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
                 let speed = args.get("speed").and_then(|s| s.as_f64()).unwrap_or(1.0) as f32;
+                let s2s_instruct = args
+                    .get("instruct")
+                    .and_then(|i| i.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
                 let output_file = args.get("output_file").and_then(|f| f.as_str());
                 let output_mode = args.get("output_mode").and_then(|m| m.as_str());
 
@@ -1637,7 +1682,7 @@ impl McpServer {
                             pitch: 0.0,
                             format: AudioContainerFormat::Wav,
                             language: requested_language.clone().or(detected_language.clone()),
-                            instruct: None,
+                            instruct: s2s_instruct.clone(),
                             num_step: None,
                             seed: None,
                             precision: None,
@@ -1679,28 +1724,67 @@ impl McpServer {
                     let voice_lang_opt = (!voice_lang.is_empty()
                         && !voice_lang.eq_ignore_ascii_case("AUTO"))
                     .then_some(voice_lang);
+                    let stripped = voxforge_audio::strip_paralinguistic_tags(&source_text);
+                    let tag_only = stripped.is_empty()
+                        && voxforge_audio::has_paralinguistic_tags(&source_text);
+                    let spoken_text = if stripped.is_empty() && !tag_only {
+                        source_text.as_str()
+                    } else {
+                        stripped.as_str()
+                    };
                     let eff_lang = voxforge_engine::qwen3::resolve_pronunciation_language(
                         requested_language
                             .as_deref()
                             .or(detected_language.as_deref())
                             .or(voice_lang_opt),
-                        &source_text,
+                        spoken_text,
                     );
-                    let synth_req = SynthesisRequest {
-                        text: self
-                            .pronunciation
-                            .process_with_language(&source_text, eff_lang.as_deref()),
-                        voice_id: voice_info.id.clone(),
-                        speed,
-                        pitch: 0.0,
-                        format: AudioContainerFormat::Wav,
-                    };
-                    let chunk = match engine.synthesize(&synth_req).await {
-                        Ok(c) => c,
-                        Err(e) => {
-                            return ToolCallResult::error(format!("Target synthesis failed: {e}"))
+                    let rate_scale = s2s_instruct
+                        .as_deref()
+                        .map(|ins| {
+                            voxforge_audio::InstructModulation::from_str_opt(Some(ins)).rate_scale
+                        })
+                        .unwrap_or(1.0);
+                    let mut chunk = if tag_only {
+                        voxforge_core::models::AudioChunk {
+                            pcm_data: Vec::new(),
+                            sample_rate: voice_info.sample_rate_hz.max(8_000),
+                            channels: 1,
+                            is_final: true,
+                        }
+                    } else {
+                        let synth_req = SynthesisRequest {
+                            text: self
+                                .pronunciation
+                                .process_with_language(spoken_text, eff_lang.as_deref()),
+                            voice_id: voice_info.id.clone(),
+                            speed: (speed * rate_scale).clamp(0.25, 4.0),
+                            pitch: 0.0,
+                            format: AudioContainerFormat::Wav,
+                        };
+                        match engine.synthesize(&synth_req).await {
+                            Ok(c) => c,
+                            Err(e) => {
+                                return ToolCallResult::error(format!(
+                                    "Target synthesis failed: {e}"
+                                ))
+                            }
                         }
                     };
+                    if let Some(ins) = s2s_instruct.as_deref() {
+                        if !chunk.pcm_data.is_empty() {
+                            voxforge_audio::apply_instruct_style(
+                                &mut chunk.pcm_data,
+                                chunk.sample_rate,
+                                ins,
+                            );
+                        }
+                    }
+                    voxforge_audio::apply_paralinguistic_effects(
+                        &mut chunk.pcm_data,
+                        chunk.sample_rate,
+                        &source_text,
+                    );
                     target_name = voice_info.name.clone();
                     synth_pcm = chunk.pcm_data;
                     synth_rate = chunk.sample_rate;

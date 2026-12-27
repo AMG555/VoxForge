@@ -21,6 +21,14 @@ const STORAGE_KEY = 'voxforge_workflows_v2';
 const ACTIVE_ID_KEY = 'voxforge_active_workflow_id';
 const OPEN_TABS_KEY = 'voxforge_open_tabs_v2';
 
+function makeStorageId(prefix: string): string {
+  const randomPart =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 10);
+  return `${prefix}-${Date.now().toString(36)}-${randomPart}`;
+}
+
 const DEFAULT_PRESETS: StoredWorkflow[] = [
   {
     id: 'preset-narrative',
@@ -66,7 +74,7 @@ const DEFAULT_PRESETS: StoredWorkflow[] = [
       },
       {
         id: 'node-5',
-        name: 'Audio Merge & Crossfade',
+        name: 'Audio Merge',
         node_type: 'audio_merge',
         params: { pause_ms: 180 },
         position: { x: 1340, y: 120 },
@@ -90,7 +98,7 @@ const DEFAULT_PRESETS: StoredWorkflow[] = [
       {
         id: 'sn-1',
         title: 'Dialogue Flow',
-        content: 'Parses speaker names automatically and crossfades speech segments smoothly.',
+        content: 'Parses speaker names automatically and joins speech segments with a short pause.',
         color: 'sky',
         position: { x: 60, y: 320 },
         width: 280,
@@ -110,7 +118,7 @@ const DEFAULT_PRESETS: StoredWorkflow[] = [
         name: 'Podcast Interview Script',
         node_type: 'text_input',
         params: {
-          text: "Host: Welcome back to Quantum Wave! Today we dive into multi-voice neural speech synthesis in high-concurrency environments.\nGuest: Thanks for having me, Alex! Combining distinct voices on a single directed canvas is a massive leap for studio production.\nHost: Absolutely. With inter-speaker crossfades and dynamic audio mastering, creators can build full podcast episodes in seconds.",
+          text: "Host: Welcome back to Quantum Wave! Today we dive into multi-voice neural speech synthesis in high-concurrency environments.\nGuest: Thanks for having me, Alex! Combining distinct voices on a single directed canvas is a massive leap for studio production.\nHost: Absolutely. With natural inter-speaker pauses and dynamic audio mastering, creators can build full podcast episodes in seconds.",
         },
         position: { x: 60, y: 120 },
       },
@@ -269,7 +277,7 @@ const DEFAULT_PRESETS: StoredWorkflow[] = [
       },
       {
         id: 'char-merge',
-        name: 'Audio Merge & Crossfade',
+        name: 'Audio Merge',
         node_type: 'audio_merge',
         params: { pause_ms: 220 },
         position: { x: 1060, y: 260 },
@@ -305,7 +313,7 @@ const DEFAULT_PRESETS: StoredWorkflow[] = [
   },
   {
     id: 'preset-dubbing',
-    name: 'Video Dubbing & Audio Mux',
+    name: 'Dubbing Script Pipeline',
     category: 'Video Dubbing',
     tags: ['dubbing', 'asr', 'time-stretch'],
     nodes: [
@@ -327,7 +335,7 @@ const DEFAULT_PRESETS: StoredWorkflow[] = [
       },
       {
         id: 'dub-3',
-        name: 'Speaker Diarization',
+        name: 'Speaker Label Rotation',
         node_type: 'diarization',
         params: { max_speakers: 2, speaker_prefix: 'Speaker' },
         position: { x: 700, y: 120 },
@@ -353,14 +361,14 @@ const DEFAULT_PRESETS: StoredWorkflow[] = [
         id: 'dub-6',
         name: 'Audio Time Stretch',
         node_type: 'audio_time_stretch',
-        params: { stretch_ratio: 1.0, preserve_pitch: true },
+        params: { stretch_ratio: 1.0 },
         position: { x: 1660, y: 120 },
       },
       {
         id: 'dub-7',
-        name: 'Audio Track Muxer',
+        name: 'Background Audio Mixer',
         node_type: 'audio_mux',
-        params: { mix_mode: 'stereo_master', ducking_db: -12 },
+        params: { voice_volume: 1.0, background_volume: 0.15, ducking: true },
         position: { x: 1980, y: 120 },
       },
       {
@@ -397,18 +405,14 @@ export class WorkflowStorage {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) {
-        this.saveWorkflows(DEFAULT_PRESETS);
-        return clonePresets();
+        const seeded = clonePresets();
+        this.saveWorkflows(seeded);
+        return seeded;
       }
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        const existingIds = new Set(parsed.map((w: StoredWorkflow) => w.id));
-        const missing = DEFAULT_PRESETS.filter((p) => !existingIds.has(p.id));
-        if (missing.length > 0) {
-          const merged = [...parsed, ...clonePresets(missing)];
-          this.saveWorkflows(merged);
-          return merged;
-        }
+        // Presets are seeded exactly once. Re-adding "missing" defaults on every
+        // read resurrected workflows the user explicitly deleted.
         return parsed;
       }
       return clonePresets();
@@ -470,8 +474,8 @@ export class WorkflowStorage {
   }
 
   static createWorkflow(name = 'Untitled Workflow', category: StoredWorkflow['category'] = 'General'): StoredWorkflow {
-    const freshId = `wf-${Date.now()}`;
-    const initialNodeId = `node-${Date.now()}`;
+    const freshId = makeStorageId('wf');
+    const initialNodeId = makeStorageId('node');
     const newWorkflow: StoredWorkflow = {
       id: freshId,
       name,
@@ -502,7 +506,7 @@ export class WorkflowStorage {
   static duplicateWorkflow(id: string): StoredWorkflow {
     const list = this.getWorkflows();
     const source = list.find((w) => w.id === id) || this.getActiveWorkflow();
-    const freshId = `wf-${Date.now()}`;
+    const freshId = makeStorageId('wf');
     const duplicated: StoredWorkflow = {
       ...JSON.parse(JSON.stringify(source)),
       id: freshId,

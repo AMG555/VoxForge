@@ -38,6 +38,32 @@ impl Default for DirectorTaxonomy {
     }
 }
 
+impl DirectorTaxonomy {
+    /// True when every axis is a finite number (no NaN / infinity).
+    pub fn is_finite_all(&self) -> bool {
+        self.energy.is_finite()
+            && self.emotion.is_finite()
+            && self.pace.is_finite()
+            && self.intimacy.is_finite()
+            && self.formality.is_finite()
+    }
+
+    /// Clamp each finite axis to the documented -1.0..=1.0 range.
+    ///
+    /// Non-finite axes are left untouched so callers can detect/reject them
+    /// (routes) or skip them (design weighting/metadata).
+    pub fn clamped(self) -> Self {
+        let clamp_axis = |v: f32| if v.is_finite() { v.clamp(-1.0, 1.0) } else { v };
+        Self {
+            energy: clamp_axis(self.energy),
+            emotion: clamp_axis(self.emotion),
+            pace: clamp_axis(self.pace),
+            intimacy: clamp_axis(self.intimacy),
+            formality: clamp_axis(self.formality),
+        }
+    }
+}
+
 /// Extracted acoustic feature profile of an audio recording.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AcousticFeatures {
@@ -493,5 +519,33 @@ mod tests {
         assert_eq!(features.f0_contour_8.len(), 8);
         assert!(features.f0_contour_8[7] > features.f0_contour_8[0] + 3.0);
         assert!(features.energy_dynamic_range_db > 6.0);
+    }
+
+    #[test]
+    fn test_director_taxonomy_clamps_finite_and_detects_non_finite() {
+        let finite = DirectorTaxonomy {
+            energy: 4.0,
+            emotion: -3.5,
+            pace: 0.5,
+            intimacy: f32::NAN,
+            formality: 9.0,
+        };
+        assert!(!finite.is_finite_all());
+        let clamped = finite.clamped();
+        assert_eq!(clamped.energy, 1.0);
+        assert_eq!(clamped.emotion, -1.0);
+        assert_eq!(clamped.pace, 0.5);
+        assert!(clamped.intimacy.is_nan());
+        assert_eq!(clamped.formality, 1.0);
+
+        let ok = DirectorTaxonomy {
+            energy: 0.2,
+            emotion: -0.4,
+            pace: 0.8,
+            intimacy: -0.6,
+            formality: 0.1,
+        };
+        assert!(ok.is_finite_all());
+        assert_eq!(ok.clamped(), ok);
     }
 }

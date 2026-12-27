@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Instant;
 use voxforge_asr::AsrRegistry;
 use voxforge_audio::{
     AudioMerger, AudioNormalizer, BrickwallLimiter, DynamicCompressor, ParametricEq,
@@ -26,6 +27,19 @@ fn resample_to_pipeline_rate(pcm: Vec<i16>, src_rate: u32, pipeline_rate: u32) -
     }
 }
 
+/// Measured wall-clock execution time for a single pipeline node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StageTiming {
+    pub node_id: String,
+    pub latency_ms: u64,
+}
+
+/// Result of a pipeline run, including per-stage timings measured by the executor.
+pub struct PipelineExecutionOutput {
+    pub wav_bytes: Vec<u8>,
+    pub stages: Vec<StageTiming>,
+}
+
 pub struct PipelineExecutor {
     engine_registry: Arc<EngineRegistry>,
     asr_registry: Arc<AsrRegistry>,
@@ -49,18 +63,51 @@ impl PipelineExecutor {
         pipeline: &PipelineDefinition,
         initial_text: Option<String>,
     ) -> Result<Vec<u8>> {
+        Ok(self
+            .execute_detailed(pipeline, initial_text, None)
+            .await?
+            .wav_bytes)
+    }
+
+    /// Execute a pipeline and return measured per-node timings alongside the WAV.
+    /// `input_audio` is optional decoded mono PCM plus its sample rate; it feeds
+    /// ASR/voice-conversion workflows that ingest audio instead of text.
+    pub async fn execute_detailed(
+        &self,
+        pipeline: &PipelineDefinition,
+        initial_text: Option<String>,
+        input_audio: Option<(Vec<i16>, u32)>,
+    ) -> Result<PipelineExecutionOutput> {
         let mut ctx = ExecutionContext::new();
         if let Some(text) = initial_text {
             ctx.raw_text = Some(text);
         }
-        self.execute_with_context(pipeline, ctx).await
+        if let Some((pcm, sample_rate)) = input_audio {
+            if !pcm.is_empty() {
+                ctx.input_audio_pcm = pcm;
+                ctx.sample_rate = sample_rate.max(8_000);
+                ctx.channels = 1;
+            }
+        }
+        self.execute_with_context_detailed(pipeline, ctx).await
     }
 
     pub async fn execute_with_context(
         &self,
         pipeline: &PipelineDefinition,
-        mut ctx: ExecutionContext,
+        ctx: ExecutionContext,
     ) -> Result<Vec<u8>> {
+        Ok(self
+            .execute_with_context_detailed(pipeline, ctx)
+            .await?
+            .wav_bytes)
+    }
+
+    pub async fn execute_with_context_detailed(
+        &self,
+        pipeline: &PipelineDefinition,
+        mut ctx: ExecutionContext,
+    ) -> Result<PipelineExecutionOutput> {
         // If input video path provided and input audio is empty, extract audio track from video
         if let Some(ref video_in) = ctx.input_video_path {
             if ctx.input_audio_pcm.is_empty() {
@@ -93,6 +140,7 @@ impl PipelineExecutor {
 
         let order = GraphValidator::topological_sort(pipeline)?;
 
+        let mut stages = Vec::with_capacity(order.len());
         for node_id in order {
             let node = pipeline
                 .nodes
@@ -103,12 +151,17 @@ impl PipelineExecutor {
                     reason: "Node missing in definition".to_string(),
                 })?;
 
+            let node_started = Instant::now();
             self.execute_node(node, &mut ctx).await.map_err(|e| {
                 VoxForgeError::PipelineExecution {
                     node_id: node.id.clone(),
                     reason: e.to_string(),
                 }
             })?;
+            stages.push(StageTiming {
+                node_id: node.id.clone(),
+                latency_ms: node_started.elapsed().as_millis() as u64,
+            });
         }
 
         // Format master audio buffer (auto-merge segments when AudioMerge/OutputSink omitted).
@@ -173,7 +226,7 @@ impl PipelineExecutor {
             }
         }
 
-        Ok(wav_bytes)
+        Ok(PipelineExecutionOutput { wav_bytes, stages })
     }
 
     async fn execute_node(
@@ -438,15 +491,60 @@ impl PipelineExecutor {
                         })
                         .unwrap_or(0.0);
 
-                    let req = SynthesisRequest {
-                        text: segment.text.clone(),
-                        voice_id: actual_voice_id,
-                        speed,
-                        pitch,
-                        format: voxforge_core::models::AudioContainerFormat::Pcm,
+                    let instruct = node
+                        .params
+                        .get("instruct")
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let rate_scale = instruct
+                        .map(|ins| {
+                            voxforge_audio::InstructModulation::from_str_opt(Some(ins)).rate_scale
+                        })
+                        .unwrap_or(1.0);
+                    let stripped = voxforge_audio::strip_paralinguistic_tags(&segment.text);
+                    let tag_only = stripped.is_empty()
+                        && voxforge_audio::has_paralinguistic_tags(&segment.text);
+                    let spoken_text = if stripped.is_empty() && !tag_only {
+                        segment.text.as_str()
+                    } else {
+                        stripped.as_str()
                     };
-
-                    let chunk = engine.synthesize(&req).await?;
+                    let mut chunk = if tag_only {
+                        voxforge_core::models::AudioChunk {
+                            pcm_data: Vec::new(),
+                            sample_rate: if ctx.sample_rate == 0 {
+                                24_000
+                            } else {
+                                ctx.sample_rate
+                            },
+                            channels: 1,
+                            is_final: true,
+                        }
+                    } else {
+                        let req = SynthesisRequest {
+                            text: spoken_text.to_string(),
+                            voice_id: actual_voice_id,
+                            speed: (speed.clamp(0.25, 4.0) * rate_scale).clamp(0.25, 4.0),
+                            pitch,
+                            format: voxforge_core::models::AudioContainerFormat::Pcm,
+                        };
+                        engine.synthesize(&req).await?
+                    };
+                    if let Some(ins) = instruct {
+                        if !chunk.pcm_data.is_empty() {
+                            voxforge_audio::apply_instruct_style(
+                                &mut chunk.pcm_data,
+                                chunk.sample_rate,
+                                ins,
+                            );
+                        }
+                    }
+                    voxforge_audio::apply_paralinguistic_effects(
+                        &mut chunk.pcm_data,
+                        chunk.sample_rate,
+                        &segment.text,
+                    );
                     // Engines do not share one sample rate (Piper renders 22.05 kHz), and a
                     // Synthesizer node can render several speakers, so each segment is brought
                     // to the pipeline rate before it is merged; otherwise the last voice's

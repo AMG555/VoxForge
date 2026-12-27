@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Download, Pause, Play, RotateCcw, Search, Volume2, VolumeX } from 'lucide-react';
+import { Check, ChevronDown, Download, Pause, Play, RotateCcw, Search, Star, Volume2, VolumeX } from 'lucide-react';
 import { formatTimecode } from '../../utils/voiceHelpers';
 
 // ---------------------------------------------------------------------------
@@ -251,6 +251,7 @@ export interface StudioSelectOption<T extends string = string> {
   sublabel?: string;
   badge?: string;
   keywords?: string;
+  favorite?: boolean;
 }
 
 export interface StudioSelectProps<T extends string = string> {
@@ -314,7 +315,8 @@ export function StudioSelect<T extends string = string>({
         o.label.toLowerCase().includes(q) ||
         o.value.toLowerCase().includes(q) ||
         (o.sublabel && o.sublabel.toLowerCase().includes(q)) ||
-        (o.keywords && o.keywords.toLowerCase().includes(q))
+        (o.keywords && o.keywords.toLowerCase().includes(q)) ||
+        (o.favorite && 'favorite starred'.includes(q))
       );
     });
   }, [options, query]);
@@ -459,11 +461,19 @@ export function StudioSelect<T extends string = string>({
       >
         <span className="flex items-center gap-2 min-w-0 flex-1">
           {renderLeading && <span className="shrink-0">{renderLeading}</span>}
+          {selected?.favorite && <span className="sr-only">Favorite voice: </span>}
           <span className={`truncate ${selected ? 'text-content' : 'text-content-muted'}`}>
             {selected ? selected.label : placeholder}
           </span>
         </span>
         <span className="flex items-center gap-1.5 shrink-0">
+          {selected?.favorite && (
+            <Star
+              className="w-3 h-3 text-brand shrink-0"
+              fill="currentColor"
+              aria-hidden
+            />
+          )}
           {selected?.badge && (
             <span className="text-2xs font-mono text-content-muted">{selected.badge}</span>
           )}
@@ -537,7 +547,15 @@ export function StudioSelect<T extends string = string>({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
+                        {opt.favorite && (
+                          <Star
+                            className="w-3 h-3 text-brand shrink-0"
+                            fill="currentColor"
+                            aria-hidden
+                          />
+                        )}
                         <span className="truncate">{opt.label}</span>
+                        {opt.favorite && <span className="sr-only">, favorite</span>}
                         {opt.badge && (
                           <span className="text-2xs font-mono text-content-muted shrink-0">
                             {opt.badge}

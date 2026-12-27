@@ -61,12 +61,11 @@ interface NavGroupItem {
   title: string;
 }
 
-const SIMPLE_PRIMARY_IDS = new Set<TabId>([
+const ESSENTIALS_PRIMARY_IDS = new Set<TabId>([
   'voices',
   'dubbing',
   'timeline',
   'audiobooks',
-  'canvas',
   'catalog',
 ]);
 
@@ -126,8 +125,8 @@ export const Navigation: React.FC<NavigationProps> = ({
 }) => {
   const isDesktop = useAppSelector((s) => s.setup.isDesktop);
   const uiMode = useAppSelector((s) => s.ui.uiMode);
-  const [showMoreInSimple, setShowMoreInSimple] = useState<boolean>(false);
-  const isSimple = uiMode === 'simple';
+  const [showMoreInEssentials, setShowMoreInEssentials] = useState<boolean>(false);
+  const isEssentials = uiMode === 'simple';
   const drawerRef = useDialogFocus<HTMLDivElement>(mobileOpen);
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
@@ -272,31 +271,31 @@ export const Navigation: React.FC<NavigationProps> = ({
             <div className="space-y-1">
               {showDesktopLabels && (
                 <div className={`px-2.5 pb-1 vf-label ${isDrawer ? 'block' : 'hidden lg:block'}`}>
-                  {isSimple ? 'Create' : 'Studio'}
+                  {isEssentials ? 'Create' : 'Studio'}
                 </div>
               )}
               {STUDIO_NAV.filter((item) =>
-                !isSimple || showMoreInSimple || SIMPLE_PRIMARY_IDS.has(item.id) || activeTab === item.id
+                !isEssentials || showMoreInEssentials || ESSENTIALS_PRIMARY_IDS.has(item.id) || activeTab === item.id
               ).map((item) => renderNavItem(item, isDrawer))}
             </div>
 
             <div className="space-y-1">
               {showDesktopLabels && (
                 <div className={`px-2.5 pb-1 vf-label ${isDrawer ? 'block' : 'hidden lg:block'}`}>
-                  {isSimple ? 'Models' : 'Infrastructure'}
+                  {isEssentials ? 'Models' : 'Infrastructure'}
                 </div>
               )}
               {SYSTEM_NAV.filter((item) =>
-                !isSimple || showMoreInSimple || SIMPLE_PRIMARY_IDS.has(item.id) || activeTab === item.id
+                !isEssentials || showMoreInEssentials || ESSENTIALS_PRIMARY_IDS.has(item.id) || activeTab === item.id
               ).map((item) => renderNavItem(item, isDrawer))}
             </div>
 
-            {isSimple && (
+            {isEssentials && (
               <button
                 type="button"
-                onClick={() => setShowMoreInSimple((v) => !v)}
-                aria-expanded={showMoreInSimple}
-                title="Show or hide Workflows, Hardware, and QA Lab"
+                onClick={() => setShowMoreInEssentials((v) => !v)}
+                aria-expanded={showMoreInEssentials}
+                title="Show or hide Pipeline Canvas, Workflows, Hardware & Engines, and QA Lab"
                 className={`w-full flex items-center ${
                   collapsed && !isDrawer
                     ? 'justify-center px-0 h-7 text-xs'
@@ -306,11 +305,11 @@ export const Navigation: React.FC<NavigationProps> = ({
                 } rounded-md text-content-muted hover:text-content hover:bg-elevated/60 transition-colors`}
               >
                 <ChevronRight
-                  className={`w-3.5 h-3.5 shrink-0 transition-transform ${showMoreInSimple ? 'rotate-90' : ''}`}
+                  className={`w-3.5 h-3.5 shrink-0 transition-transform ${showMoreInEssentials ? 'rotate-90' : ''}`}
                 />
                 {showDesktopLabels && (
                   <span className={`truncate ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
-                    {showMoreInSimple ? 'Fewer tools' : 'More tools'}
+                    {showMoreInEssentials ? 'Fewer tools' : 'More tools'}
                   </span>
                 )}
               </button>
@@ -482,6 +481,14 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
   const dispatch = useAppDispatch();
   const uiMode = useAppSelector((s) => s.ui.uiMode);
   const meta = TAB_META[activeTab];
+  const groupLabel =
+    uiMode === 'simple'
+      ? meta.group === 'Studio'
+        ? 'Create'
+        : meta.group === 'Infrastructure'
+        ? 'Models'
+        : meta.group
+      : meta.group;
   const engineCount = hardware?.registered_engines?.length ?? 0;
 
   return (
@@ -499,8 +506,8 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
           </button>
         )}
 
-        <div className="flex items-center gap-1.5 text-xs min-w-0">
-          <span className="text-content-muted hidden sm:inline">{meta.group}</span>
+        <div className="flex items-center gap-1.5 text-xs min-w-0 max-[359px]:hidden">
+          <span className="text-content-muted hidden sm:inline">{groupLabel}</span>
           <ChevronRight className="w-3.5 h-3.5 text-content-muted hidden sm:inline shrink-0" />
           <span className="font-semibold text-content truncate">{meta.label}</span>
         </div>
@@ -524,7 +531,7 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
         </button>
       </div>
 
-      {/* Right: Simple/Studio toggle + Command palette + Dictate + MCP */}
+      {/* Right: Essentials/Studio toggle + Command palette + Dictate + MCP */}
       <div className="flex items-center gap-1.5 shrink-0">
         <div
           className="vf-segment h-7 shrink-0"
@@ -535,17 +542,17 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
             type="button"
             aria-pressed={uiMode === 'simple'}
             onClick={() => dispatch(setUiMode('simple'))}
-            title="Calm layout for everyday speech, dubbing, stories & audiobooks"
+            title="Essentials layout — focused voice, dubbing, stories, and audiobooks tools without advanced mixing or diagnostics"
             data-testid="ui-mode-simple"
             className={`vf-segment-item h-6 px-2 text-2xs ${uiMode === 'simple' ? 'is-active' : ''}`}
           >
-            Simple
+            Essentials
           </button>
           <button
             type="button"
             aria-pressed={uiMode === 'studio'}
             onClick={() => dispatch(setUiMode('studio'))}
-            title="Full workbench with advanced mixing, checkpoint details, project tools & diagnostics"
+            title="Studio layout — full workbench with Pipeline Canvas, Workflows, advanced mixing, checkpoint details, and diagnostics"
             data-testid="ui-mode-studio"
             className={`vf-segment-item h-6 px-2 text-2xs ${uiMode === 'studio' ? 'is-active' : ''}`}
           >
@@ -562,8 +569,8 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
             title="Open Command Palette (Ctrl+K)"
           >
             <Search className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">Jump or search…</span>
-            <kbd className="hidden md:inline-block text-2xs font-mono px-1.5 py-0.5 rounded bg-surface border border-line text-content-muted">
+            <span className="hidden xl:inline">Jump or search…</span>
+            <kbd className="hidden xl:inline-block text-2xs font-mono px-1.5 py-0.5 rounded bg-surface border border-line text-content-muted">
               Ctrl K
             </kbd>
           </button>

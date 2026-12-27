@@ -6759,6 +6759,61 @@ _OMNIVOICE_TAG_LEAD_SPACE_RE = re.compile(
 )
 
 
+_PARALINGUISTIC_TAGS = frozenset(
+    {
+        "laugh",
+        "laughter",
+        "chuckle",
+        "gasp",
+        "breath",
+        "sigh",
+        "cough",
+        "sniff",
+        "groan",
+        "clear throat",
+        "clearthroat",
+    }
+)
+
+
+def strip_paralinguistic_tags_for_tts(text: str) -> str:
+    """Remove recognized emotion/pause/whisper markup for engines that only accept plain text.
+
+    Unknown bracket content (e.g. pronunciation overrides or CMU syllables) is
+    preserved verbatim. Mirrors Rust `voxforge_audio::strip_paralinguistic_tags`.
+    """
+    if not text:
+        return ""
+    if "[" not in text:
+        return " ".join(text.split()).strip()
+    out: List[str] = []
+
+    def _append_text(chunk: str) -> None:
+        cleaned = " ".join(chunk.split())
+        if cleaned:
+            out.append(cleaned)
+
+    cursor = 0
+    for match in _INLINE_BRACKET_RE.finditer(text):
+        start, end = match.span()
+        if start > cursor:
+            _append_text(text[cursor:start])
+        inner = match.group(1).strip()
+        low = re.sub(r"\s+", " ", inner.lower())
+        if (
+            low in _PARALINGUISTIC_TAGS
+            or low in ("whisper", "whispered", "/whisper", "/whispered")
+            or _parse_pause_tag_ms(low) is not None
+        ):
+            pass
+        else:
+            out.append(match.group(0))
+        cursor = end
+    if cursor < len(text):
+        _append_text(text[cursor:])
+    return " ".join(out).strip()
+
+
 def _parse_pause_tag_ms(tag_inner: str) -> Optional[int]:
     m = _PAUSE_TAG_RE.match(tag_inner.strip())
     if not m:
@@ -7027,6 +7082,17 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
         ins_low = str(instruct).lower()
         if "intimate" in ins_low or "close-mic" in ins_low or "close mic" in ins_low:
             mastering_profile = "intimate"
+
+    # Non-OmniVoice backends cannot parse [laugh]/[whisper]/[pause:...] markup
+    # and would read the brackets aloud. Strip recognized tags before they see
+    # the text. OmniVoice handles the markup natively in parse_omnivoice_segments.
+    if ACTIVE_BACKEND != "omnivoice":
+        plain_text = strip_paralinguistic_tags_for_tts(text)
+        if not plain_text:
+            raise ValueError(
+                "Input text contains no speakable content after processing emotion tags."
+            )
+        text = plain_text
 
     _set_deterministic_seed(seed)
 

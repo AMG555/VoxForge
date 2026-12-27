@@ -14,6 +14,10 @@ import {
   X,
 } from 'lucide-react';
 import { StoredWorkflow, WorkflowStorage } from '../../services/workflowStorage';
+import {
+  buildImportedWorkflow,
+  parsePipelineClipboardJson,
+} from '../../utils/pipelineImport';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 
 interface WorkflowsDashboardProps {
@@ -108,32 +112,26 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
       return;
     }
     try {
-      const parsed = JSON.parse(importJsonInput.trim());
-      if (parsed && Array.isArray(parsed.nodes)) {
-        const freshId = `wf-${Date.now()}`;
-        const imported: StoredWorkflow = {
-          ...parsed,
-          id: freshId,
-          name: parsed.name ? `${parsed.name} (Imported)` : 'Imported Workflow',
-          category: parsed.category === 'Radio' ? 'Comms' : parsed.category || 'General',
-          tags: parsed.tags || ['imported'],
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        };
-        const list = WorkflowStorage.getWorkflows();
-        list.unshift(imported);
-        WorkflowStorage.saveWorkflows(list);
-        WorkflowStorage.setActiveWorkflowId(freshId);
-        refreshList();
-        setShowImportModal(false);
-        setImportJsonInput('');
-        setImportError(null);
-        onOpenWorkflow(freshId);
-      } else {
+      const payload = parsePipelineClipboardJson(importJsonInput.trim());
+      if (payload.kind !== 'workflow' || !payload.workflow) {
         setImportError('Invalid workflow JSON structure: expected a top-level "nodes" array.');
+        return;
       }
+      const imported = buildImportedWorkflow(
+        { ...payload.workflow, name: payload.workflow.name ? `${String(payload.workflow.name).slice(0, 100)} (Imported)` : 'Imported Workflow' },
+        'Imported Workflow'
+      );
+      const list = WorkflowStorage.getWorkflows();
+      list.unshift(imported);
+      WorkflowStorage.saveWorkflows(list);
+      WorkflowStorage.setActiveWorkflowId(imported.id);
+      refreshList();
+      setShowImportModal(false);
+      setImportJsonInput('');
+      setImportError(null);
+      onOpenWorkflow(imported.id);
     } catch (e: any) {
-      setImportError(`Failed to parse JSON: ${e?.message || 'syntax error'}`);
+      setImportError(`Failed to import workflow: ${e?.message || 'invalid JSON'}`);
     }
   };
 
@@ -156,7 +154,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
       index: '01',
       id: 'template-dialogue',
       title: 'Narrative Dialogue',
-      description: 'Script ingestion, multi-speaker parser, character voice allocation, neural synthesis, and master crossfade.',
+      description: 'Script ingestion, multi-speaker parser, character voice allocation, neural synthesis, and final pause-based segment merge.',
       nodeCount: 6,
       action: () => {
         const found = workflows.find((w) => w.id === 'preset-narrative');
@@ -179,8 +177,8 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
     {
       index: '03',
       id: 'template-video',
-      title: 'Video Dubbing & Mux',
-      description: 'Whisper ASR, diarization, time-stretch, and FFmpeg muxing.',
+      title: 'Dubbing & Audio Mixing',
+      description: 'Whisper ASR, speaker label rotation, time-stretch, and background audio mixing.',
       nodeCount: 8,
       action: () => {
         const found = workflows.find((w) => w.id === 'preset-dubbing');

@@ -47,10 +47,15 @@ impl GraphValidator {
             *in_degree.get_mut(&edge.to_node).unwrap() += 1;
         }
 
-        let mut queue: VecDeque<String> = in_degree
+        // Seed the queue from the declaration order in the pipeline definition so
+        // independent roots execute in a deterministic order. Iterating the
+        // HashMap here made node order (and therefore branch dialogue order)
+        // vary between runs.
+        let mut queue: VecDeque<String> = pipeline
+            .nodes
             .iter()
-            .filter(|(_, &deg)| deg == 0)
-            .map(|(id, _)| id.clone())
+            .filter(|n| in_degree.get(&n.id).copied().unwrap_or(0) == 0)
+            .map(|n| n.id.clone())
             .collect();
 
         let mut order = Vec::new();

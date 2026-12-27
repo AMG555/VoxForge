@@ -31,12 +31,13 @@ import {
   Radio,
   RotateCcw,
   Eraser,
+  Star,
 } from 'lucide-react';
 import { HardwareInfo, RuntimeEndpointStatus, RuntimeStatusResponse, Voice } from '../../types';
 import { api, isAbortError } from '../../services/api';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { setWizardOpen } from '../../store/setupSlice';
-import { setUiMode } from '../../store/uiSlice';
+import { removeFavoriteVoice, setUiMode, toggleFavoriteVoice } from '../../store/uiSlice';
 import {
   assessEngineSystemFit,
   ENGINE_REFERENCE_MAP,
@@ -56,7 +57,7 @@ import { VoiceTipsModal } from './VoiceTipsModal';
 import { ManuscriptModal } from './ManuscriptModal';
 import { BatchRenderModal } from './BatchRenderModal';
 import { LanguageDialectBar } from './LanguageDialectBar';
-import { VoiceRoster, VoiceSortMode } from './VoiceRoster';
+import { VoiceRoster, VoiceRosterFilter, VoiceSortMode } from './VoiceRoster';
 import { VoiceDesignModal } from './VoiceDesignModal';
 import { VoiceBlendModal } from './VoiceBlendModal';
 import { VoiceMasteringRack } from './VoiceMasteringRack';
@@ -265,6 +266,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const dispatch = useAppDispatch();
   const uiMode = useAppSelector((s) => s.ui.uiMode);
   const isSimpleMode = uiMode === 'simple';
+  const favoriteVoiceIds = useAppSelector((s) => s.ui.favoriteVoiceIds);
   const [showEngineGuide, setShowEngineGuide] = useState<boolean>(false);
   const [showEdgeCloudModal, setShowEdgeCloudModal] = useState<boolean>(false);
   const [showVoiceRoster, setShowVoiceRoster] = useState<boolean>(false);
@@ -275,31 +277,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [showToolsMenu, setShowToolsMenu] = useState<boolean>(false);
   const toolsMenuRef = useRef<HTMLDivElement | null>(null);
   const [showEmotionTags, setShowEmotionTags] = useState<boolean>(false);
-  const [voiceRosterFilter, setVoiceRosterFilter] = useState<'all' | 'cloned' | 'neural' | 'offline'>('all');
+  const [voiceRosterFilter, setVoiceRosterFilter] = useState<VoiceRosterFilter>('all');
   const [voiceLangFilter, setVoiceLangFilter] = useState<string>('all');
   const [voiceSortBy, setVoiceSortBy] = useState<VoiceSortMode>('recommended');
   const [localVoices, setLocalVoices] = useState<Voice[]>(voices);
   useEffect(() => {
     setLocalVoices(voices);
   }, [voices]);
-
-  useEffect(() => {
-    if (!showToolsMenu) return;
-    const onMouseDown = (e: MouseEvent) => {
-      if (toolsMenuRef.current && !toolsMenuRef.current.contains(e.target as Node)) {
-        setShowToolsMenu(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowToolsMenu(false);
-    };
-    document.addEventListener('mousedown', onMouseDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onMouseDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [showToolsMenu]);
 
   const handleDeleteCustomVoice = async (voiceId: string) => {
     const previousVoices = localVoices;
@@ -311,6 +295,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     setSynthError(null);
     try {
       await onVoiceDeleted?.(voiceId);
+      dispatch(removeFavoriteVoice(voiceId));
     } catch (err: any) {
       // Roll back the optimistic removal and show the server failure instead
       // of leaving the catalog believing the profile is gone.
@@ -1584,6 +1569,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const filteredVoices = localVoices
     .filter((v) => v.engine_id !== 'mock-tts')
     .filter((v) => {
+      if (voiceRosterFilter === 'favorites') return favoriteVoiceIds.includes(v.id);
       if (voiceRosterFilter === 'cloned') return isCustomVoice(v);
       if (voiceRosterFilter === 'neural') return !isCustomVoice(v);
       if (voiceRosterFilter === 'offline') {
@@ -1619,6 +1605,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         return estimateVoiceFidelity(b) - estimateVoiceFidelity(a) || a.name.localeCompare(b.name);
       }
       const getPriority = (v: Voice) => {
+        if (favoriteVoiceIds.includes(v.id)) return -1;
         if (v.tags?.includes('cloned')) return 0;
         if (v.engine_id === 'edge-tts') return 1;
         if (v.engine_id === 'kokoro') return 2;
@@ -1630,6 +1617,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       };
       return getPriority(a) - getPriority(b) || a.name.localeCompare(b.name);
     });
+
+  const favoriteVoiceCount = React.useMemo(
+    () =>
+      localVoices.filter(
+        (v) => v.engine_id !== 'mock-tts' && favoriteVoiceIds.includes(v.id)
+      ).length,
+    [localVoices, favoriteVoiceIds]
+  );
 
   // Keep the user's selected voice active even when a roster filter/search
   // hides it; filters only control the visible list, not what will synthesize.
@@ -3016,6 +3011,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         availableLanguages={availableVoiceLanguages}
         sortBy={voiceSortBy}
         onSortByChange={setVoiceSortBy}
+        favoriteVoiceIds={favoriteVoiceIds}
+        favoriteVoiceCount={favoriteVoiceCount}
+        onToggleFavoriteVoice={(voiceId) => dispatch(toggleFavoriteVoice(voiceId))}
         simpleMode={isSimpleMode}
       />
 
@@ -3034,15 +3032,43 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               <span>Voices</span>
             </button>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 min-w-0">
                 <h1 className="text-base font-semibold text-content tracking-tight truncate">
                   {selectedVoice?.name || 'Selected Voice'}
                 </h1>
+                {selectedVoice && (
+                  <button
+                    type="button"
+                    onClick={() => dispatch(toggleFavoriteVoice(selectedVoice.id))}
+                    aria-pressed={favoriteVoiceIds.includes(selectedVoice.id)}
+                    aria-label={
+                      favoriteVoiceIds.includes(selectedVoice.id)
+                        ? `Remove ${selectedVoice.name} from favorites`
+                        : `Add ${selectedVoice.name} to favorites`
+                    }
+                    title={
+                      favoriteVoiceIds.includes(selectedVoice.id)
+                        ? 'Remove current voice from favorites'
+                        : 'Add current voice to favorites'
+                    }
+                    className={`vf-icon-btn w-7 h-7 shrink-0 ${
+                      favoriteVoiceIds.includes(selectedVoice.id)
+                        ? 'text-brand'
+                        : 'text-content-muted hover:text-brand'
+                    }`}
+                  >
+                    <Star
+                      className="w-3.5 h-3.5"
+                      fill={favoriteVoiceIds.includes(selectedVoice.id) ? 'currentColor' : 'none'}
+                      aria-hidden
+                    />
+                  </button>
+                )}
                 {selectedVoice && selectedVoice.engine_id !== 'edge-tts' && getEngineBadge(selectedVoice.engine_id)}
               </div>
               <div className="flex items-center gap-2 text-2xs text-content-muted font-mono vf-tnum mt-0.5">
                 <span>{languageLabel(selectedVoice?.language)} · {selectedVoice?.sample_rate_hz} Hz</span>
-                {selectedVoice && ENGINE_REFERENCE_MAP[selectedVoice.engine_id] && (() => {
+                {!isSimpleMode && selectedVoice && ENGINE_REFERENCE_MAP[selectedVoice.engine_id] && (() => {
                   const fit = assessEngineSystemFit(selectedVoice.engine_id, hardware, runtimeStatus);
                   return (
                     <button
@@ -3177,7 +3203,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           />
         </div>
 
-        {showEngineGuide && selectedVoice && (
+        {!isSimpleMode && showEngineGuide && selectedVoice && (
           <VoiceEngineGuideDrawer
             engineId={selectedVoice.engine_id}
             hardware={hardware}
@@ -3685,7 +3711,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           )}
 
           <div className="space-y-3">
-            {/* Compact 1-Line Multilingual & Sample Bar (hidden in calm Simple mode) */}
+            {/* Compact 1-Line Multilingual & Sample Bar (hidden in Essentials layout) */}
             {!isSimpleMode && (
               <LanguageDialectBar
                 selectedLanguageCode={selectedLanguageCode}
@@ -4240,7 +4266,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   {isSimpleMode && (
                     <>
                       <StudioSelect
-                        aria-label="Simple output language"
+                        aria-label="Output language"
                         size="sm"
                         value={selectedLanguageCode}
                         onChange={handleSelectLanguageCode}
@@ -4291,7 +4317,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         }}
                         className="vf-icon-btn w-7 h-7"
                         aria-label="Open Studio controls"
-                        title="Switch to Studio mode for full tuning, mastering, seed, and takes"
+                        title="Switch to Studio layout for full tuning, mastering, seed, and takes"
                       >
                         <SlidersHorizontal className="w-3.5 h-3.5" />
                       </button>

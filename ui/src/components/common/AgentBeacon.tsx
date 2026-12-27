@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Bot, Radio, CheckCircle, ExternalLink, X, Copy, Check } from 'lucide-react';
 import { getApiBaseUrl, getHeaders } from '../../services/api';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
@@ -9,6 +10,40 @@ interface AgentBeaconProps {
 
 type McpSnippetMode = 'cli' | 'npx' | 'http';
 
+interface FlyoutPosition {
+  top: number;
+  left: number;
+  width: number;
+  maxHeight: number;
+}
+
+/**
+ * Anchor the portalled flyout to the trigger in viewport coordinates so it
+ * escapes the header stacking context (timeline rulers/playheads paint above
+ * the header's z-20 layer) and stays fully visible on short/narrow windows.
+ */
+function computeFlyoutPosition(trigger: HTMLElement | null): FlyoutPosition {
+  const margin = 12;
+  const gap = 8;
+  const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const viewportHeight = typeof window !== 'undefined' ? window.innerHeight : 800;
+  const width = Math.min(384, Math.max(220, viewportWidth - margin * 2));
+  const rect = trigger?.getBoundingClientRect();
+  const anchorRight = rect ? rect.right : viewportWidth - margin;
+  const anchorBottom = rect ? rect.bottom : 44;
+  const left = Math.min(
+    Math.max(margin, anchorRight - width),
+    Math.max(margin, viewportWidth - width - margin)
+  );
+  const top = Math.max(margin, anchorBottom + gap);
+  return {
+    top,
+    left,
+    width,
+    maxHeight: Math.max(220, viewportHeight - top - margin),
+  };
+}
+
 export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
   const [activeClient, setActiveClient] = useState<string>('Claude Desktop');
@@ -17,7 +52,9 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
   const [snippetMode, setSnippetMode] = useState<McpSnippetMode>('npx');
   const [copiedConfig, setCopiedConfig] = useState<boolean>(false);
   const [copyError, setCopyError] = useState<string>('');
+  const [flyoutPos, setFlyoutPos] = useState<FlyoutPosition | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const flyoutRef = useDialogFocus<HTMLDivElement>(showFlyout);
 
   const effectiveBase = serverUrl || getApiBaseUrl();
@@ -122,32 +159,54 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
     };
   }, [effectiveBase]);
 
-  // Dismiss the flyout with Escape or an outside click, and move focus into it
-  // while open (useDialogFocus traps Tab and restores the trigger on close).
+  // Dismiss the flyout with Escape or an outside click, keep it anchored to the
+  // trigger as the viewport changes, and move focus into it while open
+  // (useDialogFocus traps Tab and restores the trigger on close).
   useEffect(() => {
     if (!showFlyout) return;
+    const updatePosition = () => setFlyoutPos(computeFlyoutPosition(triggerRef.current));
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setShowFlyout(false);
     };
     const onPointerDown = (e: PointerEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const insideTrigger = containerRef.current?.contains(target) ?? false;
+      const insideFlyout = flyoutRef.current?.contains(target) ?? false;
+      if (!insideTrigger && !insideFlyout) {
         setShowFlyout(false);
       }
     };
+    updatePosition();
     window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
     document.addEventListener('pointerdown', onPointerDown);
     return () => {
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
       document.removeEventListener('pointerdown', onPointerDown);
     };
   }, [showFlyout]);
 
+  const toggleFlyout = () => {
+    if (showFlyout) {
+      setShowFlyout(false);
+      return;
+    }
+    setFlyoutPos(computeFlyoutPosition(triggerRef.current));
+    setShowFlyout(true);
+  };
+
   return (
     <div ref={containerRef} className="relative">
       <button
+        ref={triggerRef}
         type="button"
-        onClick={() => setShowFlyout(!showFlyout)}
+        onClick={toggleFlyout}
         aria-expanded={showFlyout}
+        aria-haspopup="dialog"
+        aria-controls="mcp-agent-bridge-flyout"
         className={`flex items-center gap-2 h-7 px-2.5 rounded-md text-xs font-medium whitespace-nowrap border transition-colors ${
           isSpeaking
           ? 'vf-tint-brand'
@@ -171,31 +230,38 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
 
         <Bot className={`w-4 h-4 ${isSpeaking ? 'text-brand' : 'text-content-muted'}`} strokeWidth={2} />
 
-        <span>
-          {isSpeaking ? (
-            <span className="flex items-center gap-1.5">
-              <span>{activeClient}</span>
-              <span className="inline-flex gap-0.5 items-end h-2.5" aria-hidden>
-                <span className="w-0.5 h-2 rounded-sm bg-brand vf-eq-bar" />
-                <span className="w-0.5 h-2 rounded-sm bg-brand vf-eq-bar" style={{ animationDelay: '0.18s' }} />
-              </span>
+        {isSpeaking ? (
+          <span className="flex items-center gap-1.5">
+            <span>{activeClient}</span>
+            <span className="inline-flex gap-0.5 items-end h-2.5" aria-hidden>
+              <span className="w-0.5 h-2 rounded-sm bg-brand vf-eq-bar" />
+              <span className="w-0.5 h-2 rounded-sm bg-brand vf-eq-bar" style={{ animationDelay: '0.18s' }} />
             </span>
-          ) : (
-            <span className="hidden md:inline">Connect Apps</span>
-          )}
-        </span>
+          </span>
+        ) : (
+          <span className="hidden md:inline">Connect Apps</span>
+        )}
       </button>
 
-      {showFlyout && (
-        <div
-          ref={flyoutRef}
-          tabIndex={-1}
-          role="dialog"
-          aria-modal="true"
-          aria-label="MCP agent bridge"
-          className="absolute right-0 mt-2 w-[min(24rem,calc(100vw-1.5rem))] bg-surface border border-line-strong rounded-lg shadow-elev2 p-4 z-50 text-content outline-none"
-        >
-          <div className="flex items-center justify-between pb-3 border-b border-line">
+      {showFlyout &&
+        flyoutPos &&
+        createPortal(
+          <div
+            ref={flyoutRef}
+            id="mcp-agent-bridge-flyout"
+            tabIndex={-1}
+            role="dialog"
+            aria-label="MCP agent bridge"
+            style={{
+              position: 'fixed',
+              top: flyoutPos.top,
+              left: flyoutPos.left,
+              width: flyoutPos.width,
+              maxHeight: flyoutPos.maxHeight,
+            }}
+            className="z-[100] flex flex-col bg-surface border border-line-strong rounded-lg shadow-elev2 p-4 text-content outline-none overflow-y-auto overflow-x-hidden overscroll-contain vf-scroll"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-line">
             <div className="flex items-center space-x-2">
               <Radio className="w-4 h-4 text-content-muted" />
               <div>
@@ -294,8 +360,9 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
               </a>
             </div>
           </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

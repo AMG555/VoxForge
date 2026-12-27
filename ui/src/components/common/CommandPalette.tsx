@@ -13,11 +13,15 @@ import {
   Scale,
   Search,
   SlidersHorizontal,
+  Star,
   Volume2,
   X,
 } from 'lucide-react';
 import { Voice } from '../../types';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
+import { useAppDispatch, useAppSelector } from '../../store';
+import { setUiMode } from '../../store/uiSlice';
+import { sortVoicesFavoritesFirst } from '../../utils/voiceFavorites';
 
 export type StudioTabId =
   | 'workflows'
@@ -64,6 +68,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onSelectVoice,
 }) => {
   const [query, setQuery] = useState('');
+  const dispatch = useAppDispatch();
+  const uiMode = useAppSelector((s) => s.ui.uiMode);
+  const favoriteVoiceIds = useAppSelector((s) => s.ui.favoriteVoiceIds);
+  const favoriteSet = useMemo(() => new Set(favoriteVoiceIds), [favoriteVoiceIds]);
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const dialogRef = useDialogFocus<HTMLDivElement>(isOpen, { initialFocusRef: inputRef });
@@ -186,22 +194,48 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         icon: ArrowUpCircle,
         onSelect: onOpenUpdates,
       },
+      {
+        id: 'act-layout-mode',
+        group: 'Actions',
+        label: uiMode === 'simple' ? 'Switch to Studio layout' : 'Switch to Essentials layout',
+        subtitle:
+          uiMode === 'simple'
+            ? 'Unlock Pipeline Canvas, Workflows, advanced mixing, and diagnostics'
+            : 'Focus on voice, dubbing, stories, and audiobooks',
+        icon: SlidersHorizontal,
+        onSelect: () => dispatch(setUiMode(uiMode === 'simple' ? 'studio' : 'simple')),
+      },
     ];
 
-    const voiceItems: CommandItem[] = voices.map((v) => ({
-      id: `voice-${v.id}`,
-      group: 'Voices',
-      label: v.name,
-      subtitle: `${v.engine_id} · ${v.language}`,
-      icon: Volume2,
-      onSelect: () => {
-        onSelectVoice?.(v.id);
-        onNavigate('voices');
-      },
-    }));
+    const voiceItems: CommandItem[] = sortVoicesFavoritesFirst(voices, favoriteVoiceIds).map((v) => {
+      const isFavorite = favoriteSet.has(v.id);
+      return {
+        id: `voice-${v.id}`,
+        group: 'Voices',
+        label: v.name,
+        subtitle: `${isFavorite ? 'Favorite · ' : ''}${v.engine_id} · ${v.language}`,
+        icon: isFavorite ? Star : Volume2,
+        onSelect: () => {
+          onSelectVoice?.(v.id);
+          onNavigate('voices');
+        },
+      };
+    });
 
     return [...navItems, ...actionItems, ...voiceItems];
-  }, [voices, onNavigate, onToggleDictation, onOpenRuntimeSetup, onOpenApiDocs, onOpenUpdates, onSelectVoice]);
+  }, [
+    voices,
+    onNavigate,
+    onToggleDictation,
+    onOpenRuntimeSetup,
+    onOpenApiDocs,
+    onOpenUpdates,
+    onSelectVoice,
+    dispatch,
+    uiMode,
+    favoriteVoiceIds,
+    favoriteSet,
+  ]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

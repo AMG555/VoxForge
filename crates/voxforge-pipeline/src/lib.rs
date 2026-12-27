@@ -6,7 +6,7 @@ pub mod templates;
 
 pub use checkpoint::{ChapterTask, JobCheckpointManifest, TaskStatus, RESUME_MANIFEST_FILE};
 pub use context::{ExecutionContext, ScriptSegment};
-pub use executor::PipelineExecutor;
+pub use executor::{PipelineExecutionOutput, PipelineExecutor, StageTiming};
 pub use graph::GraphValidator;
 pub use templates::PipelineTemplates;
 

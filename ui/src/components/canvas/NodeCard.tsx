@@ -10,7 +10,6 @@ import {
   Trash2,
   Copy,
   Mic,
-  Play,
   Loader2,
   AlertCircle,
   EyeOff,
@@ -34,7 +33,6 @@ interface NodeCardProps {
   onPointerDown?: (e: React.PointerEvent, id: string) => void;
   onConnectStart?: (nodeId: string, e: React.PointerEvent) => void;
   onConnectEnd?: (nodeId: string) => void;
-  onTestStep?: (id: string) => void;
   onToggleDisable?: (id: string) => void;
   style?: React.CSSProperties;
 }
@@ -86,7 +84,6 @@ export const NodeCard: React.FC<NodeCardProps> = ({
   onPointerDown,
   onConnectStart,
   onConnectEnd,
-  onTestStep,
   onToggleDisable,
   style,
 }) => {
@@ -156,7 +153,7 @@ export const NodeCard: React.FC<NodeCardProps> = ({
             ? 'border-brand scale-125'
             : 'border-line-strong hover:border-content-secondary hover:scale-110'
         }`}
-        title="Input port (drop wire here)"
+        title="Input wire (orders execution; no per-port data routing)"
       >
         <div
           className={`w-1.5 h-1.5 rounded-full transition-colors ${
@@ -172,7 +169,7 @@ export const NodeCard: React.FC<NodeCardProps> = ({
           onConnectStart?.(node.id, e);
         }}
         className="absolute -right-3 top-[27px] -translate-y-1/2 w-5 h-5 rounded-full bg-surface border-2 border-line-strong hover:border-content-secondary hover:scale-110 flex items-center justify-center transition-all cursor-crosshair z-30 group/outport"
-        title="Output port (drag to connect next node)"
+        title="Output wire (orders execution; no per-port data routing)"
       >
         <div className="w-1.5 h-1.5 rounded-full bg-line-strong group-hover/outport:bg-content-secondary transition-colors" />
       </div>
@@ -206,23 +203,6 @@ export const NodeCard: React.FC<NodeCardProps> = ({
 
         {/* Quick action controls */}
         <div className="flex items-center space-x-0.5">
-          {/* Test step play button */}
-          {onTestStep && !isDisabled && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onTestStep(node.id);
-              }}
-              disabled={isRunning}
-              className="p-1 rounded text-content-muted hover:text-content hover:bg-elevated transition-colors"
-              title="Test this step (single-node run)"
-              aria-label={`Run step ${node.name}`}
-            >
-              <Play className="w-3.5 h-3.5" />
-            </button>
-          )}
-
           {/* Disable/Enable Toggle */}
           {onToggleDisable && (
             <button
@@ -351,14 +331,14 @@ export const NodeCard: React.FC<NodeCardProps> = ({
         )}
         {node.node_type === 'synthesizer' && (
           <div className="text-2xs text-content-secondary flex items-center justify-between gap-2">
-            <span className="truncate">{node.params.voice || 'Default Voice'}</span>
+            <span className="truncate">{node.params.voice || 'Upstream voices'}</span>
             <span className="text-content-muted shrink-0">{(node.params.speed ?? 1.0).toFixed(2)}x</span>
           </div>
         )}
         {node.node_type === 'output_sink' && (
           <div className="text-2xs flex items-center justify-between">
-            <span>Container:</span>
-            <span className="text-content">{String(node.params.format || 'WAV').toUpperCase()} / 24kHz</span>
+            <span>Output:</span>
+            <span className="text-content">Master WAV</span>
           </div>
         )}
         {node.node_type === 'asr_transcriber' && (
@@ -369,14 +349,14 @@ export const NodeCard: React.FC<NodeCardProps> = ({
         )}
         {node.node_type === 'diarization' && (
           <div className="text-2xs flex items-center justify-between">
-            <span>Max Speakers:</span>
-            <span className="text-content">{node.params.max_speakers ?? 4}</span>
+            <span>Label Rotation:</span>
+            <span className="text-content">{node.params.max_speakers ?? 4} speakers</span>
           </div>
         )}
         {node.node_type === 'document_chunker' && (
           <div className="text-2xs flex items-center justify-between">
-            <span>Max Chunk:</span>
-            <span className="text-content">{node.params.max_chunk_chars ?? node.params.chunk_size ?? 600} chars</span>
+            <span>Default Speaker:</span>
+            <span className="text-content truncate max-w-[110px]">{node.params.default_speaker ?? 'Narrator'}</span>
           </div>
         )}
         {node.node_type === 'audio_time_stretch' && (
@@ -387,16 +367,20 @@ export const NodeCard: React.FC<NodeCardProps> = ({
                 {(node.params.stretch_ratio ?? node.params.speed_ratio ?? 1.0).toFixed(2)}x
               </span>
             </div>
-            <div className="flex items-center justify-between text-content-muted font-mono">
-              <span>Pitch Mode:</span>
-              <span>{node.params.preserve_pitch !== false ? 'Pitch Lock' : 'Resample'}</span>
-            </div>
+            <div className="text-content-muted font-mono">Pitch-preserving WSOLA</div>
           </div>
         )}
         {node.node_type === 'audio_mux' && (
-          <div className="text-2xs">
-            <span>Muxer: </span>
-            <span className="text-content">FFmpeg Stream Copy</span>
+          <div className="text-2xs space-y-0.5">
+            <div className="flex items-center justify-between">
+              <span>Voice / BG:</span>
+              <span className="text-content">
+                {(node.params.voice_volume ?? 1.0).toFixed(2)} × / {(node.params.background_volume ?? 0.15).toFixed(2)} ×
+              </span>
+            </div>
+            <div className="text-content-muted font-mono">
+              {node.params.background_audio_path ? 'Server WAV background' : 'No background file set'}
+            </div>
           </div>
         )}
         {node.node_type === 'watermark' && (

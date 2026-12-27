@@ -54,7 +54,12 @@ impl InstructModulation {
             return cfg;
         }
 
-        if lower.contains("whisper") || lower.contains("intimate") || lower.contains("soft") {
+        if lower.contains("whisper")
+            || lower.contains("intimate")
+            || lower.contains("soft")
+            || lower.contains("close-mic")
+            || lower.contains("close mic")
+        {
             cfg.pitch_range_scale *= 0.72;
             cfg.rate_scale *= 0.90;
             cfg.energy_contrast *= 0.85;
@@ -103,6 +108,78 @@ impl InstructModulation {
             cfg.energy_contrast *= 0.84;
             cfg.spectral_tilt_delta_db += 1.6;
             cfg.pause_scale *= 1.28;
+        }
+        // Pitch / age / broadcast vocabulary shared with OmniVoice voice-design tokens.
+        // Keep these bounded and modest so cloned-DSP and sidecar delivery stay aligned.
+        if lower.contains("high pitch") {
+            cfg.pitch_offset_st += 1.1;
+            cfg.pitch_range_scale *= 1.10;
+            cfg.spectral_tilt_delta_db -= 0.8;
+        }
+        if lower.contains("low pitch") {
+            cfg.pitch_offset_st -= 1.1;
+            cfg.spectral_tilt_delta_db += 0.9;
+        }
+        if lower.contains("middle-aged") || lower.contains("middle aged") {
+            cfg.pitch_offset_st -= 0.4;
+            cfg.pitch_range_scale *= 1.08;
+            cfg.rate_scale *= 0.96;
+            cfg.energy_contrast *= 1.06;
+            cfg.spectral_tilt_delta_db += 1.0;
+            cfg.pause_scale *= 1.08;
+        }
+        if lower.contains("young adult") || lower.contains("young") {
+            cfg.pitch_offset_st += 0.5;
+            cfg.pitch_range_scale *= 1.06;
+            cfg.rate_scale *= 1.03;
+        }
+        if lower.contains("broadcast") || lower.contains("announcer") {
+            cfg.pitch_offset_st -= 0.5;
+            cfg.pitch_range_scale *= 1.04;
+            cfg.rate_scale *= 0.98;
+            cfg.energy_contrast *= 1.16;
+            cfg.spectral_tilt_delta_db += 1.6;
+            cfg.target_lufs = -15.2;
+        }
+        // Director AI slider vocabulary (Voice Design Studio / persona defaults).
+        if lower.contains("energetic") || lower.contains("high energy") {
+            cfg.pitch_offset_st += 0.4;
+            cfg.pitch_range_scale *= 1.14;
+            cfg.rate_scale *= 1.07;
+            cfg.energy_contrast *= 1.18;
+            cfg.spectral_tilt_delta_db -= 1.2;
+        }
+        if lower.contains("gentle") || lower.contains("low energy") {
+            cfg.pitch_range_scale *= 0.86;
+            cfg.rate_scale *= 0.93;
+            cfg.energy_contrast *= 0.88;
+            cfg.spectral_tilt_delta_db += 1.2;
+        }
+        if lower.contains("fast pace") || lower.contains("quick pace") {
+            cfg.rate_scale *= 1.10;
+            cfg.pause_scale *= 0.85;
+        }
+        if lower.contains("slow pace") {
+            cfg.rate_scale *= 0.88;
+            cfg.pause_scale *= 1.18;
+        }
+        if lower.contains("formal") {
+            cfg.pitch_range_scale *= 0.92;
+            cfg.rate_scale *= 0.96;
+            cfg.energy_contrast *= 1.08;
+            cfg.spectral_tilt_delta_db += 1.4;
+        }
+        if lower.contains("casual") {
+            cfg.pitch_range_scale *= 1.08;
+            cfg.spectral_tilt_delta_db -= 0.8;
+        }
+        if lower.contains("expressive") || lower.contains("emotional") {
+            cfg.pitch_range_scale *= 1.22;
+            cfg.energy_contrast *= 1.14;
+        }
+        if lower.contains("monotone") || lower.contains("flat affect") {
+            cfg.pitch_range_scale *= 0.78;
+            cfg.energy_contrast *= 0.88;
         }
 
         cfg.pitch_offset_st = cfg.pitch_offset_st.clamp(-4.0, 4.0);
@@ -506,6 +583,65 @@ mod tests {
         assert!(urgent.rate_scale > 1.05);
         assert!(urgent.pitch_range_scale > 1.15);
         assert!(urgent.pause_scale < 0.90);
+    }
+
+    #[test]
+    fn test_instruct_modulation_expanded_omnivoice_and_director_vocabulary() {
+        let base = InstructModulation::from_str_opt(None);
+        let high = InstructModulation::from_str_opt(Some("high pitch"));
+        let low = InstructModulation::from_str_opt(Some("low pitch"));
+        assert!(high.pitch_offset_st > base.pitch_offset_st);
+        assert!(low.pitch_offset_st < base.pitch_offset_st);
+        assert!(high.pitch_offset_st <= 4.0);
+
+        let young = InstructModulation::from_str_opt(Some("young adult"));
+        let middle = InstructModulation::from_str_opt(Some("middle-aged"));
+        assert!(young.pitch_offset_st > middle.pitch_offset_st);
+
+        let energetic = InstructModulation::from_str_opt(Some("energetic"));
+        let gentle = InstructModulation::from_str_opt(Some("gentle"));
+        assert!(energetic.pitch_range_scale > gentle.pitch_range_scale);
+        assert!(energetic.rate_scale > gentle.rate_scale);
+
+        let fast = InstructModulation::from_str_opt(Some("fast pace"));
+        let slow = InstructModulation::from_str_opt(Some("slow pace"));
+        assert!(fast.rate_scale > slow.rate_scale);
+        assert!(fast.pause_scale < slow.pause_scale);
+
+        let expressive = InstructModulation::from_str_opt(Some("expressive"));
+        let monotone = InstructModulation::from_str_opt(Some("monotone"));
+        assert!(expressive.pitch_range_scale > monotone.pitch_range_scale);
+
+        let broadcast = InstructModulation::from_str_opt(Some("broadcast announcer"));
+        assert!(broadcast.energy_contrast > base.energy_contrast);
+        // Every preset must leave bounded, finite DSP targets.
+        for text in [
+            "high pitch",
+            "low pitch",
+            "middle-aged",
+            "young adult",
+            "close-mic",
+            "broadcast",
+            "energetic",
+            "gentle",
+            "fast pace",
+            "slow pace",
+            "formal",
+            "casual",
+            "expressive",
+            "monotone",
+        ] {
+            let cfg = InstructModulation::from_str_opt(Some(text));
+            assert!(cfg.rate_scale.is_finite() && cfg.rate_scale > 0.0, "{text}");
+            assert!(
+                cfg.pitch_range_scale.is_finite() && cfg.pitch_range_scale > 0.0,
+                "{text}"
+            );
+            assert!(
+                cfg.pause_scale.is_finite() && cfg.pause_scale > 0.0,
+                "{text}"
+            );
+        }
     }
 
     #[test]

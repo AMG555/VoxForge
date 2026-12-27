@@ -123,6 +123,10 @@ struct SynthArgs {
     #[arg(short, long, default_value_t = 0.0, allow_hyphen_values = true)]
     pitch: f32,
 
+    /// Optional expressive delivery instruction (e.g. cheerful, whisper, storytelling)
+    #[arg(long)]
+    instruct: Option<String>,
+
     /// Optional upstream model router endpoint URL
     #[arg(long, env = "VOXFORGE_ROUTER_URL")]
     router_url: Option<String>,
@@ -457,16 +461,49 @@ async fn run_synth(args: SynthArgs) -> Result<()> {
         engine.name(),
         voice.name
     );
-    let req = SynthesisRequest {
-        text: args.input,
-        voice_id: voice.id,
-        speed: args.speed,
-        pitch: args.pitch,
-        format: AudioContainerFormat::Wav,
+    let instruct = args
+        .instruct
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let rate_scale = instruct
+        .map(|ins| voxforge_audio::InstructModulation::from_str_opt(Some(ins)).rate_scale)
+        .unwrap_or(1.0);
+    let stripped = voxforge_audio::strip_paralinguistic_tags(&args.input);
+    let tag_only = stripped.is_empty() && voxforge_audio::has_paralinguistic_tags(&args.input);
+    let spoken_text = if stripped.is_empty() && !tag_only {
+        args.input.as_str()
+    } else {
+        stripped.as_str()
     };
-
     let start = Instant::now();
-    let chunk = engine.synthesize(&req).await?;
+    let mut chunk = if tag_only {
+        voxforge_core::models::AudioChunk {
+            pcm_data: Vec::new(),
+            sample_rate: 24_000,
+            channels: 1,
+            is_final: true,
+        }
+    } else {
+        let req = SynthesisRequest {
+            text: spoken_text.to_string(),
+            voice_id: voice.id,
+            speed: (args.speed.clamp(0.25, 4.0) * rate_scale).clamp(0.25, 4.0),
+            pitch: args.pitch,
+            format: AudioContainerFormat::Wav,
+        };
+        engine.synthesize(&req).await?
+    };
+    if let Some(ins) = instruct {
+        if !chunk.pcm_data.is_empty() {
+            voxforge_audio::apply_instruct_style(&mut chunk.pcm_data, chunk.sample_rate, ins);
+        }
+    }
+    voxforge_audio::apply_paralinguistic_effects(
+        &mut chunk.pcm_data,
+        chunk.sample_rate,
+        &args.input,
+    );
     let duration = start.elapsed();
 
     let wav_bytes =
