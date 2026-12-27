@@ -18,6 +18,74 @@ export interface SidecarBackendCapabilities {
   numStepNote?: string;
 }
 
+const ENGINE_DISPLAY_NAME_MAP: Record<string, string> = {
+  'qwen3-tts': 'VoxForge Studio Engine',
+  'edge-tts': 'Edge Cloud Relay',
+  'piper-tts': 'Piper Local',
+  kokoro: 'Kokoro-82M',
+  'openai-router': 'API Router',
+  'mock-tts': 'Test Tone',
+  'pocket-tts': 'Pocket TTS',
+  voxcpm2: 'VoxCPM2',
+};
+
+function humanizeEngineIdentifier(raw: string): string {
+  return raw
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+/**
+ * Human-readable engine name for UI surfaces. Internal engine IDs (such as
+ * the legacy `qwen3-tts` compatibility ID) stay in API payloads, but must not
+ * leak into labels, subtitles, or capability cards.
+ */
+export function getEngineDisplayName(engineId?: string | null): string {
+  const raw = (engineId || '').trim();
+  if (!raw) return 'Unknown engine';
+  const normalized = raw.toLowerCase();
+  const known = ENGINE_DISPLAY_NAME_MAP[normalized];
+  if (known) return known;
+  if (normalized.includes('qwen')) return 'VoxForge Studio Engine';
+  if (normalized.includes('piper')) return 'Piper Local';
+  if (normalized.includes('kokoro')) return 'Kokoro-82M';
+  if (normalized === 'edge' || normalized.startsWith('edge-') || normalized.startsWith('edge_')) {
+    return 'Edge Cloud Relay';
+  }
+  if (normalized.includes('router') || normalized.includes('openai')) return 'API Router';
+  if (normalized.includes('mock')) return 'Test Tone';
+  if (normalized.includes('voxcpm')) return 'VoxCPM2';
+  return humanizeEngineIdentifier(raw) || 'Unknown engine';
+}
+
+/** Human-readable label for an optional sidecar backend identifier. */
+export function getEngineBackendDisplayName(backend?: string | null): string {
+  const raw = (backend || '').trim();
+  if (!raw) return 'Neural sidecar';
+  const normalized = raw.toLowerCase();
+  const labels: Record<string, string> = {
+    'local-dsp': 'Tone Match (local DSP)',
+    omnivoice: 'OmniVoice',
+    indicf5: 'IndicF5',
+    cosyvoice: 'CosyVoice',
+    cosyvoice3: 'CosyVoice 3',
+    f5tts: 'F5-TTS',
+    'f5-tts': 'F5-TTS',
+    kokoro: 'Kokoro',
+    chatterbox: 'Chatterbox',
+    kitten: 'KittenTTS',
+    canto: 'Canto-TTS',
+    pocket: 'Pocket TTS',
+    voxcpm: 'VoxCPM2',
+    voxcpm2: 'VoxCPM2',
+    qwen3_tts: 'Qwen3-TTS',
+    'qwen3-tts': 'Qwen3-TTS',
+  };
+  return labels[normalized] || humanizeEngineIdentifier(raw) || 'Neural sidecar';
+}
+
 export function getSidecarBackendCapabilities(backendLabel?: string | null): SidecarBackendCapabilities {
   const raw = (backendLabel || '').trim().toLowerCase();
   if (raw.includes('indicf5')) {

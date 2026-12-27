@@ -41,6 +41,22 @@ export function compactEngineCode(engineId?: string): string {
   return id ? id.toUpperCase().slice(0, 6) : 'LOCAL';
 }
 
+/**
+ * Fallback label for a voice identifier that is not present in the loaded
+ * voice catalog. Never expose raw legacy `qwen3-*` profile IDs in UI text.
+ */
+export function getVoiceFallbackDisplayName(voiceId?: string | null): string {
+  const raw = (voiceId || '').trim();
+  if (!raw) return 'Unknown voice';
+  const normalized = raw.toLowerCase();
+  if (normalized.startsWith('qwen3-cloned-') || normalized.startsWith('cloned-')) return 'Cloned voice';
+  if (normalized.startsWith('qwen3-blended-') || normalized.startsWith('blended-')) return 'Blended voice';
+  if (normalized.startsWith('designed-')) return 'Designed voice';
+  if (normalized.startsWith('persona-')) return 'Voice profile';
+  if (normalized.includes('qwen')) return 'Studio voice';
+  return raw;
+}
+
 const peakEnvelopeCache = new Map<string, Float32Array>();
 let sharedDecodeCtx: AudioContext | null = null;
 

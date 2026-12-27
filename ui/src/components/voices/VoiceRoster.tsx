@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRightLeft, FolderDown, Mic, Plus, Search, SlidersHorizontal, Star, Trash2, Check, X } from 'lucide-react';
 import { Voice } from '../../types';
+import { getEngineDisplayName } from '../../services/engineMetadata';
 import { compactEngineCode, isCustomVoice } from '../../utils/voiceHelpers';
 import type { InstalledVoiceModelOption, VoiceLanguageOption } from '../../utils/voiceFilters';
 import { StudioSelect, StudioSelectOption } from '../common/StudioControls';
@@ -402,7 +403,7 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
                         title={
                           engineTag === 'STUDIO'
                             ? 'VoxForge Studio Engine (sidecar cloning or explicit Tone Match)'
-                            : voice.engine_id
+                            : getEngineDisplayName(voice.engine_id)
                         }
                       >
                         {engineTag}

@@ -21,6 +21,7 @@ import { Voice } from '../../types';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { setUiMode } from '../../store/uiSlice';
+import { getEngineDisplayName } from '../../services/engineMetadata';
 import { sortVoicesFavoritesFirst } from '../../utils/voiceFavorites';
 
 export type StudioTabId =
@@ -213,7 +214,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: `voice-${v.id}`,
         group: 'Voices',
         label: v.name,
-        subtitle: `${isFavorite ? 'Favorite · ' : ''}${v.engine_id} · ${v.language}`,
+        subtitle: `${isFavorite ? 'Favorite · ' : ''}${getEngineDisplayName(v.engine_id)} · ${v.language}`,
         icon: isFavorite ? Star : Volume2,
         onSelect: () => {
           onSelectVoice?.(v.id);

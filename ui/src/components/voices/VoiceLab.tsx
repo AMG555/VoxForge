@@ -41,6 +41,8 @@ import { removeFavoriteVoice, setUiMode, toggleFavoriteVoice } from '../../store
 import {
   assessEngineSystemFit,
   ENGINE_REFERENCE_MAP,
+  getEngineBackendDisplayName,
+  getEngineDisplayName,
   getSidecarBackendCapabilities,
 } from '../../services/engineMetadata';
 import { AudioVisualizer } from '../common/AudioVisualizer';
@@ -413,7 +415,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       (neuralRunning && !neuralReady && !neuralSidecar?.error)
   );
   const neuralBackendLabel = neuralSidecar?.backend
-    ? `${neuralSidecar.backend}${neuralSidecar.device ? ` · ${String(neuralSidecar.device).toUpperCase()}` : ''}`
+    ? `${getEngineBackendDisplayName(neuralSidecar.backend)}${neuralSidecar.device ? ` · ${String(neuralSidecar.device).toUpperCase()}` : ''}`
     : '';
   const neuralDeviceDetail = (() => {
     const formatted = neuralSidecar?.device_name ? formatDeviceLabel(neuralSidecar.device_name) : '';
@@ -3022,7 +3024,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       'qwen3-tts': 'VoxForge Studio',
       'mock-tts': 'Test tone',
     };
-    const label = labels[engineId] || engineId;
+    const label = labels[engineId] || getEngineDisplayName(engineId);
     return (
       <span className="inline-flex items-center gap-1.5 text-2xs text-content-secondary px-2 py-0.5 rounded-md bg-elevated border border-line">
         {engineId === 'edge-tts' && <span className="w-1.5 h-1.5 rounded-full bg-success" />}
@@ -4088,7 +4090,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               if (selectedVoice?.engine_id === 'qwen3-tts' && runtimeStatus) {
                 const canStartIndic = Boolean(isIndicPrompt && runtimeStatus?.python_packages?.indicf5);
                 const canStartOmni = Boolean(runtimeStatus?.python_packages?.omnivoice);
-                const backendLabel = neuralBackendLabel || neuralSidecar?.backend || '';
+                const backendLabel = neuralBackendLabel || getEngineBackendDisplayName(neuralSidecar?.backend);
                 const deviceName = neuralDeviceDetail ? ` (${neuralDeviceDetail})` : '';
                 if (neuralStarting) {
                   return (
@@ -5410,7 +5412,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                             >
                               {take.backend === 'local-dsp'
                                 ? 'Tone Match · non-neural'
-                                : `Neural · ${take.backend}${take.device ? ` (${String(take.device).toUpperCase()})` : ''}`}
+                                : `Neural · ${getEngineBackendDisplayName(take.backend)}${take.device ? ` (${String(take.device).toUpperCase()})` : ''}`}
                             </span>
                           </div>
                         )}
@@ -5822,7 +5824,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   {neuralRunning && neuralReady && (
                     <div className="pt-1.5 border-t border-line/60 text-2xs text-content-secondary space-y-1">
                       <div className="font-mono">
-                        Local voice engine ready: {neuralBackendLabel || neuralSidecar?.backend || 'unknown backend'}
+                        Local voice engine ready: {neuralBackendLabel || getEngineBackendDisplayName(neuralSidecar?.backend)}
                         {neuralDeviceDetail ? ` · ${neuralDeviceDetail}` : ''} · {neuralSidecar?.cloning_capable ? 'voice cloning ready' : 'cloning unsupported by current engine'}
                       </div>
                       {String(neuralSidecar?.device || '').toLowerCase() === 'cpu' && (

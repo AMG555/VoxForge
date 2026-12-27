@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { DubResponse, Voice } from '../../types';
 import { api, isAbortError } from '../../services/api';
+import { getEngineBackendDisplayName, getEngineDisplayName } from '../../services/engineMetadata';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { setUiMode } from '../../store/uiSlice';
 import { ScreenHeader } from '../common/ScreenHeader';
@@ -243,7 +244,7 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
       sortVoicesFavoritesFirst(voices, favoriteVoiceIds).map((voice) => ({
         value: voice.id,
         label: voice.name,
-        sublabel: `${voice.engine_id} · ${voice.language}`,
+        sublabel: `${getEngineDisplayName(voice.engine_id)} · ${voice.language}`,
         badge: voice.engine_id === 'edge-tts' ? 'CLOUD' : undefined,
         favorite: favoriteVoiceIds.includes(voice.id),
       })),
@@ -826,7 +827,7 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
                                     </span>
                                     {!isSimpleMode && line.backend && (
                                       <span className="vf-chip text-2xs font-mono shrink-0">
-                                        {line.backend}
+                                        {getEngineBackendDisplayName(line.backend)}
                                       </span>
                                     )}
                                   </div>

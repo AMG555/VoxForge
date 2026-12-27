@@ -5,7 +5,7 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
     vec![
         McpTool {
             name: "synthesize_speech".to_string(),
-            description: "Generate speech audio using local TTS engines (Edge-TTS cloud relay, Kokoro, Piper, VoxForge Studio Engine / legacy qwen3-tts) or cloned voice profiles. Cloning requires a ready cloning-capable neural sidecar or explicit allow_tone_match opt-in. Supports directly writing the output audio file to disk.".to_string(),
+            description: "Generate speech audio using local TTS engines (Edge-TTS cloud relay, Kokoro, Piper, VoxForge Studio Engine) or cloned voice profiles. Cloning requires a ready cloning-capable neural sidecar or explicit allow_tone_match opt-in. Supports directly writing the output audio file to disk.".to_string(),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -114,7 +114,7 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                     },
                     "engine_id": {
                         "type": "string",
-                        "description": "Target cloning engine (e.g. qwen3-tts, mock-tts). Default: qwen3-tts"
+                        "description": "Target cloning engine identifier (see list_models, e.g. mock-tts). Defaults to the VoxForge Studio Engine."
                     },
                     "language": {
                         "type": "string",
@@ -483,7 +483,7 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                 "properties": {
                     "engine_id": {
                         "type": "string",
-                        "description": "Engine identifier to benchmark (e.g. edge-tts, mock-tts, qwen3-tts)"
+                        "description": "Engine identifier to benchmark (e.g. edge-tts, mock-tts, or an ID returned by list_models)"
                     }
                 }
             }),

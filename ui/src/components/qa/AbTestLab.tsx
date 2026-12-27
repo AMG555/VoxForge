@@ -4,8 +4,10 @@ import { AbTestComparison, Voice } from '../../types';
 import { ScreenHeader } from '../common/ScreenHeader';
 import { StudioAudioDeck, StudioFader, StudioSelect, StudioSelectOption } from '../common/StudioControls';
 import { api, isAbortError } from '../../services/api';
+import { getEngineDisplayName } from '../../services/engineMetadata';
 import { useAppSelector } from '../../store';
 import { sortVoicesFavoritesFirst } from '../../utils/voiceFavorites';
+import { getVoiceFallbackDisplayName } from '../../utils/voiceHelpers';
 
 interface AbTestLabProps {
   voices: Voice[];
@@ -77,6 +79,11 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
   };
 
   const usableVoices = useMemo(() => voices.filter((v) => v.engine_id !== 'mock-tts'), [voices]);
+  const resolveVoiceLabel = (voiceId: string): string => {
+    const match = voices.find((voice) => voice.id === voiceId);
+    const name = match?.name?.trim();
+    return name || getVoiceFallbackDisplayName(voiceId);
+  };
   const voiceOptions = useMemo<StudioSelectOption<string>[]>(
     () =>
       sortVoicesFavoritesFirst(usableVoices.length > 0 ? usableVoices : voices, favoriteVoiceIds).map((v) => ({
@@ -717,14 +724,14 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                   <div>
                     <span className="text-content-muted">Sample Alpha -&gt; </span>
                     <strong className="text-content">
-                      Variant {blindSwap ? 'B' : 'A'} ({blindSwap ? comparison.variant_b.voice_id : comparison.variant_a.voice_id})
+                      Variant {blindSwap ? 'B' : 'A'} ({resolveVoiceLabel(blindSwap ? comparison.variant_b.voice_id : comparison.variant_a.voice_id)})
                     </strong>
                     <span className="text-brand ml-2">MOS {ratingAlpha > 0 ? `${ratingAlpha}.0` : '--'}</span>
                   </div>
                   <div>
                     <span className="text-content-muted">Sample Beta -&gt; </span>
                     <strong className="text-content">
-                      Variant {blindSwap ? 'A' : 'B'} ({blindSwap ? comparison.variant_a.voice_id : comparison.variant_b.voice_id})
+                      Variant {blindSwap ? 'A' : 'B'} ({resolveVoiceLabel(blindSwap ? comparison.variant_a.voice_id : comparison.variant_b.voice_id)})
                     </strong>
                     <span className="text-brand ml-2">MOS {ratingBeta > 0 ? `${ratingBeta}.0` : '--'}</span>
                   </div>
@@ -750,16 +757,16 @@ export const AbTestLab: React.FC<AbTestLabProps> = ({ voices }) => {
                   <thead>
                     <tr className="border-b border-line text-content-muted text-left text-2xs">
                       <th className="py-2 pr-3 font-medium">Metric</th>
-                      <th className="py-2 pr-3 font-medium">Variant A ({comparison.variant_a.voice_id})</th>
-                      <th className="py-2 pr-3 font-medium">Variant B ({comparison.variant_b.voice_id})</th>
+                      <th className="py-2 pr-3 font-medium">Variant A ({resolveVoiceLabel(comparison.variant_a.voice_id)})</th>
+                      <th className="py-2 pr-3 font-medium">Variant B ({resolveVoiceLabel(comparison.variant_b.voice_id)})</th>
                       <th className="py-2 font-medium">Delta / Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line text-content vf-tnum">
                     <tr>
                       <td className="py-2.5 pr-3 text-content-secondary">Engine backend</td>
-                      <td className="pr-3">{comparison.variant_a.engine_id}</td>
-                      <td className="pr-3">{comparison.variant_b.engine_id}</td>
+                      <td className="pr-3">{getEngineDisplayName(comparison.variant_a.engine_id)}</td>
+                      <td className="pr-3">{getEngineDisplayName(comparison.variant_b.engine_id)}</td>
                       <td className="text-content-muted">-</td>
                     </tr>
                     <tr>

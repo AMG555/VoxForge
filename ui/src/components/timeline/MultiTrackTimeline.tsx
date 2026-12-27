@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { Voice } from '../../types';
 import { api, isAbortError } from '../../services/api';
+import { getEngineBackendDisplayName } from '../../services/engineMetadata';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { ConsentModal } from '../common/ConsentModal';
@@ -2359,7 +2360,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                                 }`}
                                 title={
                                   isSaved
-                                    ? `Audio cached locally (${clip.backend || 'saved'})`
+                                    ? `Audio cached locally (${clip.backend ? getEngineBackendDisplayName(clip.backend) : 'saved'})`
                                     : 'Not rendered yet'
                                 }
                               >

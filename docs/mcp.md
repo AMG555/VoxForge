@@ -54,7 +54,7 @@ VoxForge supports two distinct MCP communication transports:
 VoxForge exposes 19 tools covering the full spectrum of speech engineering:
 
 ### 1. `synthesize_speech`
-Synthesizes speech using local TTS engines (Edge-TTS cloud relay, Kokoro, Piper, VoxForge Studio Engine / legacy `qwen3-tts`, Pocket TTS, optional VoxCPM2 sidecar), upstream routers, or cloned voices. Cloning requires a ready cloning-capable neural sidecar or explicit `allow_tone_match: true` opt-in.
+Synthesizes speech using local TTS engines (Edge-TTS cloud relay, Kokoro, Piper, VoxForge Studio Engine, Pocket TTS, optional VoxCPM2 sidecar), upstream routers, or cloned voices. Cloning requires a ready cloning-capable neural sidecar or explicit `allow_tone_match: true` opt-in.
 - **Inputs:**
   - `text` (*string, required*): Text content to speak (max 100,000 characters).
   - `voice` (*string, required*): Voice ID, persona name, or cloned profile ID.
@@ -74,7 +74,7 @@ Extracts a 512-D **handcrafted acoustic feature vector** (not a learned neural e
   - `name` (*string, required*): Display name for the new cloned voice profile.
   - `reference_audio_path` (*string, optional; one of `reference_audio_path`/`reference_audio_base64` required*): Local filesystem path to reference audio file (.wav, .mp3).
   - `reference_audio_base64` (*string, optional; the other of the required pair*): Base64 or hex encoded reference audio.
-  - `engine_id` (*string, optional, default: `"qwen3-tts"`*): Target cloning engine (legacy ID retained for compatibility).
+  - `engine_id` (*string, optional, default: VoxForge Studio Engine*): Target cloning engine identifier (see `list_models`).
   - `language` (*string, optional, default: `"en-US"`*): ISO language code.
   - `reference_transcript` (*string, optional*): Exact text spoken in reference audio to boost cloning fidelity.
   - `allow_tone_match` (*boolean, optional, default false*): Explicit opt-in to non-neural Tone Match (Edge-TTS + DSP) when no cloning-capable neural sidecar is ready.

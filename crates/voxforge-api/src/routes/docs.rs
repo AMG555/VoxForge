@@ -476,7 +476,7 @@ pub(crate) fn curated_spec() -> serde_json::Value {
                                     "required": ["name", "engine_id"],
                                     "properties": {
                                         "name": { "type": "string", "example": "Custom Voice Profile" },
-                                        "engine_id": { "type": "string", "example": "qwen3-tts" },
+                                        "engine_id": { "type": "string", "description": "Registered engine identifier (see GET /v1/models)" },
                                         "reference_audio_base64": { "type": "string", "description": "Base64-encoded WAV/MP3 audio sample" },
                                         "reference_audio_path": { "type": "string", "description": "Local path to clean WAV reference audio" },
                                         "reference_transcript": { "type": "string", "description": "Optional exact text transcript of reference clip" },

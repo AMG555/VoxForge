@@ -23,6 +23,7 @@ import { api } from '../../services/api';
 import {
   assessEngineSystemFit,
   ENGINE_REFERENCE_MAP,
+  getEngineDisplayName,
 } from '../../services/engineMetadata';
 
 const fitDotColorLocal = (tier?: string): string => {
@@ -483,7 +484,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
           <div className="divide-y divide-line">
             {registeredEngines.map((engineId) => {
               const baseDesc = ENGINE_DESCRIPTORS[engineId] || {
-                name: engineId,
+                name: getEngineDisplayName(engineId),
                 category: 'Synthesis Engine',
                 description: 'Speech generation engine registered in kernel.',
                 statusBadge: {
@@ -604,7 +605,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
                         <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-content-secondary">
                           <span>System check: <span className="text-content">{fit.reason}</span></span>
                           {engineId === 'qwen3-tts' && (
-                            <span className="text-content-muted">API ID: qwen3-tts (legacy compat) · 512-D acoustic features</span>
+                            <span className="text-content-muted">512-D acoustic features</span>
                           )}
                           {ref.docsUrl && (
                             <a

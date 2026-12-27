@@ -23,6 +23,7 @@ import type {
   Voice,
 } from '../../types';
 import { api, isAbortError } from '../../services/api';
+import { getEngineDisplayName } from '../../services/engineMetadata';
 import { useAppSelector } from '../../store';
 import { ScreenHeader } from '../common/ScreenHeader';
 import { ConsentModal } from '../common/ConsentModal';
@@ -184,7 +185,7 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
       sortVoicesFavoritesFirst(voices, favoriteVoiceIds).map((voice) => ({
         value: voice.id,
         label: voice.name,
-        sublabel: `${voice.engine_id} · ${voice.language}`,
+        sublabel: `${getEngineDisplayName(voice.engine_id)} · ${voice.language}`,
         badge: voice.engine_id === 'edge-tts' ? 'CLOUD' : undefined,
         favorite: favoriteVoiceIds.includes(voice.id),
       })),
