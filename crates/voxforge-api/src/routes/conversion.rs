@@ -20,20 +20,25 @@ use voxforge_core::error::{ProblemDetails, VoxForgeError};
 use voxforge_core::models::{AudioContainerFormat, ClonedSynthesisRequest};
 use voxforge_engine::{ClonedSynthesisMeta, SynthesisRequest};
 
-use crate::routes::cloning::{decode_b64_bytes, decode_b64_to_pcm, looks_like_hex};
+use crate::routes::cloning::{decode_b64_bytes, looks_like_hex};
 use crate::routes::speech::apply_synthesis_meta_headers;
 use crate::state::AppState;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct SpeechToSpeechRequest {
-    /// Base64-encoded audio (WAV, WebM, MP3).
+    /// Base64-encoded audio (WAV, MP3, OGG, FLAC, M4A, or legacy raw PCM16).
+    /// WebM/Opus is rejected by the server decoder; the Studio Voice Changer
+    /// normalizes microphone recordings and browser-decodable files to WAV first.
     pub audio_base64: String,
     /// Target voice profile or voice ID to convert into.
     pub target_voice: String,
     /// Synthesis speed factor (0.5 - 2.5). Default: 1.0.
     #[serde(default = "default_speed")]
     pub speed: f32,
-    /// Whether to adjust tempo to match the source audio spoken duration.
+    /// Whether to estimate playback speed from the source duration so the
+    /// re-synthesized speech roughly matches the source pace. Original pauses
+    /// and timing details are not preserved (the source is transcribed and
+    /// re-synthesized from text).
     #[serde(default)]
     pub preserve_tempo: bool,
     /// Optional explicit output/source language code (e.g. ml-IN, en-US, arb).
@@ -102,9 +107,48 @@ fn decode_audio(payload: &str) -> Result<(Vec<i16>, u32), String> {
         })?
     };
 
-    let is_wav = bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE";
-    let (samples, sr, _) = decode_b64_to_pcm(payload)?;
-    Ok((samples, if is_wav { sr } else { 16000 }))
+    if bytes.is_empty() {
+        return Err("Decoded audio payload is empty".to_string());
+    }
+
+    // RIFF/WAVE is decoded through the shared WAV decoder (16/24/32-bit int and
+    // 32-bit float, stereo downmix, header validation).
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+        let (samples, sr) = voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(&bytes)
+            .map_err(|e| format!("Invalid WAV container: {e}"))?;
+        return Ok((samples, sr));
+    }
+
+    // Compressed containers supported by the bundled symphonia decoder
+    // (MP3, OGG/Vorbis, FLAC, M4A/AAC/ALAC). Previously these bytes fell through
+    // to the raw-PCM branch and were reinterpreted as 16 kHz samples, yielding a
+    // garbage "transcript" from noise.
+    if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        return Err(
+            "WebM/Opus audio is not supported by the server decoder; send WAV, MP3, OGG, FLAC, or M4A audio (the Studio Voice Changer normalizes recordings automatically)"
+                .to_string(),
+        );
+    }
+    if voxforge_engine::qwen3::looks_like_compressed_audio(&bytes) {
+        let (samples, sr) = voxforge_engine::qwen3::decode_compressed_audio_to_pcm16(&bytes)?;
+        if samples.is_empty() {
+            return Err("Compressed audio decoded to zero samples".to_string());
+        }
+        return Ok((samples, sr));
+    }
+
+    // Legacy raw 16-bit little-endian PCM fallback (16 kHz contract).
+    if bytes.len() % 2 != 0 {
+        return Err("Raw PCM payload byte length must be even (16-bit samples)".to_string());
+    }
+    let samples: Vec<i16> = bytes
+        .chunks_exact(2)
+        .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    if samples.is_empty() {
+        return Err("Decoded audio payload is empty".to_string());
+    }
+    Ok((samples, 16000))
 }
 
 /// Convert spoken audio into target voice.
@@ -715,6 +759,61 @@ mod tests {
     fn test_decode_audio_empty_err() {
         assert!(decode_audio("").is_err());
         assert!(decode_audio("   ").is_err());
+    }
+
+    #[test]
+    fn test_decode_audio_compressed_containers() {
+        let fixtures: [(&str, &[u8]); 4] = [
+            (
+                "mp3",
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../voxforge-engine/tests/fixtures/ref_sample.mp3"
+                )),
+            ),
+            (
+                "ogg",
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../voxforge-engine/tests/fixtures/ref_sample.ogg"
+                )),
+            ),
+            (
+                "flac",
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../voxforge-engine/tests/fixtures/ref_sample.flac"
+                )),
+            ),
+            (
+                "m4a",
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../voxforge-engine/tests/fixtures/ref_sample.m4a"
+                )),
+            ),
+        ];
+        for (name, bytes) in fixtures {
+            let payload = hex::encode(bytes);
+            let (samples, sr) = decode_audio(&payload)
+                .unwrap_or_else(|e| panic!("{name} compressed input failed to decode: {e}"));
+            assert!(!samples.is_empty(), "{name} decoded to zero samples");
+            assert!(sr > 0, "{name} returned zero sample rate");
+            assert!(samples.iter().any(|&s| s != 0), "{name} decoded to silence");
+        }
+    }
+
+    #[test]
+    fn test_decode_audio_webm_rejected_with_actionable_error() {
+        // EBML/WebM header (symphonia build has no Opus decoder); must not be
+        // reinterpreted as raw 16 kHz PCM.
+        let mut webm = vec![0x1a, 0x45, 0xdf, 0xa3, 0x01, 0x02, 0x03, 0x04];
+        webm.extend_from_slice(&[0u8; 16]);
+        let err = decode_audio(&hex::encode(&webm)).unwrap_err();
+        assert!(
+            err.contains("WebM/Opus") && err.contains("WAV"),
+            "unexpected WebM error: {err}"
+        );
     }
 
     #[test]

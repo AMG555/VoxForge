@@ -1215,7 +1215,7 @@ VoxForge exposes **19 tools**:
 2. **`clone_voice`**: Reference-conditioned voice cloning from reference audio samples (requires ready cloning-capable neural sidecar, or explicit `allow_tone_match: true` for non-neural Tone Match).
 3. **`refine_voice`**: Improve an existing voice profile with additional reference audio.
 4. **`transcribe_audio`**: Audio speech recognition (ASR) to text or timestamped segments.
-5. **`speech_to_speech`**: Transcribe a source recording and re-synthesize it in a target voice persona.
+5. **`speech_to_speech`**: Transcribe a source recording (WAV/MP3/OGG/FLAC/M4A) and re-synthesize it in a target voice persona. Pauses and original timing are not preserved.
 6. **`execute_pipeline`**: High-performance multi-node audio DAG execution (e.g. `video_dubbing`, `audiobook`).
 7. **`manage_pronunciation`**: Add, list, or remove custom pronunciation entries.
 8. **`refine_text`**: Clean up a script — strip filler words and repeated hallucination loops.

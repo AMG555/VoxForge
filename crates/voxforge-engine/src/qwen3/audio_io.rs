@@ -20,7 +20,7 @@ pub(super) fn parse_sidecar_warnings_header(raw: &str) -> Vec<String> {
 }
 
 /// True when the bytes carry a compressed audio container/codec signature.
-pub(super) fn looks_like_compressed_audio(bytes: &[u8]) -> bool {
+pub fn looks_like_compressed_audio(bytes: &[u8]) -> bool {
     bytes.starts_with(b"OggS")
         || bytes.starts_with(b"fLaC")
         || bytes.starts_with(b"ID3")
@@ -30,7 +30,7 @@ pub(super) fn looks_like_compressed_audio(bytes: &[u8]) -> bool {
 }
 
 /// Decode in-memory compressed audio (MP3, OGG/Vorbis, FLAC, M4A/AAC/ALAC) to mono PCM16.
-pub(super) fn decode_compressed_audio_to_pcm16(
+pub fn decode_compressed_audio_to_pcm16(
     bytes: &[u8],
 ) -> std::result::Result<(Vec<i16>, u32), String> {
     use std::io::Cursor;

@@ -16,12 +16,11 @@ mod audio_io;
 mod lang;
 mod sentence_split;
 
-#[cfg(test)]
-use audio_io::looks_like_compressed_audio;
 use audio_io::{
     decode_audio_payload, decode_reference_audio_bytes, encode_base64_bytes,
     normalize_reference_audio_for_sidecar, parse_sidecar_warnings_header, sidecar_header_opt,
 };
+pub use audio_io::{decode_compressed_audio_to_pcm16, looks_like_compressed_audio};
 pub use lang::{
     detect_script_lang, is_valid_language_code, normalize_cloned_target_language,
     normalize_detected_language_code, normalize_language_code, prepare_clone_reference,

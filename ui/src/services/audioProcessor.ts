@@ -94,6 +94,64 @@ export class AudioProcessor {
   }
 
   /**
+   * Normalize any browser-decodable audio (WAV, MP3, OGG, M4A, WebM/Opus from
+   * MediaRecorder) into a 16-bit mono RIFF WAV for the speech-to-speech endpoint.
+   *
+   * Unlike `preprocessForCloning`, this keeps the full recording intact (no
+   * high-pass, silence trim, or peak normalization) so the ASR pass hears the
+   * source exactly as captured and sample duration is preserved. The decoded
+   * sample rate is kept so the server computes the correct source duration.
+   */
+  static async normalizeForVoiceConversion(audioBlob: Blob): Promise<{
+    wavBlob: Blob;
+    wavBase64: string;
+    durationSeconds: number;
+    sampleRate: number;
+  }> {
+    if (!audioBlob || audioBlob.size === 0) {
+      throw new Error('The selected audio is empty. Choose a file with speech.');
+    }
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (typeof AudioCtx !== 'function') {
+      throw new Error('This browser cannot decode audio for voice conversion.');
+    }
+    const arrayBuffer = await audioBlob.arrayBuffer();
+    const audioContext = new AudioCtx();
+    try {
+      let decodedBuffer: AudioBuffer;
+      try {
+        decodedBuffer = await audioContext.decodeAudioData(arrayBuffer.slice(0));
+      } catch (err) {
+        throw new Error(
+          `Unable to decode audio — unsupported or corrupt format: ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        );
+      }
+      if (!decodedBuffer || decodedBuffer.length === 0) {
+        throw new Error('Audio contains no samples.');
+      }
+      const sampleRate = decodedBuffer.sampleRate || 24000;
+      const samples = this.downmixToMono(decodedBuffer);
+      if (samples.length === 0) {
+        throw new Error('Audio contains no samples.');
+      }
+      const wavBlob = this.encodePcm16Wav(samples, sampleRate);
+      const wavBase64 = await this.blobToBase64(wavBlob);
+      return {
+        wavBlob,
+        wavBase64,
+        durationSeconds: samples.length / sampleRate,
+        sampleRate,
+      };
+    } finally {
+      if (audioContext.state !== 'closed') {
+        audioContext.close().catch(() => {});
+      }
+    }
+  }
+
+  /**
    * Downmix multi-channel audio to mono Float32Array safely without phase cancellation.
    * Picks the loudest single channel if averaging causes >50% RMS loss (out-of-phase stereo).
    */

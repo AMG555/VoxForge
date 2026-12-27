@@ -15,6 +15,33 @@
 
 See [Call Local Speech](../call-local-speech.md) for copy-paste examples and [docs/api.md](../api.md) for full request/response schemas.
 
+## Speech-to-Speech (Voice Changer)
+
+`POST /v1/audio/speech-to-speech` (alias `/v1/audio/voice-conversion`) transcribes
+source speech with ASR, then re-synthesizes the transcript in the target voice.
+Content and language carry over; original pauses, breaths, and cadence are not
+preserved. `preserve_tempo: true` estimates a playback speed from the source
+duration (word/syllable units divided by source length) and clamps it; it does
+not perform duration-preserving voice conversion.
+
+- **Input audio** (`audio_base64`, ≤32 MB): WAV (16/24/32-bit PCM or 32-bit float),
+  MP3, OGG/Vorbis, FLAC, M4A/AAC/ALAC, or legacy raw 16-bit little-endian PCM
+  (16 kHz). WebM/Opus is rejected with `400 invalid-audio-input`; the Studio Voice
+  Changer decodes microphone recordings (WebM/Opus) and uploaded files in the
+  browser and sends normalized WAV.
+- **ASR**: the local neural sidecar `/transcribe` is tried first when no explicit
+  `asr_model` is given. Otherwise the ASR registry engine runs (`whisper-base` by
+  default; it fails closed with `500 transcription-failure` when neither the
+  sidecar nor a Whisper endpoint/weights are available). `asr_model` selects a
+  specific registered engine (for example `mock-asr` for plumbing tests).
+- **Output**: always RIFF WAV (`response_format` must be `wav`, otherwise `406`);
+  headers include `x-voxforge-target-voice`, `x-voxforge-language`,
+  `x-voxforge-source-duration-sec`, and `x-voxforge-backend`.
+- **UI**: Voice Lab → Voice changer records/uploads source audio, normalizes it to
+  WAV, converts into the selected voice (with the same Edge-TTS cloud disclosure
+  gate when targeting an Edge voice), saves the result to Takes, and exposes
+  playback/download in the transport deck.
+
 ## Batch Render (ZIP + SRT)
 
 `POST /v1/audio/batch` synthesizes an ordered list of script lines using the

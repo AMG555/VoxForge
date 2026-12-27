@@ -243,11 +243,11 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                 "properties": {
                     "source_audio_base64": {
                         "type": "string",
-                        "description": "Base64 or hex-encoded source speech audio"
+                        "description": "Base64 or hex-encoded source speech audio (WAV, MP3, OGG, FLAC, M4A; WebM/Opus is rejected)"
                     },
                     "source_audio_path": {
                         "type": "string",
-                        "description": "Local filesystem path to source speech audio file"
+                        "description": "Local filesystem path to source speech audio file (WAV, MP3, OGG, FLAC, M4A)"
                     },
                     "target_voice": {
                         "type": "string",
@@ -259,7 +259,7 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                     },
                     "preserve_tempo": {
                         "type": "boolean",
-                        "description": "Whether to preserve the exact duration of the source speech"
+                        "description": "Estimate playback speed from source duration to roughly match source pace (original pauses are not preserved)"
                     },
                     "instruct": {
                         "type": "string",

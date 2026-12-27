@@ -564,6 +564,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [stsInputBase64, setStsInputBase64] = useState<string>('');
   const [stsInputFileName, setStsInputFileName] = useState<string>('');
   const [stsIsConverting, setStsIsConverting] = useState<boolean>(false);
+  const [stsIsPreparing, setStsIsPreparing] = useState<boolean>(false);
   const [stsError, setStsError] = useState<string | null>(null);
   const [stsPreserveTempo, setStsPreserveTempo] = useState<boolean>(true);
   const [stsSpeed, setStsSpeed] = useState<number>(1.0);
@@ -573,6 +574,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const stsChunksRef = useRef<Blob[]>([]);
   const stsTimerRef = useRef<any>(null);
   const stsFileInputRef = useRef<HTMLInputElement | null>(null);
+  const stsPrepareSeqRef = useRef<number>(0);
+  const edgeCloudActionRef = useRef<'generate' | 'sts'>('generate');
 
   // Reference Audio Quality Assessment state
   const [cloneAssessment, setCloneAssessment] = useState<{
@@ -1519,6 +1522,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       if (timerRef.current) {
         clearInterval(timerRef.current);
       }
+      stsPrepareSeqRef.current += 1;
       if (stsTimerRef.current) {
         clearInterval(stsTimerRef.current);
       }
@@ -1677,6 +1681,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       options?.skipCloudGate !== true &&
       !hasEdgeTtsCloudAcknowledgment()
     ) {
+      edgeCloudActionRef.current = 'generate';
       setShowEdgeCloudModal(true);
       return;
     }
@@ -1860,16 +1865,6 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     }
   };
 
-  const handleConfirmEdgeCloud = () => {
-    try {
-      window.localStorage.setItem(EDGE_TTS_CLOUD_ACK_KEY, 'true');
-    } catch {
-      // Private-mode / quota failures still allow this session to proceed.
-    }
-    setShowEdgeCloudModal(false);
-    void handleGenerate({ skipCloudGate: true });
-  };
-
   const handleProviderChange = (provider: 'openrouter' | 'openai' | 'groq' | 'together' | 'custom') => {
     setRouterProvider(provider);
     let defaultModel = routerModelInput;
@@ -1922,7 +1917,36 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     }
   };
 
+  /** Decode/normalize any source recording to WAV before the server sees it. */
+  const prepareStsAudio = async (blob: Blob, label: string) => {
+    const seq = ++stsPrepareSeqRef.current;
+    setStsIsPreparing(true);
+    setStsInputBase64('');
+    setStsError(null);
+    setStsInputFileName(label);
+    try {
+      const prepared = await AudioProcessor.normalizeForVoiceConversion(blob);
+      if (seq !== stsPrepareSeqRef.current) return;
+      setStsInputBase64(prepared.wavBase64);
+    } catch (err: any) {
+      if (seq !== stsPrepareSeqRef.current) return;
+      console.error('Failed to prepare Voice Changer source audio:', err);
+      setStsError(
+        err?.message ||
+          'Unable to decode this audio. Choose a WAV, MP3, OGG, M4A, or WebM file.'
+      );
+    } finally {
+      if (seq === stsPrepareSeqRef.current) {
+        setStsIsPreparing(false);
+      }
+    }
+  };
+
   const handleStartStsRecording = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setStsError('Microphone capture is not supported in this browser context.');
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       stsChunksRef.current = [];
@@ -1941,25 +1965,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         const url = URL.createObjectURL(blob);
         setStsAudioBlob(blob);
         setStsAudioUrl(url);
-        setStsInputFileName(`Microphone Sample (${stsRecordingDuration}s)`);
-
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          const res = reader.result;
-          if (typeof res !== 'string') {
-            setStsError('Failed to read recorded audio. Try recording again.');
-            return;
-          }
-          const b64 = res.includes(',') ? res.split(',')[1] : res;
-          if (!b64) {
-            setStsError('No audio captured from microphone. Try recording again.');
-            return;
-          }
-          setStsInputBase64(b64);
-        };
-        reader.onerror = () => setStsError('Failed to read recorded audio. Try recording again.');
-        reader.readAsDataURL(blob);
-
+        const label = `Microphone Sample (${stsRecordingDuration}s)`;
+        setStsInputFileName(label);
+        // MediaRecorder emits WebM/Opus in Chromium; the server decoder accepts
+        // WAV/MP3/OGG/FLAC/M4A, so normalize through Web Audio first.
+        void prepareStsAudio(blob, label);
         stream.getTracks().forEach((t) => t.stop());
       };
 
@@ -1970,8 +1980,13 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       stsTimerRef.current = setInterval(() => {
         setStsRecordingDuration((prev) => prev + 1);
       }, 1000);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error starting STS microphone recording:', err);
+      setStsError(
+        err?.name === 'NotAllowedError'
+          ? 'Microphone permission was denied. Allow microphone access and try again.'
+          : err?.message || 'Could not start microphone recording.'
+      );
     }
   };
 
@@ -1994,24 +2009,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     const url = URL.createObjectURL(file);
     setStsAudioBlob(file);
     setStsAudioUrl(url);
-    setStsInputFileName(file.name);
-
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const res = reader.result;
-      if (typeof res !== 'string') {
-        setStsError('Failed to read the selected audio file. Try another file.');
-        return;
-      }
-      const b64 = res.includes(',') ? res.split(',')[1] : res;
-      if (!b64) {
-        setStsError('The selected audio file is empty. Choose a file with speech.');
-        return;
-      }
-      setStsInputBase64(b64);
-    };
-    reader.onerror = () => setStsError('Failed to read the selected audio file. Try another file.');
-    reader.readAsDataURL(file);
+    void prepareStsAudio(file, file.name);
+    e.target.value = '';
   };
 
   const handleCancelSts = () => {
@@ -2021,8 +2020,17 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     }
   };
 
-  const handleConvertVoice = async () => {
-    if (!stsInputBase64) return;
+  const handleConvertVoice = async (options?: { skipCloudGate?: boolean }) => {
+    if (!stsInputBase64 || stsIsPreparing || stsIsRecording) return;
+    if (
+      selectedVoice?.engine_id === 'edge-tts' &&
+      options?.skipCloudGate !== true &&
+      !hasEdgeTtsCloudAcknowledgment()
+    ) {
+      edgeCloudActionRef.current = 'sts';
+      setShowEdgeCloudModal(true);
+      return;
+    }
     stsAbortRef.current?.abort();
     const controller = new AbortController();
     stsAbortRef.current = controller;
@@ -2097,6 +2105,22 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         stsAbortRef.current = null;
       }
       setStsIsConverting(false);
+    }
+  };
+
+  const handleConfirmEdgeCloud = () => {
+    try {
+      window.localStorage.setItem(EDGE_TTS_CLOUD_ACK_KEY, 'true');
+    } catch {
+      // Private-mode / quota failures still allow this session to proceed.
+    }
+    setShowEdgeCloudModal(false);
+    const pendingAction = edgeCloudActionRef.current;
+    edgeCloudActionRef.current = 'generate';
+    if (pendingAction === 'sts') {
+      void handleConvertVoice({ skipCloudGate: true });
+    } else {
+      void handleGenerate({ skipCloudGate: true });
     }
   };
 
@@ -3281,7 +3305,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   </div>
 
                   <p className="text-2xs text-content-muted text-center">
-                    Speech pauses and timing dynamics are preserved.
+                    Audio is transcribed, then re-voiced in the target voice.
                   </p>
                 </div>
 
@@ -3292,7 +3316,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       <Upload className="w-3.5 h-3.5 text-content-muted" />
                       <span>Audio File Input</span>
                     </span>
-                    <span className="text-2xs text-content-muted font-mono">WAV, MP3, OGG, WEBM</span>
+                    <span className="text-2xs text-content-muted font-mono">WAV, MP3, OGG, M4A, WEBM</span>
                   </div>
 
                   <div className="flex items-center justify-center py-1.5">
@@ -3314,7 +3338,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   </div>
 
                   <p className="text-2xs text-content-muted text-center font-mono truncate">
-                    {stsInputFileName || 'No input audio loaded yet'}
+                    {stsIsPreparing
+                      ? 'Decoding audio for conversion…'
+                      : stsInputFileName || 'No input audio loaded yet'}
                   </p>
                 </div>
               </div>
@@ -3350,8 +3376,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   <StudioSwitch
                     checked={stsPreserveTempo}
                     onChange={setStsPreserveTempo}
-                    label="Preserve natural tempo"
-                    description="Keep original pacing and breath intervals"
+                    label="Match source pacing (approx.)"
+                    description="Estimates speed from source duration; pauses are not copied"
                     size="sm"
                   />
                 </div>
@@ -3361,11 +3387,16 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               <div className="flex flex-wrap items-center gap-2.5 pt-1">
                 <button
                   type="button"
-                  onClick={handleConvertVoice}
-                  disabled={!stsInputBase64 || stsIsConverting}
+                  onClick={() => void handleConvertVoice()}
+                  disabled={!stsInputBase64 || stsIsPreparing || stsIsRecording || stsIsConverting}
                   className="vf-btn vf-btn-primary h-9 px-5 text-xs disabled:opacity-50"
                 >
-                  {stsIsConverting ? (
+                  {stsIsPreparing ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Preparing audio…</span>
+                    </>
+                  ) : stsIsConverting ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
                       <span>Converting voice…</span>
@@ -3389,25 +3420,40 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 )}
               </div>
               {stsError && (
-                <div className="p-3 rounded-md bg-danger/10 border border-danger/30 text-danger text-xs flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <AlertTriangle className="w-4 h-4 text-danger shrink-0" />
-                    <span className="truncate">{stsError}</span>
+                <div className="p-3 rounded-md bg-danger/10 border border-danger/30 text-danger text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <AlertTriangle className="w-4 h-4 text-danger shrink-0 mt-0.5" />
+                      <div className="min-w-0 space-y-1">
+                        <p className="break-words whitespace-pre-wrap select-text">{stsError}</p>
+                        {/transcri|whisper|no local model|asr/i.test(stsError) && (
+                          <p className="text-content-secondary break-words">
+                            Voice Changer transcribes the source first. Start the neural sidecar
+                            from Tools, or configure a Whisper backend, then try again.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setStsError(null)}
+                      aria-label="Dismiss error"
+                      className="text-danger/70 hover:text-danger p-1 shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setStsError(null)}
-                    aria-label="Dismiss error"
-                    className="text-danger/70 hover:text-danger p-1 shrink-0"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
                 </div>
               )}
 
-              {stsConvertedUrl && audioUrl && (
+              {stsConvertedUrl && (
                 <div className="pt-2 border-t border-line space-y-2">
-                  <span className="vf-label block">Converted Output Monitor</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="vf-label block">Converted Output Monitor</span>
+                    <span className="text-2xs text-content-muted font-mono">
+                      Saved to Takes · playback and WAV download in deck below
+                    </span>
+                  </div>
                   <AudioVisualizer audioElement={audioRef.current} isPlaying={isPlaying} />
                 </div>
               )}

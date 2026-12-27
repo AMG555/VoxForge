@@ -80,6 +80,33 @@ fn decode_wav_or_raw_pcm_mono(
     }
 }
 
+/// Decode source audio for speech-to-speech conversion: RIFF WAV and the
+/// compressed containers handled by symphonia (MP3/OGG/FLAC/M4A). Rejects
+/// WebM/Opus and unknown bytes explicitly instead of treating them as raw PCM.
+fn decode_source_audio_for_conversion(bytes: &[u8]) -> Result<(Vec<i16>, u32), String> {
+    if bytes.is_empty() {
+        return Err("Source audio payload is empty".to_string());
+    }
+    if is_wav_container(bytes) {
+        return WavEncoder::decode_wav_to_mono_pcm16(bytes)
+            .map_err(|e| format!("WAV decode error: {e}"));
+    }
+    if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        return Err(
+            "WebM/Opus source audio is not supported by the server decoder; send WAV, MP3, OGG, FLAC, or M4A audio"
+                .to_string(),
+        );
+    }
+    if voxforge_engine::qwen3::looks_like_compressed_audio(bytes) {
+        let (samples, sr) = voxforge_engine::qwen3::decode_compressed_audio_to_pcm16(bytes)?;
+        if samples.is_empty() {
+            return Err("Source audio decoded to zero samples".to_string());
+        }
+        return Ok((samples, sr));
+    }
+    Err("Unsupported source audio format; send WAV, MP3, OGG, FLAC, or M4A audio".to_string())
+}
+
 /// Stereo/multi-channel variant of [`decode_wav_or_raw_pcm_mono`] used by
 /// signal checks that need the frame count.
 fn decode_wav_or_raw_pcm(
@@ -1540,8 +1567,7 @@ impl McpServer {
                     match run_blocking(move || {
                         let bytes =
                             std::fs::read(&safe_path).map_err(|e| format!("Read error: {e}"))?;
-                        WavEncoder::decode_wav_to_mono_pcm16(&bytes)
-                            .map_err(|e| format!("WAV decode error: {e}"))
+                        decode_source_audio_for_conversion(&bytes)
                     })
                     .await
                     {
@@ -1553,12 +1579,7 @@ impl McpServer {
                         Ok(b) => b,
                         Err(e) => return ToolCallResult::error(e),
                     };
-                    match run_blocking(move || {
-                        WavEncoder::decode_wav_to_mono_pcm16(&bytes)
-                            .map_err(|e| format!("WAV decode error: {e}"))
-                    })
-                    .await
-                    {
+                    match run_blocking(move || decode_source_audio_for_conversion(&bytes)).await {
                         Ok(v) => v,
                         Err(e) => return ToolCallResult::error(e),
                     }
@@ -2969,5 +2990,50 @@ mod tests {
 
         // Odd-length raw PCM is rejected instead of being silently truncated.
         assert!(decode_wav_or_raw_pcm_mono(&[0x10, 0x00, 0x20], 16000).is_err());
+    }
+
+    #[test]
+    fn decode_source_audio_for_conversion_handles_compressed_and_rejects_webm() {
+        let fixtures: [(&str, &[u8]); 4] = [
+            (
+                "mp3",
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../voxforge-engine/tests/fixtures/ref_sample.mp3"
+                )),
+            ),
+            (
+                "ogg",
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../voxforge-engine/tests/fixtures/ref_sample.ogg"
+                )),
+            ),
+            (
+                "flac",
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../voxforge-engine/tests/fixtures/ref_sample.flac"
+                )),
+            ),
+            (
+                "m4a",
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../voxforge-engine/tests/fixtures/ref_sample.m4a"
+                )),
+            ),
+        ];
+        for (name, bytes) in fixtures {
+            let (samples, sr) = decode_source_audio_for_conversion(bytes)
+                .unwrap_or_else(|e| panic!("{name} failed to decode: {e}"));
+            assert!(!samples.is_empty(), "{name} decoded to zero samples");
+            assert!(sr > 0, "{name} returned zero sample rate");
+            assert!(samples.iter().any(|&s| s != 0), "{name} decoded to silence");
+        }
+        let webm = [0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0];
+        let err = decode_source_audio_for_conversion(&webm).unwrap_err();
+        assert!(err.contains("WebM/Opus"), "unexpected error: {err}");
+        assert!(decode_source_audio_for_conversion(&[]).is_err());
     }
 }
