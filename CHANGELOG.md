@@ -6,6 +6,20 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.20] — 2026-12-28
+
+### Added
+- **Non-destructive Story Timeline editing**:
+  - Added trim handles, split at playhead (`S`), duplicate (`Ctrl+D`), copy/cut (`Ctrl+C`/`Ctrl+X`), paste at playhead (`Ctrl+V`), delete (`Del`), and undo/redo (`Ctrl+Z`, `Ctrl+Shift+Z`/`Ctrl+Y`) with toolbar and context-menu actions, disabled states, and status feedback.
+  - Added non-destructive clip window metadata (`sourceAudioClipId`, `sourceOffsetSec`, `sourceDurationSec`) layered over cached rendered audio.
+
+### Changed
+- Geometry edits (trim, split, duplicate, move, copy/cut/paste, delete, undo/redo) reuse cached clip audio and never call `/v1/audio/speech`; only text, voice, or speed changes invalidate clip audio and trigger synthesis.
+- Saved clip windows and cached audio restore across reloads. Trimmed/split clip playback, download, and master mix slice cached PCM locally; master cache fingerprint includes clip windows so cuts invalidate the master while clip cache persists.
+- Version `0.14.20` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.19] — 2026-12-28
 
 ### Added
