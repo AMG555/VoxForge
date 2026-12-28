@@ -6,6 +6,45 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.19] — 2026-12-28
+
+### Added
+- **REST-parity MCP tool surface (34 tools total)**:
+  - Added 15 MCP tools mirroring existing REST endpoints: `assess_reference_audio`, `clean_reference_audio`, `verify_voice`, `compare_voice_profiles`, `blend_voice_profiles`, `design_voice`, `compose_in_character`, `dub_script`, `batch_render`, `manage_jobs`, `manage_workers`, `voice_ci`, `run_ab_test`, `manage_voice_identities`, and `list_asr_engines`.
+  - Extended `manage_pronunciation` with `import` / `export` (`pls` and `json`) plus entry notes.
+  - Added shared `voxforge-benchmark` voice-CI logic used by both REST (`/v1/voice-ci/*`) and MCP, preserving validation messages and response shapes.
+  - Hardened MCP inputs with text/audio payload length limits and safe input/output path validation.
+- **Reuse rendered audio across reloads**:
+  - Added shared IndexedDB rendered-audio cache (`voxforge-rendered-audio`) storing blobs with execution metadata and content fingerprints.
+  - Pipeline Canvas now skips re-execution for unchanged workflows and restores node states, stage order, latencies, and output audio from cache.
+  - Dubbing Studio now restores cached renders without re-synthesizing lines, preserving cue timing and cast metadata.
+  - Audiobooks Studio now restores cached chapter WAVs, durations, and SHA-256 metadata and only renders missing chapters.
+  - Story Timeline clips and master mixes are cached by content fingerprint; Undo restores previously rendered audio without re-synthesis.
+
+### Changed
+- **Story Timeline UX polish**:
+  - Renamed the user-facing workspace from “Stories & Podcasts” to **Story Timeline** while keeping `#/timeline` and existing route aliases.
+  - Added clip selection, multi-step Undo/Redo, keyboard shortcuts (Space play/pause, Delete, Arrow nudge, Shift+Arrow 1 s, Home/End, Escape, Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z / Ctrl+Y), and a shortcut hint strip.
+  - Added complete paralinguistic tag palette and `[` autocomplete for all 12 supported emotion/paralinguistic tags.
+  - Manual pinned overlaps are preserved and styled separately from accidental unpinned overlaps, which auto-sequence when enabled.
+  - Master/export wording and timeline render status are clearer and more honest.
+- **Studio clarity and naming**:
+  - Hidden legacy Qwen labels from user-facing engine/voice surfaces while keeping internal IDs compatible.
+  - Renamed new-user mode to **Essentials** while preserving `simple` / `studio` route compatibility.
+  - Voice Lab filters now reflect installed models/engines and support language filtering; persona and audio downloads use friendly display names.
+- Version `0.14.19` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+### Fixed
+- Voice Changer (STS) now normalizes browser microphone/upload input to WAV, decodes compressed sources consistently across UI/REST/MCP, and honors Edge cloud consent.
+- Canvas disabled-node bridging matches execution graph behavior and hidden nodes are handled consistently.
+- Export/tool download feedback and naming are reliable, with sanitized filenames.
+- Fixed Update Center accessible-name drift and assorted Studio polish issues.
+
+### Security
+- Maintained explicit license acknowledgment gates for restricted/unknown models, opt-in IndicF5 remote-code gating, and no bundled non-commercial model weights.
+
+---
+
 ## [0.14.18] — 2026-12-27
 
 ### Added
