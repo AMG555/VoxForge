@@ -1,6 +1,6 @@
 ---
 name: voxforge
-description: Install, run, and drive VoxForge — a local Rust speech workstation with a 19-tool MCP server for synthesis, voice cloning, transcription, and dubbing pipelines. Use when a user asks for local TTS, voice cloning, audio transcription, or agent speech tooling.
+description: Install, run, and drive VoxForge — a local Rust speech workstation with a 34-tool MCP server for synthesis, voice cloning, transcription, and dubbing pipelines. Use when a user asks for local TTS, voice cloning, audio transcription, or agent speech tooling.
 ---
 
 # VoxForge

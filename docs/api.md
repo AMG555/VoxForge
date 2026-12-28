@@ -1209,7 +1209,7 @@ voxforge mcp
 
 ### Available MCP Tools
 
-VoxForge exposes **19 tools**:
+VoxForge exposes **34 tools**:
 
 1. **`synthesize_speech`**: Generate speech audio directly using any registered voice or cloned identity.
 2. **`clone_voice`**: Reference-conditioned voice cloning from reference audio samples (requires ready cloning-capable neural sidecar, or explicit `allow_tone_match: true` for non-neural Tone Match).
@@ -1230,6 +1230,21 @@ VoxForge exposes **19 tools**:
 17. **`parse_manuscript`**: Split a manuscript into chapters and scenes.
 18. **`export_voice_profile`**: Export a cloned profile as a self-contained, portable `.voxpersona` bundle with inlined reference audio.
 19. **`import_voice_profile`**: Import a `.voxpersona` bundle (inline object or local file) as a persistent clone, so a voice cloned on one machine works on another.
+20. **`assess_reference_audio`**: Analyze reference audio duration, levels, SNR, clipping, silence and clarity recommendations.
+21. **`clean_reference_audio`**: High-pass filter, silence-trim and peak-normalize a reference recording to standardized 16-bit mono WAV.
+22. **`verify_voice`**: Verify pitch, formant and embedding agreement between a test take and a reference profile/audio.
+23. **`compare_voice_profiles`**: Compare two stored voice profiles and report acoustic similarity and same-speaker verdict.
+24. **`blend_voice_profiles`**: Interpolate two voice profiles into a new normalized acoustic voice.
+25. **`design_voice`**: Design a voice profile from a natural-language description with optional director controls.
+26. **`compose_in_character`**: Compose a script line in a voice profile's persona.
+27. **`dub_script`**: Mix a multi-speaker dubbing script into one timeline with per-line timing and mastering.
+28. **`batch_render`**: Render up to 200 lines into WAV files packaged with a manifest and optional SRT in a ZIP archive.
+29. **`manage_jobs`**: List, create, resume, complete and parse longform job checkpoints.
+30. **`manage_workers`**: List, register, inspect, heartbeat and delete distributed cluster workers.
+31. **`voice_ci`**: Capture and compare voice quality/latency regression baseline profiles.
+32. **`run_ab_test`**: Run A/B voice or engine comparisons with optional audio output.
+33. **`manage_voice_identities`**: List, get, register and delete portable voice identities.
+34. **`list_asr_engines`**: List registered speech-recognition engines.
 
 ### Example MCP Configuration (`claude_desktop_config.json`)
 

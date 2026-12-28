@@ -13,7 +13,7 @@ Documentation and developer guides for **VoxForge** (`v0.14.18`) — a Rust-firs
 | [Quickstart](./quickstart.md) | Install, launch, and generate your first WAV in under 2 minutes. |
 | [Local API](./local-api.md) | Connect OpenAI SDKs, `curl`, Python, and Node.js to `http://localhost:8080/v1`. |
 | [Call Local Speech](./call-local-speech.md) | Copy-paste recipes for REST, chunked streaming, and WebSocket PCM synthesis. |
-| [MCP Integration](./mcp.md) | Connect Cursor, Claude Code, Codex, and Windsurf to VoxForge's 19 MCP tools. |
+| [MCP Integration](./mcp.md) | Connect Cursor, Claude Code, Codex, and Windsurf to VoxForge's 34 MCP tools. |
 | [Installation](./installation.md) | Desktop installer, CLI, npx launcher, Docker, and source builds. |
 | [Agent Install Guide](./install/agent.md) | Automated setup instructions for AI coding agents. |
 | [Third-Party Licenses](../THIRD_PARTY_LICENSES.md) | Core Rust/C++, Piper, Python sidecar, UI, and model-backend license notices. |

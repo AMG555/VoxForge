@@ -49,9 +49,9 @@ VoxForge supports two distinct MCP communication transports:
 
 ---
 
-## 2. Complete MCP Tool Registry (19 Tools)
+## 2. Complete MCP Tool Registry (34 Tools)
 
-VoxForge exposes 19 tools covering the full spectrum of speech engineering:
+VoxForge exposes 34 tools covering the full spectrum of speech engineering:
 
 ### 1. `synthesize_speech`
 Synthesizes speech using local TTS engines (Edge-TTS cloud relay, Kokoro, Piper, VoxForge Studio Engine, Pocket TTS, optional VoxCPM2 sidecar), upstream routers, or cloned voices. Cloning requires a ready cloning-capable neural sidecar or explicit `allow_tone_match: true` opt-in.
@@ -114,11 +114,16 @@ Executes pre-built production speech DAG pipelines.
 ### 6. `manage_pronunciation`
 Runtime management of custom phonetic replacements, brand names, and heteronyms.
 - **Inputs:**
-  - `action` (*string, required, enum: `["list", "add", "remove", "apply"]`*).
+  - `action` (*string, required, enum: `["list", "add", "remove", "apply", "import", "export"]`*).
   - `term` (*string, optional*): Term to override (e.g. `"SQL"`, `"nginx"`).
   - `replacement` (*string, optional*): Phonetic replacement (e.g. `"sequel"`, `"engine X"`).
+  - `note` (*string, optional*): Note stored with the entry.
   - `text` (*string, optional*): Sample text to test against dictionary normalization.
-- **Output:** List of dictionary entries, addition confirmation, or normalized text.
+  - `format` (*string, optional, enum: `["pls", "json"]`*): Lexicon format for `import`/`export` (default `pls`).
+  - `content` (*string, optional*): Serialized lexicon content for `import`.
+  - `replace` (*boolean, optional*): Replace the existing dictionary on `import` (default `false`).
+  - `lang` (*string, optional*): Language tag for PLS `export` (default `en-US`).
+- **Output:** List of dictionary entries, addition confirmation, normalized text, or import/export summary.
 
 ### 7. `refine_text`
 Cleans dictated, transcribed, or LLM-drafted speech text by removing conversational filler words and Whisper hallucination repetition loops.
@@ -204,6 +209,81 @@ Imports a `.voxpersona` persona bundle and registers it as a persistent cloned v
   - `bundle_path` (*string, optional; the other of the required pair*): Local path to a `.voxpersona`/`.json` bundle file.
 - **Output:** Status, profile ID, name, engine, language, handcrafted acoustic feature dimension, and whether reference audio was inlined.
 
+### 20. `assess_reference_audio`
+Analyzes a reference voice recording for duration, levels, SNR, clipping, silence and clarity rating with cloning recommendations. Mirrors `POST /v1/voices/assess`.
+- **Inputs:** `audio_base64` or `audio_path` (one required).
+- **Output:** Clip metrics (`duration_seconds`, `sample_rate`, `channels`, `peak_dbfs`, `rms_dbfs`, `snr_estimate_db`, `clipping_detected`, `is_silent`), `clarity_rating`, and `recommendations`.
+
+### 21. `clean_reference_audio`
+Applies a high-pass rumble filter, silence trim and limited peak normalization, returning a standardized 16-bit mono WAV plus before/after metrics. Mirrors `POST /v1/voices/clean`.
+- **Inputs:** `audio_base64` or `audio_path` (one required), optional `high_pass_hz` (80), `trim_threshold_dbfs` (-45), `padding_ms` (50), `target_peak_dbfs` (-1.0).
+- **Output:** `audio_base64` (WAV), `sample_rate`, `original_metrics`, `cleaned_metrics`, `changes`, `trimmed_seconds`, `gain_db`, `original_preserved`.
+
+### 22. `verify_voice`
+Verifies whether a test take matches a reference profile or supplied reference audio on pitch, formants and speaker embedding. Mirrors `POST /v1/voices/verify`.
+- **Inputs:** `test_audio_base64`/`test_audio_path` (one required), plus `voice_profile_id`/`profile_id` or `reference_audio_base64`/`reference_audio_path`.
+- **Output:** `similarity_score`, `embedding_similarity`, `is_match`, `confidence_rating`, pitch/formant/timbre/cadence match percentages, `overall_biometric_score`, and `recommendations`.
+
+### 23. `compare_voice_profiles`
+Compares two stored voice profiles for acoustic similarity and same-speaker verdict. Mirrors `POST /v1/voices/profiles/compare`.
+- **Inputs:** `profile_id_a`, `profile_id_b`.
+- **Output:** `cosine_similarity`, `pitch_match_percent`, `formant_match_percent`, `is_same_speaker`, `confidence`, `basis`.
+
+### 24. `blend_voice_profiles`
+Interpolates two stored voice profiles into a new normalized acoustic profile. Mirrors `POST /v1/voices/profiles/blend`.
+- **Inputs:** `name` (required, 1-128 chars), `profile_id_a`, `profile_id_b`, optional `description`, `weight_b` (0.0-1.0, default 0.5).
+- **Output:** `blended_profile` (without reference audio), `interpolation_weight_b`, `cosine_similarity_to_a`, `cosine_similarity_to_b`.
+
+### 25. `design_voice`
+Designs a synthetic voice profile from a natural-language description and optional director controls. Mirrors `POST /v1/voices/design`.
+- **Inputs:** `prompt` (required), optional `name`, `gender`, `language`, `director` (`energy`, `emotion`, `pace`, `intimacy`, `formality` in -1.0..1.0).
+- **Output:** Newly persisted `VoiceProfile` with embedding and director metadata.
+
+### 26. `compose_in_character`
+Composes a script line in a profile's character/persona. Mirrors `POST /v1/voices/{id}/compose`.
+- **Inputs:** `voice_id` (required), optional `prompt`, `persona`.
+- **Output:** `voice_id`, `composed_text`, `persona_used`.
+
+### 27. `dub_script`
+Renders a multi-speaker dubbing script into one mixed 24 kHz timeline with per-line timing, optional Broadcast mastering and WAV/PCM output. Mirrors `POST /v1/audio/dub`.
+- **Inputs:** `script` (1-500 lines with `speaker`, `text`, optional `start_seconds`, `speed`, `pitch`, `language`, `instruct`, `seed`), optional `gap_ms`, `response_format` (`wav`|`pcm`), `precision` (16/24/32), `mastering`, `allow_tone_match`.
+- **Output:** `audio_base64`, `total_duration_seconds`, `lines`, `sample_rate`, `response_format`, `content_type`.
+
+### 28. `batch_render`
+Renders up to 200 lines as individual WAV files packaged into a stored ZIP with `manifest.json` and optional `captions.srt`. Mirrors `POST /v1/audio/batch`.
+- **Inputs:** `lines` (1-200 entries with `text`, optional `id`, `voice`/`speaker`, `speed`, `pitch`, `language`, `instruct`, `seed`), optional `default_voice`, `gap_ms`, `include_srt`, `zip_name`, `allow_tone_match`, `output_path`.
+- **Output:** `zip_name`, `zip_sha256`, `line_count`, `srt_included`, `manifest`, `zip_base64`, and optional `saved_path`.
+
+### 29. `manage_jobs`
+Manages longform (audiobook) job checkpoints and manuscript parsing. Mirrors `/v1/jobs/*`.
+- **Inputs:** `action` (`list`, `create`, `resume`, `complete`, `parse`); `job_id`, `job_type`, `title`, `chapters` (max 5,000), `chapter_index`, `output_path`, `sha256`, `duration_ms`, `manuscript_text`, `default_voice`, `default_speed` as applicable.
+- **Output:** Job manifests, remaining chapter indices and finish state, or parsed manuscript chapters.
+
+### 30. `manage_workers`
+Manages distributed cluster worker registrations. Mirrors `/v1/workers/*`.
+- **Inputs:** `action` (`list`, `register`, `get`, `delete`, `heartbeat`); `worker_id`, `address`, `capacity`, `models`, `hardware` as applicable.
+- **Output:** `{count, workers}`, worker node details, heartbeat node, or deletion confirmation.
+
+### 31. `voice_ci`
+Captures and compares voice quality/latency baseline profiles for regression checks. Mirrors `/v1/voice-ci/*`.
+- **Inputs:** `action` (`list`, `create`, `compare`); `engine_id`, `voice_id`, `profile_id`, `latency_threshold_pct` (default 20.0), `success_threshold` (default 1.0).
+- **Output:** Stored profile list, captured profile, or comparison report.
+
+### 32. `run_ab_test`
+Runs a side-by-side A/B synthesis comparison with latency, duration, audio quality metrics and recommendation. Mirrors `POST /v1/qa/ab-test`.
+- **Inputs:** `scenario` (`name`, `text`, `variant_a`, `variant_b`) or top-level equivalents, optional `include_audio`.
+- **Output:** Flattened comparison fields, plus `audio_a_base64`/`audio_b_base64` when `include_audio` is true.
+
+### 33. `manage_voice_identities`
+Manages portable voice identities and engine mappings. Mirrors `/v1/voice-identities/*`.
+- **Inputs:** `action` (`list`, `get`, `register`, `delete`); `id`, `display_name`, `quality`, `style`, `accent`, `gender`, `engine_mappings` as applicable.
+- **Output:** `{count, identities}`, identity object, or deletion confirmation.
+
+### 34. `list_asr_engines`
+Lists registered speech-recognition engines with metadata. Mirrors `GET /v1/asr/engines`.
+- **Inputs:** None.
+- **Output:** `{count, engines}`.
+
 ---
 
 ## 3. MCP Resources
@@ -242,7 +322,7 @@ The MCP implementation follows a defense-in-depth security model:
    - Traversal sequences (`..`) are strictly rejected.
    - Null bytes (`\0`) are forbidden.
    - Operating system protected paths (`C:\Windows`, `C:\Program Files`, `/etc`, `/proc`, `/sys`) are blocked.
-   - File extensions are validated against an allowlist (`.wav`, `.pcm`, `.json`, `.srt`, `.vtt`, `.txt`, `.mp3`, `.mp4`, `.mkv`).
+   - File extensions are validated against an allowlist (`.wav`, `.pcm`, `.json`, `.srt`, `.vtt`, `.txt`, `.zip`, `.mp3`, `.mp4`, `.mkv`).
 5. **Memory Caps & DoS Protection:**
    Text inputs are capped at 100,000 characters. Audio base64 payloads are capped at 32MB string length before memory allocation.
 

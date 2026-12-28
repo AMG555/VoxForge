@@ -5,15 +5,19 @@ use tokio::io::{
 use voxforge_asr::{AsrRegistry, TranscriptionOptions};
 use voxforge_audio::dsp::{AudioWatermark, DEFAULT_SIGNATURE_PAYLOAD};
 use voxforge_audio::{MediaProcessor, WavEncoder};
+use voxforge_benchmark::ProfileStore;
 use voxforge_catalog::ModelCatalogStore;
 use voxforge_core::models::{AudioContainerFormat, CloneVoiceRequest, ClonedSynthesisRequest};
 use voxforge_engine::{
     ClonedSynthesisMeta, EdgeTtsEngine, EngineRegistry, KokoroTtsEngine, MockTtsEngine,
-    OpenAiRouterEngine, PiperTtsEngine, Qwen3TtsEngine, SynthesisRequest, VoiceProfileStore,
+    OpenAiRouterEngine, PiperTtsEngine, Qwen3TtsEngine, SynthesisRequest, VoiceIdentityResolver,
+    VoiceProfileStore,
 };
 use voxforge_hardware::{HardwareProbe, HardwareProfile};
 use voxforge_pipeline::{PipelineExecutor, PipelineTemplates};
-use voxforge_pronunciation::{DictionaryEntry, ProcessorConfig, PronunciationProcessor};
+use voxforge_pronunciation::{
+    DictionaryEntry, LexiconFormat, ProcessorConfig, PronunciationProcessor,
+};
 use voxforge_worker::WorkerPool;
 
 use crate::protocol::{JsonRpcRequest, JsonRpcResponse, McpResourceContent, ToolCallResult};
@@ -26,7 +30,7 @@ use crate::tools::{get_mcp_prompts, get_mcp_resources, get_mcp_tools};
 /// Run a CPU/IO-bound closure on the Tokio blocking pool so a large file read,
 /// WAV decode, or DSP pass cannot stall the async runtime. Maps a join failure
 /// to a user-facing error string.
-async fn run_blocking<T, F>(f: F) -> Result<T, String>
+pub(crate) async fn run_blocking<T, F>(f: F) -> Result<T, String>
 where
     F: FnOnce() -> Result<T, String> + Send + 'static,
     T: Send + 'static,
@@ -39,7 +43,7 @@ where
 
 /// Attach non-audio render metadata (backend, device, transcript source,
 /// warnings) to a JSON tool response when the engine reported any.
-fn attach_synthesis_meta(payload: &mut serde_json::Value, meta: &ClonedSynthesisMeta) {
+pub(crate) fn attach_synthesis_meta(payload: &mut serde_json::Value, meta: &ClonedSynthesisMeta) {
     let Some(obj) = payload.as_object_mut() else {
         return;
     };
@@ -58,7 +62,7 @@ fn attach_synthesis_meta(payload: &mut serde_json::Value, meta: &ClonedSynthesis
 }
 
 /// True when the byte stream begins with a RIFF/WAVE container header.
-fn is_wav_container(bytes: &[u8]) -> bool {
+pub(crate) fn is_wav_container(bytes: &[u8]) -> bool {
     bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE"
 }
 
@@ -69,7 +73,7 @@ fn is_wav_container(bytes: &[u8]) -> bool {
 /// format, truncated/corrupt chunks) is an error, not reinterpreted as raw PCM —
 /// otherwise a malformed file would silently yield a fabricated transcript or
 /// signal-anomaly report.
-fn decode_wav_or_raw_pcm_mono(
+pub(crate) fn decode_wav_or_raw_pcm_mono(
     bytes: &[u8],
     raw_sample_rate: u32,
 ) -> Result<(Vec<i16>, u32), String> {
@@ -83,7 +87,7 @@ fn decode_wav_or_raw_pcm_mono(
 /// Decode source audio for speech-to-speech conversion: RIFF WAV and the
 /// compressed containers handled by symphonia (MP3/OGG/FLAC/M4A). Rejects
 /// WebM/Opus and unknown bytes explicitly instead of treating them as raw PCM.
-fn decode_source_audio_for_conversion(bytes: &[u8]) -> Result<(Vec<i16>, u32), String> {
+pub(crate) fn decode_source_audio_for_conversion(bytes: &[u8]) -> Result<(Vec<i16>, u32), String> {
     if bytes.is_empty() {
         return Err("Source audio payload is empty".to_string());
     }
@@ -109,7 +113,7 @@ fn decode_source_audio_for_conversion(bytes: &[u8]) -> Result<(Vec<i16>, u32), S
 
 /// Stereo/multi-channel variant of [`decode_wav_or_raw_pcm_mono`] used by
 /// signal checks that need the frame count.
-fn decode_wav_or_raw_pcm(
+pub(crate) fn decode_wav_or_raw_pcm(
     bytes: &[u8],
     raw_sample_rate: u32,
 ) -> Result<(Vec<i16>, u32, u16), String> {
@@ -121,7 +125,7 @@ fn decode_wav_or_raw_pcm(
 }
 
 /// Interpret headerless bytes as mono 16-bit little-endian PCM.
-fn raw_pcm16_mono(bytes: &[u8], sample_rate: u32) -> Result<(Vec<i16>, u32), String> {
+pub(crate) fn raw_pcm16_mono(bytes: &[u8], sample_rate: u32) -> Result<(Vec<i16>, u32), String> {
     if !bytes.len().is_multiple_of(2) {
         return Err(
             "Raw PCM payload byte length must be even (16-bit little-endian samples)".to_string(),
@@ -139,7 +143,10 @@ fn raw_pcm16_mono(bytes: &[u8], sample_rate: u32) -> Result<(Vec<i16>, u32), Str
 
 /// Write generated audio (or any bytes) to disk on the blocking pool so a file
 /// write cannot stall the async runtime. Creates parent directories as needed.
-async fn write_file_blocking(path: std::path::PathBuf, bytes: Vec<u8>) -> Result<(), String> {
+pub(crate) async fn write_file_blocking(
+    path: std::path::PathBuf,
+    bytes: Vec<u8>,
+) -> Result<(), String> {
     run_blocking(move || {
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
@@ -158,7 +165,7 @@ async fn write_file_blocking(path: std::path::PathBuf, bytes: Vec<u8>) -> Result
 /// we must not silently drop the reply — the HTTP transport maps `None` to a `202`
 /// with an empty body, which the client cannot distinguish from a notification.
 /// Fall back to a static JSON-RPC internal-error object instead.
-fn encode_response(resp: &JsonRpcResponse) -> Option<String> {
+pub(crate) fn encode_response(resp: &JsonRpcResponse) -> Option<String> {
     match serde_json::to_string(resp) {
         Ok(s) => Some(s),
         Err(_) => Some(
@@ -178,6 +185,8 @@ pub struct McpServer {
     pub pronunciation: Arc<PronunciationProcessor>,
     pub hardware: HardwareProfile,
     pub worker_pool: Arc<WorkerPool>,
+    pub voice_identities: Arc<VoiceIdentityResolver>,
+    pub voice_ci_store: ProfileStore,
 }
 
 impl Default for McpServer {
@@ -222,6 +231,8 @@ impl McpServer {
         let pronunciation = Arc::new(PronunciationProcessor::new(ProcessorConfig::default()));
         let hardware = HardwareProbe::probe();
         let worker_pool = Arc::new(WorkerPool::new());
+        let voice_identities = Arc::new(VoiceIdentityResolver::with_defaults());
+        let voice_ci_store = ProfileStore::new();
 
         Self {
             engine_registry,
@@ -232,6 +243,8 @@ impl McpServer {
             pronunciation,
             hardware,
             worker_pool,
+            voice_identities,
+            voice_ci_store,
         }
     }
 
@@ -1926,6 +1939,10 @@ impl McpServer {
                     .and_then(|r| r.as_str())
                     .unwrap_or("");
                 let text = args.get("text").and_then(|t| t.as_str()).unwrap_or("");
+                let note = args
+                    .get("note")
+                    .and_then(|n| n.as_str())
+                    .map(|s| s.to_string());
 
                 match action {
                     "list" => {
@@ -1936,20 +1953,47 @@ impl McpServer {
                         }))
                     }
                     "add" => {
-                        if term.trim().is_empty() || replacement.trim().is_empty() {
+                        if term.trim().is_empty() {
+                            return ToolCallResult::error("The 'term' field must not be empty");
+                        }
+                        if term.len() > 250 {
                             return ToolCallResult::error(
-                                "Both 'term' and 'replacement' are required for add",
+                                "The 'term' field cannot exceed 250 characters",
                             );
                         }
-                        self.pronunciation.dictionary().upsert(DictionaryEntry {
+                        if replacement.trim().is_empty() {
+                            return ToolCallResult::error(
+                                "The 'replacement' field must not be empty",
+                            );
+                        }
+                        if replacement.len() > 1000 {
+                            return ToolCallResult::error(
+                                "The 'replacement' field cannot exceed 1000 characters",
+                            );
+                        }
+                        if let Some(ref n) = note {
+                            if n.len() > 1000 {
+                                return ToolCallResult::error(
+                                    "The 'note' field cannot exceed 1000 characters",
+                                );
+                            }
+                        }
+                        let entry = DictionaryEntry {
                             term: term.to_string(),
                             replacement: replacement.to_string(),
-                            note: None,
-                        });
+                            note,
+                        };
+                        let previous = self.pronunciation.dictionary().upsert(entry.clone());
+                        let status = if previous.is_some() {
+                            "updated"
+                        } else {
+                            "added"
+                        };
                         ToolCallResult::json(&serde_json::json!({
-                            "status": "added",
-                            "term": term,
-                            "replacement": replacement
+                            "status": status,
+                            "term": entry.term,
+                            "replacement": entry.replacement,
+                            "note": entry.note
                         }))
                     }
                     "remove" => {
@@ -1957,16 +2001,88 @@ impl McpServer {
                             return ToolCallResult::error("'term' is required for remove");
                         }
                         let deleted = self.pronunciation.dictionary().remove(term).is_some();
+                        if !deleted {
+                            return ToolCallResult::error(format!(
+                                "Term '{term}' not found in pronunciation dictionary"
+                            ));
+                        }
                         ToolCallResult::json(&serde_json::json!({
-                            "status": if deleted { "removed" } else { "not_found" },
+                            "status": "removed",
                             "term": term
                         }))
                     }
                     "apply" => {
-                        let processed = self.pronunciation.process(text);
+                        let original = if text.chars().count() > 50_000 {
+                            text.chars().take(50_000).collect::<String>()
+                        } else {
+                            text.to_string()
+                        };
+                        let (processed, replacements_count) =
+                            self.pronunciation.dictionary().apply_with_count(&original);
                         ToolCallResult::json(&serde_json::json!({
-                            "original": text,
-                            "normalized": processed
+                            "original": original,
+                            "processed": processed,
+                            "normalized": processed,
+                            "replacements_count": replacements_count
+                        }))
+                    }
+                    "import" => {
+                        let format_str =
+                            args.get("format").and_then(|f| f.as_str()).unwrap_or("pls");
+                        let format = match LexiconFormat::parse(format_str) {
+                            Ok(f) => f,
+                            Err(detail) => return ToolCallResult::error(detail),
+                        };
+                        let content = args.get("content").and_then(|c| c.as_str()).unwrap_or("");
+                        let parsed = match format {
+                            LexiconFormat::Pls => voxforge_pronunciation::parse_pls(content),
+                            LexiconFormat::Json => voxforge_pronunciation::parse_json(content),
+                        };
+                        let entries = match parsed {
+                            Ok(entries) => entries,
+                            Err(detail) => return ToolCallResult::error(detail),
+                        };
+                        let replace = args
+                            .get("replace")
+                            .and_then(|r| r.as_bool())
+                            .unwrap_or(false);
+                        let imported = entries.len();
+                        if replace {
+                            self.pronunciation.dictionary().replace_all(entries);
+                        } else {
+                            for entry in entries {
+                                self.pronunciation.dictionary().upsert(entry);
+                            }
+                        }
+                        let total_entries = self.pronunciation.dictionary().list().len();
+                        ToolCallResult::json(&serde_json::json!({
+                            "imported": imported,
+                            "total_entries": total_entries,
+                            "format": format.as_str(),
+                            "replaced": replace
+                        }))
+                    }
+                    "export" => {
+                        let format_str =
+                            args.get("format").and_then(|f| f.as_str()).unwrap_or("pls");
+                        let format = match LexiconFormat::parse(format_str) {
+                            Ok(f) => f,
+                            Err(detail) => return ToolCallResult::error(detail),
+                        };
+                        let entries = self.pronunciation.dictionary().list();
+                        let lang = args.get("lang").and_then(|l| l.as_str()).unwrap_or("en-US");
+                        let content = match format {
+                            LexiconFormat::Pls => voxforge_pronunciation::to_pls(&entries, lang),
+                            LexiconFormat::Json => match serde_json::to_string_pretty(&entries) {
+                                Ok(json) => json,
+                                Err(err) => return ToolCallResult::error(err.to_string()),
+                            },
+                        };
+                        ToolCallResult::json(&serde_json::json!({
+                            "format": format.as_str(),
+                            "lang": if matches!(format, LexiconFormat::Pls) { Some(lang) } else { None },
+                            "mime_type": format.mime_type(),
+                            "content": content
                         }))
                     }
                     other => {
@@ -2460,7 +2576,10 @@ impl McpServer {
                 }))
             }
 
-            unknown => ToolCallResult::error(format!("Unknown tool: '{unknown}'")),
+            unknown => match crate::extra_tools::execute_extra_tool(self, unknown, &args).await {
+                Some(result) => result,
+                None => ToolCallResult::error(format!("Unknown tool: '{unknown}'")),
+            },
         }
     }
 
@@ -2569,10 +2688,32 @@ mod tests {
         let resp_str = server.handle_message(tools_req).await.unwrap();
         let resp: serde_json::Value = serde_json::from_str(&resp_str).unwrap();
         let tools = resp["result"]["tools"].as_array().unwrap();
-        assert!(tools.len() >= 13);
+        assert_eq!(tools.len(), 34);
         let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
         assert!(names.contains(&"export_voice_profile"));
         assert!(names.contains(&"import_voice_profile"));
+        for extended in [
+            "assess_reference_audio",
+            "clean_reference_audio",
+            "verify_voice",
+            "compare_voice_profiles",
+            "blend_voice_profiles",
+            "design_voice",
+            "compose_in_character",
+            "dub_script",
+            "batch_render",
+            "manage_jobs",
+            "manage_workers",
+            "voice_ci",
+            "run_ab_test",
+            "manage_voice_identities",
+            "list_asr_engines",
+        ] {
+            assert!(
+                names.contains(&extended),
+                "tools/list is missing extended tool '{extended}'"
+            );
+        }
     }
 
     #[tokio::test]
@@ -3035,5 +3176,538 @@ mod tests {
         let err = decode_source_audio_for_conversion(&webm).unwrap_err();
         assert!(err.contains("WebM/Opus"), "unexpected error: {err}");
         assert!(decode_source_audio_for_conversion(&[]).is_err());
+    }
+
+    async fn call_extended_tool(
+        server: &McpServer,
+        name: &str,
+        arguments: serde_json::Value,
+    ) -> serde_json::Value {
+        let req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 900,
+            "method": "tools/call",
+            "params": { "name": name, "arguments": arguments }
+        });
+        let resp_str = server.handle_message(&req.to_string()).await.unwrap();
+        serde_json::from_str(&resp_str).unwrap()
+    }
+
+    fn extended_json(resp: &serde_json::Value) -> serde_json::Value {
+        assert_eq!(
+            resp["result"]["isError"], false,
+            "unexpected tool error: {resp}"
+        );
+        serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+    }
+
+    fn extended_error(resp: &serde_json::Value) -> String {
+        assert_eq!(
+            resp["result"]["isError"], true,
+            "expected tool error, got: {resp}"
+        );
+        resp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    fn tone_wav_hex(sample_rate: u32, seconds: usize, freq: f32) -> String {
+        let pcm: Vec<i16> = (0..(sample_rate as usize * seconds))
+            .map(|i| {
+                let t = i as f32 / sample_rate as f32;
+                ((2.0 * std::f32::consts::PI * freq * t).sin() * 12000.0).round() as i16
+            })
+            .collect();
+        let wav = voxforge_audio::WavEncoder::encode_pcm16_to_wav(&pcm, sample_rate, 1).unwrap();
+        hex::encode(&wav)
+    }
+
+    #[tokio::test]
+    async fn test_mcp_extended_rest_parity_tools_flow() {
+        let mut server = McpServer::with_defaults();
+        // Keep designed/blended profiles in memory: never touch real AppData profiles.
+        server.voice_profiles = Arc::new(VoiceProfileStore::in_memory_with_defaults());
+        let audio_hex = tone_wav_hex(24_000, 1, 140.0);
+
+        // 1. ASR engine listing
+        let asr = extended_json(
+            &call_extended_tool(&server, "list_asr_engines", serde_json::json!({})).await,
+        );
+        assert!(asr["count"].as_u64().unwrap() >= 1);
+        assert!(asr["engines"].is_array());
+
+        // 2. Workers lifecycle
+        let reg = extended_json(
+            &call_extended_tool(
+                &server,
+                "manage_workers",
+                serde_json::json!({
+                    "action": "register",
+                    "address": "127.0.0.1:9000",
+                    "models": ["mock-en-female"],
+                    "capacity": 2,
+                    "hardware": server.hardware
+                }),
+            )
+            .await,
+        );
+        let worker_id = reg["worker_id"].as_str().unwrap().to_string();
+        let listed = extended_json(
+            &call_extended_tool(
+                &server,
+                "manage_workers",
+                serde_json::json!({ "action": "list" }),
+            )
+            .await,
+        );
+        assert!(listed["count"].as_u64().unwrap() >= 1);
+        let got = extended_json(
+            &call_extended_tool(
+                &server,
+                "manage_workers",
+                serde_json::json!({ "action": "get", "worker_id": worker_id }),
+            )
+            .await,
+        );
+        assert_eq!(got["worker_id"], worker_id);
+        let beat = extended_json(
+            &call_extended_tool(
+                &server,
+                "manage_workers",
+                serde_json::json!({ "action": "heartbeat", "worker_id": worker_id }),
+            )
+            .await,
+        );
+        assert_eq!(beat["worker_id"], worker_id);
+        extended_json(
+            &call_extended_tool(
+                &server,
+                "manage_workers",
+                serde_json::json!({ "action": "delete", "worker_id": worker_id }),
+            )
+            .await,
+        );
+        let missing_worker = extended_error(
+            &call_extended_tool(
+                &server,
+                "manage_workers",
+                serde_json::json!({ "action": "get", "worker_id": worker_id }),
+            )
+            .await,
+        );
+        assert!(missing_worker.contains("not found in cluster pool"));
+
+        // 3. Voice identities lifecycle
+        let identity = extended_json(
+            &call_extended_tool(
+                &server,
+                "manage_voice_identities",
+                serde_json::json!({
+                    "action": "register",
+                    "id": "mcp-test-voice",
+                    "display_name": "MCP Test Voice",
+                    "engine_mappings": [
+                        { "engine_id": "mock-tts", "voice_id": "mock-en-female", "priority": 1 }
+                    ]
+                }),
+            )
+            .await,
+        );
+        assert_eq!(identity["id"], "mcp-test-voice");
+        let identities = extended_json(
+            &call_extended_tool(
+                &server,
+                "manage_voice_identities",
+                serde_json::json!({ "action": "list" }),
+            )
+            .await,
+        );
+        assert!(identities["count"].as_u64().unwrap() >= 1);
+        extended_json(
+            &call_extended_tool(
+                &server,
+                "manage_voice_identities",
+                serde_json::json!({ "action": "delete", "id": "mcp-test-voice" }),
+            )
+            .await,
+        );
+        let missing_identity = extended_error(
+            &call_extended_tool(
+                &server,
+                "manage_voice_identities",
+                serde_json::json!({ "action": "get", "id": "mcp-test-voice" }),
+            )
+            .await,
+        );
+        assert!(missing_identity.contains("not found"));
+
+        // 4. Reference assessment / cleaning / verification
+        let assessed = extended_json(
+            &call_extended_tool(
+                &server,
+                "assess_reference_audio",
+                serde_json::json!({ "audio_base64": audio_hex }),
+            )
+            .await,
+        );
+        assert!(assessed["duration_seconds"].as_f64().unwrap() > 0.0);
+        assert!(assessed["clarity_rating"].is_string());
+        let recommendations = assessed["recommendations"].as_array().unwrap();
+        assert!(recommendations
+            .iter()
+            .any(|r| r.as_str().unwrap_or("").contains("short")));
+
+        let cleaned = extended_json(
+            &call_extended_tool(
+                &server,
+                "clean_reference_audio",
+                serde_json::json!({ "audio_base64": audio_hex }),
+            )
+            .await,
+        );
+        assert!(cleaned["audio_base64"]
+            .as_str()
+            .unwrap()
+            .starts_with("UklGR"));
+        assert!(!cleaned["changes"].as_array().unwrap().is_empty());
+
+        let verified = extended_json(
+            &call_extended_tool(
+                &server,
+                "verify_voice",
+                serde_json::json!({
+                    "reference_audio_base64": audio_hex,
+                    "test_audio_base64": audio_hex
+                }),
+            )
+            .await,
+        );
+        assert!(verified["similarity_score"].as_f64().unwrap() > 0.5);
+        assert_eq!(verified["is_match"], true);
+
+        // 5. Voice design, in-character composition, compare and blend
+        let designed_a = extended_json(
+            &call_extended_tool(
+                &server,
+                "design_voice",
+                serde_json::json!({
+                    "prompt": "warm deep baritone narrator for audiobooks",
+                    "name": "MCP Designed A",
+                    "gender": "male",
+                    "language": "en-US",
+                    "director": { "energy": 0.4, "pace": -0.2 }
+                }),
+            )
+            .await,
+        );
+        let id_a = designed_a["id"].as_str().unwrap().to_string();
+        assert!(id_a.starts_with("vdes_"));
+        let designed_b = extended_json(
+            &call_extended_tool(
+                &server,
+                "design_voice",
+                serde_json::json!({
+                    "prompt": "bright energetic soprano podcast host",
+                    "name": "MCP Designed B",
+                    "gender": "female"
+                }),
+            )
+            .await,
+        );
+        let id_b = designed_b["id"].as_str().unwrap().to_string();
+
+        let composed = extended_json(
+            &call_extended_tool(
+                &server,
+                "compose_in_character",
+                serde_json::json!({ "voice_id": id_a, "prompt": "Welcome to the show." }),
+            )
+            .await,
+        );
+        assert_eq!(composed["composed_text"], "Welcome to the show.");
+        assert!(!composed["persona_used"].as_str().unwrap().is_empty());
+
+        let compared = extended_json(
+            &call_extended_tool(
+                &server,
+                "compare_voice_profiles",
+                serde_json::json!({ "profile_id_a": id_a, "profile_id_b": id_b }),
+            )
+            .await,
+        );
+        assert!(compared["cosine_similarity"].is_number());
+        assert!(compared["is_same_speaker"].is_boolean());
+
+        let blended = extended_json(
+            &call_extended_tool(
+                &server,
+                "blend_voice_profiles",
+                serde_json::json!({
+                    "name": "MCP Blend",
+                    "profile_id_a": id_a,
+                    "profile_id_b": id_b,
+                    "weight_b": 0.3
+                }),
+            )
+            .await,
+        );
+        assert!(blended["blended_profile"]["id"]
+            .as_str()
+            .unwrap()
+            .starts_with("qwen3-blended-"));
+        assert!(blended["cosine_similarity_to_a"].is_number());
+
+        // 6. Dubbing script with 24 kHz mix
+        let dubbed = extended_json(
+            &call_extended_tool(
+                &server,
+                "dub_script",
+                serde_json::json!({
+                    "script": [
+                        { "speaker": "mock-en-male", "text": "Hello from line one." },
+                        { "speaker": "mock-en-female", "text": "And line two.", "start_seconds": 0.5 }
+                    ],
+                    "gap_ms": 100
+                }),
+            )
+            .await,
+        );
+        assert!(dubbed["audio_base64"]
+            .as_str()
+            .unwrap()
+            .starts_with("UklGR"));
+        assert_eq!(dubbed["lines"].as_array().unwrap().len(), 2);
+        assert_eq!(dubbed["sample_rate"], 24000);
+        let dub_validation = extended_error(
+            &call_extended_tool(&server, "dub_script", serde_json::json!({ "script": [] })).await,
+        );
+        assert!(dub_validation.contains("must contain at least one line"));
+
+        // 7. Batch renderer with ZIP manifest and SRT
+        let batch = extended_json(
+            &call_extended_tool(
+                &server,
+                "batch_render",
+                serde_json::json!({
+                    "lines": [
+                        { "id": "intro", "text": "First batch line." },
+                        { "id": "outro", "text": "Second batch line." }
+                    ],
+                    "default_voice": "mock-en-female"
+                }),
+            )
+            .await,
+        );
+        assert_eq!(batch["line_count"], 2);
+        assert!(batch["zip_base64"].as_str().unwrap().starts_with("UEsDB"));
+        assert!(batch["manifest"]["lines"][0]["sha256"].is_string());
+        assert_eq!(batch["manifest"]["srt_included"], true);
+        let batch_validation = extended_error(
+            &call_extended_tool(
+                &server,
+                "batch_render",
+                serde_json::json!({ "lines": [{ "text": "no voice here" }] }),
+            )
+            .await,
+        );
+        assert!(batch_validation.contains("no 'default_voice'"));
+
+        // 8. Voice CI profile capture + compare against mock engine
+        let ci_created = extended_json(
+            &call_extended_tool(
+                &server,
+                "voice_ci",
+                serde_json::json!({
+                    "action": "create",
+                    "engine_id": "mock-tts",
+                    "voice_id": "mock-en-female"
+                }),
+            )
+            .await,
+        );
+        let ci_profile_id = ci_created["id"].as_str().unwrap().to_string();
+        assert_eq!(ci_profile_id, "mock-tts:mock-en-female");
+        let ci_compared = extended_json(
+            &call_extended_tool(
+                &server,
+                "voice_ci",
+                serde_json::json!({
+                    "action": "compare",
+                    "profile_id": ci_profile_id,
+                    "latency_threshold_pct": 10000.0,
+                    "success_threshold": 0.0
+                }),
+            )
+            .await,
+        );
+        assert!(ci_compared.is_object());
+
+        // 9. A/B test with optional audio payloads
+        let ab = extended_json(
+            &call_extended_tool(
+                &server,
+                "run_ab_test",
+                serde_json::json!({
+                    "scenario": {
+                        "name": "mock-vs-mock",
+                        "text": "A B test comparison sentence.",
+                        "variant_a": { "voice_id": "mock-en-male" },
+                        "variant_b": { "voice_id": "mock-en-female" }
+                    },
+                    "include_audio": true
+                }),
+            )
+            .await,
+        );
+        assert!(ab["audio_a_base64"].as_str().unwrap().starts_with("UklGR"));
+        assert!(ab["audio_b_base64"].as_str().unwrap().starts_with("UklGR"));
+        assert!(ab["faster_variant"].is_string());
+
+        // 10. Pronunciation import/export round trip
+        let exported = extended_json(
+            &call_extended_tool(
+                &server,
+                "manage_pronunciation",
+                serde_json::json!({ "action": "export", "format": "json" }),
+            )
+            .await,
+        );
+        let content = exported["content"].as_str().unwrap().to_string();
+        let imported = extended_json(
+            &call_extended_tool(
+                &server,
+                "manage_pronunciation",
+                serde_json::json!({
+                    "action": "import",
+                    "format": "json",
+                    "content": content,
+                    "replace": true
+                }),
+            )
+            .await,
+        );
+        assert_eq!(imported["format"], "json");
+        assert!(imported["total_entries"].as_u64().is_some());
+
+        // 11. Jobs checkpoint lifecycle in an isolated VOXFORGE_DATA_DIR
+        let prev_data_dir = std::env::var_os("VOXFORGE_DATA_DIR");
+        let jobs_dir = std::env::temp_dir().join(format!(
+            "voxforge_mcp_jobs_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&jobs_dir).unwrap();
+        std::env::set_var("VOXFORGE_DATA_DIR", &jobs_dir);
+
+        let parsed = extended_json(
+            &call_extended_tool(
+                &server,
+                "manage_jobs",
+                serde_json::json!({
+                    "action": "parse",
+                    "manuscript_text": "# Chapter One\nFirst chapter text.\n\n# Chapter Two\nSecond chapter text."
+                }),
+            )
+            .await,
+        );
+        assert_eq!(parsed["total_chapters"], 2);
+        assert!(parsed["manifest"].is_null());
+
+        let created = extended_json(
+            &call_extended_tool(
+                &server,
+                "manage_jobs",
+                serde_json::json!({
+                    "action": "create",
+                    "job_id": "mcp-job-1",
+                    "job_type": "audiobook",
+                    "title": "MCP Job",
+                    "chapters": [
+                        { "title": "Chapter One", "text": "Hello world.", "voice_id": "mock-en-female" }
+                    ]
+                }),
+            )
+            .await,
+        );
+        assert_eq!(created["total_chapters"], 1);
+
+        let resumed = extended_json(
+            &call_extended_tool(
+                &server,
+                "manage_jobs",
+                serde_json::json!({ "action": "resume", "job_id": "mcp-job-1" }),
+            )
+            .await,
+        );
+        assert_eq!(resumed["is_finished"], false);
+        assert_eq!(resumed["remaining_indices"], serde_json::json!([0]));
+
+        let completed = extended_json(
+            &call_extended_tool(
+                &server,
+                "manage_jobs",
+                serde_json::json!({
+                    "action": "complete",
+                    "job_id": "mcp-job-1",
+                    "chapter_index": 0,
+                    "output_path": "chapter-1.wav",
+                    "sha256": "deadbeef",
+                    "duration_ms": 1234
+                }),
+            )
+            .await,
+        );
+        assert_eq!(completed["completed_chapters"], 1);
+
+        let finished = extended_json(
+            &call_extended_tool(
+                &server,
+                "manage_jobs",
+                serde_json::json!({ "action": "resume", "job_id": "mcp-job-1" }),
+            )
+            .await,
+        );
+        assert_eq!(finished["is_finished"], true);
+
+        let listed_jobs = extended_json(
+            &call_extended_tool(
+                &server,
+                "manage_jobs",
+                serde_json::json!({ "action": "list" }),
+            )
+            .await,
+        );
+        assert_eq!(listed_jobs["jobs"].as_array().unwrap().len(), 1);
+
+        let missing_job = extended_error(
+            &call_extended_tool(
+                &server,
+                "manage_jobs",
+                serde_json::json!({ "action": "resume", "job_id": "nope" }),
+            )
+            .await,
+        );
+        assert!(missing_job.contains("No resume manifest found"));
+
+        match prev_data_dir {
+            Some(v) => std::env::set_var("VOXFORGE_DATA_DIR", v),
+            None => std::env::remove_var("VOXFORGE_DATA_DIR"),
+        }
+        std::fs::remove_dir_all(&jobs_dir).ok();
+
+        // 12. Unknown extended action errors are explicit
+        let unknown = extended_error(
+            &call_extended_tool(
+                &server,
+                "manage_workers",
+                serde_json::json!({ "action": "nonsense" }),
+            )
+            .await,
+        );
+        assert!(unknown.contains("Unknown workers action"));
     }
 }

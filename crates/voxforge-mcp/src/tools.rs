@@ -330,7 +330,7 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list", "add", "remove", "apply"],
+                        "enum": ["list", "add", "remove", "apply", "import", "export"],
                         "description": "Pronunciation dictionary action"
                     },
                     "term": {
@@ -341,9 +341,30 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                         "type": "string",
                         "description": "Spoken replacement or phoneme string (for add)"
                     },
+                    "note": {
+                        "type": "string",
+                        "description": "Optional note associated with the entry (for add)"
+                    },
                     "text": {
                         "type": "string",
                         "description": "Text to normalize through pronunciation dictionary (for apply)"
+                    },
+                    "format": {
+                        "type": "string",
+                        "enum": ["pls", "json"],
+                        "description": "Lexicon format for import/export (default: pls)"
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "Serialized lexicon content for import"
+                    },
+                    "replace": {
+                        "type": "boolean",
+                        "description": "Replace existing dictionary entries on import (default: false)"
+                    },
+                    "lang": {
+                        "type": "string",
+                        "description": "Language code for PLS export (default: en-US)"
                     }
                 },
                 "required": ["action"]
@@ -543,6 +564,348 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                 "required": ["manuscript_text"]
             }),
         },
+        McpTool {
+            name: "assess_reference_audio".to_string(),
+            description: "Analyze a reference voice recording for duration, sample rate, peak/RMS levels, SNR, clipping, silence, clarity rating and cloning recommendations. Mirrors POST /v1/voices/assess.".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "audio_base64": {
+                        "type": "string",
+                        "description": "Base64 or hex-encoded WAV or raw PCM16 audio"
+                    },
+                    "audio_path": {
+                        "type": "string",
+                        "description": "Local filesystem path to a WAV or raw PCM16 file"
+                    }
+                },
+                "anyOf": [
+                    { "required": ["audio_base64"] },
+                    { "required": ["audio_path"] }
+                ]
+            }),
+        },
+        McpTool {
+            name: "clean_reference_audio".to_string(),
+            description: "Clean a reference voice recording with a high-pass rumble filter, silence trim and peak normalization, returning standardized 16-bit mono WAV plus before/after metrics. Mirrors POST /v1/voices/clean.".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "audio_base64": {
+                        "type": "string",
+                        "description": "Base64 or hex-encoded WAV or raw PCM16 audio"
+                    },
+                    "audio_path": {
+                        "type": "string",
+                        "description": "Local filesystem path to a WAV or raw PCM16 file"
+                    },
+                    "high_pass_hz": {
+                        "type": "number",
+                        "description": "High-pass cutoff in Hz (0..=200, default 80)"
+                    },
+                    "trim_threshold_dbfs": {
+                        "type": "number",
+                        "description": "Silence trim threshold in dBFS (-70..=-20, default -45)"
+                    },
+                    "padding_ms": {
+                        "type": "integer",
+                        "description": "Silence padding in ms (capped at 500, default 50)"
+                    },
+                    "target_peak_dbfs": {
+                        "type": "number",
+                        "description": "Target peak level in dBFS (-12.0..=-0.1, default -1.0)"
+                    }
+                },
+                "anyOf": [
+                    { "required": ["audio_base64"] },
+                    { "required": ["audio_path"] }
+                ]
+            }),
+        },
+        McpTool {
+            name: "verify_voice".to_string(),
+            description: "Verify whether a generated test take matches a reference voice profile (or supplied reference audio) on pitch, formants and speaker embedding. Mirrors POST /v1/voices/verify.".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "test_audio_base64": {
+                        "type": "string",
+                        "description": "Base64 or hex-encoded WAV or raw PCM16 test audio"
+                    },
+                    "test_audio_path": {
+                        "type": "string",
+                        "description": "Local filesystem path to test audio"
+                    },
+                    "reference_audio_base64": {
+                        "type": "string",
+                        "description": "Base64 or hex-encoded reference audio"
+                    },
+                    "reference_audio_path": {
+                        "type": "string",
+                        "description": "Local filesystem path to reference audio"
+                    },
+                    "voice_profile_id": {
+                        "type": "string",
+                        "description": "Stored voice profile ID or name to compare against"
+                    }
+                },
+                "anyOf": [
+                    { "required": ["test_audio_base64"] },
+                    { "required": ["test_audio_path"] }
+                ]
+            }),
+        },
+        McpTool {
+            name: "compare_voice_profiles".to_string(),
+            description: "Compare two stored voice profiles and report cosine similarity, pitch/formant agreement and same-speaker verdict. Mirrors POST /v1/voices/profiles/compare.".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "profile_id_a": { "type": "string", "description": "First voice profile ID" },
+                    "profile_id_b": { "type": "string", "description": "Second voice profile ID" }
+                },
+                "required": ["profile_id_a", "profile_id_b"]
+            }),
+        },
+        McpTool {
+            name: "blend_voice_profiles".to_string(),
+            description: "Blend two stored voice profiles into a new normalized acoustic profile at a chosen interpolation weight. Mirrors POST /v1/voices/profiles/blend.".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "Display name for the blended profile (1-128 chars)" },
+                    "description": { "type": "string", "description": "Optional description" },
+                    "profile_id_a": { "type": "string", "description": "First voice profile ID" },
+                    "profile_id_b": { "type": "string", "description": "Second voice profile ID" },
+                    "weight_b": { "type": "number", "description": "Interpolation weight toward profile B (0.0-1.0, default 0.5)" }
+                },
+                "required": ["name", "profile_id_a", "profile_id_b"]
+            }),
+        },
+        McpTool {
+            name: "design_voice".to_string(),
+            description: "Design a synthetic voice profile from a natural-language description and optional director controls. Mirrors POST /v1/voices/design.".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "prompt": { "type": "string", "description": "Natural-language description of vocal qualities, age, pitch, timbre and pacing" },
+                    "name": { "type": "string", "description": "Optional profile display name" },
+                    "gender": { "type": "string", "enum": ["male", "female", "neutral"], "description": "Optional gender hint" },
+                    "language": { "type": "string", "description": "Optional BCP-47 language code" },
+                    "director": {
+                        "type": "object",
+                        "description": "Optional director controls (-1.0 to 1.0 each)",
+                        "properties": {
+                            "energy": { "type": "number" },
+                            "emotion": { "type": "number" },
+                            "pace": { "type": "number" },
+                            "intimacy": { "type": "number" },
+                            "formality": { "type": "number" }
+                        }
+                    }
+                },
+                "required": ["prompt"]
+            }),
+        },
+        McpTool {
+            name: "compose_in_character".to_string(),
+            description: "Compose a script line in the voice profile's character/persona, returning the composed text and persona used. Mirrors POST /v1/voices/{id}/compose.".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "voice_id": { "type": "string", "description": "Voice profile ID" },
+                    "prompt": { "type": "string", "description": "Prompt or script line to compose in character" },
+                    "persona": { "type": "string", "description": "Optional persona override" }
+                },
+                "required": ["voice_id"]
+            }),
+        },
+        McpTool {
+            name: "dub_script".to_string(),
+            description: "Synthesize a multi-speaker dubbing script into a single mixed timeline with gap control, per-line timing, mastering and WAV/PCM output. Mirrors POST /v1/audio/dub.".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "script": {
+                        "type": "array",
+                        "description": "Ordered script lines (max 500)",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "speaker": { "type": "string", "description": "Voice ID or cloned profile ID" },
+                                "text": { "type": "string", "description": "Line text" },
+                                "start_seconds": { "type": "number", "description": "Optional absolute start time (0..=3600)" },
+                                "speed": { "type": "number", "description": "Speed multiplier (0.25-4.0, default 1.0)" },
+                                "pitch": { "type": "number", "description": "Pitch shift in semitones (-50..50, default 0)" },
+                                "language": { "type": "string", "description": "Optional BCP-47 language or AUTO" },
+                                "instruct": { "type": "string", "description": "Optional style instruction" },
+                                "seed": { "type": "integer", "description": "Optional deterministic seed" }
+                            },
+                            "required": ["speaker", "text"]
+                        }
+                    },
+                    "gap_ms": { "type": "integer", "description": "Gap between sequential lines in ms (0-60000, default 0)" },
+                    "response_format": { "type": "string", "enum": ["wav", "pcm"], "description": "Output audio format (default wav)" },
+                    "precision": { "type": "integer", "enum": [16, 24, 32], "description": "WAV bit depth (default 16)" },
+                    "mastering": { "type": "boolean", "description": "Apply Broadcast mastering profile (default false)" },
+                    "allow_tone_match": { "type": "boolean", "description": "Allow local DSP tone-match fallback for cloned voices" }
+                },
+                "required": ["script"]
+            }),
+        },
+        McpTool {
+            name: "batch_render".to_string(),
+            description: "Render up to 200 lines as individual WAV files packaged into a stored ZIP with manifest.json and optional captions.srt. Mirrors POST /v1/audio/batch.".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "lines": {
+                        "type": "array",
+                        "description": "Lines to render (max 200)",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": { "type": "string", "description": "Optional line ID (default line-NNN)" },
+                                "voice": { "type": "string", "description": "Voice ID or cloned profile ID" },
+                                "speaker": { "type": "string", "description": "Alias for voice" },
+                                "text": { "type": "string", "description": "Line text" },
+                                "speed": { "type": "number", "description": "Speed multiplier (0.25-4.0, default 1.0)" },
+                                "pitch": { "type": "number", "description": "Pitch shift in semitones (-50..50, default 0)" },
+                                "language": { "type": "string", "description": "Optional BCP-47 language or AUTO" },
+                                "instruct": { "type": "string", "description": "Optional style instruction" },
+                                "seed": { "type": "integer", "description": "Optional deterministic seed" }
+                            },
+                            "required": ["text"]
+                        }
+                    },
+                    "default_voice": { "type": "string", "description": "Fallback voice ID for lines without one" },
+                    "gap_ms": { "type": "integer", "description": "Gap between lines in ms (0-60000, default 150)" },
+                    "include_srt": { "type": "boolean", "description": "Include captions.srt (default true)" },
+                    "zip_name": { "type": "string", "description": "Archive base name (default voxforge-batch)" },
+                    "allow_tone_match": { "type": "boolean", "description": "Allow local DSP tone-match fallback for cloned voices" },
+                    "output_path": { "type": "string", "description": "Optional path to save the ZIP archive" }
+                },
+                "required": ["lines"]
+            }),
+        },
+        McpTool {
+            name: "manage_jobs".to_string(),
+            description: "Manage longform (audiobook) job checkpoints: list, create, resume, complete a chapter, or parse a manuscript. Mirrors /v1/jobs/*.".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["list", "create", "resume", "complete", "parse"], "description": "Jobs action" },
+                    "job_id": { "type": "string", "description": "Job identifier" },
+                    "job_type": { "type": "string", "description": "Job type (e.g. audiobook)" },
+                    "title": { "type": "string", "description": "Job or manuscript title" },
+                    "chapters": {
+                        "type": "array",
+                        "description": "Chapters for action=create (max 5000)",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": { "type": "string" },
+                                "text": { "type": "string" },
+                                "voice_id": { "type": "string" },
+                                "speed": { "type": "number" }
+                            },
+                            "required": ["title", "text", "voice_id"]
+                        }
+                    },
+                    "chapter_index": { "type": "integer", "description": "Chapter index for action=complete" },
+                    "output_path": { "type": "string", "description": "Rendered chapter output path for action=complete" },
+                    "sha256": { "type": "string", "description": "Rendered chapter SHA-256 for action=complete" },
+                    "duration_ms": { "type": "integer", "description": "Rendered chapter duration in ms for action=complete" },
+                    "manuscript_text": { "type": "string", "description": "Raw manuscript for action=parse" },
+                    "default_voice": { "type": "string", "description": "Default narrator voice for action=parse" },
+                    "default_speed": { "type": "number", "description": "Default narrator speed for action=parse (0.5-2.5, default 1.0)" }
+                },
+                "required": ["action"]
+            }),
+        },
+        McpTool {
+            name: "manage_workers".to_string(),
+            description: "Manage distributed cluster worker registrations: list, register, get, delete, or heartbeat. Mirrors /v1/workers/*.".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["list", "register", "get", "delete", "heartbeat"], "description": "Workers action" },
+                    "worker_id": { "type": "string", "description": "Worker UUID (for get/delete/heartbeat; defaults to new UUID on register)" },
+                    "address": { "type": "string", "description": "Worker network address (for register)" },
+                    "capacity": { "type": "integer", "description": "Worker capacity (>=1, default 4)" },
+                    "models": { "type": "array", "items": { "type": "string" }, "description": "Models hosted by this worker (required for register)" },
+                    "hardware": { "type": "object", "description": "Hardware profile for register (see voxforge://hardware)" }
+                },
+                "required": ["action"]
+            }),
+        },
+        McpTool {
+            name: "voice_ci".to_string(),
+            description: "Capture and compare voice quality/latency baseline profiles for CI regression checks. Mirrors /v1/voice-ci/*.".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["list", "create", "compare"], "description": "Voice CI action" },
+                    "engine_id": { "type": "string", "description": "Engine ID for action=create" },
+                    "voice_id": { "type": "string", "description": "Voice ID for action=create" },
+                    "profile_id": { "type": "string", "description": "Baseline profile ID for action=compare" },
+                    "latency_threshold_pct": { "type": "number", "description": "Allowed latency regression percentage (default 20.0)" },
+                    "success_threshold": { "type": "number", "description": "Minimum success rate (default 1.0)" }
+                },
+                "required": ["action"]
+            }),
+        },
+        McpTool {
+            name: "run_ab_test".to_string(),
+            description: "Run an A/B voice/engine comparison scenario and return latency, audio duration, quality metrics and recommendation; optionally include audio. Mirrors POST /v1/qa/ab-test.".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "scenario": {
+                        "type": "object",
+                        "description": "A/B scenario object (name, text, variant_a, variant_b)",
+                        "properties": {
+                            "name": { "type": "string" },
+                            "text": { "type": "string" },
+                            "variant_a": { "type": "object" },
+                            "variant_b": { "type": "object" }
+                        },
+                        "required": ["name", "text", "variant_a", "variant_b"]
+                    },
+                    "name": { "type": "string", "description": "Scenario name (alternative to scenario object)" },
+                    "text": { "type": "string", "description": "Test text (alternative to scenario object)" },
+                    "variant_a": { "type": "object", "description": "Variant A synthesis request (alternative to scenario object)" },
+                    "variant_b": { "type": "object", "description": "Variant B synthesis request (alternative to scenario object)" },
+                    "include_audio": { "type": "boolean", "description": "Include audio_a_base64 and audio_b_base64 in response (default false)" }
+                }
+            }),
+        },
+        McpTool {
+            name: "manage_voice_identities".to_string(),
+            description: "Manage portable voice identities and their engine mappings: list, get, register, or delete. Mirrors /v1/voice-identities/*.".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["list", "get", "register", "delete"], "description": "Voice identities action" },
+                    "id": { "type": "string", "description": "Voice identity ID (for get/delete or register)" },
+                    "display_name": { "type": "string", "description": "Display name (for register)" },
+                    "quality": { "type": "string", "description": "Optional voice quality tier" },
+                    "style": { "type": "string", "description": "Optional style label" },
+                    "accent": { "type": "string", "description": "Optional accent/locale code" },
+                    "gender": { "type": "string", "enum": ["male", "female", "neutral"], "description": "Optional gender" },
+                    "engine_mappings": { "type": "array", "description": "Engine-to-voice mappings", "items": { "type": "object" } }
+                },
+                "required": ["action"]
+            }),
+        },
+        McpTool {
+            name: "list_asr_engines".to_string(),
+            description: "List registered speech-recognition engines with provider and language metadata. Mirrors GET /v1/asr/engines.".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {}
+            }),
+        },
     ]
 }
 
@@ -649,6 +1012,9 @@ mod tests {
             ("embed_watermark", &["audio_base64", "audio_path"]),
             ("verify_watermark", &["audio_base64", "audio_path"]),
             ("check_audio", &["audio_base64", "audio_path"]),
+            ("assess_reference_audio", &["audio_base64", "audio_path"]),
+            ("clean_reference_audio", &["audio_base64", "audio_path"]),
+            ("verify_voice", &["test_audio_base64", "test_audio_path"]),
         ];
         for (name, props) in cases {
             let tool = tools
@@ -672,6 +1038,65 @@ mod tests {
                     "{name} anyOf is missing {p} (advertised: {advertised:?})"
                 );
             }
+        }
+    }
+
+    /// Every REST-parity extended tool must be advertised with a unique name
+    /// and an object input schema; the total registry is 19 core + 15 extra.
+    #[test]
+    fn tool_registry_covers_extended_surface() {
+        let tools = get_mcp_tools();
+        assert_eq!(tools.len(), 34);
+        let mut names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+        names.sort_unstable();
+        let before = names.len();
+        names.dedup();
+        assert_eq!(names.len(), before, "duplicate tool names: {names:?}");
+
+        let extended = [
+            "assess_reference_audio",
+            "clean_reference_audio",
+            "verify_voice",
+            "compare_voice_profiles",
+            "blend_voice_profiles",
+            "design_voice",
+            "compose_in_character",
+            "dub_script",
+            "batch_render",
+            "manage_jobs",
+            "manage_workers",
+            "voice_ci",
+            "run_ab_test",
+            "manage_voice_identities",
+            "list_asr_engines",
+        ];
+        for name in extended {
+            let tool = tools
+                .iter()
+                .find(|t| t.name == name)
+                .unwrap_or_else(|| panic!("extended tool {name} is not registered"));
+            assert!(
+                tool.input_schema.get("type").and_then(|v| v.as_str()) == Some("object"),
+                "{name} must advertise an object input schema"
+            );
+            assert!(
+                !tool.description.trim().is_empty(),
+                "{name} must have a description"
+            );
+        }
+
+        let pron = tools
+            .iter()
+            .find(|t| t.name == "manage_pronunciation")
+            .unwrap();
+        let actions = pron.input_schema["properties"]["action"]["enum"]
+            .as_array()
+            .unwrap();
+        for needed in ["list", "add", "remove", "apply", "import", "export"] {
+            assert!(
+                actions.iter().any(|a| a.as_str() == Some(needed)),
+                "manage_pronunciation schema missing action '{needed}'"
+            );
         }
     }
 }

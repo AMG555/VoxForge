@@ -85,6 +85,8 @@ impl AppState {
             pronunciation: pronunciation.clone(),
             hardware: hardware_profile.clone(),
             worker_pool: worker_pool.clone(),
+            voice_identities: voice_identities.clone(),
+            voice_ci_store: voice_ci_store.clone(),
         });
 
         Self {

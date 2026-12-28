@@ -25,7 +25,7 @@ Description: |
   OpenAI-compatible API supporting Piper, Kokoro, Edge-TTS, OmniVoice,
   CosyVoice, and Whisper. Voice cloning requires a ready neural sidecar or
   explicit opt-in non-neural Tone Match, with broadcast DSP mastering, a
-  built-in 19-tool MCP server, and SHA-256 verified auto-updates.
+  built-in 34-tool MCP server, and SHA-256 verified auto-updates.
 Tags:
   - tts
   - speech-synthesis

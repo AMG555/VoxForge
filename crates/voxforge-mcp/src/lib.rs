@@ -9,6 +9,7 @@
 //! catalog, and DAG pipeline capabilities directly to AI agents (Cursor, Claude Desktop)
 //! via standard JSON-RPC 2.0 over standard input and output streams.
 
+pub(crate) mod extra_tools;
 pub mod protocol;
 pub mod security;
 pub mod server;

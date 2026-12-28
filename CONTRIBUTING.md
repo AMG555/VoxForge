@@ -73,7 +73,7 @@ We welcome ideas for new engines, audio processing nodes, or UI workflows!
 - `crates/voxforge-api`: Axum REST/WebSocket server, embedded Studio UI, OpenAPI, MCP HTTP bridge.
 - `crates/voxforge-audio`: DSP, mastering, watermarking, media demux/mux.
 - `crates/voxforge-catalog`: Curated model catalogue, checksum-verified downloads.
-- `crates/voxforge-mcp`: JSON-RPC 2.0 MCP server (19 tools, 4 resources, 2 prompts).
+- `crates/voxforge-mcp`: JSON-RPC 2.0 MCP server (34 tools, 4 resources, 2 prompts).
 - `crates/voxforge-cli`: Unified CLI (`serve`, `synth`, `bench`, `ab-test`, `models`, `mcp`, `update`).
 - `ui/`: React 19 + TypeScript + Tailwind Studio (embedded from `crates/voxforge-api/ui_dist/`).
 

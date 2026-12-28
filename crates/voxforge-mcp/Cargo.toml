@@ -25,6 +25,7 @@ tracing.workspace     = true
 uuid.workspace        = true
 chrono.workspace      = true
 hex.workspace         = true
+sha2.workspace        = true
 regex.workspace       = true
 thiserror.workspace   = true
 anyhow.workspace      = true

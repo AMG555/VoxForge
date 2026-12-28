@@ -19,7 +19,7 @@ const ALLOWED_INPUT_EXTENSIONS: &[&str] = &[
 ];
 
 /// Permitted file extensions for generated output files.
-const ALLOWED_OUTPUT_EXTENSIONS: &[&str] = &["wav", "pcm", "json", "srt", "vtt", "txt"];
+const ALLOWED_OUTPUT_EXTENSIONS: &[&str] = &["wav", "pcm", "json", "srt", "vtt", "txt", "zip"];
 
 /// Validate that text input does not exceed safe length.
 pub fn validate_text_length(text: &str, field_name: &str) -> Result<(), String> {
