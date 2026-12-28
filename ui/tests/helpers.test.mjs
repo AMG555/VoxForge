@@ -25,6 +25,16 @@ import {
   isInstallWorking,
 } from '../src/utils/catalogProgress.ts';
 import { parsePipelineClipboardJson } from '../src/utils/pipelineImport.ts';
+import {
+  TIMELINE_TAG_SUGGESTIONS,
+  applyCueSuggestionAtCaret,
+  cueTagSlug,
+  filterCueTagSuggestions,
+  findOpenCueTagQuery,
+  getParalinguisticTagMeta,
+  isRecognizedParalinguisticTagToken,
+  splitCueTaggedText,
+} from '../src/utils/paralinguisticTags.ts';
 
 test('isCustomVoice detects tags and known ID prefixes', () => {
   assert.equal(isCustomVoice(null), false);
@@ -292,6 +302,54 @@ test('insertTagAtSelection inserts at cursor, wraps whisper selection, and prese
   // No selection falls back cleanly to end of text
   const fallback = insertTagAtSelection('First line', '[pause:350ms]', null);
   assert.equal(fallback.text, 'First line [pause:350ms]');
+});
+
+test('paralinguistic cue query helpers complete tags at the caret', () => {
+  assert.deepEqual(findOpenCueTagQuery('Hello [w', 9), { tokenStart: 6, query: '[w' });
+  assert.equal(findOpenCueTagQuery('Hello [laugh] world', 20), null);
+  assert.equal(findOpenCueTagQuery('Hello [la world', 15)?.query, '[la world');
+
+  assert.equal(filterCueTagSuggestions('[', TIMELINE_TAG_SUGGESTIONS).length, 12);
+  assert.deepEqual(filterCueTagSuggestions('[w', TIMELINE_TAG_SUGGESTIONS), [
+    '[whisper]',
+    '[/whisper]',
+  ]);
+  assert.deepEqual(filterCueTagSuggestions('[/w', TIMELINE_TAG_SUGGESTIONS), ['[/whisper]']);
+  assert.deepEqual(filterCueTagSuggestions('[zz', TIMELINE_TAG_SUGGESTIONS), []);
+  assert.deepEqual(filterCueTagSuggestions(null, TIMELINE_TAG_SUGGESTIONS), []);
+
+  const completed = applyCueSuggestionAtCaret('Hello [la world.', '[laugh]', 9);
+  assert.equal(completed.text, 'Hello [laugh] world.');
+  assert.equal(completed.cursor, 'Hello [laugh] '.length);
+
+  const glued = applyCueSuggestionAtCaret('Hello[la', '[laugh]', 8);
+  assert.equal(glued.text, 'Hello [laugh] ');
+  assert.equal(glued.cursor, glued.text.length);
+
+  const beforePunctuation = applyCueSuggestionAtCaret('Wait [si.', '[sigh]', 8);
+  assert.equal(beforePunctuation.text, 'Wait [sigh].');
+  assert.equal(beforePunctuation.cursor, 'Wait [sigh]'.length);
+});
+
+test('cue tag recognition, highlighting, and slug helpers stay consistent', () => {
+  assert.equal(isRecognizedParalinguisticTagToken('[laugh]'), true);
+  assert.equal(isRecognizedParalinguisticTagToken('[clear  throat]'), true);
+  assert.equal(isRecognizedParalinguisticTagToken('[pause:1.2s]'), true);
+  assert.equal(isRecognizedParalinguisticTagToken('[pause:bad]'), false);
+  assert.equal(isRecognizedParalinguisticTagToken('[laughing]'), false);
+  assert.equal(isRecognizedParalinguisticTagToken('laugh'), false);
+
+  assert.deepEqual(splitCueTaggedText('Hi [laugh] there [unknown]'), [
+    { text: 'Hi ', cue: false },
+    { text: '[laugh]', cue: true },
+    { text: ' there ', cue: false },
+    { text: '[unknown]', cue: false },
+  ]);
+  assert.equal(cueTagSlug('[clear throat]'), 'clear-throat');
+  assert.equal(cueTagSlug('[/whisper]'), 'whisper-close');
+  assert.equal(cueTagSlug('[pause:350ms]'), 'pause-350ms');
+  assert.equal(getParalinguisticTagMeta('[laugh]').label, 'Laugh');
+  assert.equal(getParalinguisticTagMeta('[custom]').description, 'Custom cue tag');
 });
 
 test('tokenizeTeleprompterPrompt keeps multi-word cue tags atomic', () => {

@@ -3686,7 +3686,13 @@ def test_parse_omnivoice_segments_maps_native_tags_whisper_and_pauses():
 def test_strip_paralinguistic_tags_for_tts_keeps_unknown_brackets():
     assert (
         sidecar.strip_paralinguistic_tags_for_tts("Hello [laugh] world [sigh]!")
-        == "Hello world !"
+        == "Hello world!"
+    )
+    assert (
+        sidecar.strip_paralinguistic_tags_for_tts(
+            "Wait [breath], listen [pause:200ms]."
+        )
+        == "Wait, listen."
     )
     assert (
         sidecar.strip_paralinguistic_tags_for_tts(

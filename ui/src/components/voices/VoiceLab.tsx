@@ -110,6 +110,9 @@ import {
   tokenizeTeleprompterPrompt,
 } from '../../utils/voiceHelpers';
 import {
+  PARALINGUISTIC_TAG_LIST,
+} from '../../utils/paralinguisticTags';
+import {
   ALL_VOICE_LANGUAGES,
   ALL_VOICE_MODELS,
   deriveInstalledVoiceModels,
@@ -4370,20 +4373,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                   neuralRunning &&
                   neuralReady &&
                   (neuralBackendLabel || '').toLowerCase().includes('omnivoice');
-                const tagDefs: Array<{ tag: string; title: string; omniNative?: boolean; dspOnlyOnOmni?: boolean }> = [
-                  { tag: '[whisper]', title: 'Start whisper (or wrap selected text in [whisper]…[/whisper])', omniNative: true },
-                  { tag: '[/whisper]', title: 'End whispered span', omniNative: true },
-                  { tag: '[laugh]', title: 'Natural laughter (auto-maps to [laughter] on OmniVoice)', omniNative: true },
-                  { tag: '[sigh]', title: 'Audible exhale / sigh', omniNative: true },
-                  { tag: '[breath]', title: 'Natural breath / inhale', omniNative: true },
-                  { tag: '[sniff]', title: 'Soft sniff', omniNative: true },
-                  { tag: '[pause:350ms]', title: 'Insert 350 ms silence pause', omniNative: true },
-                  { tag: '[chuckle]', title: 'Soft chuckle (maps to [laughter] on OmniVoice)' },
-                  { tag: '[gasp]', title: 'Sharp inhale gasp (maps to [breath] on OmniVoice)' },
-                  { tag: '[cough]', title: 'Cough (DSP/non-OmniVoice engines only)', dspOnlyOnOmni: true },
-                  { tag: '[groan]', title: 'Groan (DSP/non-OmniVoice engines only)', dspOnlyOnOmni: true },
-                  { tag: '[clear throat]', title: 'Clear throat (DSP/non-OmniVoice engines only)', dspOnlyOnOmni: true },
-                ];
+                const tagDefs = PARALINGUISTIC_TAG_LIST;
                 return (
                   <div className="px-4 py-2 border-t border-line bg-ink-900/60 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-1.5">

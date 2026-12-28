@@ -6776,6 +6776,25 @@ _PARALINGUISTIC_TAGS = frozenset(
 )
 
 
+def _join_plain_pieces(pieces: List[str]) -> str:
+    """Join stripped text pieces while keeping punctuation attached to its word."""
+    out = ""
+    punctuation = frozenset(",.!?;:)]}%\u2026")
+    openers = frozenset("([{")
+    for piece in pieces:
+        cleaned = " ".join(piece.split())
+        if not cleaned:
+            continue
+        if not out:
+            out = cleaned
+            continue
+        if cleaned[0] in punctuation or out[-1] in openers:
+            out += cleaned
+        else:
+            out += " " + cleaned
+    return out.strip()
+
+
 def strip_paralinguistic_tags_for_tts(text: str) -> str:
     """Remove recognized emotion/pause/whisper markup for engines that only accept plain text.
 
@@ -6811,7 +6830,7 @@ def strip_paralinguistic_tags_for_tts(text: str) -> str:
         cursor = end
     if cursor < len(text):
         _append_text(text[cursor:])
-    return " ".join(out).strip()
+    return _join_plain_pieces(out)
 
 
 def _parse_pause_tag_ms(tag_inner: str) -> Optional[int]:

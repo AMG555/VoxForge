@@ -25,22 +25,62 @@ pub enum ParalinguisticSegment {
     Emotion(ParalinguisticTag),
 }
 
+/// Collapse whitespace and lowercase the inside of a bracketed cue token.
+fn normalize_tag_inner(raw: &str) -> String {
+    raw.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// Parse the value after `pause:` into milliseconds (clamped to 10 s).
+fn parse_pause_ms(param: &str) -> Option<u32> {
+    let param = param.trim();
+    let (num_part, unit) = if let Some(rest) = param.strip_suffix("ms") {
+        (rest.trim(), 1.0f32)
+    } else if let Some(rest) = param.strip_suffix('s') {
+        (rest.trim(), 1000.0f32)
+    } else {
+        (param, 1.0f32)
+    };
+    let value: f32 = num_part.parse().ok()?;
+    if !value.is_finite() || value < 0.0 {
+        return None;
+    }
+    Some((value * unit).round().min(10_000.0) as u32)
+}
+
+fn parse_pause_tag(tag_str: &str) -> Option<u32> {
+    let rest = tag_str.strip_prefix("pause")?.trim_start();
+    let rest = rest.strip_prefix(':')?.trim();
+    parse_pause_ms(rest)
+}
+
+fn is_recognized_tag_inner(inner: &str) -> bool {
+    matches!(inner, "whisper" | "whispered" | "/whisper" | "/whispered")
+        || parse_tag(inner).is_some()
+}
+
 /// Check if text contains any recognized paralinguistic bracket tags.
+///
+/// Matching is token-based (not substring-based), so unknown bracket tokens
+/// such as `[laughing]`, `[pause:bad]`, or `[whisperer]` are treated as
+/// literal text rather than triggering cue processing.
 pub fn has_paralinguistic_tags(input: &str) -> bool {
-    let lower = input.to_lowercase();
-    lower.contains("[laugh")
-        || lower.contains("[chuckle")
-        || lower.contains("[gasp")
-        || lower.contains("[breath")
-        || lower.contains("[sigh")
-        || lower.contains("[cough")
-        || lower.contains("[sniff")
-        || lower.contains("[groan")
-        || lower.contains("[clear throat")
-        || lower.contains("[clearthroat")
-        || lower.contains("[whisper")
-        || lower.contains("[/whisper")
-        || lower.contains("[pause:")
+    let mut cursor = 0usize;
+    while let Some(open_rel) = input[cursor..].find('[') {
+        let open = cursor + open_rel;
+        let Some(close_rel) = input[open + 1..].find(']') else {
+            break;
+        };
+        let close = open + 1 + close_rel;
+        let inner = normalize_tag_inner(&input[open + 1..close]);
+        if is_recognized_tag_inner(&inner) {
+            return true;
+        }
+        cursor = close + 1;
+    }
+    false
 }
 
 /// Apply the whisper delivery style to a span of synthesized speech.
@@ -61,18 +101,31 @@ pub fn strip_paralinguistic_tags(input: &str) -> String {
     if !has_paralinguistic_tags(input) {
         return input.trim().to_string();
     }
+    fn push_piece(out: &mut String, piece: &str) {
+        let normalized = piece.split_whitespace().collect::<Vec<_>>().join(" ");
+        if normalized.is_empty() {
+            return;
+        }
+        if !out.is_empty() {
+            let first = normalized.chars().next().unwrap_or(' ');
+            let last = out.chars().last().unwrap_or(' ');
+            let attaches_to_previous = matches!(
+                first,
+                ',' | '.' | '!' | '?' | ';' | ':' | ')' | ']' | '}' | '%' | '…'
+            );
+            let attaches_to_next = matches!(last, '(' | '[' | '{');
+            if !attaches_to_previous && !attaches_to_next && !out.ends_with(' ') {
+                out.push(' ');
+            }
+        }
+        out.push_str(&normalized);
+    }
+
     let mut out = String::with_capacity(input.len());
     for segment in parse_paralinguistic_text(input) {
         match segment {
             ParalinguisticSegment::Text(text) | ParalinguisticSegment::Whisper(text) => {
-                let trimmed = text.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                if !out.is_empty() && !out.ends_with(' ') {
-                    out.push(' ');
-                }
-                out.push_str(trimmed);
+                push_piece(&mut out, &text);
             }
             ParalinguisticSegment::Emotion(_) => {}
         }
@@ -93,6 +146,17 @@ pub fn apply_paralinguistic_effects(pcm: &mut Vec<i16>, sample_rate: u32, input:
     }
     let sr = sample_rate.clamp(8_000, 192_000);
     let segments = parse_paralinguistic_text(input);
+    // A closing-only tag (e.g. a stray `[/whisper]`) has no audible effect and
+    // must not split or replace the already-synthesized waveform.
+    let has_audible_effect = segments.iter().any(|segment| {
+        matches!(
+            segment,
+            ParalinguisticSegment::Whisper(_) | ParalinguisticSegment::Emotion(_)
+        )
+    });
+    if !has_audible_effect {
+        return false;
+    }
     let total_chars: usize = segments
         .iter()
         .filter_map(|s| match s {
@@ -139,13 +203,14 @@ pub fn apply_paralinguistic_effects(pcm: &mut Vec<i16>, sample_rate: u32, input:
         }
     }
 
-    if assembled.len() >= pcm_len / 2 {
-        crate::BrickwallLimiter::process_sr(&mut assembled, -0.5, sr);
-        *pcm = assembled;
-        true
-    } else {
-        false
+    if assembled.is_empty() && !pcm.is_empty() {
+        return false;
     }
+    if !assembled.is_empty() {
+        crate::BrickwallLimiter::process_sr(&mut assembled, -0.5, sr);
+    }
+    *pcm = assembled;
+    true
 }
 
 /// Apply an instruct-driven delivery style (e.g. `"whisper"`, `"urgent"`,
@@ -181,7 +246,7 @@ pub fn parse_paralinguistic_text(input: &str) -> Vec<ParalinguisticSegment> {
                     segments.push(text_segment(text_before, whispered));
                 }
 
-                let tag_str = input[tag_start + 1..tag_end].trim().to_lowercase();
+                let tag_str = normalize_tag_inner(&input[tag_start + 1..tag_end]);
                 match tag_str.as_str() {
                     "whisper" | "whispered" => whispered = true,
                     "/whisper" | "/whispered" => whispered = false,
@@ -234,19 +299,7 @@ fn parse_tag(tag_str: &str) -> Option<ParalinguisticTag> {
         "sniff" => Some(ParalinguisticTag::Sniff),
         "groan" => Some(ParalinguisticTag::Groan),
         "clear throat" | "clearthroat" => Some(ParalinguisticTag::ClearThroat),
-        s if s.starts_with("pause:") => {
-            let param = s.trim_start_matches("pause:").trim();
-            if let Some(ms_str) = param.strip_suffix("ms") {
-                ms_str.parse::<u32>().ok().map(ParalinguisticTag::PauseMs)
-            } else if let Some(s_str) = param.strip_suffix('s') {
-                s_str
-                    .parse::<f32>()
-                    .ok()
-                    .map(|sec| ParalinguisticTag::PauseMs((sec * 1000.0) as u32))
-            } else {
-                param.parse::<u32>().ok().map(ParalinguisticTag::PauseMs)
-            }
-        }
+        s if s.starts_with("pause") => parse_pause_tag(s).map(ParalinguisticTag::PauseMs),
         _ => None,
     }
 }
@@ -583,7 +636,23 @@ mod tests {
     fn test_strip_paralinguistic_tags_removes_known_markup_and_keeps_unknown() {
         assert_eq!(
             strip_paralinguistic_tags("Hello [laugh] world [sigh]!"),
-            "Hello world !"
+            "Hello world!"
+        );
+        assert_eq!(
+            strip_paralinguistic_tags("Wait [breath], listen [pause:200ms]."),
+            "Wait, listen."
+        );
+        assert_eq!(
+            strip_paralinguistic_tags("Hello [clear  throat] world"),
+            "Hello world"
+        );
+        assert_eq!(
+            strip_paralinguistic_tags("Hello [laughing] world"),
+            "Hello [laughing] world"
+        );
+        assert_eq!(
+            strip_paralinguistic_tags("Hello [pause:bad] world"),
+            "Hello [pause:bad] world"
         );
         assert_eq!(
             strip_paralinguistic_tags("[whisper]secret[/whisper] [pause:250ms] now"),
@@ -596,6 +665,43 @@ mod tests {
         );
         assert_eq!(strip_paralinguistic_tags("[laugh] [sigh]"), "");
         assert_eq!(strip_paralinguistic_tags("plain text"), "plain text");
+    }
+
+    #[test]
+    fn test_has_paralinguistic_tags_matches_complete_tokens_only() {
+        assert!(has_paralinguistic_tags("Wait [clear  throat] okay"));
+        assert!(has_paralinguistic_tags("Wait [pause : 1.2s] okay"));
+        assert!(has_paralinguistic_tags("[WHISPER]hi[/whisper]"));
+        // Substring lookalikes are literal text, not cue tags.
+        assert!(!has_paralinguistic_tags("Say [laughing] now"));
+        assert!(!has_paralinguistic_tags("Say [pause:bad] now"));
+        assert!(!has_paralinguistic_tags("Say [whisperer] now"));
+        assert!(!has_paralinguistic_tags("Say [route] now"));
+        assert!(!has_paralinguistic_tags("array[start]"));
+    }
+
+    #[test]
+    fn test_apply_paralinguistic_effects_handles_edge_markup() {
+        let sr = 24000u32;
+        let mut speech: Vec<i16> = (0..2400).map(|i| ((i % 200) - 100) as i16 * 40).collect();
+        let before = speech.clone();
+        assert!(!apply_paralinguistic_effects(&mut speech, sr, "[/whisper]"));
+        assert_eq!(speech, before);
+        assert!(!apply_paralinguistic_effects(&mut speech, sr, "[whisper]"));
+        assert_eq!(speech, before);
+
+        let mut tag_only = Vec::new();
+        assert!(apply_paralinguistic_effects(
+            &mut tag_only,
+            sr,
+            "[pause:100ms]"
+        ));
+        assert_eq!(tag_only.len(), 2400);
+        assert!(tag_only.iter().all(|&s| s == 0));
+
+        let mut laugh_only = Vec::new();
+        assert!(apply_paralinguistic_effects(&mut laugh_only, sr, "[laugh]"));
+        assert!(!laugh_only.is_empty());
     }
 
     #[test]

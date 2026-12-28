@@ -161,6 +161,35 @@ fn validate_speech_request(
         return Err((StatusCode::UNPROCESSABLE_ENTITY, Json(err)));
     }
 
+    // Reject prompts that contain only non-audible cue markup (e.g. a bare
+    // `[whisper]` or `[pause:0ms]`). Without this check the non-stream endpoint
+    // returns an empty 200 WAV while streaming fails mid-response with a 500;
+    // both should fail fast with the same validation error.
+    if has_paralinguistic_tags(&payload.input) {
+        let has_audible_content = parse_paralinguistic_text(&payload.input)
+            .iter()
+            .any(|segment| match segment {
+                ParalinguisticSegment::Text(text) | ParalinguisticSegment::Whisper(text) => {
+                    !text.trim().is_empty()
+                }
+                ParalinguisticSegment::Emotion(voxforge_audio::ParalinguisticTag::PauseMs(0)) => {
+                    false
+                }
+                ParalinguisticSegment::Emotion(_) => true,
+            });
+        if !has_audible_content {
+            let err = ProblemDetails {
+                problem_type: "https://voxforge.org/errors/empty-input".to_string(),
+                title: "Empty Input Text".to_string(),
+                status: StatusCode::BAD_REQUEST.as_u16(),
+                detail: "The 'input' parameter contains only cue tags with no speakable text or audible cue"
+                    .to_string(),
+                instance: "/v1/audio/speech".to_string(),
+            };
+            return Err((StatusCode::BAD_REQUEST, Json(err)));
+        }
+    }
+
     if !payload.speed.is_finite() || !(0.25..=4.0).contains(&payload.speed) {
         let err = ProblemDetails {
             problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
@@ -767,20 +796,24 @@ pub async fn synthesize_speech(
     let crossfade_ms = payload.crossfade_ms.unwrap_or(30);
 
     let start = std::time::Instant::now();
-    let mut pcm_chunks = Vec::new();
+    let tagged_input = has_paralinguistic_tags(&payload.input);
     let mut sample_rate = voice.sample_rate_hz;
     let mut channels = 1;
 
-    if has_paralinguistic_tags(&payload.input) {
+    enum GenericPart {
+        Speech(Vec<i16>),
+        Event(voxforge_audio::ParalinguisticTag),
+    }
+    let mut parts: Vec<GenericPart> = Vec::new();
+    let mut speech_sample_rate: Option<u32> = None;
+
+    if tagged_input {
         let segments = parse_paralinguistic_text(&payload.input);
         let generic_speed = effective_generic_speed(payload.speed, payload.instruct.as_deref());
         for seg in &segments {
             let (text, whispered) = match seg {
                 ParalinguisticSegment::Emotion(tag) => {
-                    let event_pcm = ParalinguisticSynthesizer::synthesize_event(*tag, sample_rate);
-                    if !event_pcm.is_empty() {
-                        pcm_chunks.push(event_pcm);
-                    }
+                    parts.push(GenericPart::Event(*tag));
                     continue;
                 }
                 ParalinguisticSegment::Text(text) => (text.as_str(), false),
@@ -838,9 +871,23 @@ pub async fn synthesize_speech(
                         voxforge_audio::apply_instruct_style(&mut pcm, chunk.sample_rate, ins);
                     }
                 }
-                sample_rate = chunk.sample_rate;
+                let target_sr = match speech_sample_rate {
+                    Some(sr) => sr,
+                    None => {
+                        speech_sample_rate = Some(chunk.sample_rate);
+                        chunk.sample_rate
+                    }
+                };
+                let pcm = if chunk.sample_rate != target_sr && !pcm.is_empty() {
+                    voxforge_audio::Resampler::resample(&pcm, chunk.sample_rate, target_sr)
+                } else {
+                    pcm
+                };
+                sample_rate = target_sr;
                 channels = chunk.channels;
-                pcm_chunks.push(pcm);
+                if !pcm.is_empty() {
+                    parts.push(GenericPart::Speech(pcm));
+                }
             }
         }
     } else {
@@ -886,26 +933,51 @@ pub async fn synthesize_speech(
                         Json(err),
                     )
                 })?;
-            sample_rate = chunk.sample_rate;
+            let target_sr = match speech_sample_rate {
+                Some(sr) => sr,
+                None => {
+                    speech_sample_rate = Some(chunk.sample_rate);
+                    chunk.sample_rate
+                }
+            };
+            let pcm = if chunk.sample_rate != target_sr && !chunk.pcm_data.is_empty() {
+                voxforge_audio::Resampler::resample(&chunk.pcm_data, chunk.sample_rate, target_sr)
+            } else {
+                chunk.pcm_data
+            };
+            sample_rate = target_sr;
             channels = chunk.channels;
-            pcm_chunks.push(chunk.pcm_data);
+            if !pcm.is_empty() {
+                parts.push(GenericPart::Speech(pcm));
+            }
         }
     }
 
-    let mut final_pcm = if pcm_chunks.len() == 1 {
-        pcm_chunks.remove(0)
-    } else if pcm_chunks.is_empty() {
-        Vec::new()
-    } else {
-        let slices: Vec<&[i16]> = pcm_chunks.iter().map(|v| v.as_slice()).collect();
-        AudioMerger::concatenate_with_equal_power_crossfade(&slices, sample_rate, crossfade_ms)
-    };
+    if let Some(sr) = speech_sample_rate {
+        sample_rate = sr;
+    }
+
+    // Stitch speech chunks with equal-power crossfades, but never fade
+    // procedural events/pauses into surrounding speech.
+    let mut final_pcm = Vec::new();
+    let mut speech_group: Vec<Vec<i16>> = Vec::new();
+    for part in parts {
+        match part {
+            GenericPart::Event(tag) => {
+                flush_speech_group(&mut speech_group, &mut final_pcm, sample_rate, crossfade_ms);
+                let event_pcm = ParalinguisticSynthesizer::synthesize_event(tag, sample_rate);
+                final_pcm.extend_from_slice(&event_pcm);
+            }
+            GenericPart::Speech(pcm) => speech_group.push(pcm),
+        }
+    }
+    flush_speech_group(&mut speech_group, &mut final_pcm, sample_rate, crossfade_ms);
 
     // The cloned-voice path consumed `instruct` inside the engine, and the
     // tagged generic path already applied per-segment style while splitting
     // whisper spans; every other engine reaching here does not consume it, so
     // apply delivery style once to keep the studio control meaningful.
-    if !has_paralinguistic_tags(&payload.input) {
+    if !tagged_input {
         if let Some(instruct) = payload.instruct.as_deref().filter(|s| !s.trim().is_empty()) {
             if !final_pcm.is_empty() {
                 voxforge_audio::apply_instruct_style(&mut final_pcm, sample_rate, instruct);
@@ -931,6 +1003,30 @@ pub async fn synthesize_speech(
         None,
     )
     .await
+}
+
+fn flush_speech_group(
+    group: &mut Vec<Vec<i16>>,
+    out: &mut Vec<i16>,
+    sample_rate: u32,
+    crossfade_ms: u32,
+) {
+    match group.len() {
+        0 => {}
+        1 => out.extend_from_slice(&group[0]),
+        _ => {
+            let merged = {
+                let slices: Vec<&[i16]> = group.iter().map(|v| v.as_slice()).collect();
+                AudioMerger::concatenate_with_equal_power_crossfade(
+                    &slices,
+                    sample_rate,
+                    crossfade_ms,
+                )
+            };
+            out.extend_from_slice(&merged);
+        }
+    }
+    group.clear();
 }
 
 fn split_text_into_chunks(text: &str, max_chunk_chars: usize) -> Vec<String> {
@@ -1395,24 +1491,14 @@ async fn stream_tagged_segments(
     payload: OpenAiSpeechRequest,
     voice: Voice,
 ) {
-    let mut sample_rate = voice.sample_rate_hz;
+    let mut stream_sample_rate: Option<u32> = None;
     let mut channels = 1u16;
+    let mut pending_events: Vec<voxforge_audio::ParalinguisticTag> = Vec::new();
 
     for seg in parse_paralinguistic_text(&payload.input) {
         let (text, whispered) = match seg {
             ParalinguisticSegment::Emotion(tag) => {
-                let event_pcm = ParalinguisticSynthesizer::synthesize_event(tag, sample_rate);
-                if !event_pcm.is_empty() {
-                    let chunk = AudioChunk {
-                        pcm_data: event_pcm,
-                        sample_rate,
-                        channels,
-                        is_final: false,
-                    };
-                    if tx.send(Ok(chunk)).await.is_err() {
-                        return;
-                    }
-                }
+                pending_events.push(tag);
                 continue;
             }
             ParalinguisticSegment::Text(text) => (text, false),
@@ -1457,8 +1543,42 @@ async fn stream_tagged_segments(
                                 );
                             }
                         }
-                        sample_rate = chunk.sample_rate;
-                        channels = chunk.channels;
+                        let target_sr = match stream_sample_rate {
+                            Some(sr) => sr,
+                            None => {
+                                let sr = chunk.sample_rate;
+                                stream_sample_rate = Some(sr);
+                                channels = chunk.channels;
+                                // Leading cues were buffered until the engine
+                                // revealed its real output rate.
+                                for tag in pending_events.drain(..) {
+                                    let event_pcm =
+                                        ParalinguisticSynthesizer::synthesize_event(tag, sr);
+                                    if event_pcm.is_empty() {
+                                        continue;
+                                    }
+                                    let event_chunk = AudioChunk {
+                                        pcm_data: event_pcm,
+                                        sample_rate: sr,
+                                        channels,
+                                        is_final: false,
+                                    };
+                                    if tx.send(Ok(event_chunk)).await.is_err() {
+                                        return;
+                                    }
+                                }
+                                sr
+                            }
+                        };
+                        if chunk.sample_rate != target_sr && !chunk.pcm_data.is_empty() {
+                            chunk.pcm_data = voxforge_audio::Resampler::resample(
+                                &chunk.pcm_data,
+                                chunk.sample_rate,
+                                target_sr,
+                            );
+                        }
+                        chunk.sample_rate = target_sr;
+                        chunk.channels = channels;
                         if tx.send(Ok(chunk)).await.is_err() {
                             return;
                         }
@@ -1468,6 +1588,25 @@ async fn stream_tagged_segments(
                         return;
                     }
                 }
+            }
+        }
+    }
+
+    if !pending_events.is_empty() {
+        let sr = stream_sample_rate.unwrap_or(voice.sample_rate_hz);
+        for tag in pending_events {
+            let event_pcm = ParalinguisticSynthesizer::synthesize_event(tag, sr);
+            if event_pcm.is_empty() {
+                continue;
+            }
+            let event_chunk = AudioChunk {
+                pcm_data: event_pcm,
+                sample_rate: sr,
+                channels,
+                is_final: false,
+            };
+            if tx.send(Ok(event_chunk)).await.is_err() {
+                return;
             }
         }
     }
@@ -1732,6 +1871,46 @@ mod tests {
         assert_eq!(req.mastering, Some(true));
         assert_eq!(req.mastering_profile.as_deref(), Some("intimate"));
         assert!(validate_speech_request(&req).is_ok());
+    }
+
+    #[test]
+    fn test_validate_speech_request_rejects_non_audible_cue_only_input() {
+        for bad_input in [
+            "[whisper]",
+            "[/whisper]",
+            "[whisper][/whisper]",
+            "[pause:0ms]",
+        ] {
+            let req = parse_request(json!({
+                "model": "edge-tts",
+                "input": bad_input,
+                "voice": "en-US-AriaNeural"
+            }));
+            let (status, body) =
+                validate_speech_request(&req).expect_err("non-audible cue-only input must fail");
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(
+                body.0.problem_type,
+                "https://voxforge.org/errors/empty-input"
+            );
+        }
+        for ok_input in [
+            "[pause:100ms]",
+            "[laugh]",
+            "[whisper]hi[/whisper]",
+            "[whisper][pause:100ms]",
+            "Say [laughing] now",
+        ] {
+            let req = parse_request(json!({
+                "model": "edge-tts",
+                "input": ok_input,
+                "voice": "en-US-AriaNeural"
+            }));
+            assert!(
+                validate_speech_request(&req).is_ok(),
+                "input should be accepted: {ok_input}"
+            );
+        }
     }
 
     #[test]

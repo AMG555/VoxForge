@@ -98,7 +98,18 @@ import {
   TimelineClipData,
   TimelineTrackData,
 } from '../../services/timelineStorage';
-import { PARALINGUISTIC_TAG_CHIPS, TIMELINE_TAG_SUGGESTIONS } from '../../utils/paralinguisticTags';
+import {
+  PARALINGUISTIC_TAG_CHIPS,
+  TIMELINE_TAG_SUGGESTIONS,
+  applyCueSuggestionAtCaret,
+  filterCueTagSuggestions,
+  findOpenCueTagQuery,
+} from '../../utils/paralinguisticTags';
+import {
+  CueTaggedText,
+  TimelineCueChipRow,
+  TimelineTagSuggestions,
+} from './TimelineCueControls';
 import {
   StudioAudioDeck,
   StudioFader,
@@ -144,6 +155,45 @@ function findCurrentClip(
     if (clip) return { track, clip };
   }
   return null;
+}
+
+/** Current caret/selection for an input, falling back to the last known range. */
+function readInputSelection(
+  el: HTMLInputElement | null,
+  stored: { start: number; end: number } | null,
+  textLength: number
+): { start: number; end: number } {
+  const clamp = (value: number) => Math.max(0, Math.min(textLength, value));
+  if (el) {
+    if (el.selectionStart !== null && el.selectionEnd !== null) {
+      return { start: clamp(el.selectionStart), end: clamp(el.selectionEnd) };
+    }
+  }
+  if (stored) {
+    return { start: clamp(stored.start), end: clamp(stored.end) };
+  }
+  return { start: textLength, end: textLength };
+}
+
+/**
+ * Complete an open `[` cue query when the caret sits in one; otherwise insert
+ * the chip tag at the current selection with clean spacing.
+ */
+function applyTimelineTag(
+  text: string,
+  tag: string,
+  selection: { start: number; end: number } | null
+): { text: string; cursor: number } {
+  const start = selection
+    ? Math.max(0, Math.min(text.length, Math.min(selection.start, selection.end)))
+    : text.length;
+  const end = selection
+    ? Math.max(start, Math.min(text.length, Math.max(selection.start, selection.end)))
+    : text.length;
+  if (start === end && findOpenCueTagQuery(text, start)) {
+    return applyCueSuggestionAtCaret(text, tag, start);
+  }
+  return insertTagAtSelection(text, tag, { start, end });
 }
 
 function audioBufferToWav(buffer: AudioBuffer): Blob {
@@ -284,6 +334,17 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   );
   const [newClipText, setNewClipText] = useState<string>('');
   const [tagMenuDismissed, setTagMenuDismissed] = useState<boolean>(false);
+  const [addSelection, setAddSelection] = useState<{ start: number; end: number }>({
+    start: 0,
+    end: 0,
+  });
+  const [addTagActiveIndex, setAddTagActiveIndex] = useState<number>(0);
+  const [editSelection, setEditSelection] = useState<{ start: number; end: number }>({
+    start: 0,
+    end: 0,
+  });
+  const [editTagMenuDismissed, setEditTagMenuDismissed] = useState<boolean>(false);
+  const [editTagActiveIndex, setEditTagActiveIndex] = useState<number>(0);
   const [clipWaveforms, setClipWaveforms] = useState<Record<string, number[]>>({});
   const clipWaveformsRef = useRef<Record<string, number[]>>(clipWaveforms);
   clipWaveformsRef.current = clipWaveforms;
@@ -1547,7 +1608,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       auditionTokenRef.current += 1;
       stopClipAudio();
     }
-    if (editingClip?.fromTrackId === track.id) setEditingClip(null);
+    if (editingClip?.fromTrackId === track.id) closeClipEditor();
     dispatch(deleteTrack(track.id));
     setConfirmDeleteTrackId(null);
   };
@@ -1579,7 +1640,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     dispatch(addClip({ trackId: targetTrack.id, clip }));
     setNewClipText('');
     addSelectionRef.current = { start: 0, end: 0 };
+    setAddSelection({ start: 0, end: 0 });
     setTagMenuDismissed(false);
+    setAddTagActiveIndex(0);
   };
 
   const handleDeleteClip = (trackId: string, clipId: string) => {
@@ -1588,9 +1651,41 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       auditionTokenRef.current += 1;
       stopClipAudio();
     }
-    if (editingClip?.clipId === clipId) setEditingClip(null);
+    if (editingClip?.clipId === clipId) closeClipEditor();
     dispatch(deleteClip({ trackId, clipId }));
     setTimelineStatus({ text: 'Clip deleted — Ctrl+Z restores it with cached audio.' });
+  };
+
+  const closeClipEditor = () => {
+    editSelectionRef.current = null;
+    setEditingClip(null);
+    setEditTagMenuDismissed(false);
+    setEditTagActiveIndex(0);
+  };
+
+  const openClipEditor = (trackId: string, clip: TimelineClipData) => {
+    const cursor = clip.text.length;
+    editSelectionRef.current = { start: cursor, end: cursor };
+    setEditSelection({ start: cursor, end: cursor });
+    setEditTagMenuDismissed(false);
+    setEditTagActiveIndex(0);
+    setEditingClip({
+      fromTrackId: trackId,
+      toTrackId: trackId,
+      clipId: clip.id,
+      text: clip.text,
+      startSec: String(clip.startSec),
+      speed: String(clip.speed ?? 1.0),
+    });
+    window.requestAnimationFrame(() => {
+      const input = editInputRef.current;
+      if (!input) return;
+      input.focus();
+      const end = input.value.length;
+      input.setSelectionRange(end, end);
+      editSelectionRef.current = { start: end, end };
+      setEditSelection({ start: end, end });
+    });
   };
 
   const handleSaveClipEdit = () => {
@@ -1639,7 +1734,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         speed: nextSpeed,
       })
     );
-    setEditingClip(null);
+    closeClipEditor();
   };
 
   const isClipSourceAvailable = useCallback((clip: TimelineClipData): boolean => {
@@ -2044,32 +2139,73 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     return pan < 0 ? `L${Math.round(Math.abs(pan) * 100)}` : `R${Math.round(pan * 100)}`;
   };
 
-  const openTagMatch = !tagMenuDismissed ? /(?:^|\s)(\[[^\]]*)$/.exec(newClipText) : null;
-  const timelineTagQuery = openTagMatch ? openTagMatch[1].toLowerCase() : null;
-  const timelineTagSuggestions =
-    timelineTagQuery !== null
-      ? TIMELINE_TAG_SUGGESTIONS.filter((tag) => tag.toLowerCase().startsWith(timelineTagQuery))
-      : [];
+  const addSelectionCollapsed = addSelection.start === addSelection.end;
+  const openCueQuery =
+    !tagMenuDismissed && addSelectionCollapsed
+      ? findOpenCueTagQuery(newClipText, addSelection.start)
+      : null;
+  const timelineTagSuggestions = openCueQuery
+    ? filterCueTagSuggestions(openCueQuery.query, TIMELINE_TAG_SUGGESTIONS)
+    : [];
+  const addTagMenuKey = openCueQuery ? `${openCueQuery.tokenStart}:${openCueQuery.query}` : '';
+  const activeAddTagIndex =
+    timelineTagSuggestions.length > 0
+      ? Math.max(0, Math.min(timelineTagSuggestions.length - 1, addTagActiveIndex))
+      : 0;
 
-  const applyTimelineTagSuggestion = (tag: string) => {
-    setNewClipText((prev) => {
-      const match = /(?:^|\s)(\[[^\]]*)$/.exec(prev);
-      if (!match) return insertTagAtSelection(prev, tag, addSelectionRef.current).text;
-      const tokenStart = match.index + (match[0].length - match[1].length);
-      return `${prev.slice(0, tokenStart)}${tag} `;
-    });
-    setTagMenuDismissed(true);
+  useEffect(() => {
+    setAddTagActiveIndex(0);
+  }, [addTagMenuKey]);
+
+  const editSelectionCollapsed = editSelection.start === editSelection.end;
+  const openEditCueQuery =
+    editingClip && !editTagMenuDismissed && editSelectionCollapsed
+      ? findOpenCueTagQuery(editingClip.text, editSelection.start)
+      : null;
+  const editTagSuggestions = openEditCueQuery
+    ? filterCueTagSuggestions(openEditCueQuery.query, TIMELINE_TAG_SUGGESTIONS)
+    : [];
+  const editTagMenuKey = openEditCueQuery
+    ? `${openEditCueQuery.tokenStart}:${openEditCueQuery.query}`
+    : '';
+  const activeEditTagIndex =
+    editTagSuggestions.length > 0
+      ? Math.max(0, Math.min(editTagSuggestions.length - 1, editTagActiveIndex))
+      : 0;
+
+  useEffect(() => {
+    setEditTagActiveIndex(0);
+  }, [editTagMenuKey]);
+
+  const syncAddSelection = (next: { start: number; end: number }) => {
+    addSelectionRef.current = next;
+    setAddSelection(next);
   };
 
-  const handleInsertTagIntoAdd = (tag: string) => {
+  const syncEditSelection = (next: { start: number; end: number }) => {
+    editSelectionRef.current = next;
+    setEditSelection(next);
+  };
+
+  const getCurrentAddSelection = () => {
     const el = addInputRef.current;
-    const sel =
-      el && document.activeElement === el
-        ? { start: el.selectionStart ?? newClipText.length, end: el.selectionEnd ?? newClipText.length }
-        : addSelectionRef.current;
-    const { text: nextText, cursor } = insertTagAtSelection(newClipText, tag, sel);
-    addSelectionRef.current = { start: cursor, end: cursor };
+    const active = el && document.activeElement === el ? el : null;
+    return readInputSelection(active, addSelectionRef.current, newClipText.length);
+  };
+
+  const getCurrentEditSelection = () => {
+    if (!editingClip) return { start: 0, end: 0 };
+    const el = editInputRef.current;
+    const active = el && document.activeElement === el ? el : null;
+    return readInputSelection(active, editSelectionRef.current, editingClip.text.length);
+  };
+
+  const applyTimelineTagSuggestion = (tag: string) => {
+    const sel = getCurrentAddSelection();
+    const { text: nextText, cursor } = applyTimelineTag(newClipText, tag, sel);
+    syncAddSelection({ start: cursor, end: cursor });
     setNewClipText(nextText);
+    setTagMenuDismissed(true);
     window.requestAnimationFrame(() => {
       const target = addInputRef.current;
       if (!target) return;
@@ -2078,25 +2214,123 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     });
   };
 
-  const handleInsertTagIntoEdit = (tag: string) => {
+  const handleInsertTagIntoAdd = (tag: string) => {
+    const sel = getCurrentAddSelection();
+    const { text: nextText, cursor } = applyTimelineTag(newClipText, tag, sel);
+    syncAddSelection({ start: cursor, end: cursor });
+    setNewClipText(nextText);
+    setTagMenuDismissed(true);
+    window.requestAnimationFrame(() => {
+      const target = addInputRef.current;
+      if (!target) return;
+      target.focus();
+      target.setSelectionRange(cursor, cursor);
+    });
+  };
+
+  const applyEditTagSuggestion = (tag: string) => {
     if (!editingClip) return;
-    const el = editInputRef.current;
-    const sel =
-      el && document.activeElement === el
-        ? {
-            start: el.selectionStart ?? editingClip.text.length,
-            end: el.selectionEnd ?? editingClip.text.length,
-          }
-        : editSelectionRef.current;
-    const { text: nextText, cursor } = insertTagAtSelection(editingClip.text, tag, sel);
-    editSelectionRef.current = { start: cursor, end: cursor };
+    const sel = getCurrentEditSelection();
+    const { text: nextText, cursor } = applyTimelineTag(editingClip.text, tag, sel);
+    syncEditSelection({ start: cursor, end: cursor });
     setEditingClip({ ...editingClip, text: nextText });
+    setEditTagMenuDismissed(true);
     window.requestAnimationFrame(() => {
       const target = editInputRef.current;
       if (!target) return;
       target.focus();
       target.setSelectionRange(cursor, cursor);
     });
+  };
+
+  const handleInsertTagIntoEdit = (tag: string) => {
+    if (!editingClip) return;
+    const sel = getCurrentEditSelection();
+    const { text: nextText, cursor } = applyTimelineTag(editingClip.text, tag, sel);
+    syncEditSelection({ start: cursor, end: cursor });
+    setEditingClip({ ...editingClip, text: nextText });
+    setEditTagMenuDismissed(true);
+    window.requestAnimationFrame(() => {
+      const target = editInputRef.current;
+      if (!target) return;
+      target.focus();
+      target.setSelectionRange(cursor, cursor);
+    });
+  };
+
+  const handleAddInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    const total = timelineTagSuggestions.length;
+    if (total > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setAddTagActiveIndex((activeAddTagIndex + 1) % total);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setAddTagActiveIndex((activeAddTagIndex - 1 + total) % total);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setTagMenuDismissed(true);
+        return;
+      }
+      if (e.key === 'Tab' && !e.shiftKey) {
+        e.preventDefault();
+        const picked = timelineTagSuggestions[activeAddTagIndex];
+        if (picked) applyTimelineTagSuggestion(picked);
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const picked = timelineTagSuggestions[activeAddTagIndex];
+        if (picked) applyTimelineTagSuggestion(picked);
+        return;
+      }
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleAddClip(activeTrackId);
+    }
+  };
+
+  const handleEditInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    const total = editTagSuggestions.length;
+    if (total > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setEditTagActiveIndex((activeEditTagIndex + 1) % total);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setEditTagActiveIndex((activeEditTagIndex - 1 + total) % total);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setEditTagMenuDismissed(true);
+        return;
+      }
+      if (e.key === 'Tab' && !e.shiftKey) {
+        e.preventDefault();
+        const picked = editTagSuggestions[activeEditTagIndex];
+        if (picked) applyEditTagSuggestion(picked);
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const picked = editTagSuggestions[activeEditTagIndex];
+        if (picked) applyEditTagSuggestion(picked);
+        return;
+      }
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleSaveClipEdit();
+    }
+    if (e.key === 'Escape') closeClipEditor();
   };
 
   const renderStageLabel = !renderProgress
@@ -2127,7 +2361,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       if (editingClip) {
         if (e.key === 'Escape') {
           e.preventDefault();
-          setEditingClip(null);
+          closeClipEditor();
         }
         return;
       }
@@ -2616,85 +2850,68 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
             <input
               ref={addInputRef}
               type="text"
+              role="combobox"
               aria-label="Dialogue line to add"
               aria-autocomplete="list"
+              aria-haspopup="listbox"
               aria-expanded={timelineTagSuggestions.length > 0}
               aria-controls="timeline-tag-suggestions"
+              aria-activedescendant={
+                timelineTagSuggestions.length > 0
+                  ? `timeline-tag-suggestions-option-${activeAddTagIndex}`
+                  : undefined
+              }
               data-testid="timeline-clip-input"
               value={newClipText}
               onChange={(e) => {
                 setNewClipText(e.target.value);
                 setTagMenuDismissed(false);
-                addSelectionRef.current = {
+                syncAddSelection({
                   start: e.target.selectionStart ?? e.target.value.length,
                   end: e.target.selectionEnd ?? e.target.value.length,
-                };
+                });
               }}
               onSelect={(e) => {
-                addSelectionRef.current = {
-                  start: e.currentTarget.selectionStart ?? e.currentTarget.value.length,
-                  end: e.currentTarget.selectionEnd ?? e.currentTarget.value.length,
-                };
+                syncAddSelection(
+                  readInputSelection(e.currentTarget, null, e.currentTarget.value.length)
+                );
+              }}
+              onKeyUp={(e) => {
+                syncAddSelection(
+                  readInputSelection(e.currentTarget, null, e.currentTarget.value.length)
+                );
+              }}
+              onClick={(e) => {
+                syncAddSelection(
+                  readInputSelection(e.currentTarget, null, e.currentTarget.value.length)
+                );
               }}
               onBlur={(e) => {
-                addSelectionRef.current = {
-                  start: e.currentTarget.selectionStart ?? e.currentTarget.value.length,
-                  end: e.currentTarget.selectionEnd ?? e.currentTarget.value.length,
-                };
+                addSelectionRef.current = readInputSelection(
+                  e.currentTarget,
+                  null,
+                  e.currentTarget.value.length
+                );
+                setAddSelection(addSelectionRef.current);
+                setTagMenuDismissed(true);
               }}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape' && timelineTagSuggestions.length > 0) {
-                  e.preventDefault();
-                  setTagMenuDismissed(true);
-                  return;
-                }
-                if (e.key === 'Tab' && !e.shiftKey && timelineTagSuggestions.length > 0) {
-                  e.preventDefault();
-                  applyTimelineTagSuggestion(timelineTagSuggestions[0]);
-                  return;
-                }
-                if (e.key === 'Enter') {
-                  if (timelineTagSuggestions.length > 0) {
-                    e.preventDefault();
-                    applyTimelineTagSuggestion(timelineTagSuggestions[0]);
-                    return;
-                  }
-                  handleAddClip(activeTrackId);
-                }
-              }}
+              onKeyDown={handleAddInputKeyDown}
               placeholder={
                 isSimpleMode
-                  ? 'Type a line for the selected character…'
-                  : 'Type dialogue line… click a tag below or type [ for cues'
+                  ? 'Type a line… click a Cue chip or type [ for emotion tags'
+                  : 'Type dialogue line… click a Cue chip or type [ for emotion tags'
               }
               className="vf-input w-full h-8 px-3 text-xs select-text"
             />
             {timelineTagSuggestions.length > 0 && (
-              <div
+              <TimelineTagSuggestions
                 id="timeline-tag-suggestions"
-                role="listbox"
-                aria-label="Paralinguistic tag suggestions"
-                data-testid="timeline-tag-suggestions"
-                className="absolute left-0 top-full mt-1 w-56 rounded-md bg-surface border border-line-strong shadow-elev2 p-1 z-40 space-y-0.5"
-              >
-                <div className="px-2 py-1 text-2xs font-mono text-content-muted">
-                  Insert tag · Tab or click
-                </div>
-                {timelineTagSuggestions.map((tag) => (
-                  <button
-                    key={tag}
-                    type="button"
-                    role="option"
-                    aria-selected={false}
-                    data-testid={`timeline-tag-${tag.replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase()}`}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => applyTimelineTagSuggestion(tag)}
-                    className="w-full text-left px-2 py-1.5 rounded text-2xs font-mono text-content-secondary hover:text-content hover:bg-elevated"
-                  >
-                    {tag}
-                  </button>
-                ))}
-              </div>
+                testId="timeline-tag-suggestions"
+                suggestions={timelineTagSuggestions}
+                activeIndex={activeAddTagIndex}
+                onActiveIndexChange={setAddTagActiveIndex}
+                onPick={applyTimelineTagSuggestion}
+              />
             )}
           </div>
 
@@ -2728,23 +2945,12 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          {!isSimpleMode && (
-            <div className="flex flex-wrap items-center gap-1">
-              <span className="text-2xs font-mono text-content-muted mr-1">Cue:</span>
-              {PARALINGUISTIC_TAG_CHIPS.map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => handleInsertTagIntoAdd(tag)}
-                  className="px-1.5 py-0.5 rounded bg-surface border border-line hover:border-line-strong text-2xs font-mono text-content-secondary hover:text-content transition-colors"
-                  title={`Insert ${tag} at cursor`}
-                >
-                  {tag}
-                </button>
-              ))}
-            </div>
-          )}
+          <TimelineCueChipRow
+            onInsert={handleInsertTagIntoAdd}
+            label="Cues"
+            ariaLabel={`Insert emotion or delivery cue at cursor (${PARALINGUISTIC_TAG_CHIPS.length} supported; select text and click [whisper] to wrap)`}
+            testIdPrefix="timeline-chip"
+          />
 
           <div
             className="hidden lg:flex items-center gap-1.5 ml-auto text-2xs font-mono text-content-muted"
@@ -2815,31 +3021,71 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               size="sm"
               className="w-36"
             />
-            <input
-              ref={editInputRef}
-              type="text"
-              aria-label="Edit clip dialogue"
-              value={editingClip.text}
-              onChange={(e) => {
-                setEditingClip({ ...editingClip, text: e.target.value });
-                editSelectionRef.current = {
-                  start: e.target.selectionStart ?? e.target.value.length,
-                  end: e.target.selectionEnd ?? e.target.value.length,
-                };
-              }}
-              onSelect={(e) => {
-                editSelectionRef.current = {
-                  start: e.currentTarget.selectionStart ?? e.currentTarget.value.length,
-                  end: e.currentTarget.selectionEnd ?? e.currentTarget.value.length,
-                };
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleSaveClipEdit();
-                if (e.key === 'Escape') setEditingClip(null);
-              }}
-              placeholder="Clip dialogue"
-              className="vf-input flex-1 basis-56 min-w-[200px] h-8 px-2.5 text-xs select-text"
-            />
+            <div className="relative flex-1 basis-56 min-w-[200px]">
+              <input
+                ref={editInputRef}
+                type="text"
+                role="combobox"
+                aria-label="Edit clip dialogue"
+                aria-autocomplete="list"
+                aria-haspopup="listbox"
+                aria-expanded={editTagSuggestions.length > 0}
+                aria-controls="timeline-edit-tag-suggestions"
+                aria-activedescendant={
+                  editTagSuggestions.length > 0
+                    ? `timeline-edit-tag-suggestions-option-${activeEditTagIndex}`
+                    : undefined
+                }
+                data-testid="timeline-edit-clip-input"
+                value={editingClip.text}
+                onChange={(e) => {
+                  setEditingClip({ ...editingClip, text: e.target.value });
+                  setEditTagMenuDismissed(false);
+                  syncEditSelection({
+                    start: e.target.selectionStart ?? e.target.value.length,
+                    end: e.target.selectionEnd ?? e.target.value.length,
+                  });
+                }}
+                onSelect={(e) => {
+                  syncEditSelection(
+                    readInputSelection(e.currentTarget, null, e.currentTarget.value.length)
+                  );
+                }}
+                onKeyUp={(e) => {
+                  syncEditSelection(
+                    readInputSelection(e.currentTarget, null, e.currentTarget.value.length)
+                  );
+                }}
+                onClick={(e) => {
+                  syncEditSelection(
+                    readInputSelection(e.currentTarget, null, e.currentTarget.value.length)
+                  );
+                }}
+                onBlur={(e) => {
+                  const next = readInputSelection(
+                    e.currentTarget,
+                    null,
+                    e.currentTarget.value.length
+                  );
+                  editSelectionRef.current = next;
+                  setEditSelection(next);
+                  setEditTagMenuDismissed(true);
+                }}
+                onKeyDown={handleEditInputKeyDown}
+                placeholder="Clip dialogue — type [ for emotion cues"
+                className="vf-input w-full h-8 px-2.5 text-xs select-text"
+              />
+              {editTagSuggestions.length > 0 && (
+                <TimelineTagSuggestions
+                  id="timeline-edit-tag-suggestions"
+                  testId="timeline-edit-tag-suggestions"
+                  suggestions={editTagSuggestions}
+                  activeIndex={activeEditTagIndex}
+                  onActiveIndexChange={setEditTagActiveIndex}
+                  onPick={applyEditTagSuggestion}
+                />
+              )}
+            </div>
             {!isSimpleMode && (
               <>
                 <label className="flex items-center gap-1.5 text-2xs font-mono text-content-muted whitespace-nowrap shrink-0">
@@ -2882,7 +3128,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               </button>
               <button
                 type="button"
-                onClick={() => setEditingClip(null)}
+                onClick={closeClipEditor}
                 aria-label="Cancel clip edit"
                 className="vf-btn h-8 px-2.5 text-2xs"
               >
@@ -2891,22 +3137,12 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               </button>
             </div>
           </div>
-          {!isSimpleMode && (
-            <div className="flex flex-wrap items-center gap-1">
-              <span className="text-2xs font-mono text-content-muted mr-1">Insert at cursor:</span>
-              {PARALINGUISTIC_TAG_CHIPS.map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => handleInsertTagIntoEdit(tag)}
-                  className="px-1.5 py-0.5 rounded bg-well border border-line hover:border-line-strong text-2xs font-mono text-content-secondary hover:text-content transition-colors"
-                >
-                  {tag}
-                </button>
-              ))}
-            </div>
-          )}
+          <TimelineCueChipRow
+            onInsert={handleInsertTagIntoEdit}
+            label="Insert at cursor"
+            ariaLabel="Insert emotion or delivery cue into the clip being edited"
+            testIdPrefix="timeline-edit-chip"
+          />
         </div>
       )}
 
@@ -3453,14 +3689,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                                   onPointerDown={(e) => e.stopPropagation()}
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setEditingClip({
-                                      fromTrackId: track.id,
-                                      toTrackId: track.id,
-                                      clipId: clip.id,
-                                      text: clip.text,
-                                      startSec: String(clip.startSec),
-                                      speed: String(clip.speed ?? 1.0),
-                                    });
+                                    openClipEditor(track.id, clip);
                                   }}
                                   aria-label={`Edit clip ${clip.id}`}
                                   className="p-0.5 rounded text-content-muted hover:text-content transition-colors"
@@ -3518,15 +3747,17 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                               </svg>
                             ) : (
                               <p className="text-2xs text-content-secondary line-clamp-2 leading-tight">
-                                {clip.text}
+                                <CueTaggedText text={clip.text} />
                               </p>
                             )}
 
                             <div className="flex items-center justify-between text-2xs font-mono gap-1.5">
                               <span className="truncate text-content-muted">
-                                {peaks
-                                  ? clip.text
-                                  : voiceById.get(clip.voiceId)?.name || 'Voice'}
+                                {peaks ? (
+                                  <CueTaggedText text={clip.text} />
+                                ) : (
+                                  voiceById.get(clip.voiceId)?.name || 'Voice'
+                                )}
                               </span>
                               <span
                                 className={`inline-flex items-center gap-1 shrink-0 ${
@@ -3651,18 +3882,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                 type="button"
                 role="menuitem"
                 className={itemClass}
-                onClick={() =>
-                  closeAnd(() =>
-                    setEditingClip({
-                      fromTrackId: menuTrack.id,
-                      toTrackId: menuTrack.id,
-                      clipId: menuClip.id,
-                      text: menuClip.text,
-                      startSec: String(menuClip.startSec),
-                      speed: String(menuClip.speed ?? 1.0),
-                    })
-                  )
-                }
+                onClick={() => closeAnd(() => openClipEditor(menuTrack.id, menuClip))}
               >
                 <span className="flex items-center gap-2">
                   <Edit3 className="w-3.5 h-3.5" /> Edit line…
