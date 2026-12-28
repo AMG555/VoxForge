@@ -26,7 +26,7 @@ export interface GenerationProgressProps {
 
 /**
  * Shared, prominent generation progress panel used by Dubbing, Audiobooks, and
- * the Stories & Podcasts timeline. Exposes a real ARIA progressbar with a
+ * the Story Timeline. Exposes a real ARIA progressbar with a
  * monotonic percent, stage text, count, elapsed time, and optional cancel.
  */
 export const GenerationProgress: React.FC<GenerationProgressProps> = ({

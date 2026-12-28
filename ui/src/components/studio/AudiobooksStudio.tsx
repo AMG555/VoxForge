@@ -23,6 +23,11 @@ import type {
   Voice,
 } from '../../types';
 import { api, isAbortError } from '../../services/api';
+import {
+  loadRenderedAudio,
+  renderedAudioFingerprint,
+  saveRenderedAudio,
+} from '../../services/renderedAudioCache';
 import { getEngineDisplayName } from '../../services/engineMetadata';
 import { useAppSelector } from '../../store';
 import { ScreenHeader } from '../common/ScreenHeader';
@@ -159,6 +164,7 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
   const audioUrlsRef = useRef<Record<number, string>>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const audioByIndexRef = useRef<Record<number, RenderedChapterAudio>>({});
+  const hydrateTokenRef = useRef<number>(0);
   const bookRef = useRef<ParsedBook | null>(null);
   const anyRendering = renderingIndex !== null;
 
@@ -193,6 +199,7 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
   );
 
   const revokeAllAudioUrls = useCallback(() => {
+    hydrateTokenRef.current += 1;
     for (const url of Object.values(audioUrlsRef.current)) {
       URL.revokeObjectURL(url);
     }
@@ -203,6 +210,7 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
 
   useEffect(
     () => () => {
+      hydrateTokenRef.current += 1;
       parseAbortRef.current?.abort();
       renderAbortRef.current?.abort();
       for (const url of Object.values(audioUrlsRef.current)) {
@@ -320,6 +328,7 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
       };
       setBook(parsedBook);
       setManifest(result.manifest ?? null);
+      void hydrateBookAudioFromCache(parsedBook);
       setNotice(
         `Parsed ${parsedBook.totalChapters} chapter${parsedBook.totalChapters === 1 ? '' : 's'} · ${parsedBook.totalWords.toLocaleString()} words.${isSimpleMode ? '' : ` Checkpoint registered as ${jobId}.`}`
       );
@@ -357,6 +366,78 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
     [voices, defaultVoiceId, resolveModelForVoice]
   );
 
+  const chapterCacheKey = useCallback(
+    async (params: { text: string; voiceId: string; speed: number; model?: string }) => {
+      const fingerprint = await renderedAudioFingerprint({
+        kind: 'audiobook-chapter',
+        text: params.text,
+        voice: params.voiceId,
+        model: params.model ?? null,
+        speed: params.speed,
+      });
+      return `audiobook:${fingerprint}`;
+    },
+    []
+  );
+
+  const hydrateBookAudioFromCache = useCallback(
+    async (targetBook: ParsedBook) => {
+      const token = ++hydrateTokenRef.current;
+      const restored: Array<{ chapter: ManuscriptChapter; audio: RenderedChapterAudio }> = [];
+      for (const chapter of targetBook.chapters) {
+        if (token !== hydrateTokenRef.current) return;
+        const voiceId = chapter.voice_id || defaultVoiceId;
+        if (!voiceId || !chapter.text.trim()) continue;
+        const speed = chapter.speed ?? defaultSpeed;
+        const key = await chapterCacheKey({
+          text: chapter.text,
+          voiceId,
+          speed,
+          model: resolveModelForVoice(voiceId),
+        });
+        const cached = await loadRenderedAudio(key);
+        if (!cached) continue;
+        const meta = (cached.meta || {}) as {
+          durationMs?: number;
+          sha256?: string;
+          warnings?: string[];
+        };
+        let durationMs = typeof meta.durationMs === 'number' ? meta.durationMs : null;
+        let sha256 = typeof meta.sha256 === 'string' ? meta.sha256 : '';
+        if (durationMs === null || !sha256) {
+          const buffer = await cached.blob.arrayBuffer();
+          if (durationMs === null) durationMs = parseWavDurationMs(buffer) ?? 0;
+          if (!sha256) sha256 = await sha256Hex(buffer);
+        }
+        const numbered = String(chapter.index + 1).padStart(3, '0');
+        const filename = `${safeFilenamePart(targetBook.title)}-chapter-${numbered}.wav`;
+        const url = URL.createObjectURL(cached.blob);
+        restored.push({
+          chapter,
+          audio: { blob: cached.blob, url, filename, durationMs, sha256 },
+        });
+      }
+      if (token !== hydrateTokenRef.current) {
+        restored.forEach(({ audio }) => URL.revokeObjectURL(audio.url));
+        return 0;
+      }
+      if (restored.length === 0) return 0;
+      const next = { ...audioByIndexRef.current };
+      restored.forEach(({ chapter, audio }) => {
+        if (next[chapter.index]?.url) URL.revokeObjectURL(next[chapter.index].url);
+        if (audioUrlsRef.current[chapter.index]) {
+          URL.revokeObjectURL(audioUrlsRef.current[chapter.index]);
+        }
+        next[chapter.index] = audio;
+        audioUrlsRef.current[chapter.index] = audio.url;
+      });
+      audioByIndexRef.current = next;
+      setAudioByIndex(next);
+      return restored.length;
+    },
+    [chapterCacheKey, defaultSpeed, defaultVoiceId, resolveModelForVoice]
+  );
+
   const renderOneChapter = async (
     chapter: ManuscriptChapter,
     controller: AbortController,
@@ -368,19 +449,54 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
     if (!voiceId) throw new Error('No narrator voice is selected.');
     if (!chapter.text.trim()) throw new Error(`Chapter ${chapter.index + 1} has no text to render.`);
 
-    const { blob, metadata } = await api.synthesizeDirectWithMeta({
-      input: chapter.text,
-      voice: voiceId,
-      model: resolveModelForVoice(voiceId),
-      speed: chapter.speed ?? defaultSpeed,
-      signal: controller.signal,
+    const speed = chapter.speed ?? defaultSpeed;
+    const model = resolveModelForVoice(voiceId);
+    const cacheKey = await chapterCacheKey({
+      text: chapter.text,
+      voiceId,
+      speed,
+      model,
     });
     if (controller.signal.aborted) return;
 
+    let blob: Blob | null = null;
+    let warningsText = '';
+    let cachedDurationMs: number | null = null;
+    let cachedSha256 = '';
+    const cached = await loadRenderedAudio(cacheKey);
+    if (controller.signal.aborted) return;
+    if (cached) {
+      blob = cached.blob;
+      const meta = (cached.meta || {}) as {
+        durationMs?: number;
+        sha256?: string;
+        warnings?: string[];
+      };
+      warningsText = Array.isArray(meta.warnings) ? meta.warnings.join(' ') : '';
+      cachedDurationMs = typeof meta.durationMs === 'number' ? meta.durationMs : null;
+      cachedSha256 = typeof meta.sha256 === 'string' ? meta.sha256 : '';
+    } else {
+      const result = await api.synthesizeDirectWithMeta({
+        input: chapter.text,
+        voice: voiceId,
+        model,
+        speed,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      blob = result.blob;
+      const warnings =
+        result.metadata.warnings && result.metadata.warnings.length > 0
+          ? result.metadata.warnings.join(' ')
+          : '';
+      warningsText = warnings;
+    }
+    if (!blob) return;
+
     onStage?.('saving');
     const buffer = await blob.arrayBuffer();
-    const sha256 = await sha256Hex(buffer);
-    const durationMs = parseWavDurationMs(buffer) ?? 0;
+    const sha256 = cachedSha256 || (await sha256Hex(buffer));
+    const durationMs = cachedDurationMs ?? parseWavDurationMs(buffer) ?? 0;
     const numbered = String(chapter.index + 1).padStart(3, '0');
     const filename = `${safeFilenamePart(currentBook.title)}-chapter-${numbered}.wav`;
     const outputPath = `voxforge-audiobooks/${currentBook.jobId}/chapter-${numbered}.wav`;
@@ -394,9 +510,15 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
     audioByIndexRef.current = { ...audioByIndexRef.current, [chapter.index]: nextAudio };
     setAudioByIndex(audioByIndexRef.current);
 
-    const warnings = metadata.warnings && metadata.warnings.length > 0 ? metadata.warnings.join(' ') : '';
-    if (warnings) {
-      setNotice(`Chapter ${chapter.index + 1}: ${warnings}`);
+    if (warningsText) {
+      setNotice(`Chapter ${chapter.index + 1}: ${warningsText}`);
+    }
+    if (!cached) {
+      await saveRenderedAudio(cacheKey, blob, {
+        durationMs,
+        sha256,
+        warnings: warningsText ? [warningsText] : [],
+      });
     }
 
     try {
@@ -573,10 +695,11 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
       setTitle(m.title);
       if (m.chapters[0]?.voice_id) setDefaultVoiceId(m.chapters[0].voice_id);
       if (typeof m.chapters[0]?.speed === 'number') setDefaultSpeed(m.chapters[0].speed);
+      void hydrateBookAudioFromCache(parsedBook);
       setNotice(
         response.is_finished
-          ? `Checkpoint "${m.title}" is complete on the server. Audio files from earlier sessions are not stored by the server; re-render to export again.`
-          : `Resumed "${m.title}" from checkpoint — ${m.completed_chapters}/${m.total_chapters} chapters already completed, ${response.remaining_indices.length} remaining.`
+          ? `Checkpoint "${m.title}" is complete on the server. Chapters cached in this browser are restored automatically; any chapter without local audio can be re-rendered to export again.`
+          : `Resumed "${m.title}" from checkpoint — ${m.completed_chapters}/${m.total_chapters} chapters already completed, ${response.remaining_indices.length} remaining. Cached chapters restore locally; uncached chapters can be re-rendered.`
       );
     } catch (err: unknown) {
       setCheckpointsError(

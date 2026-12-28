@@ -64,6 +64,11 @@ import {
 } from '../../services/workflowStorage';
 import { api, isAbortError } from '../../services/api';
 import {
+  loadRenderedAudio,
+  renderedAudioFingerprint,
+  saveRenderedAudio,
+} from '../../services/renderedAudioCache';
+import {
   assertSupportedNodeTypes,
   buildImportedWorkflow,
   makeLocalId,
@@ -81,6 +86,63 @@ interface PipelineCanvasProps {
    * when navigation may proceed (after asking to save dirty edits).
    */
   onLeaveGuardChange?: (guard: (() => boolean) | null) => void;
+}
+
+const PIPELINE_CACHE_PREFIX = 'pipeline:';
+
+/** Strip disabled nodes by bridging direct edges across bypassed steps. */
+function buildExecutablePipeline(workflow: StoredWorkflow): {
+  activeNodes: PipelineNode[];
+  activeEdges: StoredWorkflow['edges'];
+  disabledNodes: PipelineNode[];
+} {
+  const activeNodes = workflow.nodes.filter((n) => !n.disabled);
+  const disabledNodes = workflow.nodes.filter((n) => n.disabled);
+  const activeIds = new Set(activeNodes.map((n) => n.id));
+  const disabledIds = new Set(disabledNodes.map((n) => n.id));
+  let bridgedEdges = workflow.edges.map((e) => ({ ...e }));
+  for (const dId of disabledIds) {
+    const incoming = bridgedEdges.filter((e) => e.to_node === dId);
+    const outgoing = bridgedEdges.filter((e) => e.from_node === dId);
+    const remaining = bridgedEdges.filter((e) => e.from_node !== dId && e.to_node !== dId);
+    incoming.forEach((inc) => {
+      outgoing.forEach((out) => {
+        if (inc.from_node !== out.to_node) {
+          remaining.push({
+            id: `${inc.id}-${out.id}`,
+            from_node: inc.from_node,
+            to_node: out.to_node,
+          });
+        }
+      });
+    });
+    bridgedEdges = remaining;
+  }
+  const activeEdges = bridgedEdges.filter(
+    (e) => activeIds.has(e.from_node) && activeIds.has(e.to_node)
+  );
+  return { activeNodes, activeEdges, disabledNodes };
+}
+
+/** Execution-relevant slice of a workflow: ignores node positions and UI metadata. */
+function pipelineCachePayload(workflow: StoredWorkflow, inputAudioBase64: string | null): unknown {
+  return {
+    kind: 'pipeline',
+    nodes: workflow.nodes
+      .filter((n) => !n.disabled)
+      .map((n) => ({
+        id: n.id,
+        name: n.name,
+        node_type: n.node_type,
+        params: n.params ?? {},
+      })),
+    edges: workflow.edges
+      .map((e) => ({ from_node: e.from_node, to_node: e.to_node }))
+      .sort((a, b) =>
+        `${a.from_node}->${a.to_node}`.localeCompare(`${b.from_node}->${b.to_node}`)
+      ),
+    input_audio_base64: inputAudioBase64 || null,
+  };
 }
 
 const NODE_TEMPLATES = [
@@ -763,6 +825,61 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       if (audioUrl) URL.revokeObjectURL(audioUrl);
     };
   }, [audioUrl]);
+
+  // Restore a previously rendered master when reopening an unchanged workflow.
+  useEffect(() => {
+    if (isRunning || audioUrl) return;
+    const { activeNodes, activeEdges } = buildExecutablePipeline(pipeline);
+    if (activeNodes.length === 0) return;
+    let cancelled = false;
+    const restore = async () => {
+      const normalized: StoredWorkflow = {
+        ...pipeline,
+        nodes: activeNodes,
+        edges: activeEdges,
+      };
+      const key = `${PIPELINE_CACHE_PREFIX}${await renderedAudioFingerprint(
+        pipelineCachePayload(normalized, inputAudioBase64)
+      )}`;
+      const cached = await loadRenderedAudio(key);
+      if (cancelled || !cached) return;
+      const meta = cached.meta || {};
+      const cachedStages = Array.isArray(meta.stages)
+        ? (meta.stages as Array<{ node_id?: string; latency_ms?: number }>)
+        : [];
+      const cachedLatency = new Map<string, number>();
+      cachedStages.forEach((stage) => {
+        if (
+          typeof stage?.node_id === 'string' &&
+          typeof stage?.latency_ms === 'number' &&
+          Number.isFinite(stage.latency_ms)
+        ) {
+          cachedLatency.set(stage.node_id, stage.latency_ms);
+        }
+      });
+      const states: Record<string, NodeExecutionState> = {};
+      activeNodes.forEach((node) => {
+        const latency = cachedLatency.get(node.id);
+        states[node.id] = {
+          status: 'success',
+          ...(typeof latency === 'number' ? { latencyMs: latency } : {}),
+          message: 'Loaded from saved render',
+        };
+      });
+      const order = Array.isArray(meta.order)
+        ? (meta.order as string[]).filter((id) => activeNodes.some((n) => n.id === id))
+        : activeNodes.map((n) => n.id);
+      setExecutionStates(states);
+      setExecutionOrder(order);
+      setExecutionTotalMs(typeof meta.totalMs === 'number' ? meta.totalMs : 0);
+      setShowExecutionDrawer(true);
+      setAudioUrl(URL.createObjectURL(cached.blob));
+    };
+    void restore();
+    return () => {
+      cancelled = true;
+    };
+  }, [pipeline, inputAudioBase64, isRunning, audioUrl]);
 
   useEffect(() => {
     return () => {
@@ -2204,8 +2321,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         return null;
       });
 
-      const activeNodes = pipeline.nodes.filter((n) => !n.disabled);
-      const disabledNodes = pipeline.nodes.filter((n) => n.disabled);
+      const { activeNodes, activeEdges, disabledNodes } = buildExecutablePipeline(pipeline);
       const activeIds = new Set(activeNodes.map((n) => n.id));
 
       if (activeNodes.length === 0) {
@@ -2221,30 +2337,6 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         initStates[n.id] = { status: 'bypassed', message: 'Node bypassed' };
       });
       setExecutionStates(initStates);
-
-      // Build executable graph excluding disabled nodes (bridging direct edges across bypassed steps)
-      const disabledIds = new Set(disabledNodes.map((n) => n.id));
-      let bridgedEdges = pipeline.edges.map((e) => ({ ...e }));
-      for (const dId of disabledIds) {
-        const incoming = bridgedEdges.filter((e) => e.to_node === dId);
-        const outgoing = bridgedEdges.filter((e) => e.from_node === dId);
-        const remaining = bridgedEdges.filter((e) => e.from_node !== dId && e.to_node !== dId);
-        incoming.forEach((inc) => {
-          outgoing.forEach((out) => {
-            if (inc.from_node !== out.to_node) {
-              remaining.push({
-                id: `${inc.id}-${out.id}`,
-                from_node: inc.from_node,
-                to_node: out.to_node,
-              });
-            }
-          });
-        });
-        bridgedEdges = remaining;
-      }
-      const activeEdges = bridgedEdges.filter(
-        (e) => activeIds.has(e.from_node) && activeIds.has(e.to_node)
-      );
 
       // Compute topological ordering for active nodes so animation follows true DAG flow
       const inDegree = new Map<string, number>();
@@ -2297,6 +2389,55 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         nodes: activeNodes,
         edges: activeEdges,
       };
+      const cacheKey = `${PIPELINE_CACHE_PREFIX}${await renderedAudioFingerprint(
+        pipelineCachePayload(executablePipeline, inputAudioBase64)
+      )}`;
+
+      // Reuse the stored master render when the executable graph and input audio
+      // are unchanged; editing the graph produces a new key so old renders stay
+      // available when the user undoes back.
+      const cachedRender = await loadRenderedAudio(cacheKey);
+      if (controller.signal.aborted) return;
+      if (cachedRender) {
+        const cachedMeta = cachedRender.meta || {};
+        const cachedTotalMs =
+          typeof cachedMeta.totalMs === 'number' ? cachedMeta.totalMs : 0;
+        const cachedOrder = Array.isArray(cachedMeta.order)
+          ? (cachedMeta.order as string[]).filter((id) => activeIds.has(id))
+          : sortedActiveNodes.map((n) => n.id);
+        const cachedStages = Array.isArray(cachedMeta.stages)
+          ? (cachedMeta.stages as Array<{ node_id?: string; latency_ms?: number }>)
+          : [];
+        const cachedLatency = new Map<string, number>();
+        cachedStages.forEach((stage) => {
+          if (
+            typeof stage?.node_id === 'string' &&
+            typeof stage?.latency_ms === 'number' &&
+            Number.isFinite(stage.latency_ms)
+          ) {
+            cachedLatency.set(stage.node_id, stage.latency_ms);
+          }
+        });
+        setExecutionOrder([
+          ...cachedOrder,
+          ...sortedActiveNodes.map((n) => n.id).filter((id) => !cachedOrder.includes(id)),
+        ]);
+        setExecutionTotalMs(cachedTotalMs);
+        const cachedStates: Record<string, NodeExecutionState> = { ...initStates };
+        sortedActiveNodes.forEach((node) => {
+          const latency = cachedLatency.get(node.id);
+          cachedStates[node.id] = {
+            status: 'success',
+            ...(typeof latency === 'number' ? { latencyMs: latency } : {}),
+            message: 'Loaded from saved render',
+          };
+        });
+        setExecutionStates(cachedStates);
+        const url = URL.createObjectURL(cachedRender.blob);
+        setAudioUrl(url);
+        showToast('Loaded saved pipeline render — no nodes were re-executed.', 'info');
+        return;
+      }
 
       const { blob, telemetry } = await api.executePipeline(executablePipeline, {
         inputAudioBase64: inputAudioBase64 || undefined,
@@ -2335,6 +2476,11 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
 
       const url = URL.createObjectURL(blob);
       setAudioUrl(url);
+      await saveRenderedAudio(cacheKey, blob, {
+        totalMs,
+        order: orderedIds,
+        stages: telemetry?.stages ?? [],
+      });
       showToast(`Pipeline executed successfully in ${totalMs}ms!`, 'info');
     } catch (err: any) {
       if (isAbortError(err)) {

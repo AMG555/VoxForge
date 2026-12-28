@@ -16,6 +16,11 @@ import {
 } from 'lucide-react';
 import type { DubResponse, Voice } from '../../types';
 import { api, isAbortError } from '../../services/api';
+import {
+  loadRenderedAudio,
+  renderedAudioFingerprint,
+  saveRenderedAudio,
+} from '../../services/renderedAudioCache';
 import { getEngineBackendDisplayName, getEngineDisplayName } from '../../services/engineMetadata';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { setUiMode } from '../../store/uiSlice';
@@ -183,6 +188,11 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
   const [elapsedSecs, setElapsedSecs] = useState<number>(0);
   const abortRef = useRef<AbortController | null>(null);
   const resultUrlRef = useRef<string | null>(null);
+  const resultRef = useRef<DubResultState | null>(null);
+
+  useEffect(() => {
+    resultRef.current = result;
+  }, [result]);
 
   const parsedLines = useMemo(() => parseDubbingScript(rawScript), [rawScript]);
   const speakers = useMemo(() => {
@@ -270,6 +280,90 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
     });
   }, [parsedLines, resolvedVoiceId, findVoice]);
 
+  const buildDubRequest = useCallback(() => {
+    const speakerIndex = new Map<string, number>();
+    speakers.forEach((speaker, idx) => speakerIndex.set(speaker, idx));
+    return {
+      script: parsedLines.map((line, idx) => ({
+        speaker: resolvedVoiceId(line.speaker, speakerIndex.get(line.speaker) ?? idx),
+        text: line.text,
+        ...(line.startSeconds !== undefined ? { start_seconds: line.startSeconds } : {}),
+        speed,
+        pitch,
+      })),
+      gap_ms: Math.max(0, Math.min(60_000, Math.round(Number(gapMs) || 0))),
+      response_format: 'wav' as const,
+      mastering,
+      allow_tone_match: allowToneMatch,
+    };
+  }, [parsedLines, speakers, resolvedVoiceId, gapMs, mastering, speed, pitch, allowToneMatch]);
+
+  const restoreCachedDub = useCallback(
+    async (key: string): Promise<DubResultState | null> => {
+      const cached = await loadRenderedAudio(key);
+      if (!cached) return null;
+      const meta = (cached.meta || {}) as {
+        response?: DubResponse;
+        roleSpeakers?: string[];
+        texts?: string[];
+      };
+      if (!meta.response || !Array.isArray(meta.response.lines)) return null;
+      const response: DubResponse = { ...meta.response, audio_base64: '' };
+      const roleSpeakers = Array.isArray(meta.roleSpeakers)
+        ? meta.roleSpeakers
+        : parsedLines.map((line) => line.speaker);
+      const texts = Array.isArray(meta.texts)
+        ? meta.texts
+        : parsedLines.map((line) => line.text);
+      const url = URL.createObjectURL(cached.blob);
+      if (resultUrlRef.current) URL.revokeObjectURL(resultUrlRef.current);
+      resultUrlRef.current = url;
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      return {
+        url,
+        blob: cached.blob,
+        filename: `voxforge-dub-${stamp}.wav`,
+        response,
+        cues: dubCuesFromResult(response.lines, texts, roleSpeakers),
+        roleSpeakers,
+        texts,
+      };
+    },
+    [parsedLines]
+  );
+
+  // Restore the saved dub output when the restored draft matches a cached render.
+  useEffect(() => {
+    if (resultRef.current || isRendering) return;
+    if (parsedLines.length === 0 || tooManyLines || lineTooLong) return;
+    let cancelled = false;
+    const restore = async () => {
+      const request = buildDubRequest();
+      const key = `dub:${await renderedAudioFingerprint({ kind: 'dub', ...request })}`;
+      const restored = await restoreCachedDub(key);
+      if (cancelled || !restored || resultRef.current) {
+        if (restored && (cancelled || resultRef.current)) URL.revokeObjectURL(restored.url);
+        return;
+      }
+      resultRef.current = restored;
+      setResult(restored);
+      setNotice('Restored saved dub render — no lines were re-synthesized.');
+    };
+    void restore().catch((err: unknown) => {
+      console.warn('Could not restore cached dub render:', err);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    buildDubRequest,
+    restoreCachedDub,
+    parsedLines.length,
+    tooManyLines,
+    lineTooLong,
+    isRendering,
+  ]);
+
   const executeRender = async () => {
     if (isRendering) return;
     if (parsedLines.length === 0) {
@@ -302,22 +396,23 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
     const controller = new AbortController();
     abortRef.current = controller;
     try {
-      const speakerIndex = new Map<string, number>();
-      speakers.forEach((speaker, idx) => speakerIndex.set(speaker, idx));
+      const request = buildDubRequest();
+      const cacheKey = `dub:${await renderedAudioFingerprint({ kind: 'dub', ...request })}`;
+
+      const cachedResult = await restoreCachedDub(cacheKey);
+      if (controller.signal.aborted) {
+        if (cachedResult) URL.revokeObjectURL(cachedResult.url);
+        return;
+      }
+      if (cachedResult) {
+        resultRef.current = cachedResult;
+        setResult(cachedResult);
+        setNotice('Loaded saved dub render — no lines were re-synthesized.');
+        return;
+      }
+
       const response = await api.dubScriptStream(
-        {
-          script: parsedLines.map((line, idx) => ({
-            speaker: resolvedVoiceId(line.speaker, speakerIndex.get(line.speaker) ?? idx),
-            text: line.text,
-            ...(line.startSeconds !== undefined ? { start_seconds: line.startSeconds } : {}),
-            speed,
-            pitch,
-          })),
-          gap_ms: Math.max(0, Math.min(60_000, Math.round(Number(gapMs) || 0))),
-          response_format: 'wav',
-          mastering,
-          allow_tone_match: allowToneMatch,
-        },
+        request,
         {
           signal: controller.signal,
           onProgress: (event) => {
@@ -344,12 +439,19 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
       const url = URL.createObjectURL(blob);
       resultUrlRef.current = url;
       const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      setResult({
+      const nextResult: DubResultState = {
         url,
         blob,
         filename: `voxforge-dub-${stamp}.wav`,
         response,
         cues,
+        roleSpeakers,
+        texts,
+      };
+      resultRef.current = nextResult;
+      setResult(nextResult);
+      await saveRenderedAudio(cacheKey, blob, {
+        response: { ...response, audio_base64: '' },
         roleSpeakers,
         texts,
       });
@@ -429,10 +531,10 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
                 type="button"
                 onClick={() => onNavigate('timeline')}
                 className="vf-btn h-8 text-xs"
-                title="Open the multi-track Stories & Podcasts editor"
+                title="Open the multi-track Story Timeline editor"
               >
                 <Layers className="w-3.5 h-3.5 text-content-muted" />
-                <span className="hidden sm:inline">Open Stories &amp; Podcasts</span>
+                <span className="hidden sm:inline">Open Story Timeline</span>
               </button>
             )}
             <button
@@ -466,7 +568,7 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
               <span className="text-content font-medium">Audio-only dubbing.</span>{' '}
               VoxForge renders the mixed dialogue WAV and SRT timing track. Video upload and video
               muxing are not available in this build — bring the WAV + SRT into your video editor
-              or use the Stories &amp; Podcasts timeline for scene-level arrangement.
+              or use the Story Timeline for scene-level arrangement.
             </p>
           </div>
 

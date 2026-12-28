@@ -1,15 +1,22 @@
-import { createSlice, PayloadAction } from '@reduxjs/toolkit';
+import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import {
   autoArrangeDialogue,
-  TimelineClipData,
-  TimelineProjectSnapshot,
-  TimelineTrackData,
-} from '../services/timelineStorage';
+  hasUnpinnedOverlap,
+  resolveAutoSequence,
+  type TimelineClipData,
+  type TimelineProjectSnapshot,
+  type TimelineTrackData,
+} from '../services/timelineStorage.ts';
 
 export interface TimelineState extends TimelineProjectSnapshot {
   hydrated: boolean;
   isMasterDirty: boolean;
+  selectedClipId: string | null;
+  historyPast: TimelineProjectSnapshot[];
+  historyFuture: TimelineProjectSnapshot[];
 }
+
+const HISTORY_LIMIT = 50;
 
 const initialState: TimelineState = {
   version: 1,
@@ -21,7 +28,55 @@ const initialState: TimelineState = {
   tracks: [],
   hydrated: false,
   isMasterDirty: true,
+  selectedClipId: null,
+  historyPast: [],
+  historyFuture: [],
 };
+
+function projectSnapshot(state: TimelineState): TimelineProjectSnapshot {
+  return {
+    version: 1,
+    projectName: state.projectName,
+    zoomPxPerSec: state.zoomPxPerSec,
+    autoSequence: state.autoSequence,
+    gapSec: state.gapSec,
+    activeTrackId: state.activeTrackId,
+    tracks: state.tracks.map((track) => ({
+      ...track,
+      clips: track.clips.map((clip) => ({ ...clip })),
+    })),
+  };
+}
+
+function pushHistory(state: TimelineState) {
+  state.historyPast.push(projectSnapshot(state));
+  if (state.historyPast.length > HISTORY_LIMIT) {
+    state.historyPast.splice(0, state.historyPast.length - HISTORY_LIMIT);
+  }
+  state.historyFuture = [];
+}
+
+function applySnapshot(state: TimelineState, snapshot: TimelineProjectSnapshot) {
+  state.projectName = snapshot.projectName;
+  state.zoomPxPerSec = snapshot.zoomPxPerSec;
+  state.autoSequence = snapshot.autoSequence;
+  state.gapSec = snapshot.gapSec;
+  state.tracks = snapshot.tracks.map((track) => ({
+    ...track,
+    clips: track.clips.map((clip) => ({ ...clip })),
+  }));
+  state.activeTrackId =
+    snapshot.activeTrackId && state.tracks.some((t) => t.id === snapshot.activeTrackId)
+      ? snapshot.activeTrackId
+      : state.tracks[0]?.id || '';
+  if (
+    state.selectedClipId &&
+    !state.tracks.some((t) => t.clips.some((c) => c.id === state.selectedClipId))
+  ) {
+    state.selectedClipId = null;
+  }
+  state.isMasterDirty = true;
+}
 
 const timelineSlice = createSlice({
   name: 'timeline',
@@ -29,17 +84,24 @@ const timelineSlice = createSlice({
   reducers: {
     hydrateTimeline(state, action: PayloadAction<TimelineProjectSnapshot>) {
       const p = action.payload;
+      const tracks =
+        p.autoSequence && hasUnpinnedOverlap(p.tracks)
+          ? resolveAutoSequence(p.tracks, p.gapSec)
+          : p.tracks;
       state.projectName = p.projectName;
       state.zoomPxPerSec = p.zoomPxPerSec;
       state.autoSequence = p.autoSequence;
       state.gapSec = p.gapSec;
-      state.tracks = p.tracks;
+      state.tracks = tracks;
       state.activeTrackId =
-        p.activeTrackId && p.tracks.some((t) => t.id === p.activeTrackId)
+        p.activeTrackId && state.tracks.some((t) => t.id === p.activeTrackId)
           ? p.activeTrackId
-          : p.tracks[0]?.id || '';
+          : state.tracks[0]?.id || '';
       state.hydrated = true;
       state.isMasterDirty = true;
+      state.selectedClipId = null;
+      state.historyPast = [];
+      state.historyFuture = [];
     },
     setProjectName(state, action: PayloadAction<string>) {
       state.projectName = action.payload.slice(0, 80);
@@ -59,7 +121,11 @@ const timelineSlice = createSlice({
     setMasterDirty(state, action: PayloadAction<boolean>) {
       state.isMasterDirty = action.payload;
     },
+    selectClip(state, action: PayloadAction<string | null>) {
+      state.selectedClipId = action.payload;
+    },
     addTrack(state, action: PayloadAction<TimelineTrackData>) {
+      pushHistory(state);
       state.tracks.push(action.payload);
       state.activeTrackId = action.payload.id;
       state.isMasterDirty = true;
@@ -74,6 +140,7 @@ const timelineSlice = createSlice({
     ) {
       const track = state.tracks.find((t) => t.id === action.payload.trackId);
       if (!track) return;
+      pushHistory(state);
       Object.assign(track, action.payload.patch);
       if (action.payload.invalidateClips && action.payload.patch.voiceId !== undefined) {
         for (const clip of track.clips) {
@@ -86,16 +153,26 @@ const timelineSlice = createSlice({
       state.isMasterDirty = true;
     },
     deleteTrack(state, action: PayloadAction<string>) {
+      if (!state.tracks.some((t) => t.id === action.payload)) return;
+      pushHistory(state);
       state.tracks = state.tracks.filter((t) => t.id !== action.payload);
       if (state.activeTrackId === action.payload) {
         state.activeTrackId = state.tracks[0]?.id || '';
+      }
+      if (
+        state.selectedClipId &&
+        !state.tracks.some((t) => t.clips.some((c) => c.id === state.selectedClipId))
+      ) {
+        state.selectedClipId = null;
       }
       state.isMasterDirty = true;
     },
     addClip(state, action: PayloadAction<{ trackId: string; clip: TimelineClipData }>) {
       const track = state.tracks.find((t) => t.id === action.payload.trackId);
       if (!track) return;
+      pushHistory(state);
       track.clips.push(action.payload.clip);
+      state.selectedClipId = action.payload.clip.id;
       state.isMasterDirty = true;
     },
     updateClip(
@@ -107,9 +184,10 @@ const timelineSlice = createSlice({
         text?: string;
         startSec?: number;
         speed?: number;
+        pinStart?: boolean;
       }>
     ) {
-      const { fromTrackId, toTrackId, clipId, text, startSec, speed } = action.payload;
+      const { fromTrackId, toTrackId, clipId, text, startSec, speed, pinStart } = action.payload;
       const fromTrack = state.tracks.find((t) => t.id === fromTrackId);
       if (!fromTrack) return;
       const clipIdx = fromTrack.clips.findIndex((c) => c.id === clipId);
@@ -124,9 +202,23 @@ const timelineSlice = createSlice({
       const textChanged = text !== undefined && text !== clip.text;
       const speedChanged = speed !== undefined && Math.abs(speed - (clip.speed ?? 1.0)) > 1e-3;
       const voiceChanged = targetTrack.id !== fromTrack.id && targetTrack.voiceId !== clip.voiceId;
+      const startChanged =
+        startSec !== undefined && Math.abs(Math.round(startSec * 10) / 10 - clip.startSec) > 1e-4;
+      const willChange =
+        textChanged ||
+        speedChanged ||
+        startChanged ||
+        movedTrack ||
+        Boolean(pinStart);
+      if (!willChange) return;
+
+      pushHistory(state);
 
       if (text !== undefined) clip.text = text;
-      if (startSec !== undefined) clip.startSec = Math.max(0, Math.round(startSec * 10) / 10);
+      if (startSec !== undefined) {
+        clip.startSec = Math.max(0, Math.round(startSec * 10) / 10);
+      }
+      if (startChanged || pinStart) clip.pinnedStart = true;
       if (speed !== undefined) clip.speed = Math.max(0.5, Math.min(2.0, speed));
 
       if (textChanged || speedChanged || voiceChanged) {
@@ -149,7 +241,11 @@ const timelineSlice = createSlice({
       const track = state.tracks.find((t) => t.id === action.payload.trackId);
       const clip = track?.clips.find((c) => c.id === action.payload.clipId);
       if (!clip) return;
+      // Record a single undo step when a clip first becomes manually pinned;
+      // subsequent pointermove updates during the same drag stay coalesced.
+      if (!clip.pinnedStart) pushHistory(state);
       clip.startSec = Math.max(0, Math.round(action.payload.startSec * 10) / 10);
+      clip.pinnedStart = true;
       state.isMasterDirty = true;
     },
     markClipRendered(
@@ -164,10 +260,19 @@ const timelineSlice = createSlice({
       const track = state.tracks.find((t) => t.id === action.payload.trackId);
       const clip = track?.clips.find((c) => c.id === action.payload.clipId);
       if (!clip) return;
+      // Render completion is metadata, not a user edit: don't pollute undo
+      // history with one entry per rendered clip during Render all / Master.
       clip.durationSec = Math.max(0.3, Math.round(action.payload.durationSec * 10) / 10);
       clip.isSynthesized = true;
       clip.audioRev = (clip.audioRev ?? 0) + 1;
       if (action.payload.backend) clip.backend = action.payload.backend;
+      // Real synthesized duration often differs from the estimate. If that
+      // growth made two automatically placed clips collide, resolve it while
+      // leaving manually placed clips and any overlap they create untouched.
+      if (state.autoSequence && hasUnpinnedOverlap(state.tracks)) {
+        state.tracks = resolveAutoSequence(state.tracks, state.gapSec);
+      }
+      state.isMasterDirty = true;
     },
     clearClipRenderedFlag(state, action: PayloadAction<{ trackId: string; clipId: string }>) {
       const track = state.tracks.find((t) => t.id === action.payload.trackId);
@@ -178,19 +283,27 @@ const timelineSlice = createSlice({
     },
     deleteClip(state, action: PayloadAction<{ trackId: string; clipId: string }>) {
       const track = state.tracks.find((t) => t.id === action.payload.trackId);
-      if (!track) return;
+      if (!track || !track.clips.some((c) => c.id === action.payload.clipId)) return;
+      pushHistory(state);
       track.clips = track.clips.filter((c) => c.id !== action.payload.clipId);
+      if (state.selectedClipId === action.payload.clipId) state.selectedClipId = null;
       state.isMasterDirty = true;
     },
     autoArrangeAllTracks(state, action: PayloadAction<{ gapSec?: number } | undefined>) {
       const gap = action.payload?.gapSec ?? state.gapSec;
+      pushHistory(state);
       state.tracks = autoArrangeDialogue(state.tracks, gap);
       state.isMasterDirty = true;
     },
     replaceAllTracks(
       state,
-      action: PayloadAction<{ tracks: TimelineTrackData[]; projectName?: string; activeTrackId?: string }>
+      action: PayloadAction<{
+        tracks: TimelineTrackData[];
+        projectName?: string;
+        activeTrackId?: string;
+      }>
     ) {
+      pushHistory(state);
       state.tracks = action.payload.tracks;
       if (action.payload.projectName) state.projectName = action.payload.projectName;
       state.activeTrackId =
@@ -198,7 +311,26 @@ const timelineSlice = createSlice({
         action.payload.tracks.some((t) => t.id === action.payload.activeTrackId)
           ? action.payload.activeTrackId
           : action.payload.tracks[0]?.id || '';
+      state.selectedClipId = null;
       state.isMasterDirty = true;
+    },
+    undo(state) {
+      const prev = state.historyPast.pop();
+      if (!prev) return;
+      state.historyFuture.push(projectSnapshot(state));
+      if (state.historyFuture.length > HISTORY_LIMIT) {
+        state.historyFuture.splice(0, state.historyFuture.length - HISTORY_LIMIT);
+      }
+      applySnapshot(state, prev);
+    },
+    redo(state) {
+      const next = state.historyFuture.pop();
+      if (!next) return;
+      state.historyPast.push(projectSnapshot(state));
+      if (state.historyPast.length > HISTORY_LIMIT) {
+        state.historyPast.splice(0, state.historyPast.length - HISTORY_LIMIT);
+      }
+      applySnapshot(state, next);
     },
   },
 });
@@ -211,6 +343,7 @@ export const {
   setGapSec,
   setActiveTrackId,
   setMasterDirty,
+  selectClip,
   addTrack,
   updateTrack,
   deleteTrack,
@@ -222,6 +355,8 @@ export const {
   deleteClip,
   autoArrangeAllTracks,
   replaceAllTracks,
+  undo,
+  redo,
 } = timelineSlice.actions;
 
 export default timelineSlice.reducer;

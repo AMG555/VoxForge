@@ -12,6 +12,12 @@ export interface TimelineClipData {
   audioRev?: number;
   /** Last synthesis backend (e.g. "omnivoice", "edge-tts") for honest display. */
   backend?: string;
+  /**
+   * True when the user manually dragged or typed this clip's start time.
+   * Auto-sequencing leaves pinned clips in place (so intentional overlap is
+   * preserved) and flows other clips around them; Auto-arrange clears it.
+   */
+  pinnedStart?: boolean;
 }
 
 export interface TimelineTrackData {
@@ -100,6 +106,164 @@ function roundTenth(value: number): number {
   return Math.round(value * 10 + 1e-9) / 10;
 }
 
+const OVERLAP_EPSILON_SEC = 0.05;
+
+function hashString(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193);
+    h2 = Math.imul(h2 ^ code, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0)
+    .toString(16)
+    .padStart(8, '0')}`;
+}
+
+/**
+ * Stable fingerprint of everything that affects a clip's rendered audio.
+ * Editing text, speaker/voice, or speed changes the fingerprint so a stale
+ * cached blob or in-flight synthesis result is never treated as current.
+ */
+export function clipAudioFingerprint(
+  clip: Pick<TimelineClipData, 'text' | 'voiceId' | 'speed'>
+): string {
+  const speed = Number.isFinite(clip.speed) && (clip.speed ?? 0) > 0 ? Number(clip.speed) : 1;
+  return hashString(
+    JSON.stringify([clip.voiceId.trim(), speed.toFixed(3), clip.text])
+  );
+}
+
+/**
+ * Fingerprint of the mixed master WAV inputs (track gain/pan/mute/solo and
+ * clip timing/text/voice/speed). Used to reuse or invalidate saved masters.
+ */
+export function computeTimelineRenderFingerprint(tracks: TimelineTrackData[]): string {
+  const payload = tracks.map((track) => ({
+    id: track.id,
+    voiceId: track.voiceId,
+    volume: Math.round(track.volume * 1000) / 1000,
+    pan: Math.round(track.pan * 1000) / 1000,
+    isMuted: track.isMuted,
+    isSoloed: track.isSoloed,
+    clips: track.clips.map((clip) => ({
+      id: clip.id,
+      startSec: roundTenth(clip.startSec),
+      text: clip.text,
+      voiceId: clip.voiceId,
+      speed: Math.round((clip.speed ?? 1) * 1000) / 1000,
+    })),
+  }));
+  return hashString(JSON.stringify(payload));
+}
+
+/** Map every overlapping clip id to the ids of clips it overlaps on any track. */
+export function findOverlapConflicts(tracks: TimelineTrackData[]): Map<string, string[]> {
+  const all: Array<{ trackId: string; clip: TimelineClipData }> = [];
+  for (const track of tracks) {
+    for (const clip of track.clips) all.push({ trackId: track.id, clip });
+  }
+  const conflicts = new Map<string, string[]>();
+  const add = (a: string, b: string) => {
+    const list = conflicts.get(a);
+    if (list) {
+      if (!list.includes(b)) list.push(b);
+    } else {
+      conflicts.set(a, [b]);
+    }
+  };
+  for (let i = 0; i < all.length; i++) {
+    const a = all[i].clip;
+    const aEnd = a.startSec + a.durationSec;
+    for (let j = i + 1; j < all.length; j++) {
+      const b = all[j].clip;
+      const bEnd = b.startSec + b.durationSec;
+      if (a.startSec < bEnd - OVERLAP_EPSILON_SEC && b.startSec < aEnd - OVERLAP_EPSILON_SEC) {
+        add(a.id, b.id);
+        add(b.id, a.id);
+      }
+    }
+  }
+  return conflicts;
+}
+
+/** All clip ids (across every track) that overlap any other clip. */
+export function findAllOverlappingClipIds(tracks: TimelineTrackData[]): Set<string> {
+  return new Set(findOverlapConflicts(tracks).keys());
+}
+
+/**
+ * True when at least one overlap pair involves two automatically placed
+ * (unpinned) clips. Any overlap involving a manually placed (pinned) clip is
+ * intentional and must be preserved.
+ */
+export function hasUnpinnedOverlap(tracks: TimelineTrackData[]): boolean {
+  const conflicts = findOverlapConflicts(tracks);
+  if (conflicts.size === 0) return false;
+  const clips = new Map<string, TimelineClipData>();
+  for (const track of tracks) {
+    for (const clip of track.clips) clips.set(clip.id, clip);
+  }
+  const checked = new Set<string>();
+  for (const [id, partners] of conflicts) {
+    const a = clips.get(id);
+    if (!a) continue;
+    for (const partnerId of partners) {
+      const pairKey = id < partnerId ? `${id}|${partnerId}` : `${partnerId}|${id}`;
+      if (checked.has(pairKey)) continue;
+      checked.add(pairKey);
+      const b = clips.get(partnerId);
+      if (!b) continue;
+      if (!a.pinnedStart && !b.pinnedStart) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Resolve accidental overlap after automatic changes (synthesis duration
+ * growth, automatic line insertion) without touching manually placed clips.
+ * Unpinned clips keep their position unless they collide with another
+ * unpinned clip, then flow to the next free slot with the conversational gap.
+ * Pinned clips stay fixed so any manual overlap remains visible and marked.
+ */
+export function resolveAutoSequence(
+  tracks: TimelineTrackData[],
+  gapSec = 0.35,
+  startOffsetSec = 0
+): TimelineTrackData[] {
+  const safeGap = Math.max(0, Math.min(5, gapSec));
+  const movable: Array<{ clip: TimelineClipData; seq: number }> = [];
+  let seq = 0;
+  for (const track of tracks) {
+    for (const clip of track.clips) {
+      if (!clip.pinnedStart) movable.push({ clip, seq: seq++ });
+    }
+  }
+
+  movable.sort((a, b) => a.clip.startSec - b.clip.startSec || a.seq - b.seq);
+  const nextStartByClip = new Map<string, number>();
+  let cursor = Math.max(0, startOffsetSec);
+
+  for (const item of movable) {
+    const duration = Math.max(0.1, item.clip.durationSec);
+    const start = Math.max(roundTenth(item.clip.startSec), roundTenth(cursor));
+    nextStartByClip.set(item.clip.id, start);
+    cursor = roundTenth(start + duration + safeGap);
+  }
+
+  return tracks.map((track) => ({
+    ...track,
+    clips: track.clips.map((clip) => {
+      const next = nextStartByClip.get(clip.id);
+      return next === undefined || Math.abs(next - clip.startSec) < 1e-6
+        ? clip
+        : { ...clip, startSec: next };
+    }),
+  }));
+}
+
 export function computeNextClipStart(
   tracks: TimelineTrackData[],
   targetTrackId: string,
@@ -151,7 +315,9 @@ export function autoArrangeDialogue(
     ...t,
     clips: t.clips.map((c) => {
       const next = nextStartByClip.get(c.id);
-      return next === undefined ? c : { ...c, startSec: next };
+      if (next === undefined) return c;
+      const { pinnedStart: _pinnedStart, ...unpinned } = c;
+      return { ...unpinned, startSec: next };
     }),
   }));
 }
@@ -165,7 +331,7 @@ export function findOverlappingClipIds(track: TimelineTrackData): Set<string> {
     const aEnd = a.startSec + a.durationSec;
     for (let j = i + 1; j < sorted.length; j++) {
       const b = sorted[j];
-      if (b.startSec < aEnd - 0.05) {
+      if (b.startSec < aEnd - OVERLAP_EPSILON_SEC) {
         overlaps.add(a.id);
         overlaps.add(b.id);
       } else {
@@ -312,6 +478,7 @@ export function serializeTimelineProject(snapshot: TimelineProjectSnapshot): str
           isSynthesized: c.isSynthesized,
           audioRev: c.audioRev ?? 0,
           backend: c.backend,
+          ...(c.pinnedStart ? { pinnedStart: true } : {}),
         })),
       })),
     },
@@ -349,7 +516,8 @@ export function deserializeTimelineProject(raw: string): TimelineProjectSnapshot
                   : 1.0,
               isSynthesized: Boolean(c.isSynthesized),
               audioRev: typeof c.audioRev === 'number' ? c.audioRev : 0,
-              backend: typeof c.backend === 'string' ? c.backend : undefined,
+              ...(typeof c.backend === 'string' ? { backend: c.backend } : {}),
+              ...(c.pinnedStart === true ? { pinnedStart: true } : {}),
             }))
         : [];
       tracks.push({
@@ -413,8 +581,43 @@ export function saveTimelineProjectToStorage(snapshot: TimelineProjectSnapshot):
 // ---------------------------------------------------------------------------
 // In-memory + IndexedDB audio blob vault (survives tab switches AND restarts)
 // ---------------------------------------------------------------------------
-const memoryBlobCache = new Map<string, Blob>();
+interface CachedBlobEntry {
+  blob: Blob;
+  /** Present on new entries; legacy stored Blobs have no fingerprint. */
+  fingerprint?: string;
+}
+
+const memoryBlobCache = new Map<string, CachedBlobEntry>();
 let dbPromise: Promise<IDBDatabase | null> | null = null;
+
+/**
+ * New renders are stored under a content-fingerprint key so an edit + undo (or
+ * two different versions of the same clip id) can both stay cached. Legacy
+ * unfingerprinted entries remain readable under their bare clip id.
+ */
+function blobCacheKey(clipId: string, fingerprint?: string): string {
+  return fingerprint ? `${clipId}::${fingerprint}` : clipId;
+}
+
+function normalizeCachedEntry(value: unknown): CachedBlobEntry | null {
+  if (value instanceof Blob) return { blob: value };
+  if (value && typeof value === 'object') {
+    const record = value as { blob?: unknown; fingerprint?: unknown };
+    if (record.blob instanceof Blob) {
+      return {
+        blob: record.blob,
+        fingerprint: typeof record.fingerprint === 'string' ? record.fingerprint : undefined,
+      };
+    }
+  }
+  return null;
+}
+
+function entryMatchesFingerprint(entry: CachedBlobEntry, fingerprint?: string): boolean {
+  if (!fingerprint) return true;
+  // Legacy blobs predate fingerprints; accept them so existing saved work is kept.
+  return !entry.fingerprint || entry.fingerprint === fingerprint;
+}
 
 function openTimelineDb(): Promise<IDBDatabase | null> {
   if (typeof window === 'undefined' || typeof indexedDB === 'undefined') {
@@ -444,18 +647,35 @@ function openTimelineDb(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
-export function getCachedClipAudioBlob(clipId: string): Blob | undefined {
-  return memoryBlobCache.get(clipId);
+export function getCachedClipAudioBlob(
+  clipId: string,
+  fingerprint?: string,
+  allowLegacy = true
+): Blob | undefined {
+  if (fingerprint) {
+    const versioned = memoryBlobCache.get(blobCacheKey(clipId, fingerprint));
+    if (versioned) return versioned.blob;
+    if (!allowLegacy) return undefined;
+  }
+  const entry = memoryBlobCache.get(clipId);
+  if (!entry || !entryMatchesFingerprint(entry, fingerprint)) return undefined;
+  return entry.blob;
 }
 
-export async function saveClipAudioBlob(clipId: string, blob: Blob): Promise<boolean> {
-  memoryBlobCache.set(clipId, blob);
+export async function saveClipAudioBlob(
+  clipId: string,
+  blob: Blob,
+  fingerprint?: string
+): Promise<boolean> {
+  const entry: CachedBlobEntry = fingerprint ? { blob, fingerprint } : { blob };
+  const key = blobCacheKey(clipId, fingerprint);
+  memoryBlobCache.set(key, entry);
   const db = await openTimelineDb();
   if (!db) return false;
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(TIMELINE_DB_STORE, 'readwrite');
-      tx.objectStore(TIMELINE_DB_STORE).put(blob, clipId);
+      tx.objectStore(TIMELINE_DB_STORE).put(entry, key);
       tx.oncomplete = () => resolve(true);
       tx.onerror = () => {
         console.warn(`Failed to save audio blob for clip ${clipId}:`, tx.error);
@@ -468,45 +688,69 @@ export async function saveClipAudioBlob(clipId: string, blob: Blob): Promise<boo
   });
 }
 
-export async function loadClipAudioBlob(clipId: string): Promise<Blob | undefined> {
-  const cached = memoryBlobCache.get(clipId);
-  if (cached) return cached;
-  const db = await openTimelineDb();
-  if (!db) return undefined;
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(TIMELINE_DB_STORE, 'readonly');
-      const req = tx.objectStore(TIMELINE_DB_STORE).get(clipId);
-      req.onsuccess = () => {
-        const res = req.result;
-        if (res instanceof Blob) {
-          memoryBlobCache.set(clipId, res);
-          resolve(res);
-        } else {
+export async function loadClipAudioBlob(
+  clipId: string,
+  fingerprint?: string,
+  allowLegacy = true
+): Promise<Blob | undefined> {
+  const readKey = async (key: string): Promise<CachedBlobEntry | null | undefined> => {
+    const cached = memoryBlobCache.get(key);
+    if (cached) return cached;
+    const db = await openTimelineDb();
+    if (!db) return undefined;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(TIMELINE_DB_STORE, 'readonly');
+        const req = tx.objectStore(TIMELINE_DB_STORE).get(key);
+        req.onsuccess = () => {
+          const entry = normalizeCachedEntry(req.result);
+          if (entry) memoryBlobCache.set(key, entry);
+          resolve(entry);
+        };
+        req.onerror = () => {
+          console.warn(`Failed to load audio blob for clip ${clipId}:`, req.error);
           resolve(undefined);
-        }
-      };
-      req.onerror = () => {
-        console.warn(`Failed to load audio blob for clip ${clipId}:`, req.error);
+        };
+      } catch (err) {
+        console.warn(`Failed to read clip ${clipId} from IndexedDB:`, err);
         resolve(undefined);
-      };
-    } catch (err) {
-      console.warn(`Failed to read clip ${clipId} from IndexedDB:`, err);
-      resolve(undefined);
-    }
-  });
+      }
+    });
+  };
+
+  if (fingerprint) {
+    const versioned = await readKey(blobCacheKey(clipId, fingerprint));
+    if (versioned && entryMatchesFingerprint(versioned, fingerprint)) return versioned.blob;
+    if (!allowLegacy) return undefined;
+  }
+  const legacy = await readKey(clipId);
+  if (legacy && entryMatchesFingerprint(legacy, fingerprint)) return legacy.blob;
+  return undefined;
 }
 
 export async function deleteClipAudioBlobs(clipIds: string[]): Promise<void> {
   if (clipIds.length === 0) return;
-  for (const id of clipIds) memoryBlobCache.delete(id);
+  const matchesClip = (key: string, id: string) => key === id || key.startsWith(`${id}::`);
+  for (const id of clipIds) {
+    for (const key of Array.from(memoryBlobCache.keys())) {
+      if (matchesClip(key, id)) memoryBlobCache.delete(key);
+    }
+  }
   const db = await openTimelineDb();
   if (!db) return;
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(TIMELINE_DB_STORE, 'readwrite');
       const store = tx.objectStore(TIMELINE_DB_STORE);
-      for (const id of clipIds) store.delete(id);
+      const keysReq = store.getAllKeys();
+      keysReq.onsuccess = () => {
+        for (const rawKey of keysReq.result) {
+          const key = String(rawKey);
+          for (const id of clipIds) {
+            if (matchesClip(key, id)) store.delete(rawKey);
+          }
+        }
+      };
       tx.oncomplete = () => resolve();
       tx.onerror = () => {
         console.warn('Failed to delete clip audio blobs:', tx.error);
@@ -539,13 +783,33 @@ export async function clearAllClipAudioBlobs(): Promise<void> {
   });
 }
 
-export async function loadAllClipAudioBlobs(clipIds: string[]): Promise<Map<string, Blob>> {
+export async function loadAllClipAudioBlobs(
+  clipIds: string[],
+  fingerprints?: Record<string, string>,
+  allowLegacy = true
+): Promise<Map<string, Blob>> {
   const result = new Map<string, Blob>();
   await Promise.all(
     clipIds.map(async (id) => {
-      const blob = await loadClipAudioBlob(id);
+      const blob = await loadClipAudioBlob(id, fingerprints?.[id], allowLegacy);
       if (blob) result.set(id, blob);
     })
   );
   return result;
+}
+
+const MASTER_CACHE_PREFIX = 'master:';
+
+/** Save a finished master WAV keyed by the tracks/audio fingerprint. */
+export async function saveMasterAudioBlob(fingerprint: string, blob: Blob): Promise<boolean> {
+  return saveClipAudioBlob(`${MASTER_CACHE_PREFIX}${fingerprint}`, blob);
+}
+
+/** Load a previously rendered master WAV for unchanged timeline settings. */
+export async function loadMasterAudioBlob(fingerprint: string): Promise<Blob | undefined> {
+  return loadClipAudioBlob(`${MASTER_CACHE_PREFIX}${fingerprint}`);
+}
+
+export function getCachedMasterAudioBlob(fingerprint: string): Blob | undefined {
+  return getCachedClipAudioBlob(`${MASTER_CACHE_PREFIX}${fingerprint}`);
 }

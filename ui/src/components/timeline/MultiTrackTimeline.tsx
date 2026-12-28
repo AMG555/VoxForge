@@ -18,6 +18,9 @@ import {
   AlignLeft,
   AlertTriangle,
   Globe,
+  Undo2,
+  Redo2,
+  Loader2,
 } from 'lucide-react';
 import { Voice } from '../../types';
 import { api, isAbortError } from '../../services/api';
@@ -43,37 +46,45 @@ import {
   hydrateTimeline,
   markClipRendered,
   moveClipStart,
+  redo,
   replaceAllTracks,
+  selectClip,
   setActiveTrackId,
   setAutoSequence,
+  setGapSec,
   setMasterDirty,
   setProjectName,
   setZoomPxPerSec,
+  undo,
   updateClip,
   updateTrack,
 } from '../../store/timelineSlice';
 import {
   buildDemoTimelineTracks,
-  clearAllClipAudioBlobs,
+  clipAudioFingerprint,
   computeNextClipStart,
+  computeTimelineRenderFingerprint,
   cycleTimelineColor,
-  deleteClipAudioBlobs,
   deserializeTimelineProject,
   estimateClipDurationSec,
-  findOverlappingClipIds,
+  findOverlapConflicts,
   getCachedClipAudioBlob,
+  getCachedMasterAudioBlob,
   loadAllClipAudioBlobs,
   loadClipAudioBlob,
+  loadMasterAudioBlob,
   loadTimelineProjectFromStorage,
   parseDialogueScript,
   pickReadyDefaultVoice,
   pickTimelineColor,
   saveClipAudioBlob,
+  saveMasterAudioBlob,
   saveTimelineProjectToStorage,
   serializeTimelineProject,
   TimelineClipData,
   TimelineTrackData,
 } from '../../services/timelineStorage';
+import { PARALINGUISTIC_TAG_CHIPS, TIMELINE_TAG_SUGGESTIONS } from '../../utils/paralinguisticTags';
 import {
   StudioAudioDeck,
   StudioFader,
@@ -102,17 +113,18 @@ interface TimelineRenderProgress {
 }
 
 const CONSOLE_WIDTH_PX = 272;
-const TIMELINE_TAG_SUGGESTIONS = [
-  '[laugh]',
-  '[sigh]',
-  '[breath]',
-  '[sniff]',
-  '[whisper]',
-  '[/whisper]',
-  '[pause:350ms]',
-  '[chuckle]',
-  '[gasp]',
-];
+
+/** Find the freshest copy of a clip across all current tracks. */
+function findCurrentClip(
+  tracks: TimelineTrackData[],
+  clipId: string
+): { track: TimelineTrackData; clip: TimelineClipData } | null {
+  for (const track of tracks) {
+    const clip = track.clips.find((c) => c.id === clipId);
+    if (clip) return { track, clip };
+  }
+  return null;
+}
 
 function audioBufferToWav(buffer: AudioBuffer): Blob {
   const numOfChan = buffer.numberOfChannels;
@@ -186,6 +198,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     tracks,
     hydrated,
     isMasterDirty,
+    selectedClipId,
+    historyPast,
+    historyFuture,
   } = useAppSelector((s) => s.timeline);
 
   const usableVoices = useMemo(
@@ -213,6 +228,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     isError?: boolean;
   } | null>(null);
   const [playingClipId, setPlayingClipId] = useState<string | null>(null);
+  const [synthesizingClipIds, setSynthesizingClipIds] = useState<Set<string>>(
+    () => new Set()
+  );
   const [newClipText, setNewClipText] = useState<string>('');
   const [tagMenuDismissed, setTagMenuDismissed] = useState<boolean>(false);
   const [clipWaveforms, setClipWaveforms] = useState<Record<string, number[]>>({});
@@ -240,6 +258,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     clipId: string;
     startX: number;
     initialStartSec: number;
+    moved: boolean;
   } | null>(null);
   const [isScrubbingRuler, setIsScrubbingRuler] = useState<boolean>(false);
   const [pendingMasterAutoPlay, setPendingMasterAutoPlay] = useState<boolean>(false);
@@ -267,6 +286,55 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   // Single <audio> element for auditioning individual clips
   const clipAudioRef = useRef<HTMLAudioElement | null>(null);
   const clipAudioUrlRef = useRef<string | null>(null);
+  const tracksRef = useRef<TimelineTrackData[]>(tracks);
+  tracksRef.current = tracks;
+  const synthTokenRef = useRef(0);
+  const synthTokensRef = useRef<Map<string, number>>(new Map());
+  const auditionTokenRef = useRef(0);
+  const auditionAbortRef = useRef<AbortController | null>(null);
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+  const beginClipSynth = useCallback((clipId: string) => {
+    const token = ++synthTokenRef.current;
+    synthTokensRef.current.set(clipId, token);
+    setSynthesizingClipIds((prev) => {
+      const next = new Set(prev);
+      next.add(clipId);
+      return next;
+    });
+    return token;
+  }, []);
+  const endClipSynth = useCallback((clipId: string, token: number) => {
+    if (synthTokensRef.current.get(clipId) !== token) return;
+    synthTokensRef.current.delete(clipId);
+    if (!isMountedRef.current) return;
+    setSynthesizingClipIds((prev) => {
+      if (!prev.has(clipId)) return prev;
+      const next = new Set(prev);
+      next.delete(clipId);
+      return next;
+    });
+  }, []);
+  const stopClipAudio = useCallback(() => {
+    auditionAbortRef.current?.abort();
+    auditionAbortRef.current = null;
+    if (clipAudioRef.current) {
+      clipAudioRef.current.onended = null;
+      clipAudioRef.current.onerror = null;
+      clipAudioRef.current.pause();
+      clipAudioRef.current = null;
+    }
+    if (clipAudioUrlRef.current) {
+      URL.revokeObjectURL(clipAudioUrlRef.current);
+      clipAudioUrlRef.current = null;
+    }
+    setPlayingClipId(null);
+  }, []);
 
   const ensureClipWaveform = useCallback(async (clipId: string, blob?: Blob) => {
     if (!blob) return;
@@ -312,17 +380,18 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     const allClips = tracks.flatMap((t) =>
       t.clips.map((c) => ({ trackId: t.id, clip: c }))
     );
-    const clipIdsToLoad = allClips
-      .filter(({ clip }) => clip.isSynthesized)
-      .map(({ clip }) => clip.id);
+    const savedClips = allClips.filter(({ clip }) => clip.isSynthesized);
+    if (savedClips.length === 0) return;
+    const fingerprints: Record<string, string> = {};
+    for (const { clip } of savedClips) {
+      fingerprints[clip.id] = clipAudioFingerprint(clip);
+    }
+    const clipIdsToLoad = savedClips.map(({ clip }) => clip.id);
 
-    if (clipIdsToLoad.length === 0) return;
-
-    void loadAllClipAudioBlobs(clipIdsToLoad).then((blobs) => {
+    void loadAllClipAudioBlobs(clipIdsToLoad, fingerprints).then((blobs) => {
       if (cancelled) return;
       const present = new Set<string>();
-      for (const { trackId, clip } of allClips) {
-        if (!clip.isSynthesized) continue;
+      for (const { trackId, clip } of savedClips) {
         const blob = blobs.get(clip.id);
         if (blob) {
           present.add(clip.id);
@@ -370,7 +439,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   useEffect(() => {
     return () => {
       renderAbortRef.current?.abort();
+      auditionAbortRef.current?.abort();
       if (clipAudioRef.current) {
+        clipAudioRef.current.onended = null;
+        clipAudioRef.current.onerror = null;
         clipAudioRef.current.pause();
         clipAudioRef.current = null;
       }
@@ -437,16 +509,32 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       ),
     [tracks]
   );
+  const overlapConflicts = useMemo(() => findOverlapConflicts(tracks), [tracks]);
+  const pinnedClipIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const track of tracks) {
+      for (const clip of track.clips) {
+        if (clip.pinnedStart) ids.add(clip.id);
+      }
+    }
+    return ids;
+  }, [tracks]);
 
-  // Drag clips horizontally with 0.1s snap
+  // Drag clips horizontally with 0.1s snap. A small threshold keeps plain
+  // clicks (select clip) from pinning or nudging it.
   useEffect(() => {
     if (!draggedClip) return;
     const onMove = (e: PointerEvent) => {
-      const deltaSec = (e.clientX - draggedClip.startX) / zoomPxPerSec;
+      const deltaX = e.clientX - draggedClip.startX;
+      if (!draggedClip.moved && Math.abs(deltaX) < 4) return;
+      const deltaSec = deltaX / zoomPxPerSec;
       const newStartSec = Math.max(
         0,
         Math.round((draggedClip.initialStartSec + deltaSec) * 10) / 10
       );
+      if (!draggedClip.moved) {
+        setDraggedClip((cur) => (cur ? { ...cur, moved: true } : cur));
+      }
       dispatch(
         moveClipStart({
           trackId: draggedClip.trackId,
@@ -502,62 +590,168 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     return url;
   }, []);
 
+  const clearMasterAudioUrl = useCallback(() => {
+    masterAudioRef.current?.pause();
+    setIsPlaying(false);
+    if (masterAudioUrlRef.current) {
+      URL.revokeObjectURL(masterAudioUrlRef.current);
+      masterAudioUrlRef.current = null;
+    }
+    setMasterAudioUrl(null);
+  }, []);
+
+  // Restore a saved master mix whenever the current timeline matches its
+  // fingerprint (reload, tab switch, or undo back to a rendered state) instead
+  // of making the user render again.
+  useEffect(() => {
+    if (!hydrated || !isMasterDirty || isRenderingMaster) return;
+    const hasClips = tracks.some((t) => t.clips.length > 0);
+    if (!hasClips) return;
+    const fingerprint = computeTimelineRenderFingerprint(tracks);
+    const cached = getCachedMasterAudioBlob(fingerprint);
+    if (cached) {
+      setNewMasterAudioBlob(cached);
+      dispatch(setMasterDirty(false));
+      return;
+    }
+    let cancelled = false;
+    void loadMasterAudioBlob(fingerprint).then((blob) => {
+      if (cancelled || !blob) return;
+      if (computeTimelineRenderFingerprint(tracksRef.current) !== fingerprint) return;
+      setNewMasterAudioBlob(blob);
+      dispatch(setMasterDirty(false));
+      setTimelineStatus({ text: 'Restored saved master mix for this timeline.' });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, isMasterDirty, isRenderingMaster, tracks, dispatch, setNewMasterAudioBlob]);
+
+  const decodeBlobDurationSec = useCallback(async (blob: Blob): Promise<number | null> => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return null;
+      const ctx = new AudioCtx();
+      try {
+        const buf = await ctx.decodeAudioData((await blob.arrayBuffer()).slice(0));
+        return buf.duration;
+      } finally {
+        ctx.close().catch(() => {});
+      }
+    } catch (err) {
+      console.warn('Could not read exact clip duration; keeping estimate:', err);
+      return null;
+    }
+  }, []);
+
   const synthesizeAndPersistClip = useCallback(
     async (
       track: TimelineTrackData,
       clip: TimelineClipData,
       signal?: AbortSignal
     ): Promise<Blob> => {
-      const existing = clip.isSynthesized
-        ? getCachedClipAudioBlob(clip.id) || (await loadClipAudioBlob(clip.id))
-        : undefined;
-      if (existing) return existing;
-
-      const selectedVoice = voiceById.get(clip.voiceId || track.voiceId);
-      const { blob, metadata } = await api.synthesizeDirectWithMeta({
-        input: clip.text,
-        voice: clip.voiceId || track.voiceId,
-        model: selectedVoice?.engine_id,
-        speed: clip.speed ?? 1.0,
-        signal,
-      });
-      await saveClipAudioBlob(clip.id, blob);
-
-      let durationSec = clip.durationSec;
-      try {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (AudioCtx) {
-          const ctx = new AudioCtx();
-          try {
-            const buf = await ctx.decodeAudioData((await blob.arrayBuffer()).slice(0));
-            durationSec = buf.duration;
-          } finally {
-            ctx.close().catch(() => {});
-          }
+      const fingerprint = clipAudioFingerprint(clip);
+      const matchesCurrentClip = () => {
+        const current = findCurrentClip(tracksRef.current, clip.id);
+        return (
+          current !== null &&
+          clipAudioFingerprint(current.clip) === fingerprint
+        );
+      };
+      // Reuse any cached blob whose content fingerprint matches, even when the
+      // stale clip flag was cleared by an edit/undo/restore. Legacy cached
+      // blobs without a fingerprint are still accepted for existing projects.
+      const existing =
+        getCachedClipAudioBlob(clip.id, fingerprint, clip.isSynthesized) ||
+        (await loadClipAudioBlob(clip.id, fingerprint, clip.isSynthesized));
+      if (existing) {
+        if (!matchesCurrentClip()) return existing;
+        const current = findCurrentClip(tracksRef.current, clip.id)!;
+        const duration = await decodeBlobDurationSec(existing);
+        const nextDuration = duration && Number.isFinite(duration) ? duration : current.clip.durationSec;
+        if (
+          !current.clip.isSynthesized ||
+          Math.abs(current.clip.durationSec - nextDuration) > 0.05
+        ) {
+          dispatch(
+            markClipRendered({
+              trackId: current.track.id,
+              clipId: clip.id,
+              durationSec: nextDuration,
+              backend: current.clip.backend,
+            })
+          );
         }
-      } catch (err) {
-        console.warn('Could not read exact clip duration; keeping estimate:', err);
+        setHydratedClipIds((prev) => {
+          if (prev.has(clip.id)) return prev;
+          const next = new Set(prev);
+          next.add(clip.id);
+          return next;
+        });
+        if (isMountedRef.current) {
+          void ensureClipWaveform(clip.id, existing);
+        }
+        return existing;
       }
 
-      dispatch(
-        markClipRendered({
-          trackId: track.id,
-          clipId: clip.id,
-          durationSec,
-          backend: metadata.backend,
-        })
-      );
-      setHydratedClipIds((prev) => {
-        const next = new Set(prev);
-        next.add(clip.id);
-        return next;
-      });
-      void ensureClipWaveform(clip.id, blob);
-      return blob;
+      const selectedVoice = voiceById.get(clip.voiceId || track.voiceId);
+      const token = beginClipSynth(clip.id);
+      try {
+        const { blob, metadata } = await api.synthesizeDirectWithMeta({
+          input: clip.text,
+          voice: clip.voiceId || track.voiceId,
+          model: selectedVoice?.engine_id,
+          speed: clip.speed ?? 1.0,
+          signal,
+        });
+
+        // The clip may have been edited, deleted, or replaced while synthesis
+        // was in flight. Never overwrite/commit audio for stale content.
+        if (!matchesCurrentClip()) return blob;
+
+        await saveClipAudioBlob(clip.id, blob, fingerprint);
+        const current = findCurrentClip(tracksRef.current, clip.id);
+        if (!current || clipAudioFingerprint(current.clip) !== fingerprint) return blob;
+
+        const decodedDuration = await decodeBlobDurationSec(blob);
+        const durationSec =
+          decodedDuration && Number.isFinite(decodedDuration)
+            ? decodedDuration
+            : current.clip.durationSec;
+
+        if (!matchesCurrentClip()) return blob;
+        const latest = findCurrentClip(tracksRef.current, clip.id)!;
+        dispatch(
+          markClipRendered({
+            trackId: latest.track.id,
+            clipId: clip.id,
+            durationSec,
+            backend: metadata.backend,
+          })
+        );
+        setHydratedClipIds((prev) => {
+          const next = new Set(prev);
+          next.add(clip.id);
+          return next;
+        });
+        if (isMountedRef.current) {
+          void ensureClipWaveform(clip.id, blob);
+        }
+        return blob;
+      } finally {
+        endClipSynth(clip.id, token);
+      }
     },
-    [dispatch, ensureClipWaveform, voiceById]
+    [
+      beginClipSynth,
+      decodeBlobDurationSec,
+      dispatch,
+      endClipSynth,
+      ensureClipWaveform,
+      voiceById,
+    ]
   );
 
   const handleCancelRender = () => {
@@ -634,6 +828,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
 
   const handleRenderMaster = async (): Promise<string | null> => {
     renderAbortRef.current?.abort();
+    auditionTokenRef.current += 1;
+    stopClipAudio();
     const controller = new AbortController();
     renderAbortRef.current = controller;
     setTimelineStatus(null);
@@ -658,6 +854,40 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         return null;
       }
 
+      // Reuse an already-rendered master for identical tracks/clips/timing.
+      const initialFingerprint = computeTimelineRenderFingerprint(tracks);
+      const cachedMaster =
+        getCachedMasterAudioBlob(initialFingerprint) ||
+        (await loadMasterAudioBlob(initialFingerprint));
+      if (cachedMaster) {
+        if (controller.signal.aborted) return null;
+        const cachedUrl = setNewMasterAudioBlob(cachedMaster);
+        dispatch(setMasterDirty(false));
+        setTimelineStatus({
+          text: 'Restored saved master mix (timeline unchanged).',
+        });
+        return cachedUrl;
+      }
+
+      const renderConfigKey = () =>
+        JSON.stringify(
+          tracksRef.current.map((t) => ({
+            id: t.id,
+            voiceId: t.voiceId,
+            volume: t.volume,
+            pan: t.pan,
+            isMuted: t.isMuted,
+            isSoloed: t.isSoloed,
+            clips: t.clips.map((c) => ({
+              id: c.id,
+              text: c.text,
+              voiceId: c.voiceId,
+              speed: c.speed ?? 1,
+            })),
+          }))
+        );
+      const initialConfigKey = renderConfigKey();
+
       const sampleRate = 24000;
       const decodeCtx = new (window.OfflineAudioContext ||
         (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext })
@@ -680,7 +910,14 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       for (let i = 0; i < allActiveClips.length; i++) {
         const { track, clip } = allActiveClips[i];
         if (controller.signal.aborted) return null;
-        const itemStage: TimelineProgressStage = clip.isSynthesized ? 'loading' : 'synthesizing';
+        const hasCachedBlob = Boolean(
+          getCachedClipAudioBlob(
+            clip.id,
+            clipAudioFingerprint(clip),
+            clip.isSynthesized
+          )
+        );
+        const itemStage: TimelineProgressStage = hasCachedBlob ? 'loading' : 'synthesizing';
         const itemLabel = `Clip ${i + 1} of ${total} · ${track.name}`;
         setRenderProgress({
           mode: 'master',
@@ -690,10 +927,17 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
           itemLabel,
         });
         setTimelineStatus({
-          text: `${clip.isSynthesized ? 'Loading' : 'Synthesizing'} clip ${i + 1}/${total} (${track.name})…`,
+          text: `${hasCachedBlob ? 'Restoring saved' : 'Synthesizing'} clip ${i + 1}/${total} (${track.name})…`,
         });
         const blob = await synthesizeAndPersistClip(track, clip, controller.signal);
         if (controller.signal.aborted) return null;
+        if (renderConfigKey() !== initialConfigKey) {
+          throw new Error('Timeline changed during render — render cancelled.');
+        }
+        // Let React commit any auto-sequenced timing corrections before reading it.
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+        const latest = findCurrentClip(tracksRef.current, clip.id);
+        const timingClip = latest?.clip ?? clip;
         let audioBuffer: AudioBuffer;
         try {
           const arrayBuf = await blob.arrayBuffer();
@@ -705,7 +949,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
             }`
           );
         }
-        decodedClips.push({ track, clip, buffer: audioBuffer });
+        decodedClips.push({ track: latest?.track ?? track, clip: timingClip, buffer: audioBuffer });
         setRenderProgress({
           mode: 'master',
           stage: itemStage,
@@ -763,6 +1007,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         itemLabel: 'Encoding stereo WAV master…',
       });
       const wavBlob = audioBufferToWav(renderedBuffer);
+      const finalFingerprint = computeTimelineRenderFingerprint(tracksRef.current);
+      await saveMasterAudioBlob(finalFingerprint, wavBlob);
       const url = setNewMasterAudioBlob(wavBlob);
       dispatch(setMasterDirty(false));
       setTimelineStatus({ text: `Master mix ready (${actualEndTime.toFixed(1)}s stereo WAV).` });
@@ -847,6 +1093,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   };
 
   const handleToggleTransportPlay = async () => {
+    // Never let the single-clip auditioner and the master mix play together.
+    if (clipAudioRef.current || playingClipId) {
+      auditionTokenRef.current += 1;
+      stopClipAudio();
+    }
     const el = masterAudioRef.current;
     if (isPlaying && el && !el.paused) {
       el.pause();
@@ -868,58 +1119,108 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   };
 
   const handleAuditionSingleClip = async (track: TimelineTrackData, clip: TimelineClipData) => {
-    if (clipAudioRef.current) {
-      clipAudioRef.current.pause();
-      clipAudioRef.current = null;
-      if (clipAudioUrlRef.current) {
-        URL.revokeObjectURL(clipAudioUrlRef.current);
-        clipAudioUrlRef.current = null;
-      }
-      if (playingClipId === clip.id) {
-        setPlayingClipId(null);
-        return;
-      }
+    const isSameClipPlaying =
+      playingClipId === clip.id &&
+      clipAudioRef.current !== null &&
+      !clipAudioRef.current.paused;
+    const isSameClipSynthesizing =
+      synthesizingClipIds.has(clip.id) && auditionAbortRef.current !== null;
+    // Clicking the active clip toggles playback (or cancels in-flight synthesis).
+    if (isSameClipPlaying || isSameClipSynthesizing) {
+      auditionTokenRef.current += 1;
+      stopClipAudio();
+      setTimelineStatus(null);
+      return;
     }
     if (isEdgeCloudVoice(clip.voiceId || track.voiceId) && !hasEdgeCloudAcknowledgment()) {
       pendingEdgeActionRef.current = () => void handleAuditionSingleClip(track, clip);
       setShowEdgeConsent(true);
       return;
     }
+
+    // Stop any previously auditioning clip and invalidate its pending result.
+    auditionTokenRef.current += 1;
+    const token = auditionTokenRef.current;
+    stopClipAudio();
+    if (masterAudioRef.current && !masterAudioRef.current.paused) {
+      masterAudioRef.current.pause();
+    }
+    setPendingMasterAutoPlay(false);
+    const controller = new AbortController();
+    auditionAbortRef.current = controller;
+    const clipFingerprint = clipAudioFingerprint(clip);
+    const hadSavedAudio =
+      clip.isSynthesized && hydratedClipIds.has(clip.id);
     setPlayingClipId(clip.id);
     setTimelineStatus({
-      text: clip.isSynthesized
-        ? `Playing saved clip (${track.name})…`
+      text: hadSavedAudio
+        ? `Loading saved clip (${track.name})…`
         : `Synthesizing clip (${track.name})…`,
     });
     try {
-      const blob = await synthesizeAndPersistClip(track, clip);
+      const blob = await synthesizeAndPersistClip(track, clip, controller.signal);
+      if (token !== auditionTokenRef.current || controller.signal.aborted) return;
+      const current = findCurrentClip(tracksRef.current, clip.id);
+      if (!current || clipAudioFingerprint(current.clip) !== clipFingerprint) {
+        setPlayingClipId(null);
+        setTimelineStatus({ text: 'Clip changed before playback — play again.', isError: true });
+        return;
+      }
       const clipUrl = URL.createObjectURL(blob);
       clipAudioUrlRef.current = clipUrl;
       const audio = new Audio(clipUrl);
-      audio.volume = Math.max(0, Math.min(1, track.volume));
+      audio.volume = Math.max(0, Math.min(1, current.track.volume));
       clipAudioRef.current = audio;
       audio.onended = () => {
-        setPlayingClipId(null);
+        if (clipAudioRef.current !== audio) return;
+        clipAudioRef.current = null;
         if (clipAudioUrlRef.current === clipUrl) clipAudioUrlRef.current = null;
         URL.revokeObjectURL(clipUrl);
+        setPlayingClipId((cur) => (cur === clip.id ? null : cur));
       };
       audio.onerror = () => {
-        setPlayingClipId(null);
+        if (clipAudioRef.current !== audio) return;
+        clipAudioRef.current = null;
         if (clipAudioUrlRef.current === clipUrl) clipAudioUrlRef.current = null;
         URL.revokeObjectURL(clipUrl);
+        setPlayingClipId((cur) => (cur === clip.id ? null : cur));
         setTimelineStatus({ text: `Could not play clip (${track.name}).`, isError: true });
       };
       await audio.play();
+      if (
+        token !== auditionTokenRef.current ||
+        clipAudioRef.current !== audio ||
+        controller.signal.aborted
+      ) {
+        audio.pause();
+        if (clipAudioRef.current === audio) {
+          clipAudioRef.current = null;
+          if (clipAudioUrlRef.current === clipUrl) clipAudioUrlRef.current = null;
+          URL.revokeObjectURL(clipUrl);
+        }
+        return;
+      }
       setTimelineStatus(null);
     } catch (err: any) {
-      setPlayingClipId(null);
-      setTimelineStatus({ text: err?.message || 'Clip synthesis failed', isError: true });
+      if (token !== auditionTokenRef.current) return;
+      stopClipAudio();
+      if (isAbortError(err)) {
+        setTimelineStatus(null);
+      } else {
+        setTimelineStatus({ text: err?.message || 'Clip synthesis failed', isError: true });
+      }
+    } finally {
+      if (auditionAbortRef.current === controller) {
+        auditionAbortRef.current = null;
+      }
     }
   };
 
   const handleDownloadClip = async (track: TimelineTrackData, clip: TimelineClipData) => {
+    const fingerprint = clipAudioFingerprint(clip);
     const blob =
-      getCachedClipAudioBlob(clip.id) || (await loadClipAudioBlob(clip.id));
+      getCachedClipAudioBlob(clip.id, fingerprint, clip.isSynthesized) ||
+      (await loadClipAudioBlob(clip.id, fingerprint, clip.isSynthesized));
     if (!blob) {
       setTimelineStatus({ text: 'Render the clip first to download WAV.', isError: true });
       return;
@@ -957,14 +1258,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   };
 
   const handleConfirmDeleteTrack = (track: TimelineTrackData) => {
-    const clipIds = track.clips.map((c) => c.id);
-    if (clipIds.length > 0) {
-      void deleteClipAudioBlobs(clipIds);
-      setHydratedClipIds((prev) => {
-        const next = new Set(prev);
-        clipIds.forEach((id) => next.delete(id));
-        return next;
-      });
+    if (playingClipId && track.clips.some((c) => c.id === playingClipId)) {
+      auditionTokenRef.current += 1;
+      stopClipAudio();
     }
     if (editingClip?.fromTrackId === track.id) setEditingClip(null);
     dispatch(deleteTrack(track.id));
@@ -1002,12 +1298,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   };
 
   const handleDeleteClip = (trackId: string, clipId: string) => {
-    void deleteClipAudioBlobs([clipId]);
-    setHydratedClipIds((prev) => {
-      const next = new Set(prev);
-      next.delete(clipId);
-      return next;
-    });
+    // Keep the cached blob so Undo can restore the rendered clip immediately.
+    if (playingClipId === clipId) {
+      auditionTokenRef.current += 1;
+      stopClipAudio();
+    }
     if (editingClip?.clipId === clipId) setEditingClip(null);
     dispatch(deleteClip({ trackId, clipId }));
   };
@@ -1031,16 +1326,16 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
           editingClip.toTrackId !== editingClip.fromTrackId)
     );
     if (willInvalidate) {
-      void deleteClipAudioBlobs([editingClip.clipId]);
+      // Keep the previous rendered blob keyed by its old fingerprint so Undo
+      // can reuse it without re-synthesizing. Only the visible waveform resets.
+      if (playingClipId === editingClip.clipId) {
+        auditionTokenRef.current += 1;
+        stopClipAudio();
+      }
       setClipWaveforms((prev) => {
         const copy = { ...prev };
         delete copy[editingClip.clipId];
         return copy;
-      });
-      setHydratedClipIds((prev) => {
-        const next = new Set(prev);
-        next.delete(editingClip.clipId);
-        return next;
       });
     }
 
@@ -1070,7 +1365,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         : tracks.map((t) => ({ ...t, clips: [...t.clips] }));
 
     if (scriptMode === 'replace') {
-      void clearAllClipAudioBlobs();
+      // Keep IndexedDB cached audio versions so Undo can restore rendered
+      // clips after an accidental replace without re-synthesizing.
+      clearMasterAudioUrl();
       setClipWaveforms({});
       setHydratedClipIds(new Set());
     }
@@ -1170,7 +1467,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         ...t,
         clips: t.clips.map((c) => ({ ...c, isSynthesized: false, audioRev: 0 })),
       }));
-      void clearAllClipAudioBlobs();
+      clearMasterAudioUrl();
       setClipWaveforms({});
       setHydratedClipIds(new Set());
       dispatch(
@@ -1182,6 +1479,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       );
       dispatch(setZoomPxPerSec(parsed.zoomPxPerSec));
       dispatch(setAutoSequence(parsed.autoSequence));
+      dispatch(setGapSec(parsed.gapSec));
       setShowProjectMenu(false);
       setTimelineStatus({
         text: `Loaded "${parsed.projectName}" (${cleanTracks.length} character(s)). Click Render all to generate audio.`,
@@ -1195,21 +1493,16 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   };
 
   const handleNewEmptyProject = () => {
-    void clearAllClipAudioBlobs();
+    clearMasterAudioUrl();
     setClipWaveforms({});
     setHydratedClipIds(new Set());
-    if (masterAudioUrlRef.current) {
-      URL.revokeObjectURL(masterAudioUrlRef.current);
-      masterAudioUrlRef.current = null;
-    }
-    setMasterAudioUrl(null);
     dispatch(replaceAllTracks({ tracks: [], projectName: 'New Story', activeTrackId: '' }));
     setShowProjectMenu(false);
     setTimelineStatus({ text: 'Started empty story project.' });
   };
 
   const handleLoadDemoProject = () => {
-    void clearAllClipAudioBlobs();
+    clearMasterAudioUrl();
     setClipWaveforms({});
     setHydratedClipIds(new Set());
     const demo = buildDemoTimelineTracks(voices);
@@ -1324,6 +1617,110 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     : renderProgress.stage === 'mixing'
     ? 'Mixing active tracks offline'
     : 'Encoding stereo WAV master';
+
+  // Editor keyboard shortcuts (ignored while typing in fields or when a modal is open).
+  useEffect(() => {
+    if (!hydrated) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (showScriptModal || showEdgeConsent || showProjectMenu) return;
+      const target = e.target as HTMLElement | null;
+      const editable =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (editable) return;
+      if (editingClip) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setEditingClip(null);
+        }
+        return;
+      }
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) dispatch(redo());
+        else dispatch(undo());
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        dispatch(redo());
+        return;
+      }
+      if (mod || e.altKey) return;
+      const isInteractive = Boolean(
+        target?.closest('button, a, [role="button"], [role="slider"]')
+      );
+      if (e.code === 'Space' || e.key === ' ') {
+        if (isInteractive) return;
+        e.preventDefault();
+        void handleToggleTransportPlay();
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (isInteractive || !selectedClipId) return;
+        const current = findCurrentClip(tracksRef.current, selectedClipId);
+        if (!current) return;
+        e.preventDefault();
+        handleDeleteClip(current.track.id, selectedClipId);
+        return;
+      }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        if (isInteractive) return;
+        e.preventDefault();
+        const step = e.shiftKey ? 1 : 0.1;
+        const delta = e.key === 'ArrowLeft' ? -step : step;
+        setCurrentTimeSec((prev) => {
+          const next = Math.max(
+            0,
+            Math.min(totalDurationSec, Math.round((prev + delta) * 10) / 10)
+          );
+          const audio = masterAudioRef.current;
+          if (audio && Number.isFinite(audio.duration)) {
+            audio.currentTime = Math.min(audio.duration, next);
+          }
+          return next;
+        });
+        return;
+      }
+      if (e.key === 'Home') {
+        if (isInteractive) return;
+        e.preventDefault();
+        setCurrentTimeSec(0);
+        if (masterAudioRef.current) masterAudioRef.current.currentTime = 0;
+        return;
+      }
+      if (e.key === 'End') {
+        if (isInteractive) return;
+        e.preventDefault();
+        setCurrentTimeSec(totalDurationSec);
+        const audio = masterAudioRef.current;
+        if (audio && Number.isFinite(audio.duration)) {
+          audio.currentTime = audio.duration;
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        dispatch(selectClip(null));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [
+    hydrated,
+    showScriptModal,
+    showEdgeConsent,
+    showProjectMenu,
+    editingClip,
+    selectedClipId,
+    totalDurationSec,
+    dispatch,
+    handleDeleteClip,
+    handleToggleTransportPlay,
+  ]);
   const renderPercent = renderProgress
     ? timelineProgressPercent(
         renderProgress.mode,
@@ -1346,7 +1743,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               <div className="flex items-center gap-2">
                 <input
                   type="text"
-                  aria-label="Story or podcast project name"
+                  aria-label="Story project name"
                   value={projectName}
                   onChange={(e) => dispatch(setProjectName(e.target.value))}
                   className="bg-transparent text-sm font-semibold text-content focus:outline-none focus:underline w-36 sm:w-44 truncate select-text"
@@ -1358,7 +1755,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               <p className="text-2xs text-content-secondary truncate hidden sm:block">
                 {isSimpleMode
                   ? 'Scenes auto-save locally across sessions.'
-                  : 'Stories & podcast scenes auto-save locally across sessions.'}
+                  : 'Story timeline auto-saves locally across sessions.'}
               </p>
             </div>
           </div>
@@ -1427,6 +1824,29 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
             </div>
           )}
 
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => dispatch(undo())}
+              disabled={historyPast.length === 0}
+              aria-label="Undo timeline change"
+              title="Undo (Ctrl+Z)"
+              className="p-1.5 rounded bg-elevated border border-line text-content-secondary hover:text-content hover:bg-line transition-colors disabled:opacity-35"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => dispatch(redo())}
+              disabled={historyFuture.length === 0}
+              aria-label="Redo timeline change"
+              title="Redo (Ctrl+Shift+Z / Ctrl+Y)"
+              className="p-1.5 rounded bg-elevated border border-line text-content-secondary hover:text-content hover:bg-line transition-colors disabled:opacity-35"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => setShowScriptModal(true)}
@@ -1483,8 +1903,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               {isRenderingMaster
                 ? 'Rendering…'
                 : masterAudioUrl && isMasterDirty
-                ? 'Re-export WAV'
-                : 'Export master WAV'}
+                ? 'Update master WAV'
+                : 'Render master WAV'}
             </span>
           </button>
 
@@ -1624,7 +2044,14 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                   applyTimelineTagSuggestion(timelineTagSuggestions[0]);
                   return;
                 }
-                if (e.key === 'Enter') handleAddClip(activeTrackId);
+                if (e.key === 'Enter') {
+                  if (timelineTagSuggestions.length > 0) {
+                    e.preventDefault();
+                    applyTimelineTagSuggestion(timelineTagSuggestions[0]);
+                    return;
+                  }
+                  handleAddClip(activeTrackId);
+                }
               }}
               placeholder={
                 isSimpleMode
@@ -1695,22 +2122,34 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
           {!isSimpleMode && (
             <div className="flex flex-wrap items-center gap-1">
               <span className="text-2xs font-mono text-content-muted mr-1">Cue:</span>
-              {['[whisper]', '[/whisper]', '[laugh]', '[sigh]', '[breath]', '[sniff]', '[pause:350ms]'].map(
-                (tag) => (
-                  <button
-                    key={tag}
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => handleInsertTagIntoAdd(tag)}
-                    className="px-1.5 py-0.5 rounded bg-surface border border-line hover:border-line-strong text-2xs font-mono text-content-secondary hover:text-content transition-colors"
-                    title={`Insert ${tag} at cursor`}
-                  >
-                    {tag}
-                  </button>
-                )
-              )}
+              {PARALINGUISTIC_TAG_CHIPS.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleInsertTagIntoAdd(tag)}
+                  className="px-1.5 py-0.5 rounded bg-surface border border-line hover:border-line-strong text-2xs font-mono text-content-secondary hover:text-content transition-colors"
+                  title={`Insert ${tag} at cursor`}
+                >
+                  {tag}
+                </button>
+              ))}
             </div>
           )}
+
+          <div
+            className="hidden lg:flex items-center gap-1.5 ml-auto text-2xs font-mono text-content-muted"
+            aria-label="Timeline keyboard shortcuts"
+          >
+            <kbd className="px-1 py-0.5 rounded bg-surface border border-line">Space</kbd>
+            <span>Play</span>
+            <kbd className="px-1 py-0.5 rounded bg-surface border border-line">←/→</kbd>
+            <span>Scrub</span>
+            <kbd className="px-1 py-0.5 rounded bg-surface border border-line">Del</kbd>
+            <span>Remove</span>
+            <kbd className="px-1 py-0.5 rounded bg-surface border border-line">Ctrl+Z</kbd>
+            <span>Undo</span>
+          </div>
 
           {timelineStatus && (
             <div className="flex items-center gap-2 min-w-0">
@@ -1842,19 +2281,17 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
           {!isSimpleMode && (
             <div className="flex flex-wrap items-center gap-1">
               <span className="text-2xs font-mono text-content-muted mr-1">Insert at cursor:</span>
-              {['[whisper]', '[/whisper]', '[laugh]', '[sigh]', '[breath]', '[sniff]', '[pause:350ms]'].map(
-                (tag) => (
-                  <button
-                    key={tag}
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => handleInsertTagIntoEdit(tag)}
-                    className="px-1.5 py-0.5 rounded bg-well border border-line hover:border-line-strong text-2xs font-mono text-content-secondary hover:text-content transition-colors"
-                  >
-                    {tag}
-                  </button>
-                )
-              )}
+              {PARALINGUISTIC_TAG_CHIPS.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleInsertTagIntoEdit(tag)}
+                  className="px-1.5 py-0.5 rounded bg-well border border-line hover:border-line-strong text-2xs font-mono text-content-secondary hover:text-content transition-colors"
+                >
+                  {tag}
+                </button>
+              ))}
             </div>
           )}
         </div>
@@ -1961,7 +2398,6 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               {tracks.map((track) => {
                 const anySoloed = tracks.some((t) => t.isSoloed);
                 const isInactive = anySoloed ? !track.isSoloed || track.isMuted : track.isMuted;
-                const overlaps = findOverlappingClipIds(track);
                 const isTrackActiveNow =
                   (isPlaying &&
                     !isInactive &&
@@ -2081,15 +2517,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                         onChange={(nextVoice) => {
                           const clipIds = track.clips.map((c) => c.id);
                           if (clipIds.length > 0) {
-                            void deleteClipAudioBlobs(clipIds);
                             setClipWaveforms((prev) => {
                               const next = { ...prev };
                               clipIds.forEach((id) => delete next[id]);
-                              return next;
-                            });
-                            setHydratedClipIds((prev) => {
-                              const next = new Set(prev);
-                              clipIds.forEach((id) => next.delete(id));
                               return next;
                             });
                           }
@@ -2191,29 +2621,48 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                         isInactive ? 'opacity-40' : ''
                       }`}
                       style={{ width: `${totalDurationSec * zoomPxPerSec}px` }}
+                      onPointerDown={() => dispatch(selectClip(null))}
                     >
                       {track.clips.map((clip) => {
                         const clipLeft = clip.startSec * zoomPxPerSec;
                         const clipWidth = Math.max(156, clip.durationSec * zoomPxPerSec);
                         const peaks = clipWaveforms[clip.id];
-                        const isSaved = clip.isSynthesized && hydratedClipIds.has(clip.id);
-                        const isOverlapping = overlaps.has(clip.id);
+                        const isSynthesizing = synthesizingClipIds.has(clip.id);
+                        const isSaved =
+                          !isSynthesizing && clip.isSynthesized && hydratedClipIds.has(clip.id);
+                        const overlapPartners = overlapConflicts.get(clip.id) ?? [];
+                        const isOverlapping = overlapPartners.length > 0;
+                        const isManualOverlap =
+                          isOverlapping &&
+                          (Boolean(clip.pinnedStart) ||
+                            overlapPartners.some((id) => pinnedClipIds.has(id)));
+                        const isSelected = selectedClipId === clip.id;
 
                         return (
                           <div
                             key={clip.id}
+                            data-testid={`timeline-clip-${clip.id}`}
+                            data-clip-id={clip.id}
+                            data-overlap={isOverlapping ? (isManualOverlap ? 'manual' : 'auto') : undefined}
+                            aria-selected={isSelected}
                             onPointerDown={(e) => {
                               e.stopPropagation();
+                              dispatch(selectClip(clip.id));
                               setDraggedClip({
                                 trackId: track.id,
                                 clipId: clip.id,
                                 startX: e.clientX,
                                 initialStartSec: clip.startSec,
+                                moved: false,
                               });
                             }}
                             className={`absolute top-2 bottom-2 rounded-md border bg-surface px-2.5 py-1.5 flex flex-col justify-between overflow-hidden transition-colors cursor-grab active:cursor-grabbing ${
                               draggedClip?.clipId === clip.id
                                 ? 'ring-1 ring-brand border-brand z-20'
+                                : isSelected
+                                ? 'ring-2 ring-brand border-brand z-10'
+                                : isManualOverlap
+                                ? 'ring-1 ring-brand/60 border-brand/60'
                                 : isOverlapping
                                 ? 'ring-1 ring-warning/70 border-warning/70'
                                 : playingClipId === clip.id
@@ -2229,12 +2678,18 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                           >
                             <div className="flex items-center justify-between gap-1 text-2xs font-mono">
                               <span className="font-semibold truncate text-content vf-tnum flex items-center gap-1">
-                                {isOverlapping && (
-                                  <AlertTriangle
-                                    className="w-3 h-3 text-warning shrink-0"
-                                    aria-label="Overlaps another clip on this track"
-                                  />
-                                )}
+                                {isOverlapping &&
+                                  (isManualOverlap ? (
+                                    <Layers
+                                      className="w-3 h-3 text-brand shrink-0"
+                                      aria-label="Manually placed overlap (kept)"
+                                    />
+                                  ) : (
+                                    <AlertTriangle
+                                      className="w-3 h-3 text-warning shrink-0"
+                                      aria-label="Overlaps another clip"
+                                    />
+                                  ))}
                                 {clip.startSec.toFixed(1)}s · {clip.durationSec.toFixed(1)}s
                               </span>
                               <div className="flex items-center gap-0.5 shrink-0">
@@ -2247,13 +2702,21 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                                   }}
                                   aria-label={`Play clip ${clip.id}`}
                                   className={`p-0.5 rounded transition-colors ${
-                                    playingClipId === clip.id
+                                    isSynthesizing || playingClipId === clip.id
                                       ? 'text-success'
                                       : 'text-content-muted hover:text-content'
                                   }`}
-                                  title={isSaved ? 'Play saved clip' : 'Generate & play clip'}
+                                  title={
+                                    isSynthesizing
+                                      ? 'Synthesizing… click to cancel'
+                                      : isSaved
+                                      ? 'Play saved clip'
+                                      : 'Generate & play clip'
+                                  }
                                 >
-                                  {playingClipId === clip.id ? (
+                                  {isSynthesizing ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : playingClipId === clip.id ? (
                                     <Pause className="w-3 h-3 fill-current" />
                                   ) : (
                                     <Play className="w-3 h-3 fill-current" />
@@ -2356,20 +2819,32 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                               </span>
                               <span
                                 className={`inline-flex items-center gap-1 shrink-0 ${
-                                  isSaved ? 'text-success' : 'text-content-muted'
+                                  isSaved
+                                    ? 'text-success'
+                                    : isSynthesizing
+                                    ? 'text-brand'
+                                    : 'text-content-muted'
                                 }`}
                                 title={
-                                  isSaved
+                                  isSynthesizing
+                                    ? 'Generating audio now…'
+                                    : isSaved
                                     ? `Audio cached locally (${clip.backend ? getEngineBackendDisplayName(clip.backend) : 'saved'})`
                                     : 'Not rendered yet'
                                 }
                               >
                                 <span
                                   className={`w-1.5 h-1.5 rounded-full ${
-                                    isSaved ? 'bg-success' : 'bg-content-muted/50'
+                                    isSaved
+                                      ? 'bg-success'
+                                      : isSynthesizing
+                                      ? 'bg-brand animate-pulse'
+                                      : 'bg-content-muted/50'
                                   }`}
                                 />
-                                <span>{isSaved ? 'Saved' : 'Pending'}</span>
+                                <span>
+                                  {isSynthesizing ? 'Synthesizing…' : isSaved ? 'Saved' : 'Pending'}
+                                </span>
                               </span>
                             </div>
                           </div>
@@ -2405,7 +2880,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
             src={masterAudioUrl}
             isPlaying={isPlaying}
             label={`Master Mix · ${projectName}`}
-            meta={isMasterDirty ? 'Changes pending re-export' : '24kHz Stereo WAV'}
+            meta={isMasterDirty ? 'Timeline changed — render to update master' : '24kHz Stereo WAV'}
             downloadName={`${sanitizeFileName(projectName)}_master_mix.wav`}
             compact
           />

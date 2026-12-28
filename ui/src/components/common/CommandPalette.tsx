@@ -106,8 +106,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'nav-timeline',
         group: 'Navigate',
-        label: 'Stories & Podcasts',
-        subtitle: 'Multi-track story/podcast timeline & master WAV bounce',
+        label: 'Story Timeline',
+        subtitle: 'Multi-track story timeline & master WAV render',
         icon: Music2,
         onSelect: () => onNavigate('timeline'),
       },

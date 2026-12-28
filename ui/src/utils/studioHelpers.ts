@@ -312,7 +312,7 @@ export function buildStoreZip(entries: ZipEntryInput[]): Uint8Array<ArrayBuffer>
 }
 
 // ---------------------------------------------------------------------------
-// Generation progress helpers (shared by Dubbing, Audiobooks, Stories timeline)
+// Generation progress helpers (shared by Dubbing, Audiobooks, Story Timeline)
 // ---------------------------------------------------------------------------
 
 function clampInt(value: number, min: number, max: number): number {
@@ -387,7 +387,7 @@ export type TimelineProgressMode = 'clips' | 'master';
 export type TimelineProgressStage = 'synthesizing' | 'loading' | 'mixing' | 'encoding';
 
 /**
- * Stories & Podcasts render progress. Render-all is purely per-clip, while a
+ * Story Timeline render progress. Render-all is purely per-clip, while a
  * master export spends the first 85% synthesizing/loading clips and the rest on
  * mixing/encoding, so the bar stays monotonic across both phases.
  */

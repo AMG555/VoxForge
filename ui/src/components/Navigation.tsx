@@ -79,9 +79,9 @@ const STUDIO_NAV: NavGroupItem[] = [
   },
   {
     id: 'timeline',
-    label: 'Stories & Podcasts',
+    label: 'Story Timeline',
     icon: Music2,
-    title: 'Multi-track stories & podcasts timeline with master WAV bounce',
+    title: 'Multi-track dialogue & scene timeline with master WAV render',
   },
   {
     id: 'audiobooks',
@@ -102,7 +102,7 @@ const SYSTEM_NAV: NavGroupItem[] = [
 export const TAB_META: Record<TabId, { group: string; label: string }> = {
   voices: { group: 'Studio', label: 'Voice Lab' },
   dubbing: { group: 'Studio', label: 'Dubbing' },
-  timeline: { group: 'Studio', label: 'Stories & Podcasts' },
+  timeline: { group: 'Studio', label: 'Story Timeline' },
   audiobooks: { group: 'Studio', label: 'Audiobooks' },
   canvas: { group: 'Studio', label: 'Pipeline Canvas' },
   workflows: { group: 'Studio', label: 'Workflows' },

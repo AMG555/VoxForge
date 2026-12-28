@@ -85,7 +85,7 @@ const PanelFallback: React.FC<{ label: string }> = ({ label }) => (
   </div>
 );
 
-// Legacy/short aliases for the Stories & Podcasts workspace, whose internal
+// Legacy/short aliases for the Story Timeline workspace, whose internal
 // tab id stays `timeline` so saved deep links keep working.
 const TAB_HASH_ALIASES: Record<string, TabId> = {
   stories: 'timeline',
