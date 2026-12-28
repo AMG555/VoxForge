@@ -21,6 +21,10 @@ import {
   Undo2,
   Redo2,
   Loader2,
+  Scissors,
+  Copy,
+  CopyPlus,
+  ClipboardPaste,
 } from 'lucide-react';
 import { Voice } from '../../types';
 import { api, isAbortError } from '../../services/api';
@@ -43,6 +47,7 @@ import {
   clearClipRenderedFlag,
   deleteClip,
   deleteTrack,
+  duplicateClip,
   hydrateTimeline,
   markClipRendered,
   moveClipStart,
@@ -55,6 +60,8 @@ import {
   setMasterDirty,
   setProjectName,
   setZoomPxPerSec,
+  splitClip,
+  trimClip,
   undo,
   updateClip,
   updateTrack,
@@ -62,6 +69,7 @@ import {
 import {
   buildDemoTimelineTracks,
   clipAudioFingerprint,
+  clipHasAudioWindow,
   computeNextClipStart,
   computeTimelineRenderFingerprint,
   cycleTimelineColor,
@@ -70,6 +78,9 @@ import {
   findOverlapConflicts,
   getCachedClipAudioBlob,
   getCachedMasterAudioBlob,
+  getClipAudioSourceId,
+  getClipSourceDurationSec,
+  getClipSourceOffsetSec,
   loadAllClipAudioBlobs,
   loadClipAudioBlob,
   loadMasterAudioBlob,
@@ -81,6 +92,9 @@ import {
   saveMasterAudioBlob,
   saveTimelineProjectToStorage,
   serializeTimelineProject,
+  slicePeakEnvelope,
+  splitClipAtTime,
+  trimClipWindow,
   TimelineClipData,
   TimelineTrackData,
 } from '../../services/timelineStorage';
@@ -113,6 +127,12 @@ interface TimelineRenderProgress {
 }
 
 const CONSOLE_WIDTH_PX = 272;
+
+function clipWaveformCacheKey(
+  clip: Pick<TimelineClipData, 'id' | 'sourceAudioClipId' | 'text' | 'voiceId' | 'speed'>
+): string {
+  return `${getClipAudioSourceId(clip)}::${clipAudioFingerprint(clip)}`;
+}
 
 /** Find the freshest copy of a clip across all current tracks. */
 function findCurrentClip(
@@ -176,6 +196,37 @@ function audioBufferToWav(buffer: AudioBuffer): Blob {
   return new Blob([outBuffer], { type: 'audio/wav' });
 }
 
+/** Decode a rendered clip blob and return only its non-destructive edit window. */
+async function extractClipWindowBlob(
+  blob: Blob,
+  offsetSec: number,
+  durationSec: number
+): Promise<Blob> {
+  const safeOffset = Math.max(0, offsetSec);
+  const safeDuration = Math.max(0.05, durationSec);
+  const OfflineCtx =
+    window.OfflineAudioContext ||
+    (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext })
+      .webkitOfflineAudioContext;
+  if (!OfflineCtx) return blob;
+  const ctx = new OfflineCtx(1, 1, 24000);
+  const decoded = await ctx.decodeAudioData((await blob.arrayBuffer()).slice(0));
+  const sampleRate = decoded.sampleRate;
+  const startFrame = Math.max(0, Math.min(decoded.length, Math.round(safeOffset * sampleRate)));
+  const endFrame = Math.max(
+    startFrame + 1,
+    Math.min(decoded.length, Math.round((safeOffset + safeDuration) * sampleRate))
+  );
+  if (startFrame <= 0 && endFrame >= decoded.length) return blob;
+  const frameCount = endFrame - startFrame;
+  const sliced = ctx.createBuffer(decoded.numberOfChannels, frameCount, sampleRate);
+  for (let ch = 0; ch < decoded.numberOfChannels; ch++) {
+    const source = decoded.getChannelData(ch);
+    sliced.copyToChannel(source.subarray(startFrame, endFrame), ch);
+  }
+  return audioBufferToWav(sliced);
+}
+
 function sanitizeFileName(name: string): string {
   const slug = name
     .toLowerCase()
@@ -234,7 +285,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   const [newClipText, setNewClipText] = useState<string>('');
   const [tagMenuDismissed, setTagMenuDismissed] = useState<boolean>(false);
   const [clipWaveforms, setClipWaveforms] = useState<Record<string, number[]>>({});
+  const clipWaveformsRef = useRef<Record<string, number[]>>(clipWaveforms);
+  clipWaveformsRef.current = clipWaveforms;
   const [hydratedClipIds, setHydratedClipIds] = useState<Set<string>>(() => new Set());
+  const hydratedClipIdsRef = useRef<Set<string>>(hydratedClipIds);
+  hydratedClipIdsRef.current = hydratedClipIds;
   const [confirmDeleteTrackId, setConfirmDeleteTrackId] = useState<string | null>(null);
   const [showScriptModal, setShowScriptModal] = useState<boolean>(false);
   const scriptDialogRef = useDialogFocus<HTMLDivElement>(showScriptModal, {
@@ -261,6 +316,24 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     moved: boolean;
   } | null>(null);
   const [isScrubbingRuler, setIsScrubbingRuler] = useState<boolean>(false);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    trackId: string;
+    clipId: string;
+  } | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const [trimDrag, setTrimDrag] = useState<{
+    trackId: string;
+    clipId: string;
+    edge: 'start' | 'end';
+    startX: number;
+    initialClip: TimelineClipData;
+    deltaSec: number;
+  } | null>(null);
+  const trimDragRef = useRef<typeof trimDrag>(null);
+  trimDragRef.current = trimDrag;
+  const [clipClipboard, setClipClipboard] = useState<TimelineClipData | null>(null);
   const [pendingMasterAutoPlay, setPendingMasterAutoPlay] = useState<boolean>(false);
   const [showEdgeConsent, setShowEdgeConsent] = useState<boolean>(false);
   const pendingEdgeActionRef = useRef<(() => void) | null>(null);
@@ -336,16 +409,19 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     setPlayingClipId(null);
   }, []);
 
-  const ensureClipWaveform = useCallback(async (clipId: string, blob?: Blob) => {
+  const ensureClipWaveform = useCallback(async (sourceId: string, blob?: Blob) => {
     if (!blob) return;
+    if (clipWaveformsRef.current[sourceId]) return;
     const url = URL.createObjectURL(blob);
     try {
       const peaks = await decodePeakEnvelope(url, 84);
       if (peaks) {
-        setClipWaveforms((prev) => ({ ...prev, [clipId]: Array.from(peaks) }));
+        setClipWaveforms((prev) =>
+          prev[sourceId] ? prev : { ...prev, [sourceId]: Array.from(peaks) }
+        );
       }
-    } catch {
-      // Progressive enhancement only
+    } catch (err) {
+      console.warn('Could not decode clip waveform:', err);
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -373,7 +449,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     }
   }, [dispatch, hydrated, voices]);
 
-  // Restore saved clip audio blobs + waveforms from IndexedDB across tab switches & restarts
+  // Restore saved clip audio blobs + waveforms from IndexedDB across tab switches & restarts.
+  // Blobs are keyed by audio source id so split/trimmed/duplicated clips share one decode.
   useEffect(() => {
     if (!hydrated) return;
     let cancelled = false;
@@ -382,22 +459,64 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     );
     const savedClips = allClips.filter(({ clip }) => clip.isSynthesized);
     if (savedClips.length === 0) return;
-    const fingerprints: Record<string, string> = {};
+    // Cache entries are keyed by source clip id + audio fingerprint. Two clips
+    // can share a source id while carrying different fingerprints after a text
+    // edit, so load each distinct (source, fingerprint) pair independently.
+    const pairKeys = new Map<string, { sourceId: string; fingerprint: string }>();
+    const sourceFingerprints = new Map<string, Set<string>>();
     for (const { clip } of savedClips) {
-      fingerprints[clip.id] = clipAudioFingerprint(clip);
+      const sourceId = getClipAudioSourceId(clip);
+      const fingerprint = clipAudioFingerprint(clip);
+      if (!pairKeys.has(`${sourceId}\u0000${fingerprint}`)) {
+        pairKeys.set(`${sourceId}\u0000${fingerprint}`, { sourceId, fingerprint });
+      }
+      const fps = sourceFingerprints.get(sourceId) ?? new Set<string>();
+      fps.add(fingerprint);
+      sourceFingerprints.set(sourceId, fps);
     }
-    const clipIdsToLoad = savedClips.map(({ clip }) => clip.id);
+    const uniqueSourceIds: string[] = [];
+    const singleFingerprints: Record<string, string> = {};
+    const conflictingPairs: Array<{ key: string; sourceId: string; fingerprint: string }> = [];
+    for (const [sourceId, fps] of sourceFingerprints) {
+      if (fps.size === 1) {
+        uniqueSourceIds.push(sourceId);
+        singleFingerprints[sourceId] = Array.from(fps)[0];
+      } else {
+        for (const [key, req] of pairKeys) {
+          if (req.sourceId === sourceId) conflictingPairs.push({ key, ...req });
+        }
+      }
+    }
 
-    void loadAllClipAudioBlobs(clipIdsToLoad, fingerprints).then((blobs) => {
+    void Promise.all([
+      loadAllClipAudioBlobs(uniqueSourceIds, singleFingerprints, true).then((blobs) => {
+        const entries: Array<[string, Blob | undefined]> = [];
+        for (const [sourceId, fingerprint] of Object.entries(singleFingerprints)) {
+          const blob = blobs.get(sourceId);
+          if (blob) entries.push([`${sourceId}\u0000${fingerprint}`, blob]);
+        }
+        return entries;
+      }),
+      Promise.all(
+        conflictingPairs.map(async ({ key, sourceId, fingerprint }) => {
+          const blob = await loadClipAudioBlob(sourceId, fingerprint, true);
+          return [key, blob] as const;
+        })
+      ),
+    ]).then(([singleEntries, conflictEntries]) => {
       if (cancelled) return;
+      const blobsByPair = new Map<string, Blob>();
+      for (const [key, blob] of [...singleEntries, ...conflictEntries]) {
+        if (blob) blobsByPair.set(key, blob);
+      }
       const present = new Set<string>();
       for (const { trackId, clip } of savedClips) {
-        const blob = blobs.get(clip.id);
+        const sourceId = getClipAudioSourceId(clip);
+        const pairKey = `${sourceId}\u0000${clipAudioFingerprint(clip)}`;
+        const blob = blobsByPair.get(pairKey);
         if (blob) {
           present.add(clip.id);
-          if (!clipWaveforms[clip.id]) {
-            void ensureClipWaveform(clip.id, blob);
-          }
+          void ensureClipWaveform(clipWaveformCacheKey(clip), blob);
         } else {
           dispatch(clearClipRenderedFlag({ trackId, clipId: clip.id }));
         }
@@ -519,6 +638,26 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     }
     return ids;
   }, [tracks]);
+  const selectedClipInfo = useMemo(
+    () => (selectedClipId ? findCurrentClip(tracks, selectedClipId) : null),
+    [tracks, selectedClipId]
+  );
+  const splitCandidate = useMemo(() => {
+    const canSplit = (c: TimelineClipData) =>
+      Boolean(splitClipAtTime(c, currentTimeSec, '__split_probe__'));
+    if (selectedClipInfo && canSplit(selectedClipInfo.clip)) {
+      return selectedClipInfo;
+    }
+    const activeTrack = tracks.find((t) => t.id === activeTrackId) || tracks[0];
+    const activeClip = activeTrack?.clips.find(canSplit);
+    if (activeTrack && activeClip) return { track: activeTrack, clip: activeClip };
+    for (const track of tracks) {
+      if (track.id === activeTrack?.id) continue;
+      const clip = track.clips.find(canSplit);
+      if (clip) return { track, clip };
+    }
+    return null;
+  }, [selectedClipInfo, tracks, activeTrackId, currentTimeSec]);
 
   // Drag clips horizontally with 0.1s snap. A small threshold keeps plain
   // clicks (select clip) from pinning or nudging it.
@@ -553,6 +692,79 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       window.removeEventListener('pointercancel', onUp);
     };
   }, [draggedClip, zoomPxPerSec, dispatch]);
+
+  // Non-destructive trim handles: preview locally while dragging, commit one
+  // undoable reducer action on release. Cached audio is never re-synthesized.
+  const isTrimmingClip = trimDrag !== null;
+  useEffect(() => {
+    if (!isTrimmingClip) return;
+    const onMove = (e: PointerEvent) => {
+      const cur = trimDragRef.current;
+      if (!cur) return;
+      const deltaSec = Math.round(((e.clientX - cur.startX) / zoomPxPerSec) * 20) / 20;
+      if (Math.abs(deltaSec - cur.deltaSec) < 0.001) return;
+      const next = { ...cur, deltaSec };
+      trimDragRef.current = next;
+      setTrimDrag(next);
+    };
+    const finish = (commit: boolean) => {
+      const cur = trimDragRef.current;
+      trimDragRef.current = null;
+      setTrimDrag(null);
+      if (!cur || !commit || Math.abs(cur.deltaSec) < 0.001) return;
+      const next = trimClipWindow(cur.initialClip, cur.edge, cur.deltaSec);
+      if (!next) return;
+      if (playingClipId === cur.clipId) {
+        auditionTokenRef.current += 1;
+        stopClipAudio();
+      }
+      dispatch(
+        trimClip({
+          trackId: cur.trackId,
+          clipId: cur.clipId,
+          edge: cur.edge,
+          deltaSec: cur.deltaSec,
+        })
+      );
+      setTimelineStatus({
+        text: `Trimmed clip to ${next.durationSec.toFixed(2)}s (non-destructive — cached audio reused).`,
+      });
+    };
+    const onUp = () => finish(true);
+    const onCancel = () => finish(false);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+    };
+  }, [isTrimmingClip, zoomPxPerSec, dispatch, playingClipId, stopClipAudio]);
+
+  // Close clip context menu on outside pointerdown, scroll, resize, or Escape.
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onDown = (e: PointerEvent) => {
+      if (contextMenuRef.current && contextMenuRef.current.contains(e.target as Node)) return;
+      setContextMenu(null);
+    };
+    const onScroll = () => setContextMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setContextMenu(null);
+    };
+    const onResize = () => setContextMenu(null);
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', onResize);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [contextMenu]);
 
   // Scrub ruler cleanly via pointer
   useEffect(() => {
@@ -653,6 +865,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       signal?: AbortSignal
     ): Promise<Blob> => {
       const fingerprint = clipAudioFingerprint(clip);
+      const sourceId = getClipAudioSourceId(clip);
       const matchesCurrentClip = () => {
         const current = findCurrentClip(tracksRef.current, clip.id);
         return (
@@ -663,23 +876,28 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       // Reuse any cached blob whose content fingerprint matches, even when the
       // stale clip flag was cleared by an edit/undo/restore. Legacy cached
       // blobs without a fingerprint are still accepted for existing projects.
+      // Split/trimmed/duplicated clips resolve through their shared source id.
       const existing =
-        getCachedClipAudioBlob(clip.id, fingerprint, clip.isSynthesized) ||
-        (await loadClipAudioBlob(clip.id, fingerprint, clip.isSynthesized));
+        getCachedClipAudioBlob(sourceId, fingerprint, clip.isSynthesized) ||
+        (await loadClipAudioBlob(sourceId, fingerprint, clip.isSynthesized));
       if (existing) {
         if (!matchesCurrentClip()) return existing;
         const current = findCurrentClip(tracksRef.current, clip.id)!;
         const duration = await decodeBlobDurationSec(existing);
         const nextDuration = duration && Number.isFinite(duration) ? duration : current.clip.durationSec;
+        const currentHasWindow =
+          clipHasAudioWindow(current.clip) ||
+          getClipAudioSourceId(current.clip) !== current.clip.id;
         if (
           !current.clip.isSynthesized ||
-          Math.abs(current.clip.durationSec - nextDuration) > 0.05
+          (!currentHasWindow && Math.abs(current.clip.durationSec - nextDuration) > 0.05)
         ) {
           dispatch(
             markClipRendered({
               trackId: current.track.id,
               clipId: clip.id,
               durationSec: nextDuration,
+              sourceDurationSec: duration ?? current.clip.sourceDurationSec ?? nextDuration,
               backend: current.clip.backend,
             })
           );
@@ -691,7 +909,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
           return next;
         });
         if (isMountedRef.current) {
-          void ensureClipWaveform(clip.id, existing);
+          void ensureClipWaveform(clipWaveformCacheKey(clip), existing);
         }
         return existing;
       }
@@ -711,7 +929,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         // was in flight. Never overwrite/commit audio for stale content.
         if (!matchesCurrentClip()) return blob;
 
-        await saveClipAudioBlob(clip.id, blob, fingerprint);
+        await saveClipAudioBlob(sourceId, blob, fingerprint);
         const current = findCurrentClip(tracksRef.current, clip.id);
         if (!current || clipAudioFingerprint(current.clip) !== fingerprint) return blob;
 
@@ -728,6 +946,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
             trackId: latest.track.id,
             clipId: clip.id,
             durationSec,
+            sourceDurationSec: durationSec,
             backend: metadata.backend,
           })
         );
@@ -737,7 +956,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
           return next;
         });
         if (isMountedRef.current) {
-          void ensureClipWaveform(clip.id, blob);
+          void ensureClipWaveform(`${sourceId}::${fingerprint}`, blob);
         }
         return blob;
       } finally {
@@ -880,6 +1099,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
             isSoloed: t.isSoloed,
             clips: t.clips.map((c) => ({
               id: c.id,
+              startSec: c.startSec,
+              durationSec: c.durationSec,
+              sourceAudioClipId: c.sourceAudioClipId ?? null,
+              sourceOffsetSec: getClipSourceOffsetSec(c),
               text: c.text,
               voiceId: c.voiceId,
               speed: c.speed ?? 1,
@@ -912,7 +1135,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         if (controller.signal.aborted) return null;
         const hasCachedBlob = Boolean(
           getCachedClipAudioBlob(
-            clip.id,
+            getClipAudioSourceId(clip),
             clipAudioFingerprint(clip),
             clip.isSynthesized
           )
@@ -959,9 +1182,17 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         });
       }
 
-      const actualEndTime = Math.max(
-        ...decodedClips.map((d) => d.clip.startSec + d.buffer.duration)
-      );
+      const mixItemEndTime = (item: { clip: TimelineClipData; buffer: AudioBuffer }) => {
+        const sourceOffset = Math.min(
+          getClipSourceOffsetSec(item.clip),
+          Math.max(0, item.buffer.duration - 0.01)
+        );
+        const visibleDuration = clipHasAudioWindow(item.clip)
+          ? Math.min(item.clip.durationSec, Math.max(0.01, item.buffer.duration - sourceOffset))
+          : item.clip.durationSec;
+        return item.clip.startSec + Math.max(0.01, visibleDuration);
+      };
+      const actualEndTime = Math.max(...decodedClips.map((d) => mixItemEndTime(d)));
       const mixCtx = new (window.OfflineAudioContext ||
         (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext })
           .webkitOfflineAudioContext)(
@@ -987,7 +1218,19 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
 
         source.connect(gainNode);
         lastNode.connect(mixCtx.destination);
-        source.start(item.clip.startSec);
+        if (clipHasAudioWindow(item.clip)) {
+          const sourceOffset = Math.min(
+            getClipSourceOffsetSec(item.clip),
+            Math.max(0, item.buffer.duration - 0.01)
+          );
+          const visibleDuration = Math.max(
+            0.01,
+            Math.min(item.clip.durationSec, item.buffer.duration - sourceOffset)
+          );
+          source.start(item.clip.startSec, sourceOffset, visibleDuration);
+        } else {
+          source.start(item.clip.startSec);
+        }
       }
 
       setRenderProgress({
@@ -1150,7 +1393,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     auditionAbortRef.current = controller;
     const clipFingerprint = clipAudioFingerprint(clip);
     const hadSavedAudio =
-      clip.isSynthesized && hydratedClipIds.has(clip.id);
+      clip.isSynthesized &&
+      (hydratedClipIds.has(clip.id) || hydratedClipIds.has(getClipAudioSourceId(clip)));
     setPlayingClipId(clip.id);
     setTimelineStatus({
       text: hadSavedAudio
@@ -1166,7 +1410,25 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         setTimelineStatus({ text: 'Clip changed before playback — play again.', isError: true });
         return;
       }
-      const clipUrl = URL.createObjectURL(blob);
+      let playableBlob = blob;
+      if (clipHasAudioWindow(current.clip)) {
+        try {
+          playableBlob = await extractClipWindowBlob(
+            blob,
+            getClipSourceOffsetSec(current.clip),
+            current.clip.durationSec
+          );
+        } catch (sliceErr: any) {
+          console.error('Failed to slice cached clip audio for playback:', sliceErr);
+          stopClipAudio();
+          setTimelineStatus({
+            text: `Could not decode cached clip audio: ${sliceErr?.message || sliceErr}`,
+            isError: true,
+          });
+          return;
+        }
+      }
+      const clipUrl = URL.createObjectURL(playableBlob);
       clipAudioUrlRef.current = clipUrl;
       const audio = new Audio(clipUrl);
       audio.volume = Math.max(0, Math.min(1, current.track.volume));
@@ -1218,14 +1480,32 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
 
   const handleDownloadClip = async (track: TimelineTrackData, clip: TimelineClipData) => {
     const fingerprint = clipAudioFingerprint(clip);
+    const sourceId = getClipAudioSourceId(clip);
     const blob =
-      getCachedClipAudioBlob(clip.id, fingerprint, clip.isSynthesized) ||
-      (await loadClipAudioBlob(clip.id, fingerprint, clip.isSynthesized));
+      getCachedClipAudioBlob(sourceId, fingerprint, clip.isSynthesized) ||
+      (await loadClipAudioBlob(sourceId, fingerprint, clip.isSynthesized));
     if (!blob) {
       setTimelineStatus({ text: 'Render the clip first to download WAV.', isError: true });
       return;
     }
-    const url = URL.createObjectURL(blob);
+    let outputBlob = blob;
+    if (clipHasAudioWindow(clip)) {
+      try {
+        outputBlob = await extractClipWindowBlob(
+          blob,
+          getClipSourceOffsetSec(clip),
+          clip.durationSec
+        );
+      } catch (err: any) {
+        console.error('Failed to slice cached clip audio for download:', err);
+        setTimelineStatus({
+          text: `Could not export trimmed clip: ${err?.message || err}`,
+          isError: true,
+        });
+        return;
+      }
+    }
+    const url = URL.createObjectURL(outputBlob);
     const a = document.createElement('a');
     a.href = url;
     a.download = `${sanitizeFileName(projectName)}_${sanitizeFileName(track.name)}_${clip.startSec.toFixed(1)}s.wav`;
@@ -1233,6 +1513,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     a.click();
     a.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimelineStatus({
+      text: clipHasAudioWindow(clip)
+        ? `Downloaded trimmed clip WAV (${clip.durationSec.toFixed(1)}s, sliced locally — no re-synthesis).`
+        : 'Downloaded clip WAV.',
+    });
   };
 
   const handleAddTrack = (customName?: string) => {
@@ -1305,6 +1590,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     }
     if (editingClip?.clipId === clipId) setEditingClip(null);
     dispatch(deleteClip({ trackId, clipId }));
+    setTimelineStatus({ text: 'Clip deleted — Ctrl+Z restores it with cached audio.' });
   };
 
   const handleSaveClipEdit = () => {
@@ -1333,9 +1619,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         stopClipAudio();
       }
       setClipWaveforms((prev) => {
-        const copy = { ...prev };
-        delete copy[editingClip.clipId];
-        return copy;
+        const next = { ...prev };
+        for (const key of Object.keys(next)) {
+          if (key === editingClip.clipId || key.startsWith(`${editingClip.clipId}::`)) {
+            delete next[key];
+          }
+        }
+        return next;
       });
     }
 
@@ -1350,6 +1640,209 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       })
     );
     setEditingClip(null);
+  };
+
+  const isClipSourceAvailable = useCallback((clip: TimelineClipData): boolean => {
+    if (!clip.isSynthesized) return false;
+    const sourceId = getClipAudioSourceId(clip);
+    return (
+      hydratedClipIdsRef.current.has(sourceId) ||
+      hydratedClipIdsRef.current.has(clip.id) ||
+      Boolean(clipWaveformsRef.current[clipWaveformCacheKey(clip)]) ||
+      Boolean(getCachedClipAudioBlob(sourceId, clipAudioFingerprint(clip), true))
+    );
+  }, []);
+
+  const markClipIdsHydrated = (ids: string[]) => {
+    if (ids.length === 0) return;
+    setHydratedClipIds((prev) => {
+      const next = new Set(prev);
+      let changed = false;
+      for (const id of ids) {
+        if (!next.has(id)) {
+          next.add(id);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  };
+
+  const handleSplitAtPlayhead = (targetTrackId?: string, targetClipId?: string) => {
+    const info =
+      targetTrackId && targetClipId
+        ? findCurrentClip(tracks, targetClipId)
+        : splitCandidate;
+    if (!info) {
+      setTimelineStatus({
+        text: 'Place the playhead inside a clip to split.',
+        isError: true,
+      });
+      return;
+    }
+    const newClipId = generateCryptoSafeId('clip');
+    const split = splitClipAtTime(info.clip, currentTimeSec, newClipId);
+    if (!split) {
+      setTimelineStatus({
+        text: 'Playhead is too close to the clip edge to split.',
+        isError: true,
+      });
+      return;
+    }
+    if (playingClipId === info.clip.id) {
+      auditionTokenRef.current += 1;
+      stopClipAudio();
+    }
+    dispatch(
+      splitClip({
+        trackId: info.track.id,
+        clipId: info.clip.id,
+        atSec: currentTimeSec,
+        newClipId,
+      })
+    );
+    if (isClipSourceAvailable(info.clip)) markClipIdsHydrated([newClipId]);
+    setTimelineStatus({
+      text: `Split at ${currentTimeSec.toFixed(2)}s — both parts share cached audio.`,
+    });
+  };
+
+  const handleDuplicateClip = (targetTrackId?: string, targetClipId?: string) => {
+    const clipId = targetClipId ?? selectedClipId;
+    if (!clipId) return;
+    const info =
+      targetTrackId && targetClipId
+        ? findCurrentClip(tracks, clipId)
+        : selectedClipInfo;
+    if (!info) {
+      setTimelineStatus({ text: 'Select a clip to duplicate.', isError: true });
+      return;
+    }
+    const newClipId = generateCryptoSafeId('clip');
+    dispatch(
+      duplicateClip({
+        trackId: info.track.id,
+        clipId: info.clip.id,
+        newClipId,
+      })
+    );
+    if (isClipSourceAvailable(info.clip)) markClipIdsHydrated([newClipId]);
+    setTimelineStatus({
+      text: `Duplicated clip at ${(info.clip.startSec + info.clip.durationSec).toFixed(
+        2
+      )}s — cached audio reused.`,
+    });
+  };
+
+  const handleCopyClip = (targetTrackId?: string, targetClipId?: string): boolean => {
+    const clipId = targetClipId ?? selectedClipId;
+    if (!clipId) return false;
+    const info =
+      targetTrackId && targetClipId
+        ? findCurrentClip(tracks, clipId)
+        : selectedClipInfo;
+    if (!info) return false;
+    setClipClipboard({ ...info.clip });
+    setTimelineStatus({
+      text: 'Clip copied — Ctrl+V pastes at the playhead with cached audio.',
+    });
+    return true;
+  };
+
+  const handleCutClip = (targetTrackId?: string, targetClipId?: string) => {
+    const clipId = targetClipId ?? selectedClipId;
+    if (!clipId) return;
+    const info =
+      targetTrackId && targetClipId
+        ? findCurrentClip(tracks, clipId)
+        : selectedClipInfo;
+    if (!info) return;
+    setClipClipboard({ ...info.clip });
+    handleDeleteClip(info.track.id, info.clip.id);
+    setTimelineStatus({
+      text: 'Clip cut — Ctrl+V pastes at playhead, Ctrl+Z restores it.',
+    });
+  };
+
+  const handlePasteClip = (targetTrackId?: string) => {
+    if (!clipClipboard) {
+      setTimelineStatus({ text: 'Nothing copied yet — select a clip and press Ctrl+C.', isError: true });
+      return;
+    }
+    const targetTrack =
+      (targetTrackId ? tracks.find((t) => t.id === targetTrackId) : undefined) ||
+      selectedClipInfo?.track ||
+      tracks.find((t) => t.id === activeTrackId) ||
+      tracks[0];
+    if (!targetTrack) {
+      setTimelineStatus({
+        text: 'Add a character track before pasting a clip.',
+        isError: true,
+      });
+      return;
+    }
+    const newClipId = generateCryptoSafeId('clip');
+    const sourceId = getClipAudioSourceId(clipClipboard);
+    const pasted: TimelineClipData = {
+      ...clipClipboard,
+      id: newClipId,
+      startSec: Math.max(0, Math.round(currentTimeSec * 100) / 100),
+      pinnedStart: true,
+      sourceAudioClipId: sourceId,
+      sourceDurationSec: getClipSourceDurationSec(clipClipboard),
+    };
+    if (!pasted.sourceAudioClipId || pasted.sourceAudioClipId === pasted.id) {
+      delete pasted.sourceAudioClipId;
+    }
+    if (!Number.isFinite(pasted.sourceOffsetSec) || (pasted.sourceOffsetSec ?? 0) <= 0) {
+      delete pasted.sourceOffsetSec;
+    }
+    dispatch(addClip({ trackId: targetTrack.id, clip: pasted }));
+    if (isClipSourceAvailable(clipClipboard)) markClipIdsHydrated([newClipId]);
+    setTimelineStatus({
+      text: `Pasted clip at ${pasted.startSec.toFixed(2)}s on ${targetTrack.name} — cached audio reused.`,
+    });
+  };
+
+  const handleTrimToPlayhead = (
+    edge: 'start' | 'end',
+    targetTrackId?: string,
+    targetClipId?: string
+  ) => {
+    const clipId = targetClipId ?? selectedClipId;
+    if (!clipId) return;
+    const info =
+      targetTrackId && targetClipId
+        ? findCurrentClip(tracks, clipId)
+        : selectedClipInfo;
+    if (!info) return;
+    const deltaSec =
+      edge === 'start'
+        ? currentTimeSec - info.clip.startSec
+        : currentTimeSec - (info.clip.startSec + info.clip.durationSec);
+    const next = trimClipWindow(info.clip, edge, deltaSec);
+    if (!next) {
+      setTimelineStatus({
+        text: 'Playhead must be inside the clip and leave at least 0.15s.',
+        isError: true,
+      });
+      return;
+    }
+    if (playingClipId === info.clip.id) {
+      auditionTokenRef.current += 1;
+      stopClipAudio();
+    }
+    dispatch(
+      trimClip({
+        trackId: info.track.id,
+        clipId: info.clip.id,
+        edge,
+        deltaSec,
+      })
+    );
+    setTimelineStatus({
+      text: `Trimmed clip ${edge} to ${currentTimeSec.toFixed(2)}s — cached audio reused.`,
+    });
   };
 
   const handleImportScript = () => {
@@ -1622,7 +2115,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   useEffect(() => {
     if (!hydrated) return;
     const onKey = (e: KeyboardEvent) => {
-      if (showScriptModal || showEdgeConsent || showProjectMenu) return;
+      if (showScriptModal || showEdgeConsent || showProjectMenu || contextMenu) return;
       const target = e.target as HTMLElement | null;
       const editable =
         target &&
@@ -1650,10 +2143,42 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         dispatch(redo());
         return;
       }
+      if (mod && e.key.toLowerCase() === 'd') {
+        if (!selectedClipId) return;
+        e.preventDefault();
+        handleDuplicateClip();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'c') {
+        if (!selectedClipId) return;
+        e.preventDefault();
+        handleCopyClip();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'x') {
+        if (!selectedClipId) return;
+        e.preventDefault();
+        handleCutClip();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'v') {
+        if (!clipClipboard) return;
+        e.preventDefault();
+        handlePasteClip();
+        return;
+      }
       if (mod || e.altKey) return;
       const isInteractive = Boolean(
-        target?.closest('button, a, [role="button"], [role="slider"]')
+        target &&
+          typeof target.closest === 'function' &&
+          target.closest('button, a, [role="button"], [role="slider"]')
       );
+      if (e.key.toLowerCase() === 's' && !isInteractive) {
+        if (!splitCandidate) return;
+        e.preventDefault();
+        handleSplitAtPlayhead();
+        return;
+      }
       if (e.code === 'Space' || e.key === ' ') {
         if (isInteractive) return;
         e.preventDefault();
@@ -1714,12 +2239,20 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     showScriptModal,
     showEdgeConsent,
     showProjectMenu,
+    contextMenu,
     editingClip,
     selectedClipId,
+    clipClipboard,
+    splitCandidate,
     totalDurationSec,
     dispatch,
     handleDeleteClip,
     handleToggleTransportPlay,
+    handleDuplicateClip,
+    handleCopyClip,
+    handleCutClip,
+    handlePasteClip,
+    handleSplitAtPlayhead,
   ]);
   const renderPercent = renderProgress
     ? timelineProgressPercent(
@@ -1797,6 +2330,82 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               <span className="text-content-muted">/</span>
               <span className="text-content-secondary">{formatTimecode(totalDurationSec)}</span>
             </div>
+          </div>
+
+          {/* Clip Editing Toolbar */}
+          <div
+            role="toolbar"
+            aria-label="Clip editing"
+            data-testid="timeline-edit-toolbar"
+            className="flex items-center gap-1 bg-well px-1.5 py-1 rounded border border-line shrink-0"
+          >
+            <span
+              data-testid="timeline-edit-selection"
+              className="hidden md:inline-block px-1.5 text-2xs font-mono text-content-muted vf-tnum whitespace-nowrap"
+            >
+              {selectedClipInfo
+                ? `Clip ${selectedClipInfo.clip.startSec.toFixed(1)}–${(
+                    selectedClipInfo.clip.startSec + selectedClipInfo.clip.durationSec
+                  ).toFixed(1)}s`
+                : 'No clip'}
+            </span>
+            <button
+              type="button"
+              onClick={() => handleSplitAtPlayhead()}
+              disabled={!splitCandidate}
+              aria-label="Split clip at playhead"
+              title="Split clip at playhead (S) · reuses cached audio"
+              className="p-1 rounded text-content-secondary hover:text-content hover:bg-elevated transition-colors disabled:opacity-30"
+            >
+              <Scissors className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDuplicateClip()}
+              disabled={!selectedClipInfo}
+              aria-label="Duplicate selected clip"
+              title="Duplicate clip (Ctrl+D) · reuses cached audio"
+              className="p-1 rounded text-content-secondary hover:text-content hover:bg-elevated transition-colors disabled:opacity-30"
+            >
+              <CopyPlus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleCopyClip()}
+              disabled={!selectedClipInfo}
+              aria-label="Copy selected clip"
+              title="Copy clip (Ctrl+C)"
+              className="p-1 rounded text-content-secondary hover:text-content hover:bg-elevated transition-colors disabled:opacity-30"
+            >
+              <Copy className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handlePasteClip()}
+              disabled={!clipClipboard}
+              aria-label="Paste clip at playhead"
+              title={
+                clipClipboard
+                  ? 'Paste clip at playhead (Ctrl+V) · reuses cached audio'
+                  : 'Copy or cut a clip first (Ctrl+C / Ctrl+X)'
+              }
+              className="p-1 rounded text-content-secondary hover:text-content hover:bg-elevated transition-colors disabled:opacity-30"
+            >
+              <ClipboardPaste className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!selectedClipInfo) return;
+                handleDeleteClip(selectedClipInfo.track.id, selectedClipInfo.clip.id);
+              }}
+              disabled={!selectedClipInfo}
+              aria-label="Delete selected clip"
+              title="Delete clip (Del)"
+              className="p-1 rounded text-content-secondary hover:text-danger hover:bg-elevated transition-colors disabled:opacity-30"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
 
@@ -2147,6 +2756,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
             <span>Scrub</span>
             <kbd className="px-1 py-0.5 rounded bg-surface border border-line">Del</kbd>
             <span>Remove</span>
+            <kbd className="px-1 py-0.5 rounded bg-surface border border-line">S</kbd>
+            <span>Split</span>
+            <kbd className="px-1 py-0.5 rounded bg-surface border border-line">Ctrl+D</kbd>
+            <span>Duplicate</span>
             <kbd className="px-1 py-0.5 rounded bg-surface border border-line">Ctrl+Z</kbd>
             <span>Undo</span>
           </div>
@@ -2515,11 +3128,19 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                         value={track.voiceId}
                         options={voiceOptions}
                         onChange={(nextVoice) => {
-                          const clipIds = track.clips.map((c) => c.id);
-                          if (clipIds.length > 0) {
+                          const sourceIds = track.clips.flatMap((c) => [c.id, getClipAudioSourceId(c)]);
+                          if (sourceIds.length > 0) {
                             setClipWaveforms((prev) => {
                               const next = { ...prev };
-                              clipIds.forEach((id) => delete next[id]);
+                              for (const key of Object.keys(next)) {
+                                if (
+                                  sourceIds.some(
+                                    (id) => key === id || key.startsWith(`${id}::`)
+                                  )
+                                ) {
+                                  delete next[key];
+                                }
+                              }
                               return next;
                             });
                           }
@@ -2624,12 +3245,28 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                       onPointerDown={() => dispatch(selectClip(null))}
                     >
                       {track.clips.map((clip) => {
-                        const clipLeft = clip.startSec * zoomPxPerSec;
-                        const clipWidth = Math.max(156, clip.durationSec * zoomPxPerSec);
-                        const peaks = clipWaveforms[clip.id];
+                        const previewClip =
+                          trimDrag && trimDrag.clipId === clip.id
+                            ? trimClipWindow(trimDrag.initialClip, trimDrag.edge, trimDrag.deltaSec) ??
+                              trimDrag.initialClip
+                            : clip;
+                        const clipLeft = previewClip.startSec * zoomPxPerSec;
+                        const clipWidth = Math.max(56, previewClip.durationSec * zoomPxPerSec);
+                        const sourcePeaks = clipWaveforms[clipWaveformCacheKey(previewClip)];
+                        const peaks = sourcePeaks
+                          ? slicePeakEnvelope(
+                              sourcePeaks,
+                              getClipSourceOffsetSec(previewClip),
+                              previewClip.durationSec,
+                              getClipSourceDurationSec(previewClip)
+                            )
+                          : undefined;
                         const isSynthesizing = synthesizingClipIds.has(clip.id);
                         const isSaved =
-                          !isSynthesizing && clip.isSynthesized && hydratedClipIds.has(clip.id);
+                          !isSynthesizing &&
+                          clip.isSynthesized &&
+                          (hydratedClipIds.has(clip.id) ||
+                            hydratedClipIds.has(getClipAudioSourceId(clip)));
                         const overlapPartners = overlapConflicts.get(clip.id) ?? [];
                         const isOverlapping = overlapPartners.length > 0;
                         const isManualOverlap =
@@ -2644,9 +3281,23 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                             data-testid={`timeline-clip-${clip.id}`}
                             data-clip-id={clip.id}
                             data-overlap={isOverlapping ? (isManualOverlap ? 'manual' : 'auto') : undefined}
+                            data-trimmed={clipHasAudioWindow(previewClip) ? 'true' : undefined}
+                            data-source-offset={getClipSourceOffsetSec(previewClip)}
                             aria-selected={isSelected}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              dispatch(selectClip(clip.id));
+                              setContextMenu({
+                                x: Math.max(8, Math.min(e.clientX, window.innerWidth - 224)),
+                                y: Math.max(8, Math.min(e.clientY, window.innerHeight - 460)),
+                                trackId: track.id,
+                                clipId: clip.id,
+                              });
+                            }}
                             onPointerDown={(e) => {
                               e.stopPropagation();
+                              setContextMenu(null);
                               dispatch(selectClip(clip.id));
                               setDraggedClip({
                                 trackId: track.id,
@@ -2656,8 +3307,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                                 moved: false,
                               });
                             }}
-                            className={`absolute top-2 bottom-2 rounded-md border bg-surface px-2.5 py-1.5 flex flex-col justify-between overflow-hidden transition-colors cursor-grab active:cursor-grabbing ${
-                              draggedClip?.clipId === clip.id
+                            className={`group absolute top-2 bottom-2 rounded-md border bg-surface px-2.5 py-1.5 flex flex-col justify-between overflow-hidden transition-colors cursor-grab active:cursor-grabbing ${
+                              trimDrag?.clipId === clip.id
+                                ? 'ring-1 ring-brand border-brand z-20'
+                                : draggedClip?.clipId === clip.id
                                 ? 'ring-1 ring-brand border-brand z-20'
                                 : isSelected
                                 ? 'ring-2 ring-brand border-brand z-10'
@@ -2676,6 +3329,58 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                               borderLeftColor: track.color,
                             }}
                           >
+                            {isSelected && (
+                              <>
+                                <button
+                                  type="button"
+                                  data-trim-handle="start"
+                                  data-testid={`timeline-trim-start-${clip.id}`}
+                                  aria-label={`Trim start of clip ${clip.id}`}
+                                  title="Drag to trim start (non-destructive — cached audio)"
+                                  onPointerDown={(e) => {
+                                    e.stopPropagation();
+                                    e.preventDefault();
+                                    setContextMenu(null);
+                                    const drag = {
+                                      trackId: track.id,
+                                      clipId: clip.id,
+                                      edge: 'start' as const,
+                                      startX: e.clientX,
+                                      initialClip: clip,
+                                      deltaSec: 0,
+                                    };
+                                    trimDragRef.current = drag;
+                                    setTrimDrag(drag);
+                                  }}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize bg-brand/80 hover:bg-brand border-r border-ink-1000/50 z-30"
+                                />
+                                <button
+                                  type="button"
+                                  data-trim-handle="end"
+                                  data-testid={`timeline-trim-end-${clip.id}`}
+                                  aria-label={`Trim end of clip ${clip.id}`}
+                                  title="Drag to trim end (non-destructive — cached audio)"
+                                  onPointerDown={(e) => {
+                                    e.stopPropagation();
+                                    e.preventDefault();
+                                    setContextMenu(null);
+                                    const drag = {
+                                      trackId: track.id,
+                                      clipId: clip.id,
+                                      edge: 'end' as const,
+                                      startX: e.clientX,
+                                      initialClip: clip,
+                                      deltaSec: 0,
+                                    };
+                                    trimDragRef.current = drag;
+                                    setTrimDrag(drag);
+                                  }}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize bg-brand/80 hover:bg-brand border-l border-ink-1000/50 z-30"
+                                />
+                              </>
+                            )}
                             <div className="flex items-center justify-between gap-1 text-2xs font-mono">
                               <span className="font-semibold truncate text-content vf-tnum flex items-center gap-1">
                                 {isOverlapping &&
@@ -2690,7 +3395,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                                       aria-label="Overlaps another clip"
                                     />
                                   ))}
-                                {clip.startSec.toFixed(1)}s · {clip.durationSec.toFixed(1)}s
+                                {clipHasAudioWindow(previewClip) && (
+                                  <Scissors
+                                    className="w-2.5 h-2.5 text-brand shrink-0"
+                                    aria-label="Trimmed or split clip window (cached audio)"
+                                  />
+                                )}
+                                {previewClip.startSec.toFixed(1)}s · {previewClip.durationSec.toFixed(1)}s
                               </span>
                               <div className="flex items-center gap-0.5 shrink-0">
                                 <button
@@ -2886,6 +3597,175 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
           />
         </div>
       )}
+
+      {/* Clip Context Menu */}
+      {contextMenu &&
+        (() => {
+          const menuInfo = findCurrentClip(tracks, contextMenu.clipId);
+          if (!menuInfo) return null;
+          const { track: menuTrack, clip: menuClip } = menuInfo;
+          const canSplit = Boolean(splitClipAtTime(menuClip, currentTimeSec, '__menu_probe__'));
+          const canTrimStart = Boolean(
+            trimClipWindow(menuClip, 'start', currentTimeSec - menuClip.startSec)
+          );
+          const canTrimEnd = Boolean(
+            trimClipWindow(
+              menuClip,
+              'end',
+              currentTimeSec - (menuClip.startSec + menuClip.durationSec)
+            )
+          );
+          const closeAnd = (action: () => void) => {
+            setContextMenu(null);
+            action();
+          };
+          const itemClass =
+            'w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded text-left text-content-secondary hover:text-content hover:bg-elevated disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-content-secondary';
+          return (
+            <div
+              ref={contextMenuRef}
+              role="menu"
+              aria-label="Clip context menu"
+              data-testid="timeline-clip-context-menu"
+              className="fixed z-50 w-52 max-h-[75vh] overflow-y-auto rounded-md bg-surface border border-line-strong shadow-elev2 p-1 text-xs space-y-0.5"
+              style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
+            >
+              <div className="px-2.5 py-1 text-2xs font-mono text-content-muted truncate">
+                {menuClip.startSec.toFixed(2)}s · {menuClip.durationSec.toFixed(2)}s
+                {clipHasAudioWindow(menuClip) ? ' · trimmed' : ''}
+              </div>
+              <button
+                type="button"
+                role="menuitem"
+                className={itemClass}
+                onClick={() =>
+                  closeAnd(() => void handleAuditionSingleClip(menuTrack, menuClip))
+                }
+              >
+                <span className="flex items-center gap-2">
+                  <Play className="w-3.5 h-3.5" /> Play clip
+                </span>
+                <span className="text-2xs font-mono text-content-muted">cached</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={itemClass}
+                onClick={() =>
+                  closeAnd(() =>
+                    setEditingClip({
+                      fromTrackId: menuTrack.id,
+                      toTrackId: menuTrack.id,
+                      clipId: menuClip.id,
+                      text: menuClip.text,
+                      startSec: String(menuClip.startSec),
+                      speed: String(menuClip.speed ?? 1.0),
+                    })
+                  )
+                }
+              >
+                <span className="flex items-center gap-2">
+                  <Edit3 className="w-3.5 h-3.5" /> Edit line…
+                </span>
+              </button>
+              <div className="border-t border-line my-1" />
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!canSplit}
+                className={itemClass}
+                onClick={() =>
+                  closeAnd(() => handleSplitAtPlayhead(menuTrack.id, menuClip.id))
+                }
+              >
+                <span className="flex items-center gap-2">
+                  <Scissors className="w-3.5 h-3.5" /> Split at playhead
+                </span>
+                <span className="text-2xs font-mono text-content-muted">S</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={itemClass}
+                onClick={() => closeAnd(() => handleDuplicateClip(menuTrack.id, menuClip.id))}
+              >
+                <span className="flex items-center gap-2">
+                  <CopyPlus className="w-3.5 h-3.5" /> Duplicate
+                </span>
+                <span className="text-2xs font-mono text-content-muted">Ctrl+D</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={itemClass}
+                onClick={() => closeAnd(() => void handleCopyClip(menuTrack.id, menuClip.id))}
+              >
+                <span className="flex items-center gap-2">
+                  <Copy className="w-3 h-3" /> Copy
+                </span>
+                <span className="text-2xs font-mono text-content-muted">Ctrl+C</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={itemClass}
+                onClick={() => closeAnd(() => handleCutClip(menuTrack.id, menuClip.id))}
+              >
+                <span className="flex items-center gap-2">
+                  <Scissors className="w-3 h-3" /> Cut
+                </span>
+                <span className="text-2xs font-mono text-content-muted">Ctrl+X</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!clipClipboard}
+                className={itemClass}
+                onClick={() => closeAnd(() => handlePasteClip(menuTrack.id))}
+              >
+                <span className="flex items-center gap-2">
+                  <ClipboardPaste className="w-3.5 h-3.5" /> Paste at playhead
+                </span>
+                <span className="text-2xs font-mono text-content-muted">Ctrl+V</span>
+              </button>
+              <div className="border-t border-line my-1" />
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!canTrimStart}
+                className={itemClass}
+                onClick={() =>
+                  closeAnd(() => handleTrimToPlayhead('start', menuTrack.id, menuClip.id))
+                }
+              >
+                <span>Trim start to playhead</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!canTrimEnd}
+                className={itemClass}
+                onClick={() =>
+                  closeAnd(() => handleTrimToPlayhead('end', menuTrack.id, menuClip.id))
+                }
+              >
+                <span>Trim end to playhead</span>
+              </button>
+              <div className="border-t border-line my-1" />
+              <button
+                type="button"
+                role="menuitem"
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded text-left text-danger hover:bg-danger/10"
+                onClick={() => closeAnd(() => handleDeleteClip(menuTrack.id, menuClip.id))}
+              >
+                <span className="flex items-center gap-2">
+                  <Trash2 className="w-3.5 h-3.5" /> Delete clip
+                </span>
+                <span className="text-2xs font-mono text-content-muted">Del</span>
+              </button>
+            </div>
+          );
+        })()}
 
       {/* Paste Multi-Speaker Script Modal */}
       {showScriptModal && (

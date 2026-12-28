@@ -18,6 +18,15 @@ export interface TimelineClipData {
    * preserved) and flows other clips around them; Auto-arrange clears it.
    */
   pinnedStart?: boolean;
+  /**
+   * Non-destructive edit metadata. Trim/split/duplicate never re-synthesize:
+   * they point at cached rendered audio (owned by `sourceAudioClipId`, or the
+   * clip itself when unset) and play/mix only the
+   * [sourceOffsetSec, sourceOffsetSec + durationSec) window.
+   */
+  sourceAudioClipId?: string;
+  sourceOffsetSec?: number;
+  sourceDurationSec?: number;
 }
 
 export interface TimelineTrackData {
@@ -121,10 +130,213 @@ function hashString(input: string): string {
     .padStart(8, '0')}`;
 }
 
+export const MIN_CLIP_DURATION_SEC = 0.15;
+
+function roundWindow(value: number): number {
+  return Math.round(value * 100 + 1e-9) / 100;
+}
+
+/** Clip id whose cached rendered blob backs this clip. */
+export function getClipAudioSourceId(
+  clip: Pick<TimelineClipData, 'id' | 'sourceAudioClipId'>
+): string {
+  return clip.sourceAudioClipId || clip.id;
+}
+
+export function getClipSourceOffsetSec(
+  clip: Pick<TimelineClipData, 'sourceOffsetSec'>
+): number {
+  return Number.isFinite(clip.sourceOffsetSec) && (clip.sourceOffsetSec ?? 0) > 0
+    ? Number(clip.sourceOffsetSec)
+    : 0;
+}
+
+/** Full duration of the cached source audio backing a clip. */
+export function getClipSourceDurationSec(
+  clip: Pick<TimelineClipData, 'sourceOffsetSec' | 'durationSec' | 'sourceDurationSec'>
+): number {
+  if (Number.isFinite(clip.sourceDurationSec) && (clip.sourceDurationSec ?? 0) > 0) {
+    return Math.max(Number(clip.sourceDurationSec), getClipSourceOffsetSec(clip) + clip.durationSec);
+  }
+  return Math.max(getClipSourceOffsetSec(clip) + clip.durationSec, 0.01);
+}
+
+/** True when the clip plays only a sub-window of its cached source audio. */
+export function clipHasAudioWindow(
+  clip: Pick<TimelineClipData, 'sourceOffsetSec' | 'durationSec' | 'sourceDurationSec'>
+): boolean {
+  if (getClipSourceOffsetSec(clip) > 0.0001) return true;
+  if (Number.isFinite(clip.sourceDurationSec) && (clip.sourceDurationSec ?? 0) > 0) {
+    return Math.abs(Number(clip.sourceDurationSec) - clip.durationSec) > 0.005;
+  }
+  return false;
+}
+
+function normalizeClipWindowFields(
+  clip: TimelineClipData
+): TimelineClipData {
+  const next: TimelineClipData = { ...clip };
+  if (!next.sourceAudioClipId || next.sourceAudioClipId === next.id) {
+    delete next.sourceAudioClipId;
+  }
+  if (!Number.isFinite(next.sourceOffsetSec) || (next.sourceOffsetSec ?? 0) <= 0.0001) {
+    delete next.sourceOffsetSec;
+  }
+  if (!Number.isFinite(next.sourceDurationSec) || (next.sourceDurationSec ?? 0) <= 0) {
+    delete next.sourceDurationSec;
+  }
+  return next;
+}
+
+/**
+ * Split a clip at an absolute timeline position without touching its rendered
+ * audio. Both halves share the same cached source blob and audio fingerprint.
+ * Returns null when the playhead is outside the clip or too close to an edge.
+ */
+export function splitClipAtTime(
+  clip: TimelineClipData,
+  playheadSec: number,
+  newClipId: string
+): { left: TimelineClipData; right: TimelineClipData } | null {
+  if (!newClipId || newClipId === clip.id) return null;
+  const localOffset = roundWindow(playheadSec - clip.startSec);
+  const remaining = roundWindow(clip.durationSec - localOffset);
+  if (localOffset < MIN_CLIP_DURATION_SEC || remaining < MIN_CLIP_DURATION_SEC) return null;
+
+  const sourceOffset = getClipSourceOffsetSec(clip);
+  const sourceDuration = Math.max(
+    getClipSourceDurationSec(clip),
+    sourceOffset + clip.durationSec
+  );
+  const sourceAudioClipId = clip.sourceAudioClipId || clip.id;
+
+  const left = normalizeClipWindowFields({
+    ...clip,
+    durationSec: localOffset,
+    sourceDurationSec: sourceDuration,
+    pinnedStart: true,
+  });
+  const right = normalizeClipWindowFields({
+    ...clip,
+    id: newClipId,
+    startSec: roundWindow(clip.startSec + localOffset),
+    durationSec: remaining,
+    sourceAudioClipId,
+    sourceOffsetSec: sourceOffset + localOffset,
+    sourceDurationSec: sourceDuration,
+    pinnedStart: true,
+  });
+  return { left, right };
+}
+
+/**
+ * Trim a clip's left or right edge by `deltaSec` within its cached source
+ * audio. Never changes the audio fingerprint, so no re-synthesis is needed.
+ */
+export function trimClipWindow(
+  clip: TimelineClipData,
+  edge: 'start' | 'end',
+  deltaSec: number
+): TimelineClipData | null {
+  if (!Number.isFinite(deltaSec) || Math.abs(deltaSec) < 0.001) return null;
+  const currentOffset = getClipSourceOffsetSec(clip);
+  const sourceDuration = getClipSourceDurationSec(clip);
+  let startSec = clip.startSec;
+  let durationSec = clip.durationSec;
+  let offsetSec = currentOffset;
+
+  if (edge === 'start') {
+    const nextStart = Math.max(0, clip.startSec + deltaSec);
+    const applied = nextStart - clip.startSec;
+    const nextOffset = currentOffset + applied;
+    const nextDuration = clip.durationSec - applied;
+    if (nextOffset < -1e-6 || nextDuration < MIN_CLIP_DURATION_SEC) return null;
+    if (nextOffset + nextDuration > sourceDuration + 0.02) return null;
+    startSec = nextStart;
+    offsetSec = Math.max(0, nextOffset);
+    durationSec = nextDuration;
+  } else {
+    const nextDuration = clip.durationSec + deltaSec;
+    if (nextDuration < MIN_CLIP_DURATION_SEC) return null;
+    const maxDuration = sourceDuration - currentOffset;
+    durationSec = Math.min(nextDuration, maxDuration);
+    if (durationSec < MIN_CLIP_DURATION_SEC) return null;
+  }
+
+  startSec = roundWindow(startSec);
+  durationSec = roundWindow(Math.max(MIN_CLIP_DURATION_SEC, durationSec));
+  offsetSec = roundWindow(offsetSec);
+
+  if (
+    Math.abs(startSec - clip.startSec) < 0.001 &&
+    Math.abs(durationSec - clip.durationSec) < 0.001 &&
+    Math.abs(offsetSec - currentOffset) < 0.001
+  ) {
+    return null;
+  }
+
+  return normalizeClipWindowFields({
+    ...clip,
+    startSec,
+    durationSec,
+    sourceOffsetSec: offsetSec > 0 ? offsetSec : undefined,
+    sourceDurationSec: roundWindow(Math.max(sourceDuration, offsetSec + durationSec)),
+    pinnedStart: true,
+  });
+}
+
+/** Duplicate a clip (sharing cached audio) at an optional new start time. */
+export function duplicateClipData(
+  clip: TimelineClipData,
+  newClipId: string,
+  startSec?: number
+): TimelineClipData {
+  const sourceDuration = getClipSourceDurationSec(clip);
+  return normalizeClipWindowFields({
+    ...clip,
+    id: newClipId,
+    startSec:
+      startSec !== undefined
+        ? Math.max(0, roundTenth(startSec))
+        : roundTenth(clip.startSec + clip.durationSec),
+    sourceAudioClipId: clip.sourceAudioClipId || clip.id,
+    sourceDurationSec: sourceDuration,
+    pinnedStart: true,
+  });
+}
+
+/**
+ * Slice a normalized peak envelope for display of a trimmed/split window.
+ * Keeps the original waveform shape but only shows the audible portion.
+ */
+export function slicePeakEnvelope(
+  peaks: readonly number[],
+  offsetSec: number,
+  durationSec: number,
+  sourceDurationSec: number
+): number[] {
+  if (peaks.length === 0) return [];
+  const safeSource = Math.max(sourceDurationSec, 0.01);
+  const startRatio = Math.max(0, Math.min(1, offsetSec / safeSource));
+  const endRatio = Math.max(startRatio, Math.min(1, (offsetSec + durationSec) / safeSource));
+  const span = endRatio - startRatio;
+  if (span >= 0.999) return [...peaks];
+  const count = Math.max(8, Math.min(peaks.length, Math.round(peaks.length * span) || 8));
+  const out: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const ratio = count === 1 ? startRatio : startRatio + (span * i) / (count - 1);
+    const idx = Math.max(0, Math.min(peaks.length - 1, Math.floor(ratio * peaks.length)));
+    out.push(peaks[idx]);
+  }
+  return out;
+}
+
 /**
  * Stable fingerprint of everything that affects a clip's rendered audio.
  * Editing text, speaker/voice, or speed changes the fingerprint so a stale
  * cached blob or in-flight synthesis result is never treated as current.
+ * Trim/split/duplicate geometry is intentionally excluded so cached audio is
+ * reused without re-synthesis.
  */
 export function clipAudioFingerprint(
   clip: Pick<TimelineClipData, 'text' | 'voiceId' | 'speed'>
@@ -137,7 +349,9 @@ export function clipAudioFingerprint(
 
 /**
  * Fingerprint of the mixed master WAV inputs (track gain/pan/mute/solo and
- * clip timing/text/voice/speed). Used to reuse or invalidate saved masters.
+ * clip timing/window/text/voice/speed). Used to reuse or invalidate saved
+ * masters. Trim/split metadata is included because it changes the mix even
+ * though the clip's own audio cache stays valid.
  */
 export function computeTimelineRenderFingerprint(tracks: TimelineTrackData[]): string {
   const payload = tracks.map((track) => ({
@@ -150,6 +364,9 @@ export function computeTimelineRenderFingerprint(tracks: TimelineTrackData[]): s
     clips: track.clips.map((clip) => ({
       id: clip.id,
       startSec: roundTenth(clip.startSec),
+      durationSec: Math.round(clip.durationSec * 1000) / 1000,
+      sourceAudioClipId: clip.sourceAudioClipId ?? null,
+      sourceOffsetSec: Math.round(getClipSourceOffsetSec(clip) * 1000) / 1000,
       text: clip.text,
       voiceId: clip.voiceId,
       speed: Math.round((clip.speed ?? 1) * 1000) / 1000,
@@ -479,6 +696,17 @@ export function serializeTimelineProject(snapshot: TimelineProjectSnapshot): str
           audioRev: c.audioRev ?? 0,
           backend: c.backend,
           ...(c.pinnedStart ? { pinnedStart: true } : {}),
+          ...(c.sourceAudioClipId && c.sourceAudioClipId !== c.id
+            ? { sourceAudioClipId: c.sourceAudioClipId }
+            : {}),
+          ...(typeof c.sourceOffsetSec === 'number' && c.sourceOffsetSec > 0
+            ? { sourceOffsetSec: c.sourceOffsetSec }
+            : {}),
+          ...(typeof c.sourceDurationSec === 'number' &&
+          Number.isFinite(c.sourceDurationSec) &&
+          c.sourceDurationSec > 0
+            ? { sourceDurationSec: c.sourceDurationSec }
+            : {}),
         })),
       })),
     },
@@ -518,6 +746,17 @@ export function deserializeTimelineProject(raw: string): TimelineProjectSnapshot
               audioRev: typeof c.audioRev === 'number' ? c.audioRev : 0,
               ...(typeof c.backend === 'string' ? { backend: c.backend } : {}),
               ...(c.pinnedStart === true ? { pinnedStart: true } : {}),
+              ...(typeof c.sourceAudioClipId === 'string' &&
+              c.sourceAudioClipId.trim() &&
+              c.sourceAudioClipId !== c.id
+                ? { sourceAudioClipId: c.sourceAudioClipId }
+                : {}),
+              ...(Number.isFinite(c.sourceOffsetSec) && Number(c.sourceOffsetSec) > 0
+                ? { sourceOffsetSec: Math.round(Number(c.sourceOffsetSec) * 100) / 100 }
+                : {}),
+              ...(Number.isFinite(c.sourceDurationSec) && Number(c.sourceDurationSec) > 0
+                ? { sourceDurationSec: Number(c.sourceDurationSec) }
+                : {}),
             }))
         : [];
       tracks.push({

@@ -1,8 +1,13 @@
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import {
   autoArrangeDialogue,
+  clipHasAudioWindow,
+  duplicateClipData,
+  getClipSourceOffsetSec,
   hasUnpinnedOverlap,
   resolveAutoSequence,
+  splitClipAtTime,
+  trimClipWindow,
   type TimelineClipData,
   type TimelineProjectSnapshot,
   type TimelineTrackData,
@@ -148,6 +153,10 @@ const timelineSlice = createSlice({
           clip.isSynthesized = false;
           clip.audioRev = 0;
           clip.backend = undefined;
+          // A new voice re-synthesizes the full line from text; drop old cuts.
+          delete clip.sourceAudioClipId;
+          delete clip.sourceOffsetSec;
+          delete clip.sourceDurationSec;
         }
       }
       state.isMasterDirty = true;
@@ -225,6 +234,11 @@ const timelineSlice = createSlice({
         clip.isSynthesized = false;
         clip.audioRev = 0;
         clip.backend = undefined;
+        // New synthesis produces the full line's audio; old trim windows no
+        // longer apply. Text/speed/voice edits legitimately require synthesis.
+        delete clip.sourceAudioClipId;
+        delete clip.sourceOffsetSec;
+        delete clip.sourceDurationSec;
       }
 
       if (targetTrack.id !== fromTrack.id) {
@@ -248,12 +262,71 @@ const timelineSlice = createSlice({
       clip.pinnedStart = true;
       state.isMasterDirty = true;
     },
+    splitClip(
+      state,
+      action: PayloadAction<{
+        trackId: string;
+        clipId: string;
+        atSec: number;
+        newClipId: string;
+      }>
+    ) {
+      const track = state.tracks.find((t) => t.id === action.payload.trackId);
+      if (!track) return;
+      const idx = track.clips.findIndex((c) => c.id === action.payload.clipId);
+      if (idx < 0) return;
+      const split = splitClipAtTime(track.clips[idx], action.payload.atSec, action.payload.newClipId);
+      if (!split) return;
+      pushHistory(state);
+      track.clips.splice(idx, 1, split.left, split.right);
+      state.selectedClipId = split.left.id;
+      state.isMasterDirty = true;
+    },
+    trimClip(
+      state,
+      action: PayloadAction<{
+        trackId: string;
+        clipId: string;
+        edge: 'start' | 'end';
+        deltaSec: number;
+      }>
+    ) {
+      const track = state.tracks.find((t) => t.id === action.payload.trackId);
+      const clip = track?.clips.find((c) => c.id === action.payload.clipId);
+      if (!clip) return;
+      const next = trimClipWindow(clip, action.payload.edge, action.payload.deltaSec);
+      if (!next) return;
+      pushHistory(state);
+      track!.clips[track!.clips.findIndex((c) => c.id === action.payload.clipId)] = next;
+      state.selectedClipId = next.id;
+      state.isMasterDirty = true;
+    },
+    duplicateClip(
+      state,
+      action: PayloadAction<{
+        trackId: string;
+        clipId: string;
+        newClipId: string;
+        startSec?: number;
+      }>
+    ) {
+      const track = state.tracks.find((t) => t.id === action.payload.trackId);
+      if (!track) return;
+      const idx = track.clips.findIndex((c) => c.id === action.payload.clipId);
+      if (idx < 0) return;
+      pushHistory(state);
+      const copy = duplicateClipData(track.clips[idx], action.payload.newClipId, action.payload.startSec);
+      track.clips.splice(idx + 1, 0, copy);
+      state.selectedClipId = copy.id;
+      state.isMasterDirty = true;
+    },
     markClipRendered(
       state,
       action: PayloadAction<{
         trackId: string;
         clipId: string;
         durationSec: number;
+        sourceDurationSec?: number;
         backend?: string;
       }>
     ) {
@@ -262,7 +335,21 @@ const timelineSlice = createSlice({
       if (!clip) return;
       // Render completion is metadata, not a user edit: don't pollute undo
       // history with one entry per rendered clip during Render all / Master.
-      clip.durationSec = Math.max(0.3, Math.round(action.payload.durationSec * 10) / 10);
+      const fullDuration = Math.max(
+        0.08,
+        Math.round((action.payload.sourceDurationSec ?? action.payload.durationSec) * 100) / 100
+      );
+      if (clipHasAudioWindow(clip)) {
+        // Never clobber a split/trimmed clip's visible window when its shared
+        // source blob is re-confirmed.
+        clip.sourceDurationSec = Math.max(
+          fullDuration,
+          getClipSourceOffsetSec(clip) + clip.durationSec
+        );
+      } else {
+        clip.durationSec = Math.max(0.3, Math.round(action.payload.durationSec * 10) / 10);
+        clip.sourceDurationSec = clip.durationSec;
+      }
       clip.isSynthesized = true;
       clip.audioRev = (clip.audioRev ?? 0) + 1;
       if (action.payload.backend) clip.backend = action.payload.backend;
@@ -350,6 +437,9 @@ export const {
   addClip,
   updateClip,
   moveClipStart,
+  splitClip,
+  trimClip,
+  duplicateClip,
   markClipRendered,
   clearClipRenderedFlag,
   deleteClip,
