@@ -507,12 +507,17 @@ impl EdgeTtsClient {
         );
 
         debug!("Sending Edge TTS config message");
-        write
-            .send(Message::Text(config_message))
-            .await
-            .map_err(|e| {
-                VoxForgeError::AudioProcessing(format!("Failed to send speech.config: {}", e))
-            })?;
+        tokio::time::timeout(
+            Duration::from_secs(8),
+            write.send(Message::Text(config_message)),
+        )
+        .await
+        .map_err(|_| {
+            VoxForgeError::AudioProcessing("Timed out sending Edge TTS speech.config".to_string())
+        })?
+        .map_err(|e| {
+            VoxForgeError::AudioProcessing(format!("Failed to send speech.config: {}", e))
+        })?;
 
         // 2. Send SSML request (note trailing 'Z' as required by Microsoft Edge speech parser)
         let ssml_message = format!(
@@ -521,14 +526,42 @@ impl EdgeTtsClient {
         );
 
         debug!("Sending Edge TTS SSML request");
-        write.send(Message::Text(ssml_message)).await.map_err(|e| {
+        tokio::time::timeout(
+            Duration::from_secs(8),
+            write.send(Message::Text(ssml_message)),
+        )
+        .await
+        .map_err(|_| {
+            VoxForgeError::AudioProcessing("Timed out sending Edge TTS SSML request".to_string())
+        })?
+        .map_err(|e| {
             VoxForgeError::AudioProcessing(format!("Failed to send SSML message: {}", e))
         })?;
 
-        // 3. Collect incoming MP3 bytes
+        // 3. Collect incoming MP3 bytes with an overall deadline and output cap so
+        // a stalled or misbehaving remote endpoint cannot hang or exhaust memory.
+        const MAX_EDGE_MP3_BYTES: usize = 64 * 1024 * 1024;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         let mut mp3_bytes = Vec::new();
 
-        while let Some(msg_result) = read.next().await {
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(VoxForgeError::AudioProcessing(
+                    "Timed out waiting for Edge TTS audio stream".to_string(),
+                ));
+            }
+            let next_msg = match tokio::time::timeout(remaining, read.next()).await {
+                Ok(msg) => msg,
+                Err(_) => {
+                    return Err(VoxForgeError::AudioProcessing(
+                        "Timed out waiting for Edge TTS audio stream".to_string(),
+                    ))
+                }
+            };
+            let Some(msg_result) = next_msg else {
+                break;
+            };
             let msg = match msg_result {
                 Ok(m) => m,
                 Err(e) => {
@@ -547,6 +580,11 @@ impl EdgeTtsClient {
                 Message::Binary(bytes) => {
                     debug!("Received binary frame (len {})", bytes.len());
                     if let Some(audio_data) = parse_binary_audio_payload(bytes) {
+                        if mp3_bytes.len().saturating_add(audio_data.len()) > MAX_EDGE_MP3_BYTES {
+                            return Err(VoxForgeError::AudioProcessing(
+                                "Edge TTS audio stream exceeded the 64MB limit".to_string(),
+                            ));
+                        }
                         mp3_bytes.extend_from_slice(audio_data);
                     }
                 }

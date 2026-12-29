@@ -1797,7 +1797,15 @@ pub(crate) async fn probe_http_health_timeout(
     let Ok(client) = reqwest::Client::builder().timeout(timeout).build() else {
         return RuntimeEndpointStatus::default();
     };
-    let resp = match client.get(&health).send().await {
+    let resp = match client
+        .get(&health)
+        .header(
+            voxforge_core::sidecar_auth::SIDECAR_TOKEN_HEADER,
+            voxforge_core::sidecar_auth::token(),
+        )
+        .send()
+        .await
+    {
         Ok(r) => r,
         Err(_) => return RuntimeEndpointStatus::default(),
     };
@@ -2282,8 +2290,10 @@ fn request_graceful_sidecar_shutdown(port: u16) -> bool {
     };
     let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(300)));
+    let token = voxforge_core::sidecar_auth::token();
     let request = format!(
-        "POST /shutdown HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-VoxForge-Shutdown: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        "POST /shutdown HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-VoxForge-Shutdown: 1\r\n{}: {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        voxforge_core::sidecar_auth::SIDECAR_TOKEN_HEADER,
     );
     if stream.write_all(request.as_bytes()).is_err() {
         return false;
@@ -2962,6 +2972,10 @@ pub async fn start_sidecar_handler(
         cmd.arg("--backend").arg(&backend);
     }
     cmd.arg("--parent-pid").arg(std::process::id().to_string());
+    cmd.env(
+        voxforge_core::sidecar_auth::SIDECAR_TOKEN_ENV,
+        voxforge_core::sidecar_auth::token(),
+    );
     cmd.stdout(std::process::Stdio::from(log_file_out))
         .stderr(std::process::Stdio::from(log_file_err));
     #[cfg(windows)]

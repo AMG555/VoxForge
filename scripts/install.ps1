@@ -91,9 +91,24 @@ if (-not $FoundLocal) {
     try {
         Invoke-WebRequest -Uri $DownloadUrl -OutFile $TempExe -UseBasicParsing
 
-        # Verify SHA-256 against published checksums.txt when present
+        # Verify SHA-256 against published checksums.txt. Fail closed by default;
+        # VOXFORGE_ALLOW_UNVERIFIED_DOWNLOAD=1 is an explicit opt-out for local testing.
+        $AllowUnverified = ($env:VOXFORGE_ALLOW_UNVERIFIED_DOWNLOAD -eq "1")
+        $SumsContent = $null
         try {
-            $SumsContent = [System.Text.Encoding]::UTF8.GetString((Invoke-WebRequest -Uri $ChecksumsUrl -UseBasicParsing -ErrorAction Stop).Content)
+            $ChecksumResponse = Invoke-WebRequest -Uri $ChecksumsUrl -UseBasicParsing -ErrorAction Stop
+            if ($ChecksumResponse.Content -is [byte[]]) {
+                $SumsContent = [System.Text.Encoding]::UTF8.GetString($ChecksumResponse.Content)
+            } else {
+                $SumsContent = [string]$ChecksumResponse.Content
+            }
+        } catch {
+            if (-not $AllowUnverified) {
+                throw "checksums.txt unavailable for verification ($($_.Exception.Message)). Set VOXFORGE_ALLOW_UNVERIFIED_DOWNLOAD=1 to override."
+            }
+            Write-Warning "checksums.txt unavailable; proceeding without verification (VOXFORGE_ALLOW_UNVERIFIED_DOWNLOAD=1)."
+        }
+        if ($null -ne $SumsContent) {
             $ExpectedMatch = ($SumsContent -split "`r?`n") | Where-Object { $_ -match "^([0-9a-fA-F]{64})\s+\*?\.?/?$([regex]::Escape($BinaryName))$" } | Select-Object -First 1
             if ($ExpectedMatch -match "^([0-9a-fA-F]{64})\s+") {
                 $ExpectedHash = $Matches[1].ToLowerInvariant()
@@ -103,12 +118,12 @@ if (-not $FoundLocal) {
                     throw "SHA-256 checksum mismatch for $BinaryName (expected $ExpectedHash, got $ActualHash)"
                 }
                 Write-Host "SHA-256 checksum verified: $ActualHash" -ForegroundColor Green
+            } elseif ($AllowUnverified) {
+                Write-Warning "No checksum entry for $BinaryName in checksums.txt; proceeding (VOXFORGE_ALLOW_UNVERIFIED_DOWNLOAD=1)."
             } else {
-                Write-Warning "No checksum entry for $BinaryName in checksums.txt; proceeding with HTTPS release artifact."
+                Remove-Item $TempExe -Force -ErrorAction SilentlyContinue
+                throw "No checksum entry for $BinaryName in checksums.txt. Set VOXFORGE_ALLOW_UNVERIFIED_DOWNLOAD=1 to override."
             }
-        } catch {
-            if ($_.Exception.Message -like "*SHA-256 checksum mismatch*") { throw }
-            Write-Warning "checksums.txt unavailable for verification; proceeding with HTTPS release artifact."
         }
 
         if (Test-Path $TargetExe) {

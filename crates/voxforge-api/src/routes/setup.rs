@@ -1360,6 +1360,25 @@ pub async fn save_setup_config_handler(
         cfg.remote_server_url = if trimmed.is_empty() {
             None
         } else {
+            let parsed = reqwest::Url::parse(trimmed).ok();
+            let valid = trimmed.len() <= 2048
+                && !trimmed.chars().any(char::is_control)
+                && parsed
+                    .as_ref()
+                    .is_some_and(|u| matches!(u.scheme(), "http" | "https") && u.host().is_some());
+            if !valid {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    Json(ProblemDetails {
+                        problem_type: "https://voxforge.org/errors/invalid-url".to_string(),
+                        title: "Invalid Remote Server URL".to_string(),
+                        status: 400,
+                        detail: "Enter a valid http:// or https:// VoxForge server URL."
+                            .to_string(),
+                        instance: "/v1/system/setup/config".to_string(),
+                    }),
+                ));
+            }
             Some(trimmed.trim_end_matches('/').to_string())
         };
     }

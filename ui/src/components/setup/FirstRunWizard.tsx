@@ -16,7 +16,7 @@ import {
   XCircle,
   Zap,
 } from 'lucide-react';
-import { extractApiError, getApiBaseUrl, setApiBaseUrl } from '../../services/api';
+import { extractApiError, getApiBaseUrl, getServerToken, setApiBaseUrl } from '../../services/api';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { StudioSwitch } from '../common/StudioControls';
 import {
@@ -298,6 +298,20 @@ export const FirstRunWizard: React.FC = () => {
     const clean = remoteUrlDraft.trim().replace(/\/+$/, '');
     if (!clean) return;
     setInstallError(null);
+    let parsedRemote: URL;
+    try {
+      parsedRemote = new URL(clean);
+    } catch {
+      setInstallError('Enter a valid remote server URL (http:// or https://).');
+      return;
+    }
+    if (parsedRemote.protocol !== 'http:' && parsedRemote.protocol !== 'https:') {
+      setInstallError('Remote server URL must start with http:// or https://.');
+      return;
+    }
+    // Bind a legacy unbound token to the current (local) origin before changing
+    // the base URL, so the subsequent config save cannot leak it to the remote.
+    getServerToken();
     const previousRemote = localStorage.getItem('voxforge_remote_url');
     const previousBase = getApiBaseUrl();
     localStorage.setItem('voxforge_remote_url', clean);

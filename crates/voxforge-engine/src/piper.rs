@@ -412,6 +412,10 @@ impl PiperTtsEngine {
 
     /// Resolve onnx model path for the given voice_id (strictly per-voice so German/French voices never silently speak English Lessac).
     fn resolve_model_path(&self, voice_id: &str) -> Option<PathBuf> {
+        if !is_safe_voice_id(voice_id) {
+            warn!(voice = %voice_id, "Rejecting unsafe Piper voice id");
+            return None;
+        }
         let mut candidates = vec![
             self.models_dir.join(format!("{voice_id}.onnx")),
             self.models_dir.join(format!("piper-{voice_id}.onnx")),
@@ -571,24 +575,73 @@ impl PiperTtsEngine {
             })?;
 
         if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(text.as_bytes()).map_err(|e| {
-                VoxForgeError::Engine(format!("Failed to write text to piper stdin: {e}"))
-            })?;
+            if let Err(e) = stdin.write_all(text.as_bytes()) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(VoxForgeError::Engine(format!(
+                    "Failed to write text to piper stdin: {e}"
+                )));
+            }
+            // Close stdin so Piper sees EOF and starts synthesis.
         }
 
-        let output = child
-            .wait_with_output()
-            .map_err(|e| VoxForgeError::Engine(format!("Piper process failed: {e}")))?;
+        let stdout_pipe = child.stdout.take();
+        let stderr_pipe = child.stderr.take();
+        let stdout_reader = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut pipe) = stdout_pipe {
+                let _ = std::io::Read::read_to_end(&mut pipe, &mut buf);
+            }
+            buf
+        });
+        let stderr_reader = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut pipe) = stderr_pipe {
+                let _ = std::io::Read::read_to_end(&mut pipe, &mut buf);
+            }
+            buf
+        });
 
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
+        const PIPER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+        let deadline = std::time::Instant::now() + PIPER_TIMEOUT;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => {
+                    if std::time::Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        let _ = stdout_reader.join();
+                        let _ = stderr_reader.join();
+                        return Err(VoxForgeError::Engine(format!(
+                            "Piper process timed out after {} seconds",
+                            PIPER_TIMEOUT.as_secs()
+                        )));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stdout_reader.join();
+                    let _ = stderr_reader.join();
+                    return Err(VoxForgeError::Engine(format!(
+                        "Failed waiting for Piper process: {e}"
+                    )));
+                }
+            }
+        };
+        let raw_bytes = stdout_reader.join().unwrap_or_default();
+        let stderr_bytes = stderr_reader.join().unwrap_or_default();
+
+        if !status.success() {
+            let stderr = String::from_utf8_lossy(&stderr_bytes);
             warn!(stderr = %stderr, "Piper execution exited with error");
             return Err(VoxForgeError::Engine(format!(
                 "Piper execution failed: {stderr}"
             )));
         }
 
-        let raw_bytes = output.stdout;
         if raw_bytes.len() < 2 {
             return Err(VoxForgeError::Engine(
                 "Piper produced empty audio output".to_string(),
@@ -608,6 +661,21 @@ impl PiperTtsEngine {
             is_final: true,
         })
     }
+}
+
+/// Whether a Piper voice id is a bare, safe model stem (no path separators or
+/// traversal segments) so it cannot escape the configured models directory.
+fn is_safe_voice_id(voice_id: &str) -> bool {
+    let trimmed = voice_id.trim();
+    if trimmed.is_empty() || trimmed.len() > 128 || trimmed != voice_id {
+        return false;
+    }
+    if trimmed.starts_with('.') || trimmed.contains("..") {
+        return false;
+    }
+    trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
 /// Locate the standalone native `piper` binary that lives inside a specific

@@ -1,5 +1,6 @@
 pub mod error;
 pub mod models;
+pub mod sidecar_auth;
 pub mod store;
 
 pub use error::{ProblemDetails, Result, VoxForgeError};

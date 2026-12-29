@@ -32,7 +32,11 @@ impl AudioNormalizer {
             Self::lufs_normalize_two_pass(samples, sample_rate, target_lufs);
             return;
         }
+        Self::lufs_normalize_single_pass(samples, sample_rate, target_lufs);
+    }
 
+    /// Single-pass K-weighted RMS normalization.
+    fn lufs_normalize_single_pass(samples: &mut [i16], sample_rate: u32, target_lufs: f32) {
         let sr = sample_rate as f32;
 
         // --- K-weighting stage 1: Pre-filter (high-shelf, +4dB at 1681 Hz) ---
@@ -144,8 +148,15 @@ impl AudioNormalizer {
     /// Pass 2 — Apply corrective gain derived from gated measurement.
     fn lufs_normalize_two_pass(samples: &mut [i16], sample_rate: u32, target_lufs: f32) {
         let sr = sample_rate.max(1) as f32;
-        let block_len = (sr * 0.4) as usize; // 400ms block
-        let hop_len = (sr * 0.1) as usize; // 100ms hop (75% overlap)
+        // Clamp to at least one sample so very low sample rates cannot produce
+        // a zero-length hop (which would loop forever). Very low rates also
+        // cannot support meaningful EBU block gating, so fall back directly.
+        if sample_rate < 10 {
+            Self::lufs_normalize_single_pass(samples, sample_rate, target_lufs);
+            return;
+        }
+        let block_len = ((sr * 0.4) as usize).max(1); // 400ms block
+        let hop_len = ((sr * 0.1) as usize).max(1); // 100ms hop (75% overlap)
 
         // ── Compute K-weighted signal once ──
         let kw = Self::k_weight(samples, sample_rate);
@@ -165,7 +176,7 @@ impl AudioNormalizer {
 
         if block_ms.is_empty() {
             // Entirely below absolute gate — fall back to single-pass
-            Self::lufs_normalize(samples, sample_rate, target_lufs);
+            Self::lufs_normalize_single_pass(samples, sample_rate, target_lufs);
             return;
         }
 
@@ -181,7 +192,7 @@ impl AudioNormalizer {
             .collect();
 
         if gated_ms.is_empty() {
-            Self::lufs_normalize(samples, sample_rate, target_lufs);
+            Self::lufs_normalize_single_pass(samples, sample_rate, target_lufs);
             return;
         }
 
@@ -404,5 +415,13 @@ mod tests {
 
         AudioNormalizer::rms_normalize(&mut quiet, 0.25);
         assert_eq!(quiet, orig);
+    }
+
+    #[test]
+    fn test_low_sample_rate_long_audio_does_not_loop_forever() {
+        // >60s at 5 Hz used to produce hop_len = 0 and spin forever in two-pass.
+        let mut samples = vec![1200i16; 400];
+        AudioNormalizer::lufs_normalize(&mut samples, 5, -16.0);
+        assert_eq!(samples.len(), 400);
     }
 }

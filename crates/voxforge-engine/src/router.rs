@@ -27,6 +27,74 @@ pub fn mask_secret(secret: &str) -> String {
     }
 }
 
+fn ipv4_is_public(ipv4: std::net::Ipv4Addr) -> bool {
+    let octets = ipv4.octets();
+    let non_public = ipv4.is_loopback()
+        || ipv4.is_private()
+        || ipv4.is_link_local()
+        || ipv4.is_broadcast()
+        || ipv4.is_unspecified()
+        || ipv4.is_multicast()
+        || ipv4.is_documentation()
+        || octets[0] == 0
+        || (octets[0] == 100 && (64..=127).contains(&octets[1]))
+        || (octets[0] == 192 && octets[1] == 0 && octets[2] == 0)
+        || (octets[0] == 198 && (octets[1] == 18 || octets[1] == 19))
+        || (octets[0] == 198 && octets[1] == 51 && octets[2] == 100)
+        || (octets[0] == 203 && octets[1] == 0 && octets[2] == 113)
+        || octets[0] >= 240;
+    !non_public
+}
+
+fn ipv6_is_public(ipv6: std::net::Ipv6Addr) -> bool {
+    if let Some(mapped) = ipv6.to_ipv4_mapped() {
+        return ipv4_is_public(mapped);
+    }
+    let segments = ipv6.segments();
+    let non_public = ipv6.is_loopback()
+        || ipv6.is_unspecified()
+        || ipv6.is_multicast()
+        || (segments[0] & 0xffc0) == 0xfe80 // link-local fe80::/10
+        || (segments[0] & 0xfe00) == 0xfc00 // unique local fc00::/7
+        || (segments[0] == 0x2001 && segments[1] == 0x0db8); // documentation
+    !non_public
+}
+
+fn validate_router_ip(
+    ip: std::net::IpAddr,
+    allow_private_ips: bool,
+) -> std::result::Result<(), String> {
+    match ip {
+        std::net::IpAddr::V4(ipv4) => {
+            if ipv4.is_link_local() {
+                return Err("Link-local addresses (169.254.0.0/16) are forbidden".to_string());
+            }
+            if !allow_private_ips && !ipv4_is_public(ipv4) {
+                return Err(format!(
+                    "Non-public IP address '{ipv4}' is blocked by SSRF policy. Use --allow-private-ips to permit."
+                ));
+            }
+        }
+        std::net::IpAddr::V6(ipv6) => {
+            if (ipv6.segments()[0] & 0xffc0) == 0xfe80 {
+                return Err("IPv6 link-local addresses are forbidden".to_string());
+            }
+            if let Some(mapped) = ipv6.to_ipv4_mapped() {
+                if mapped.is_link_local() {
+                    return Err("Link-local IPv4-mapped addresses are forbidden".to_string());
+                }
+            }
+            if !allow_private_ips && !ipv6_is_public(ipv6) {
+                return Err(
+                    "Non-public IPv6 address is blocked by SSRF policy. Use --allow-private-ips to permit."
+                        .to_string(),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_router_url(
     url_str: &str,
     allow_private_ips: bool,
@@ -39,44 +107,78 @@ pub fn validate_router_url(
         ));
     }
 
-    if let Some(host) = parsed.host_str() {
-        let host_lower = host.to_lowercase();
-        // Disallow cloud metadata endpoints unconditionally
-        if host_lower == "169.254.169.254"
-            || host_lower == "metadata.google.internal"
-            || host_lower.contains("169.254.")
-        {
-            return Err(
-                "Access to cloud metadata endpoints (169.254.x.x) is strictly forbidden"
-                    .to_string(),
-            );
-        }
+    let Some(host) = parsed.host_str() else {
+        return Err("URL must include a host".to_string());
+    };
+    let host_lower = host.to_lowercase();
+    let host_normalized = host_lower
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.');
+    // Disallow cloud metadata endpoints unconditionally
+    if host_normalized == "169.254.169.254"
+        || host_normalized == "metadata.google.internal"
+        || host_lower.contains("169.254.")
+    {
+        return Err(
+            "Access to cloud metadata endpoints (169.254.x.x) is strictly forbidden".to_string(),
+        );
+    }
 
-        // IP address checks
-        if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-            match ip {
-                std::net::IpAddr::V4(ipv4) => {
-                    if ipv4.is_link_local() {
-                        return Err(
-                            "Link-local addresses (169.254.0.0/16) are forbidden".to_string()
-                        );
-                    }
-                    if !allow_private_ips && (ipv4.is_loopback() || ipv4.is_private()) {
-                        return Err(format!(
-                            "Private IP address '{ipv4}' is blocked by SSRF policy. Use --allow-private-ips to permit."
-                        ));
-                    }
-                }
-                std::net::IpAddr::V6(ipv6) => {
-                    if !allow_private_ips && ipv6.is_loopback() {
-                        return Err("Loopback IPv6 is blocked by SSRF policy. Use --allow-private-ips to permit.".to_string());
-                    }
-                }
-            }
-        }
+    // IP address checks (literal IPv4, IPv6, and IPv4-mapped IPv6)
+    if let Ok(ip) = host_normalized.parse::<std::net::IpAddr>() {
+        validate_router_ip(ip, allow_private_ips)?;
     }
 
     Ok(())
+}
+
+/// Resolve the router host and validate every address before connecting. Returns
+/// the resolved addresses so the HTTP client can pin them and defeat DNS
+/// rebinding between validation and the actual connection.
+async fn resolve_router_target(
+    url_str: &str,
+    allow_private_ips: bool,
+) -> std::result::Result<(String, Vec<std::net::SocketAddr>), String> {
+    validate_router_url(url_str, allow_private_ips)?;
+    let parsed = reqwest::Url::parse(url_str).map_err(|e| format!("Invalid URL: {e}"))?;
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "URL must include a host".to_string())?
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    let port = parsed
+        .port_or_known_default()
+        .ok_or_else(|| "URL must include a valid port".to_string())?;
+
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        validate_router_ip(ip, allow_private_ips)?;
+        return Ok((host, vec![std::net::SocketAddr::new(ip, port)]));
+    }
+
+    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
+        .await
+        .map_err(|e| format!("Failed to resolve router host '{host}': {e}"))?
+        .collect();
+    if addrs.is_empty() {
+        return Err(format!(
+            "Router host '{host}' did not resolve to any address"
+        ));
+    }
+    for addr in &addrs {
+        validate_router_ip(addr.ip(), allow_private_ips)?;
+    }
+    Ok((host, addrs))
+}
+
+/// Test-only access to DNS-resolving target validation.
+#[cfg(test)]
+pub(crate) async fn resolve_router_target_for_test(
+    url: &str,
+    allow_private_ips: bool,
+) -> std::result::Result<(String, Vec<std::net::SocketAddr>), String> {
+    resolve_router_target(url, allow_private_ips).await
 }
 
 #[derive(Clone)]
@@ -85,7 +187,6 @@ pub struct OpenAiRouterEngine {
     api_key: Option<String>,
     default_model: String,
     allow_private_ips: bool,
-    client: Client,
     consecutive_failures: Arc<AtomicU32>,
     circuit_open_until_ms: Arc<AtomicU64>,
 }
@@ -102,27 +203,15 @@ impl OpenAiRouterEngine {
         }
 
         // Default allow_private_ips to true if local development URL is specified
-        let is_local_dev =
-            base.contains("localhost") || base.contains("127.0.0.1") || base.contains("[::1]");
-
-        let client = Client::builder()
-            .tcp_keepalive(Some(Duration::from_secs(15)))
-            .pool_idle_timeout(Some(Duration::from_secs(90)))
-            .pool_max_idle_per_host(32)
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(25))
-            .build()
-            .unwrap_or_else(|e| {
-                tracing::warn!(error = %e, "Failed building timed router HTTP client; using default");
-                reqwest::Client::default()
-            });
+        let is_local_dev = base.to_ascii_lowercase().contains("localhost")
+            || base.contains("127.0.0.1")
+            || base.contains("[::1]");
 
         Self {
             base_url: base,
             api_key,
             default_model: default_model.unwrap_or_else(|| "tts-1".to_string()),
             allow_private_ips: is_local_dev,
-            client,
             consecutive_failures: Arc::new(AtomicU32::new(0)),
             circuit_open_until_ms: Arc::new(AtomicU64::new(0)),
         }
@@ -296,13 +385,31 @@ impl TtsEngine for OpenAiRouterEngine {
     async fn synthesize(&self, request: &SynthesisRequest) -> Result<AudioChunk> {
         let url = self.endpoint_url();
 
-        // 1. SSRF URL validation
-        if let Err(err) = validate_router_url(&url, self.allow_private_ips) {
-            warn!("Router request blocked by SSRF policy: {}", err);
-            return Err(VoxForgeError::Engine(format!(
-                "Router URL blocked by security policy: {err}"
-            )));
+        // 1. SSRF URL validation + DNS resolution + IP pinning. Redirects are
+        // disabled so a validated public endpoint cannot bounce the request to
+        // a private/metadata target.
+        let (resolved_host, resolved_addrs) =
+            match resolve_router_target(&url, self.allow_private_ips).await {
+                Ok(target) => target,
+                Err(err) => {
+                    warn!("Router request blocked by SSRF policy: {}", err);
+                    return Err(VoxForgeError::Engine(format!(
+                        "Router URL blocked by security policy: {err}"
+                    )));
+                }
+            };
+        let mut client_builder = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .tcp_keepalive(Some(Duration::from_secs(15)))
+            .pool_idle_timeout(Some(Duration::from_secs(90)))
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(25));
+        if resolved_host.parse::<std::net::IpAddr>().is_err() {
+            client_builder = client_builder.resolve_to_addrs(&resolved_host, &resolved_addrs);
         }
+        let client = client_builder.build().map_err(|e| {
+            VoxForgeError::Engine(format!("Failed to build router HTTP client: {e}"))
+        })?;
 
         // 2. Circuit Breaker Check
         if self.is_circuit_open() {
@@ -343,7 +450,7 @@ impl TtsEngine for OpenAiRouterEngine {
 
         loop {
             attempts += 1;
-            let mut builder = self.client.post(&url).json(&payload);
+            let mut builder = client.post(&url).json(&payload);
             if let Some(ref key) = self.api_key {
                 builder = builder.bearer_auth(key);
             }

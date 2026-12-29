@@ -339,6 +339,141 @@ pub async fn auth_middleware(
     }
 }
 
+/// True when a browser `Origin` header value is permitted to call the API.
+///
+/// Loopback origins are matched on the *exact* host, not a string prefix: a
+/// prefix test let `http://localhost.evil.com` (and `127.0.0.1.evil.com`) pass
+/// as if they were the local workstation.
+pub(crate) fn is_allowed_origin(origin_str: &str) -> bool {
+    // Non-browser application schemes (desktop shells / editors). These have no
+    // DNS authority to spoof, so a literal prefix match is acceptable.
+    const APP_SCHEME_PREFIXES: &[&str] = &[
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+        "vscode-webview://",
+        "app://",
+    ];
+    if APP_SCHEME_PREFIXES
+        .iter()
+        .any(|p| origin_str.starts_with(p))
+    {
+        return true;
+    }
+
+    let rest = match origin_str
+        .strip_prefix("http://")
+        .or_else(|| origin_str.strip_prefix("https://"))
+    {
+        Some(r) => r,
+        None => return false,
+    };
+    // Authority ends at the first path/query/fragment delimiter.
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    // Drop userinfo, then the port.
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if let Some(bracketed) = host_port.strip_prefix('[') {
+        // IPv6 literal, e.g. `[::1]:8080`.
+        match bracketed.split(']').next() {
+            Some(inner) => inner,
+            None => return false,
+        }
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    matches!(host, "localhost" | "127.0.0.1" | "::1")
+}
+
+/// True when `origin` is explicitly allowed by configuration or matches the
+/// request's `Host` (same-origin deployment behind a reverse proxy).
+pub(crate) fn origin_allowed_for_request(origin: &str, host_header: Option<&str>) -> bool {
+    let origin = origin.trim();
+    if origin.is_empty() || origin.eq_ignore_ascii_case("null") {
+        return false;
+    }
+    if is_allowed_origin(origin) {
+        return true;
+    }
+    if let Ok(allowed) = std::env::var("VOXFORGE_ALLOWED_ORIGINS") {
+        if allowed
+            .split(',')
+            .any(|item| item.trim().eq_ignore_ascii_case(origin))
+        {
+            return true;
+        }
+    }
+    if let Some(host) = host_header {
+        if let Ok(uri) = origin.parse::<axum::http::Uri>() {
+            if let Some(authority) = uri.authority() {
+                return authority.as_str().eq_ignore_ascii_case(host.trim());
+            }
+        }
+    }
+    false
+}
+
+pub(crate) fn request_origin_allowed(headers: &axum::http::HeaderMap) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN).and_then(|h| h.to_str().ok()) else {
+        return true;
+    };
+    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
+    origin_allowed_for_request(origin, host)
+}
+
+/// Reject cross-origin state-changing requests and cross-site fetches. This is
+/// the CSRF boundary for the default no-API-key local server: a malicious
+/// website must not be able to drive restart/update/model-install/sidecar
+/// endpoints with a simple POST.
+fn enforce_same_origin_mutation(req: &Request) -> Result<(), (StatusCode, Json<ProblemDetails>)> {
+    let method = req.method();
+    if matches!(
+        *method,
+        axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
+    ) {
+        return Ok(());
+    }
+
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok());
+    let origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|h| h.to_str().ok());
+
+    if let Some(origin) = origin {
+        if !origin_allowed_for_request(origin, host) {
+            return Err(forbidden_origin(req.uri().path()));
+        }
+    }
+
+    if req
+        .headers()
+        .get("sec-fetch-site")
+        .and_then(|h| h.to_str().ok())
+        .map(|v| v.eq_ignore_ascii_case("cross-site"))
+        .unwrap_or(false)
+    {
+        return Err(forbidden_origin(req.uri().path()));
+    }
+
+    Ok(())
+}
+
+fn forbidden_origin(path: &str) -> (StatusCode, Json<ProblemDetails>) {
+    (
+        StatusCode::FORBIDDEN,
+        Json(ProblemDetails {
+            problem_type: "https://voxforge.org/errors/forbidden-origin".to_string(),
+            title: "Cross-Origin Request Blocked".to_string(),
+            status: StatusCode::FORBIDDEN.as_u16(),
+            detail: "Cross-origin state-changing requests are not permitted.".to_string(),
+            instance: path.to_string(),
+        }),
+    )
+}
+
 /// Protect local endpoints against DNS rebinding and malicious browser origins.
 pub async fn host_validation(
     req: Request,
@@ -349,7 +484,21 @@ pub async fn host_validation(
         .get(header::HOST)
         .and_then(|h| h.to_str().ok())
     {
-        let hostname = host.split(':').next().unwrap_or("").trim();
+        let host_trimmed = host.trim();
+        let hostname = if let Some(bracketed) = host_trimmed.strip_prefix('[') {
+            bracketed
+                .split(']')
+                .next()
+                .map(|inner| format!("[{inner}]"))
+                .unwrap_or_default()
+        } else {
+            host_trimmed
+                .split(':')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
 
         let is_local = hostname == "localhost"
             || hostname == "127.0.0.1"
@@ -361,7 +510,7 @@ pub async fn host_validation(
         let is_allowed_by_env = !allowed_env.is_empty()
             && allowed_env
                 .split(',')
-                .any(|allowed| allowed.trim().eq_ignore_ascii_case(hostname));
+                .any(|allowed| allowed.trim().eq_ignore_ascii_case(&hostname));
 
         if !is_local && !is_allowed_by_env {
             let err = ProblemDetails {
@@ -377,6 +526,8 @@ pub async fn host_validation(
             return Err((StatusCode::FORBIDDEN, Json(err)));
         }
     }
+
+    enforce_same_origin_mutation(&req)?;
 
     Ok(next.run(req).await)
 }

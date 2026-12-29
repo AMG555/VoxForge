@@ -106,18 +106,47 @@ export const setApiBaseUrl = (url: string): void => {
  * token-protected server with no way to authenticate from the browser at all.
  */
 const SERVER_TOKEN_STORAGE_KEY = 'voxforge_server_token';
+const SERVER_TOKEN_ORIGIN_STORAGE_KEY = 'voxforge_server_token_origin';
 
 /** Fired (once per window) when the server answers 401, so the UI can ask for a token. */
 export const UNAUTHORIZED_EVENT = 'voxforge:unauthorized';
 
-export const getServerToken = (): string =>
-  typeof window !== 'undefined' ? localStorage.getItem(SERVER_TOKEN_STORAGE_KEY) || '' : '';
+/** Normalized origin of the currently configured API base URL. */
+const currentApiOrigin = (): string => {
+  if (typeof window === 'undefined') return '';
+  const base = getApiBaseUrl();
+  try {
+    return new URL(base || window.location.origin, window.location.origin).origin;
+  } catch {
+    return window.location.origin;
+  }
+};
+
+export const getServerToken = (): string => {
+  if (typeof window === 'undefined') return '';
+  const token = localStorage.getItem(SERVER_TOKEN_STORAGE_KEY) || '';
+  if (!token) return '';
+  const origin = currentApiOrigin();
+  const storedOrigin = localStorage.getItem(SERVER_TOKEN_ORIGIN_STORAGE_KEY);
+  if (!storedOrigin) {
+    // Migrate legacy tokens: bind them to the origin that is active right now
+    // so a later remote-server switch cannot send them to a different host.
+    localStorage.setItem(SERVER_TOKEN_ORIGIN_STORAGE_KEY, origin);
+    return token;
+  }
+  return storedOrigin === origin ? token : '';
+};
 
 export const setServerToken = (token: string): void => {
   if (typeof window === 'undefined') return;
   const trimmed = token.trim();
-  if (trimmed) localStorage.setItem(SERVER_TOKEN_STORAGE_KEY, trimmed);
-  else localStorage.removeItem(SERVER_TOKEN_STORAGE_KEY);
+  if (trimmed) {
+    localStorage.setItem(SERVER_TOKEN_STORAGE_KEY, trimmed);
+    localStorage.setItem(SERVER_TOKEN_ORIGIN_STORAGE_KEY, currentApiOrigin());
+  } else {
+    localStorage.removeItem(SERVER_TOKEN_STORAGE_KEY);
+    localStorage.removeItem(SERVER_TOKEN_ORIGIN_STORAGE_KEY);
+  }
 };
 
 export const getHeaders = (customHeaders: Record<string, string> = {}): Record<string, string> => {

@@ -53,6 +53,19 @@ pub async fn register_worker(
         ));
     }
 
+    if let Err(e) = voxforge_worker::validate_worker_address(&body.address) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                title: "Invalid Worker Address".to_string(),
+                status: 400,
+                detail: format!("Worker address is invalid: {e}"),
+                instance: "/v1/workers/register".to_string(),
+            }),
+        ));
+    }
+
     if body.capacity == 0 {
         return Err((
             StatusCode::BAD_REQUEST,

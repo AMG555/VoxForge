@@ -1,4 +1,6 @@
+use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use axum::{
     body::{Body, Bytes},
@@ -6,8 +8,8 @@ use axum::{
         ws::{Message, WebSocket, WebSocketUpgrade},
         State,
     },
-    http::{header, HeaderValue, StatusCode},
-    response::Response,
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
     Json,
 };
 use futures::stream::poll_fn;
@@ -17,8 +19,8 @@ use tokio::sync::mpsc;
 use tracing::warn;
 
 use voxforge_audio::{
-    has_paralinguistic_tags, parse_paralinguistic_text, AudioMerger, ParalinguisticSegment,
-    ParalinguisticSynthesizer, WavEncoder,
+    has_paralinguistic_tags, parse_paralinguistic_text, AudioMerger, AudioWatermark,
+    ParalinguisticSegment, ParalinguisticSynthesizer, WavEncoder, DEFAULT_SIGNATURE_PAYLOAD,
 };
 use voxforge_core::error::{ProblemDetails, Result as CoreResult, VoxForgeError};
 use voxforge_core::models::{AudioChunk, AudioContainerFormat, Voice};
@@ -547,6 +549,40 @@ pub(crate) fn apply_synthesis_meta_headers(response: &mut Response, meta: &Clone
     }
 }
 
+fn auto_watermark_enabled() -> bool {
+    match std::env::var("VOXFORGE_AUTO_WATERMARK") {
+        Ok(raw) => !matches!(
+            raw.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "off" | "no"
+        ),
+        Err(_) => true,
+    }
+}
+
+/// Embed VoxForge's imperceptible spread-spectrum provenance signature ("VX", ~-49 dBFS)
+/// into floating-point audio samples without altering perceived timbre or loudness.
+fn apply_auto_watermark_f32(samples: &mut [f32], sample_rate: u32) -> bool {
+    if !auto_watermark_enabled() || samples.is_empty() {
+        return false;
+    }
+    AudioWatermark::new(sample_rate).embed(samples, DEFAULT_SIGNATURE_PAYLOAD) > 0
+}
+
+fn apply_auto_watermark_i16(pcm: &mut [i16], sample_rate: u32) -> bool {
+    if !auto_watermark_enabled() || pcm.is_empty() {
+        return false;
+    }
+    let mut f32_buf: Vec<f32> = pcm.iter().map(|&s| s as f32 / 32768.0).collect();
+    let embedded =
+        AudioWatermark::new(sample_rate).embed(&mut f32_buf, DEFAULT_SIGNATURE_PAYLOAD) > 0;
+    if embedded {
+        for (dst, &src) in pcm.iter_mut().zip(f32_buf.iter()) {
+            *dst = (src.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+        }
+    }
+    embedded
+}
+
 async fn encode_chunk_to_response(
     audio_chunk: voxforge_core::models::AudioChunk,
     format: AudioContainerFormat,
@@ -555,12 +591,14 @@ async fn encode_chunk_to_response(
 ) -> Result<Response, (StatusCode, Json<ProblemDetails>)> {
     // PCM/WAV encoding is CPU-bound; run it on the blocking pool so a long clip
     // cannot stall the async runtime's worker threads.
-    let (audio_bytes, content_type): (Vec<u8>, &'static str) = match format {
+    let (audio_bytes, content_type, watermarked): (Vec<u8>, &'static str, bool) = match format {
         AudioContainerFormat::Pcm => {
-            let pcm = audio_chunk.pcm_data;
+            let mut pcm = audio_chunk.pcm_data;
+            let sample_rate = audio_chunk.sample_rate;
             tokio::task::spawn_blocking(move || {
+                let wm = apply_auto_watermark_i16(&mut pcm, sample_rate);
                 let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
-                (bytes, "audio/pcm")
+                (bytes, "audio/pcm", wm)
             })
             .await
             .map_err(|e| {
@@ -572,16 +610,18 @@ async fn encode_chunk_to_response(
             })?
         }
         AudioContainerFormat::Wav => {
-            let pcm = audio_chunk.pcm_data;
+            let mut pcm = audio_chunk.pcm_data;
             let sample_rate = audio_chunk.sample_rate;
             let channels = audio_chunk.channels;
-            let encoded = tokio::task::spawn_blocking(move || {
-                if let Some(prec) = precision {
+            let (encoded, wm) = tokio::task::spawn_blocking(move || {
+                let wm = apply_auto_watermark_i16(&mut pcm, sample_rate);
+                let res = if let Some(prec) = precision {
                     WavEncoder::encode_pcm_to_wav_with_precision(&pcm, sample_rate, channels, prec)
                 } else {
                     WavEncoder::encode_pcm16_to_wav(&pcm, sample_rate, channels)
                 }
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string());
+                res.map(|bytes| (bytes, wm))
             })
             .await
             .map_err(|e| {
@@ -598,7 +638,7 @@ async fn encode_chunk_to_response(
                     e,
                 )
             })?;
-            (encoded, "audio/wav")
+            (encoded, "audio/wav", wm)
         }
         // MP3, Opus, FLAC, AAC encoding is not yet implemented locally.
         // Return 406 with a clear contract error rather than silently sending
@@ -632,6 +672,11 @@ async fn encode_chunk_to_response(
                 e.to_string(),
             )
         })?;
+    if watermarked {
+        response
+            .headers_mut()
+            .insert("x-voxforge-watermark", HeaderValue::from_static("v1-vx"));
+    }
     if let Some(meta) = synthesis_meta {
         apply_synthesis_meta_headers(&mut response, meta);
     }
@@ -751,11 +796,12 @@ pub async fn synthesize_speech(
             let (audio_chunk, opt_f32, synthesis_meta) =
                 synthesize_cloned_profile_chunks(&state, &payload, &profile, "/v1/audio/speech")
                     .await?;
-            if let (Some(final_f32), true, true) = (
+            if let (Some(mut final_f32), true, true) = (
                 opt_f32,
                 payload.response_format == AudioContainerFormat::Wav,
                 payload.precision.unwrap_or(16) > 16,
             ) {
+                let watermarked = apply_auto_watermark_f32(&mut final_f32, audio_chunk.sample_rate);
                 let wav_bytes = WavEncoder::encode_f32_to_wav_with_precision(
                     &final_f32,
                     audio_chunk.sample_rate,
@@ -777,6 +823,11 @@ pub async fn synthesize_speech(
                 response
                     .headers_mut()
                     .insert(header::CONTENT_TYPE, HeaderValue::from_static("audio/wav"));
+                if watermarked {
+                    response
+                        .headers_mut()
+                        .insert("x-voxforge-watermark", HeaderValue::from_static("v1-vx"));
+                }
                 apply_synthesis_meta_headers(&mut response, &synthesis_meta);
                 return Ok(response);
             }
@@ -1636,11 +1687,34 @@ async fn stream_tagged_segments(
     }
 }
 
-pub async fn speech_websocket(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
-    ws.on_upgrade(|socket| handle_speech_socket(socket, state))
+pub async fn speech_websocket(
+    ws: WebSocketUpgrade,
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Response {
+    if !crate::middleware::request_origin_allowed(&headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/forbidden-origin".to_string(),
+                title: "Cross-Origin WebSocket Blocked".to_string(),
+                status: StatusCode::FORBIDDEN.as_u16(),
+                detail: "Cross-origin WebSocket connections are not permitted.".to_string(),
+                instance: "/v1/audio/speech/ws".to_string(),
+            }),
+        )
+            .into_response();
+    }
+    ws.max_message_size(1024 * 1024)
+        .max_frame_size(1024 * 1024)
+        .on_upgrade(|socket| handle_speech_socket(socket, state))
 }
 
+const WS_MAX_MESSAGES_PER_WINDOW: usize = 600;
+const WS_RATE_WINDOW: Duration = Duration::from_secs(60);
+
 async fn handle_speech_socket(mut socket: WebSocket, state: AppState) {
+    let mut message_times: VecDeque<Instant> = VecDeque::new();
     while let Some(msg_res) = socket.recv().await {
         let msg = match msg_res {
             Ok(m) => m,
@@ -1649,6 +1723,25 @@ async fn handle_speech_socket(mut socket: WebSocket, state: AppState) {
 
         match msg {
             Message::Text(text) => {
+                let now = Instant::now();
+                while message_times
+                    .front()
+                    .is_some_and(|t| now.duration_since(*t) >= WS_RATE_WINDOW)
+                {
+                    message_times.pop_front();
+                }
+                if message_times.len() >= WS_MAX_MESSAGES_PER_WINDOW {
+                    let _ = socket
+                        .send(Message::Text(
+                            json!({ "error": "WebSocket message rate limit exceeded" })
+                                .to_string()
+                                .into(),
+                        ))
+                        .await;
+                    break;
+                }
+                message_times.push_back(now);
+
                 let req: OpenAiSpeechRequest = match serde_json::from_str(&text) {
                     Ok(r) => r,
                     Err(e) => {

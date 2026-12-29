@@ -103,18 +103,40 @@ if ! curl -fsSL "$CHECKSUMS_URL" -o "$CHECKSUMS_FILE" 2>/dev/null; then
     CHECKSUMS_FILE=""
 fi
 
+# Downloads are verified against the published SHA-256 manifest by default.
+# VOXFORGE_ALLOW_UNVERIFIED_DOWNLOAD=1 is an explicit opt-out for local testing.
+ALLOW_UNVERIFIED="${VOXFORGE_ALLOW_UNVERIFIED_DOWNLOAD:-0}"
+
 verify_sha256() {
     local_file="$1"
     asset_name="$2"
-    [ -z "$CHECKSUMS_FILE" ] && return 0
+    if [ -z "$CHECKSUMS_FILE" ] || [ ! -s "$CHECKSUMS_FILE" ]; then
+        if [ "$ALLOW_UNVERIFIED" = "1" ]; then
+            printf "\033[1;33mWarning: checksums.txt unavailable; proceeding without verification (VOXFORGE_ALLOW_UNVERIFIED_DOWNLOAD=1)\033[0m\n"
+            return 0
+        fi
+        printf "\033[1;31mRefusing unverified download: checksums.txt is unavailable for %s\033[0m\n" "$asset_name"
+        printf "\033[1;31mSet VOXFORGE_ALLOW_UNVERIFIED_DOWNLOAD=1 to override, or install from source with cargo.\033[0m\n"
+        return 1
+    fi
     expected=$(grep -E "[[:space:]](\*|\./)?${asset_name}\$" "$CHECKSUMS_FILE" | awk '{print $1}' | head -n 1 || true)
-    [ -z "$expected" ] && return 0
+    if [ -z "$expected" ]; then
+        if [ "$ALLOW_UNVERIFIED" = "1" ]; then
+            printf "\033[1;33mWarning: no checksum entry for %s in checksums.txt; proceeding (VOXFORGE_ALLOW_UNVERIFIED_DOWNLOAD=1)\033[0m\n" "$asset_name"
+            return 0
+        fi
+        printf "\033[1;31mRefusing unverified download: checksums.txt has no entry for %s\033[0m\n" "$asset_name"
+        return 1
+    fi
     if command -v sha256sum >/dev/null 2>&1; then
         actual=$(sha256sum "$local_file" | awk '{print $1}')
     elif command -v shasum >/dev/null 2>&1; then
         actual=$(shasum -a 256 "$local_file" | awk '{print $1}')
+    elif command -v openssl >/dev/null 2>&1; then
+        actual=$(openssl dgst -sha256 "$local_file" | awk '{print $NF}')
     else
-        return 0
+        printf "\033[1;31mRefusing unverified download: no SHA-256 tool (sha256sum, shasum, or openssl) found\033[0m\n"
+        return 1
     fi
     if [ "$actual" != "$expected" ]; then
         printf "\033[1;31mSHA-256 verification failed for %s\033[0m\n" "$asset_name"

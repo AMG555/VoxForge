@@ -241,11 +241,30 @@ fn lexicon_problem(status: StatusCode, title: &str, detail: String, instance: &s
         .into_response()
 }
 
+/// Maximum accepted lexicon document size for bulk import (8 MB).
+pub const MAX_LEXICON_IMPORT_BYTES: usize = 8 * 1024 * 1024;
+
 /// `POST /v1/pronunciation/dictionary/import` — bulk-load a PLS or JSON lexicon.
 pub async fn import_lexicon(
     State(state): State<AppState>,
     Json(body): Json<ImportLexiconRequest>,
 ) -> Response {
+    if body.content.len() > MAX_LEXICON_IMPORT_BYTES {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(ProblemDetails {
+                problem_type: "https://voxforge.org/errors/payload-too-large".to_string(),
+                title: "Lexicon Too Large".to_string(),
+                status: StatusCode::PAYLOAD_TOO_LARGE.as_u16(),
+                detail: format!(
+                    "The lexicon document exceeds the 8 MB limit (was {} bytes)",
+                    body.content.len()
+                ),
+                instance: "/v1/pronunciation/dictionary/import".to_string(),
+            }),
+        )
+            .into_response();
+    }
     let format = match LexiconFormat::parse(body.format.as_deref().unwrap_or("pls")) {
         Ok(f) => f,
         Err(detail) => {

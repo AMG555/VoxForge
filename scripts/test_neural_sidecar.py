@@ -540,6 +540,106 @@ def test_do_post_rejects_malformed_and_oversized_content_length():
     assert handler.recorded[0] == 400
 
 
+def test_sidecar_token_guard_requires_shared_secret_on_posts(monkeypatch):
+    monkeypatch.setenv("VOXFORGE_SIDECAR_TOKEN", "secret-sidecar-token")
+    payload = json.dumps({"text": "hello"}).encode("utf-8")
+    handler = _fake_post_handler(
+        {"Content-Length": str(len(payload))},
+        io.BytesIO(payload),
+    )
+    handler.path = "/synthesize"
+    handler.do_POST()
+    assert handler.recorded[0] == 401
+
+    handler = _fake_post_handler(
+        {
+            "Content-Length": str(len(payload)),
+            "X-VoxForge-Sidecar-Token": "wrong-token",
+        },
+        io.BytesIO(payload),
+    )
+    handler.path = "/synthesize"
+    handler.do_POST()
+    assert handler.recorded[0] == 401
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", None)
+    handler = _fake_post_handler(
+        {
+            "Content-Length": str(len(payload)),
+            "X-VoxForge-Sidecar-Token": "secret-sidecar-token",
+        },
+        io.BytesIO(payload),
+    )
+    handler.path = "/synthesize"
+    handler.do_POST()
+    assert handler.recorded[0] == 503
+
+
+def test_sidecar_http_boundary_blocks_cross_site_and_rebinding_headers(monkeypatch):
+    monkeypatch.delenv("VOXFORGE_SIDECAR_TOKEN", raising=False)
+    payload = json.dumps({"text": "hello"}).encode("utf-8")
+    rejected_headers = (
+        {"Content-Length": str(len(payload)), "Origin": "https://evil.example"},
+        {
+            "Content-Length": str(len(payload)),
+            "Host": "attacker.example:9000",
+        },
+        {
+            "Content-Length": str(len(payload)),
+            "Sec-Fetch-Site": "cross-site",
+        },
+    )
+    for headers in rejected_headers:
+        handler = _fake_post_handler(headers, io.BytesIO(payload))
+        handler.path = "/synthesize"
+        handler.do_POST()
+        assert handler.recorded[0] == 403
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", None)
+    handler = _fake_post_handler(
+        {
+            "Content-Length": str(len(payload)),
+            "Host": "127.0.0.1:9000",
+            "Origin": "http://127.0.0.1:9000",
+            "Sec-Fetch-Site": "same-origin",
+        },
+        io.BytesIO(payload),
+    )
+    handler.path = "/synthesize"
+    handler.do_POST()
+    assert handler.recorded[0] == 503
+
+
+def test_http_endpoints_reject_local_path_payloads(tmp_path, monkeypatch):
+    monkeypatch.delenv("VOXFORGE_SIDECAR_TOKEN", raising=False)
+    ref_wav = tmp_path / "reference.wav"
+    ref_wav.write_bytes(
+        _wav_bytes_from_f32(_make_tone(220.0, 0.5, 24000, amp=0.2), sr=24000)
+    )
+
+    payload = json.dumps(
+        {"audio_base64": str(ref_wav), "language": None}
+    ).encode("utf-8")
+    handler = _fake_post_handler(
+        {"Content-Length": str(len(payload))},
+        io.BytesIO(payload),
+    )
+    handler.path = "/transcribe"
+    handler.do_POST()
+    assert handler.recorded[0] == 400
+    assert not getattr(sidecar._DECODE_TLS, "disallow_paths", False)
+
+    monkeypatch.setattr(sidecar, "ACTIVE_BACKEND", "omnivoice")
+    synth_handler = _SynthPostHandler(
+        "/synthesize",
+        {"text": "Hello", "reference_audio": str(ref_wav)},
+    )
+    synth_handler.do_POST()
+    assert synth_handler.recorded[0] == "json"
+    assert synth_handler.recorded[1] == 400
+    assert not getattr(sidecar._DECODE_TLS, "disallow_paths", False)
+
+
 def test_validate_auto_transcript_rejects_hallucinations_and_wrong_script():
     ok, reason = sidecar.validate_auto_transcript(
         "Hello, this is a clean studio voice reference.", "en-US", 4.0

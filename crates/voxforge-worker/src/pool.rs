@@ -90,6 +90,12 @@ impl WorkerPool {
     pub async fn acquire_lease(&self, id: &Uuid) -> Result<()> {
         let mut lock = self.workers.write().await;
         if let Some(node) = lock.get_mut(id) {
+            if node.status == WorkerStatus::Offline || node.status == WorkerStatus::Draining {
+                return Err(VoxForgeError::Engine(format!(
+                    "Worker '{id}' is not accepting jobs (status: {:?})",
+                    node.status
+                )));
+            }
             if node.active_jobs >= node.capacity {
                 return Err(VoxForgeError::RateLimited {
                     retry_after_secs: 1,

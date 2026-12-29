@@ -22,8 +22,8 @@ use voxforge_worker::WorkerPool;
 
 use crate::protocol::{JsonRpcRequest, JsonRpcResponse, McpResourceContent, ToolCallResult};
 use crate::security::{
-    safe_decode_audio_bytes, validate_safe_input_path, validate_safe_output_path,
-    validate_text_length,
+    read_input_file_capped, read_validated_file_capped, safe_decode_audio_bytes,
+    validate_safe_input_path, validate_safe_output_path, validate_text_length,
 };
 use crate::tools::{get_mcp_prompts, get_mcp_resources, get_mcp_tools};
 
@@ -139,6 +139,12 @@ pub(crate) fn raw_pcm16_mono(bytes: &[u8], sample_rate: u32) -> Result<(Vec<i16>
         return Err("Audio payload decoded to zero samples".to_string());
     }
     Ok((samples, sample_rate))
+}
+
+/// Validate and read an input file on the blocking pool with a hard byte cap.
+async fn read_input_file_blocking(path_str: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let path_owned = path_str.to_string();
+    run_blocking(move || read_input_file_capped(&path_owned, max_bytes)).await
 }
 
 /// Write generated audio (or any bytes) to disk on the blocking pool so a file
@@ -884,28 +890,13 @@ impl McpServer {
                 }
 
                 let audio_hex = if let Some(path_str) = ref_audio_path {
-                    let safe_path = match validate_safe_input_path(path_str) {
-                        Ok(p) => p,
-                        Err(e) => return ToolCallResult::error(e),
-                    };
-                    if let Ok(meta) = std::fs::metadata(&safe_path) {
-                        const MAX_REFERENCE_FILE_BYTES: u64 = 25 * 1024 * 1024;
-                        if meta.len() > MAX_REFERENCE_FILE_BYTES {
+                    match read_input_file_blocking(path_str, 25 * 1024 * 1024).await {
+                        Ok(bytes) => hex::encode(bytes),
+                        Err(e) => {
                             return ToolCallResult::error(format!(
-                                "Reference audio file exceeds the 25MB limit ({} bytes)",
-                                meta.len()
-                            ));
+                                "Failed reading reference audio file: {e}"
+                            ))
                         }
-                    }
-                    match run_blocking(move || {
-                        std::fs::read(&safe_path).map(hex::encode).map_err(|e| {
-                            format!("Failed reading reference audio file {safe_path:?}: {e}")
-                        })
-                    })
-                    .await
-                    {
-                        Ok(hex) => hex,
-                        Err(e) => return ToolCallResult::error(e),
                     }
                 } else if let Some(b64) = ref_audio_b64 {
                     match safe_decode_audio_bytes(b64) {
@@ -1178,18 +1169,20 @@ impl McpServer {
                         }
                     }
                 } else if let Some(path_str) = args.get("bundle_path").and_then(|p| p.as_str()) {
-                    let safe_path = match validate_safe_input_path(path_str) {
-                        Ok(p) => p,
-                        Err(e) => return ToolCallResult::error(e),
+                    const MAX_BUNDLE_BYTES: u64 = 10 * 1024 * 1024;
+                    let bytes = match read_input_file_blocking(path_str, MAX_BUNDLE_BYTES).await {
+                        Ok(b) => b,
+                        Err(e) => {
+                            return ToolCallResult::error(format!(
+                                "Failed reading bundle file: {e}"
+                            ))
+                        }
                     };
-                    let content = match run_blocking(move || {
-                        std::fs::read_to_string(&safe_path)
-                            .map_err(|e| format!("Failed reading bundle file {safe_path:?}: {e}"))
-                    })
-                    .await
-                    {
+                    let content = match String::from_utf8(bytes) {
                         Ok(c) => c,
-                        Err(e) => return ToolCallResult::error(e),
+                        Err(_) => {
+                            return ToolCallResult::error("Bundle file is not valid UTF-8 text")
+                        }
                     };
                     match voxforge_engine::PersonaBundle::from_json(&content) {
                         Ok(b) => b,
@@ -1278,21 +1271,13 @@ impl McpServer {
                     let sidecar_audio: Option<String> = if let Some(raw) = audio_raw {
                         (raw.len() <= 35 * 1024 * 1024).then(|| raw.to_string())
                     } else if let Some(path_str) = audio_path {
-                        match validate_safe_input_path(path_str) {
-                            Ok(safe_path) => run_blocking(move || {
-                                let meta = std::fs::metadata(&safe_path)
-                                    .map_err(|e| format!("Read error: {e}"))?;
-                                if meta.len() > 35 * 1024 * 1024 {
-                                    return Err("Audio file exceeds the 35MB limit".to_string());
-                                }
-                                std::fs::read(&safe_path)
-                                    .map(|bytes| voxforge_engine::base64::encode(&bytes))
-                                    .map_err(|e| format!("Read error: {e}"))
-                            })
-                            .await
-                            .ok(),
-                            Err(_) => None,
-                        }
+                        let path_owned = path_str.to_string();
+                        run_blocking(move || {
+                            let bytes = read_input_file_capped(&path_owned, 35 * 1024 * 1024)?;
+                            Ok::<String, String>(voxforge_engine::base64::encode(&bytes))
+                        })
+                        .await
+                        .ok()
                     } else {
                         None
                     };
@@ -1434,8 +1419,8 @@ impl McpServer {
                                         )
                                     })
                             } else {
-                                let bytes = std::fs::read(&safe_path)
-                                    .map_err(|e| format!("Read error: {e}"))?;
+                                let bytes =
+                                    read_validated_file_capped(&safe_path, 35 * 1024 * 1024)?;
                                 WavEncoder::decode_wav_to_mono_pcm16(&bytes)
                                     .map_err(|e| format!("WAV decode error: {e}"))
                             }
@@ -1535,21 +1520,13 @@ impl McpServer {
                 let sidecar_audio: Option<String> = if let Some(raw) = source_b64 {
                     (raw.len() <= 35 * 1024 * 1024).then(|| raw.to_string())
                 } else if let Some(path_str) = source_path {
-                    match validate_safe_input_path(path_str) {
-                        Ok(safe_path) => run_blocking(move || {
-                            let meta = std::fs::metadata(&safe_path)
-                                .map_err(|e| format!("Read error: {e}"))?;
-                            if meta.len() > 35 * 1024 * 1024 {
-                                return Err("Audio file exceeds the 35MB limit".to_string());
-                            }
-                            std::fs::read(&safe_path)
-                                .map(|bytes| voxforge_engine::base64::encode(&bytes))
-                                .map_err(|e| format!("Read error: {e}"))
-                        })
-                        .await
-                        .ok(),
-                        Err(_) => None,
-                    }
+                    let path_owned = path_str.to_string();
+                    run_blocking(move || {
+                        let bytes = read_input_file_capped(&path_owned, 35 * 1024 * 1024)?;
+                        Ok::<String, String>(voxforge_engine::base64::encode(&bytes))
+                    })
+                    .await
+                    .ok()
                 } else {
                     None
                 };
@@ -1578,8 +1555,7 @@ impl McpServer {
                         Err(e) => return ToolCallResult::error(e),
                     };
                     match run_blocking(move || {
-                        let bytes =
-                            std::fs::read(&safe_path).map_err(|e| format!("Read error: {e}"))?;
+                        let bytes = read_validated_file_capped(&safe_path, 35 * 1024 * 1024)?;
                         decode_source_audio_for_conversion(&bytes)
                     })
                     .await
@@ -1832,8 +1808,15 @@ impl McpServer {
                 let duration = synth_pcm.len() as f32 / synth_rate.max(1) as f32;
 
                 if let Some(ref out_path) = safe_out_path {
-                    if let Err(e) = std::fs::write(out_path, &wav_bytes) {
-                        return ToolCallResult::error(format!("Failed saving audio: {e}"));
+                    let write_path = out_path.clone();
+                    let write_bytes = wav_bytes.clone();
+                    if let Err(e) = run_blocking(move || {
+                        std::fs::write(&write_path, &write_bytes)
+                            .map_err(|e| format!("Failed saving audio: {e}"))
+                    })
+                    .await
+                    {
+                        return ToolCallResult::error(e);
                     }
                     let mut payload = serde_json::json!({
                         "status": "success",
@@ -2198,7 +2181,7 @@ impl McpServer {
                         Err(e) => return ToolCallResult::error(e),
                     };
                     match run_blocking(move || {
-                        std::fs::read(&safe_path).map_err(|e| format!("Read error: {e}"))
+                        read_validated_file_capped(&safe_path, 35 * 1024 * 1024)
                     })
                     .await
                     {
@@ -2281,7 +2264,7 @@ impl McpServer {
                         Err(e) => return ToolCallResult::error(e),
                     };
                     match run_blocking(move || {
-                        std::fs::read(&safe_path).map_err(|e| format!("Read error: {e}"))
+                        read_validated_file_capped(&safe_path, 35 * 1024 * 1024)
                     })
                     .await
                     {
@@ -2495,8 +2478,7 @@ impl McpServer {
                         Err(e) => return ToolCallResult::error(e),
                     };
                     match run_blocking(move || {
-                        let bytes =
-                            std::fs::read(&safe_path).map_err(|e| format!("Read error: {e}"))?;
+                        let bytes = read_validated_file_capped(&safe_path, 35 * 1024 * 1024)?;
                         WavEncoder::decode_wav_to_pcm16(&bytes)
                             .map_err(|e| format!("WAV decode error: {e}"))
                     })

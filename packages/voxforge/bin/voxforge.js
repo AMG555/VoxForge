@@ -238,14 +238,19 @@ async function main() {
       // checksums.txt may be missing if the release has not finished uploading.
     }
 
+    // Checksums are required by default. VOXFORGE_ALLOW_UNVERIFIED_DOWNLOAD=1
+    // is an explicit opt-out for local testing only.
+    const allowUnverified =
+      process.env.VOXFORGE_ALLOW_UNVERIFIED_DOWNLOAD === '1' &&
+      process.env.VOXFORGE_REQUIRE_BINARY_CHECKSUM !== '1';
+
     if (checksums.size === 0) {
-      if (process.env.VOXFORGE_REQUIRE_BINARY_CHECKSUM === '1') {
-        console.error('[voxforge] Refusing to download: no checksums.txt published for this release and VOXFORGE_REQUIRE_BINARY_CHECKSUM=1.');
-        console.error('[voxforge] Install manually: cargo install --git https://github.com/AMG555/VoxForge.git voxforge-cli');
+      if (!allowUnverified) {
+        console.error('[voxforge] Refusing to download: no checksums.txt published for this release.');
+        console.error('[voxforge] Set VOXFORGE_ALLOW_UNVERIFIED_DOWNLOAD=1 to override, or install from source: cargo install --git https://github.com/AMG555/VoxForge.git voxforge-cli');
         process.exit(1);
       }
-      console.error('[voxforge] WARNING: no checksums.txt available for this release; the downloaded binary will NOT be SHA-256 verified.');
-      console.error('[voxforge] Set VOXFORGE_REQUIRE_BINARY_CHECKSUM=1 to refuse unverified downloads.');
+      console.error('[voxforge] WARNING: no checksums.txt available; proceeding without SHA-256 verification (VOXFORGE_ALLOW_UNVERIFIED_DOWNLOAD=1).');
     }
 
     const tmpBinaryPath = `${binaryPath}.tmp`;
@@ -254,7 +259,13 @@ async function main() {
       const downloadUrl = `${baseReleaseUrl}/${name}`;
       const expectedSha = checksums.get(name);
       if (checksums.size > 0 && !expectedSha) {
-        console.error(`[voxforge] WARNING: no checksum published for ${name}; skipping verification for this candidate.`);
+        if (!allowUnverified) {
+          console.error(`[voxforge] Refusing to download ${name}: no matching checksum published.`);
+          continue;
+        }
+        console.error(`[voxforge] WARNING: no checksum published for ${name}; skipping verification (VOXFORGE_ALLOW_UNVERIFIED_DOWNLOAD=1).`);
+      } else if (checksums.size === 0 && allowUnverified) {
+        console.error(`[voxforge] WARNING: no checksum published for ${name}; skipping verification (VOXFORGE_ALLOW_UNVERIFIED_DOWNLOAD=1).`);
       }
       try {
         await downloadBinary(downloadUrl, tmpBinaryPath, expectedSha);

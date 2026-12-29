@@ -34,7 +34,7 @@ impl AudioWatermark {
     /// Creates a new watermark processor with default parameters
     pub fn new(sample_rate: u32) -> Self {
         Self {
-            sample_rate,
+            sample_rate: sample_rate.max(1),
             chip_rate: 128,                   // Samples per bit chip
             carrier_seed: 0x9E3779B97F4A7C15, // Golden ratio constant
             embedding_strength: 0.0035,       // ~ -49 dBFS, imperceptible to human ear
@@ -44,7 +44,9 @@ impl AudioWatermark {
 
     /// Sets the embedding strength (recommended range: 0.001 to 0.01)
     pub fn with_strength(mut self, strength: f32) -> Self {
-        self.embedding_strength = strength.clamp(0.0005, 0.02);
+        if strength.is_finite() {
+            self.embedding_strength = strength.clamp(0.0005, 0.02);
+        }
         self
     }
 

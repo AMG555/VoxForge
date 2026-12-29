@@ -32,7 +32,7 @@ npx github:AMG555/VoxForge
 
 What this does:
 1. Automatically queries system OS (`linux`, `darwin`, `win32`) and CPU architecture (`x64`, `arm64`). Prebuilt binaries cover Windows x64, Linux x64, and macOS universal; Linux arm64 is rejected with build-from-source guidance.
-2. Downloads the native pre-compiled CLI binary with embedded UI assets into `~/.voxforge/bin/` (SHA-256 verified against `checksums.txt` when present).
+2. Downloads the native pre-compiled CLI binary with embedded UI assets into `~/.voxforge/bin/` (SHA-256 verified against the release `checksums.txt`; installers refuse unverified downloads by default and fall back to building from source. For local testing only, `VOXFORGE_ALLOW_UNVERIFIED_DOWNLOAD=1` overrides this check).
 3. Clears macOS Gatekeeper quarantine flags automatically.
 4. Starts the local daemon on `http://localhost:8080`.
 5. Automatically opens your default web browser to the visual workstation.

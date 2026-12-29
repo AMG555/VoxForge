@@ -45,6 +45,59 @@ pub struct WorkerNode {
     pub last_heartbeat: DateTime<Utc>,
 }
 
+fn is_blocked_worker_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || o[0] == 0
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_blocked_worker_ip(std::net::IpAddr::V4(mapped));
+            }
+            let s = v6.segments();
+            v6.is_unspecified() || v6.is_multicast() || (s[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// Validate a worker base address before registration or dispatch. Only HTTP(S)
+/// URLs with a host are accepted, and link-local/metadata/unspecified targets
+/// are rejected even for private cluster deployments.
+pub fn validate_worker_address(address: &str) -> Result<(), String> {
+    let trimmed = address.trim();
+    if trimmed.is_empty() {
+        return Err("worker address cannot be empty".to_string());
+    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|e| format!("invalid worker URL: {e}"))?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err(format!(
+            "unsupported worker URL scheme '{}'; only http and https are allowed",
+            parsed.scheme()
+        ));
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "worker URL must include a host".to_string())?;
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let lowered = host.to_ascii_lowercase();
+    if lowered == "metadata.google.internal" || lowered.ends_with(".metadata.google.internal") {
+        return Err("cloud metadata hostnames are forbidden".to_string());
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        if is_blocked_worker_ip(ip) {
+            return Err(format!(
+                "worker address targets a forbidden link-local, unspecified, or multicast address ({ip})"
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl WorkerNode {
     pub fn from_registration(reg: WorkerRegistration) -> Self {
         let now = Utc::now();

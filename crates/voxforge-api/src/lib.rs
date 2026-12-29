@@ -22,48 +22,8 @@ use tower_http::trace::TraceLayer;
 pub use state::AppState;
 
 /// True when a browser `Origin` header value is permitted to call the API.
-///
-/// Loopback origins are matched on the *exact* host, not a string prefix: a
-/// prefix test let `http://localhost.evil.com` (and `127.0.0.1.evil.com`) pass
-/// as if they were the local workstation.
 fn is_allowed_origin(origin_str: &str) -> bool {
-    // Non-browser application schemes (desktop shells / editors). These have no
-    // DNS authority to spoof, so a literal prefix match is acceptable.
-    const APP_SCHEME_PREFIXES: &[&str] = &[
-        "tauri://localhost",
-        "http://tauri.localhost",
-        "https://tauri.localhost",
-        "vscode-webview://",
-        "app://",
-    ];
-    if APP_SCHEME_PREFIXES
-        .iter()
-        .any(|p| origin_str.starts_with(p))
-    {
-        return true;
-    }
-
-    let rest = match origin_str
-        .strip_prefix("http://")
-        .or_else(|| origin_str.strip_prefix("https://"))
-    {
-        Some(r) => r,
-        None => return false,
-    };
-    // Authority ends at the first path/query/fragment delimiter.
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    // Drop userinfo, then the port.
-    let host_port = authority.rsplit('@').next().unwrap_or(authority);
-    let host = if let Some(bracketed) = host_port.strip_prefix('[') {
-        // IPv6 literal, e.g. `[::1]:8080`.
-        match bracketed.split(']').next() {
-            Some(inner) => inner,
-            None => return false,
-        }
-    } else {
-        host_port.split(':').next().unwrap_or("")
-    };
-    matches!(host, "localhost" | "127.0.0.1" | "::1")
+    middleware::is_allowed_origin(origin_str)
 }
 
 pub fn create_app(state: AppState) -> Router {
@@ -1940,6 +1900,57 @@ mod tests {
             .unwrap();
         let res = app.oneshot(post_query_token).await.unwrap();
         assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn test_csrf_blocks_cross_origin_mutations() {
+        let state = setup_test_state(None).await;
+        let app = create_app(state);
+
+        // Cross-site simple POST must be rejected before reaching the handler.
+        let evil_req = Request::builder()
+            .method("POST")
+            .uri("/v1/audio/speech")
+            .header("host", "127.0.0.1:8080")
+            .header("origin", "https://malicious-attacker-site.com")
+            .body(Body::empty())
+            .unwrap();
+        let evil_res = app.clone().oneshot(evil_req).await.unwrap();
+        assert_eq!(evil_res.status(), StatusCode::FORBIDDEN);
+
+        // Sec-Fetch-Site: cross-site is rejected even without an Origin header.
+        let fetch_site_req = Request::builder()
+            .method("POST")
+            .uri("/v1/audio/speech")
+            .header("host", "127.0.0.1:8080")
+            .header("sec-fetch-site", "cross-site")
+            .body(Body::empty())
+            .unwrap();
+        let fetch_site_res = app.clone().oneshot(fetch_site_req).await.unwrap();
+        assert_eq!(fetch_site_res.status(), StatusCode::FORBIDDEN);
+
+        // Same-origin browser mutation reaches the handler (fails validation, not CSRF).
+        let same_origin_req = Request::builder()
+            .method("POST")
+            .uri("/v1/audio/speech")
+            .header("host", "127.0.0.1:8080")
+            .header("origin", "http://127.0.0.1:8080")
+            .header("content-type", "application/json")
+            .body(Body::empty())
+            .unwrap();
+        let same_origin_res = app.clone().oneshot(same_origin_req).await.unwrap();
+        assert_ne!(same_origin_res.status(), StatusCode::FORBIDDEN);
+
+        // Non-browser clients without Origin remain supported.
+        let cli_req = Request::builder()
+            .method("POST")
+            .uri("/v1/audio/speech")
+            .header("host", "127.0.0.1:8080")
+            .header("content-type", "application/json")
+            .body(Body::empty())
+            .unwrap();
+        let cli_res = app.oneshot(cli_req).await.unwrap();
+        assert_ne!(cli_res.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]

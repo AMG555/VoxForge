@@ -4,7 +4,7 @@ pub mod types;
 
 pub use client::WorkerClient;
 pub use pool::WorkerPool;
-pub use types::{WorkerNode, WorkerRegistration, WorkerStatus};
+pub use types::{validate_worker_address, WorkerNode, WorkerRegistration, WorkerStatus};
 
 #[cfg(test)]
 mod tests {
@@ -144,5 +144,35 @@ mod tests {
         pool.heartbeat(&id).await.unwrap();
         let worker = pool.get(&id).await.unwrap();
         assert_eq!(worker.status, WorkerStatus::Ready);
+    }
+
+    #[tokio::test]
+    async fn test_offline_worker_rejects_lease() {
+        let pool = WorkerPool::new();
+        let id = Uuid::new_v4();
+        pool.register(WorkerRegistration {
+            worker_id: id,
+            hardware: mock_hardware(),
+            models: vec!["piper".to_string()],
+            capacity: 2,
+            address: "http://10.0.0.1:8080".to_string(),
+        })
+        .await;
+        let past = chrono::Utc::now() - chrono::Duration::seconds(60);
+        pool.set_last_heartbeat_for_test(&id, past).await;
+        assert_eq!(pool.mark_stale_workers(30).await, 1);
+        assert!(pool.acquire_lease(&id).await.is_err());
+    }
+
+    #[test]
+    fn test_worker_address_validation() {
+        assert!(validate_worker_address("http://10.0.0.1:8080").is_ok());
+        assert!(validate_worker_address("https://worker.internal:8443").is_ok());
+        assert!(validate_worker_address("file:///etc/passwd").is_err());
+        assert!(validate_worker_address("http://169.254.169.254/latest").is_err());
+        assert!(validate_worker_address("http://metadata.google.internal").is_err());
+        assert!(validate_worker_address("http://[fe80::1]:8080").is_err());
+        assert!(validate_worker_address("http://[::ffff:169.254.169.254]").is_err());
+        assert!(validate_worker_address("").is_err());
     }
 }

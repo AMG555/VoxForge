@@ -826,6 +826,10 @@ impl SidecarSupervisor {
             cmd.arg("--backend").arg(backend);
         }
         cmd.arg("--parent-pid").arg(std::process::id().to_string());
+        cmd.env(
+            voxforge_core::sidecar_auth::SIDECAR_TOKEN_ENV,
+            voxforge_core::sidecar_auth::token(),
+        );
         cmd.stdout(std::process::Stdio::from(log_out))
             .stderr(std::process::Stdio::from(log_err));
         #[cfg(windows)]

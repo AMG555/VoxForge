@@ -3,9 +3,14 @@ use hex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const RESUME_MANIFEST_FILE: &str = "resume.json";
+/// Maximum accepted checkpoint manifest size on load.
+const MAX_MANIFEST_BYTES: u64 = 8 * 1024 * 1024;
+static NEXT_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -139,13 +144,24 @@ impl JobCheckpointManifest {
     pub fn save_to_dir(&self, work_dir: &Path) -> std::io::Result<PathBuf> {
         fs::create_dir_all(work_dir)?;
         let manifest_path = work_dir.join(RESUME_MANIFEST_FILE);
-        let temp_path = work_dir.join(format!("{}.tmp", RESUME_MANIFEST_FILE));
+        let seq = NEXT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let temp_path = work_dir.join(format!(
+            ".{RESUME_MANIFEST_FILE}.{}.{}.tmp",
+            std::process::id(),
+            seq
+        ));
 
         let data = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
 
-        fs::write(&temp_path, data)?;
-        fs::rename(&temp_path, &manifest_path)?;
+        if let Err(e) = fs::write(&temp_path, data) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(e);
+        }
+        if let Err(e) = fs::rename(&temp_path, &manifest_path) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(e);
+        }
 
         Ok(manifest_path)
     }
@@ -157,7 +173,33 @@ impl JobCheckpointManifest {
             return Ok(None);
         }
 
-        let content = fs::read_to_string(&manifest_path)?;
+        let meta = fs::metadata(&manifest_path)?;
+        if !meta.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "checkpoint manifest path is not a regular file",
+            ));
+        }
+        if meta.len() > MAX_MANIFEST_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "checkpoint manifest exceeds the {}MB limit ({} bytes)",
+                    MAX_MANIFEST_BYTES / (1024 * 1024),
+                    meta.len()
+                ),
+            ));
+        }
+        let file = fs::File::open(&manifest_path)?;
+        let mut content = String::new();
+        file.take(MAX_MANIFEST_BYTES + 1)
+            .read_to_string(&mut content)?;
+        if content.len() as u64 > MAX_MANIFEST_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "checkpoint manifest exceeds maximum size",
+            ));
+        }
         let manifest: Self = serde_json::from_str(&content)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
 
@@ -352,5 +394,40 @@ The journey across the mountain was perilous. Shadows danced upon the rock face.
         assert_eq!(chapters.len(), 1);
         assert_eq!(chapters[0].title, "Section 1");
         assert!(chapters[0].text.contains("single block of narrative"));
+    }
+
+    #[test]
+    fn test_checkpoint_round_trip_uses_unique_temp_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "voxforge-checkpoint-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let mut manifest = JobCheckpointManifest::new(
+            "job-1".to_string(),
+            "audiobook".to_string(),
+            "Title".to_string(),
+        );
+        manifest.add_chapter(
+            "Chapter 1".to_string(),
+            "Text".to_string(),
+            "voice".to_string(),
+            1.0,
+        );
+        let path = manifest.save_to_dir(&dir).unwrap();
+        assert_eq!(path.file_name().unwrap(), RESUME_MANIFEST_FILE);
+        // No stale temp files remain after commit.
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty());
+        let loaded = JobCheckpointManifest::load_from_dir(&dir)
+            .unwrap()
+            .expect("manifest should load");
+        assert_eq!(loaded.job_id, "job-1");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

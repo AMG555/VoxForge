@@ -129,21 +129,22 @@ fn validate_safe_path_internal(
         ));
     }
 
-    // The checks above are purely lexical. A symlink inside an allowed directory
-    // can still point at a system file, and a Windows 8.3 short name
-    // (`PROGRA~1`) does not match the literal prefix. Resolve the path (or its
-    // nearest existing ancestor, for a not-yet-created output file) and re-check
-    // the real location before handing it to the caller.
-    if let Ok(resolved) = resolve_existing_ancestor(path) {
-        let resolved_lower = normalize_for_compare(&resolved.to_string_lossy());
-        if let Some(blocked) = forbidden_prefixes
-            .iter()
-            .find(|prefix| resolved_lower.starts_with(*prefix))
-        {
-            return Err(format!(
-                "Resolved path points into a system directory ('{blocked}'), which is blocked"
-            ));
-        }
+    // Resolve symlinks/junctions via the nearest existing ancestor. Relative
+    // paths are anchored to the current directory so a symlink created in the
+    // working directory cannot bypass the system-directory checks. If no
+    // ancestor can be canonicalized (e.g. an unreachable UNC share), fall back
+    // to the already-normalized lexical path rather than rejecting valid input.
+    let resolved_lower = match resolve_existing_ancestor(path) {
+        Ok(resolved) => normalize_for_compare(&resolved.to_string_lossy()),
+        Err(_) => path_str_lower.clone(),
+    };
+    if let Some(blocked) = forbidden_prefixes
+        .iter()
+        .find(|prefix| resolved_lower.starts_with(*prefix))
+    {
+        return Err(format!(
+            "Resolved path points into a system directory ('{blocked}'), which is blocked"
+        ));
     }
 
     // Ensure parent directory exists for output files
@@ -173,7 +174,13 @@ fn normalize_for_compare(raw: &str) -> String {
 /// Canonicalize `path`, falling back to the canonical form of its nearest
 /// existing ancestor joined with the remaining (not-yet-created) components.
 fn resolve_existing_ancestor(path: &Path) -> std::io::Result<PathBuf> {
-    let mut probe = path.to_path_buf();
+    let mut probe = if path.is_relative() {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    } else {
+        path.to_path_buf()
+    };
     let mut tail: Vec<std::ffi::OsString> = Vec::new();
     loop {
         match std::fs::canonicalize(&probe) {
@@ -196,6 +203,41 @@ fn resolve_existing_ancestor(path: &Path) -> std::io::Result<PathBuf> {
             },
         }
     }
+}
+
+/// Read an already-validated input file, enforcing `max_bytes` before and
+/// during the read so a growing file cannot exhaust memory between a metadata
+/// check and `read_to_end`.
+pub fn read_validated_file_capped(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("Read error: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("Path is not a regular file: {path:?}"));
+    }
+    if meta.len() > max_bytes {
+        return Err(format!(
+            "File exceeds the {}MB limit ({} bytes)",
+            max_bytes / (1024 * 1024),
+            meta.len()
+        ));
+    }
+    let file = std::fs::File::open(path).map_err(|e| format!("Read error: {e}"))?;
+    let mut limited = std::io::Read::take(file, max_bytes.saturating_add(1));
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut limited, &mut bytes).map_err(|e| format!("Read error: {e}"))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(format!(
+            "File exceeds the {}MB limit",
+            max_bytes / (1024 * 1024)
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Validate an input path and read it with a hard byte cap. Runs blocking IO;
+/// callers on async paths should invoke this inside a blocking task.
+pub fn read_input_file_capped(raw_path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let safe = validate_safe_input_path(raw_path)?;
+    read_validated_file_capped(&safe, max_bytes)
 }
 
 /// Safely decode audio from hex, base64 (with or without data URL), or raw bytes.
@@ -312,5 +354,32 @@ mod tests {
         assert!(validate_text_length("normal short text", "prompt").is_ok());
         let huge = "a".repeat(MAX_TEXT_INPUT_CHARS + 1);
         assert!(validate_text_length(&huge, "prompt").is_err());
+    }
+
+    #[test]
+    fn test_read_input_file_capped_enforces_limit_and_path_rules() {
+        let dir = std::env::temp_dir().join(format!(
+            "voxforge-mcp-security-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("input.wav");
+        std::fs::write(&path, b"1234567890").unwrap();
+
+        let ok = read_input_file_capped(&path.to_string_lossy(), 10).unwrap();
+        assert_eq!(ok, b"1234567890");
+        assert!(read_input_file_capped(&path.to_string_lossy(), 9).is_err());
+
+        // Path traversal is rejected before reading.
+        assert!(read_input_file_capped("../secret.wav", 1024).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_read_validated_file_capped_rejects_directory() {
+        let dir = std::env::temp_dir();
+        assert!(read_validated_file_capped(&dir, 1024).is_err());
     }
 }

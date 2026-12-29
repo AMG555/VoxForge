@@ -1171,7 +1171,24 @@ async fn extract_audio_with_ytdlp(safe_url: &str) -> Result<Vec<u8>, String> {
             .and_then(|s| s.to_str())
             .eq_some_ignore_ascii_case("wav")
         {
-            let bytes = tokio::fs::read(&path)
+            let meta = tokio::fs::metadata(&path)
+                .await
+                .map_err(|e| format!("Failed inspecting extracted WAV: {e}"))?;
+            if !meta.is_file() {
+                continue;
+            }
+            if meta.len() > MAX_REMOTE_AUDIO_BYTES as u64 {
+                return Err("Extracted audio exceeds 25MB limit".to_string());
+            }
+            // Read at most cap+1 bytes so a growing file cannot exhaust memory
+            // between the metadata check and the read.
+            let file = tokio::fs::File::open(&path)
+                .await
+                .map_err(|e| format!("Failed reading extracted WAV: {e}"))?;
+            let mut limited =
+                tokio::io::AsyncReadExt::take(file, (MAX_REMOTE_AUDIO_BYTES + 1) as u64);
+            let mut bytes = Vec::new();
+            tokio::io::AsyncReadExt::read_to_end(&mut limited, &mut bytes)
                 .await
                 .map_err(|e| format!("Failed reading extracted WAV: {e}"))?;
             if bytes.len() > MAX_REMOTE_AUDIO_BYTES {

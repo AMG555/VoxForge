@@ -506,6 +506,29 @@ mod tests {
         // Allowed when allow_private is true
         assert!(validate_router_url("http://127.0.0.1:8000/v1", true).is_ok());
         assert!(validate_router_url("https://api.openai.com/v1", false).is_ok());
+
+        // Non-public ranges beyond RFC1918 must also be blocked
+        assert!(validate_router_url("http://100.64.0.1/v1", false).is_err());
+        assert!(validate_router_url("http://0.0.0.0/v1", false).is_err());
+        assert!(validate_router_url("http://169.254.1.1/v1", true).is_err());
+
+        // IPv6 literals (host_str includes brackets) and mapped/ULA/link-local forms
+        assert!(validate_router_url("http://[::1]:8000/v1", false).is_err());
+        assert!(validate_router_url("http://[fd00::1]/v1", false).is_err());
+        assert!(validate_router_url("http://[fe80::1]/v1", true).is_err());
+        assert!(validate_router_url("http://[::ffff:127.0.0.1]/v1", false).is_err());
+        assert!(validate_router_url("http://[::ffff:169.254.169.254]/v1", true).is_err());
+    }
+
+    #[tokio::test]
+    async fn test_ssrf_resolution_blocks_private_dns_targets() {
+        use crate::router::resolve_router_target_for_test;
+        // localhost resolves to loopback and must be rejected when private IPs are off
+        assert!(
+            resolve_router_target_for_test("http://localhost:8000/v1", false)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

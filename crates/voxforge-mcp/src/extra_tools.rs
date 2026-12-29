@@ -29,8 +29,10 @@ use voxforge_pipeline::checkpoint::JobCheckpointManifest;
 use voxforge_worker::WorkerRegistration;
 
 use crate::protocol::ToolCallResult;
-use crate::security::{validate_safe_input_path, validate_safe_output_path};
+use crate::security::validate_safe_output_path;
 use crate::server::{is_wav_container, run_blocking, McpServer};
+
+const MAX_AUDIO_INPUT_BYTES: usize = 35 * 1024 * 1024;
 
 fn fail(msg: impl Into<String>) -> ToolCallResult {
     ToolCallResult::error(msg)
@@ -188,17 +190,9 @@ fn decode_bytes_to_pcm(out: &[u8]) -> Result<(Vec<i16>, u32, u16), String> {
 }
 
 async fn read_audio_path(path_str: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
-    let safe = validate_safe_input_path(path_str)?;
-    run_blocking(move || {
-        let meta = std::fs::metadata(&safe).map_err(|e| format!("Read error: {e}"))?;
-        if meta.len() as usize > max_bytes {
-            return Err(
-                "Reference audio payload exceeds maximum permitted size (35MB)".to_string(),
-            );
-        }
-        std::fs::read(&safe).map_err(|e| format!("Read error: {e}"))
-    })
-    .await
+    let path_owned = path_str.to_string();
+    run_blocking(move || crate::security::read_input_file_capped(&path_owned, max_bytes as u64))
+        .await
 }
 
 async fn pcm_from_args(
@@ -210,13 +204,18 @@ async fn pcm_from_args(
         if encoded.trim().is_empty() {
             return Err(format!("The '{base_key}' field must not be empty"));
         }
+        if encoded.len() > MAX_AUDIO_INPUT_BYTES {
+            return Err(
+                "Reference audio payload exceeds maximum permitted size (35MB)".to_string(),
+            );
+        }
         return decode_b64_to_pcm(encoded);
     }
     if let Some(path_str) = args.get(path_key).and_then(|v| v.as_str()) {
         if path_str.trim().is_empty() {
             return Err(format!("File path for '{path_key}' cannot be empty"));
         }
-        let bytes = read_audio_path(path_str, 35 * 1024 * 1024).await?;
+        let bytes = read_audio_path(path_str, MAX_AUDIO_INPUT_BYTES).await?;
         return decode_bytes_to_pcm(&bytes);
     }
     Err(format!("Either '{base_key}' or '{path_key}' is required"))
@@ -554,20 +553,32 @@ async fn verify_voice(server: &McpServer, args: &Value) -> ToolCallResult {
             let from_b64 = profile
                 .reference_audio_base64
                 .as_deref()
+                .filter(|b64| b64.len() <= MAX_AUDIO_INPUT_BYTES)
                 .and_then(|b64| decode_b64_to_pcm(b64).ok())
                 .map(|(samples, _, _)| {
                     voxforge_engine::Qwen3TtsEngine::extract_speaker_embedding(&samples)
                 });
-            from_b64.or_else(|| {
-                profile.reference_audio_path.as_deref().and_then(|path| {
-                    std::fs::read(path)
-                        .ok()
-                        .and_then(|bytes| WavEncoder::decode_wav_to_mono_pcm16(&bytes).ok())
-                        .map(|(samples, _)| {
-                            voxforge_engine::Qwen3TtsEngine::extract_speaker_embedding(&samples)
+            let from_path = match from_b64 {
+                Some(emb) => Some(emb),
+                None => match profile.reference_audio_path.as_deref() {
+                    Some(path) => match read_audio_path(path, MAX_AUDIO_INPUT_BYTES).await {
+                        Ok(bytes) => run_blocking(move || {
+                            WavEncoder::decode_wav_to_mono_pcm16(&bytes)
+                                .map(|(samples, _)| {
+                                    voxforge_engine::Qwen3TtsEngine::extract_speaker_embedding(
+                                        &samples,
+                                    )
+                                })
+                                .map_err(|e| format!("WAV decode error: {e}"))
                         })
-                })
-            })
+                        .await
+                        .ok(),
+                        Err(_) => None,
+                    },
+                    None => None,
+                },
+            };
+            from_path
         };
         let Some(emb) = emb else {
             return fail(format!(

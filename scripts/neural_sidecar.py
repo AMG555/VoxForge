@@ -31,6 +31,8 @@ Usage:
 
 Environment variables:
   VOXFORGE_SIDECAR_PORT    Default port (9000)
+  VOXFORGE_SIDECAR_TOKEN   Shared secret required on POST requests when set
+                           (managed launches set this automatically)
   VOXFORGE_SIDECAR_DEVICE  Force device: cuda, mps, cpu (default: auto)
   VOXFORGE_CPU_THREADS     Explicit CPU intra-op thread cap for PyTorch/OMP
   VOXFORGE_WHISPER_MODEL   Whisper ASR model size override (tiny, base, small)
@@ -54,6 +56,7 @@ import contextlib
 import functools
 import gc
 import hashlib
+import hmac
 import http.server
 import importlib.util
 import inspect
@@ -6356,6 +6359,7 @@ def decode_ref_audio(b64_or_path: str, strict: bool = False) -> Tuple[np.ndarray
     """Decode reference audio base64/hex/path into clean mono float32 samples + temp WAV path."""
     global _LAST_DECODE_ERROR
     container_only = bool(getattr(_DECODE_TLS, "container_only", False))
+    disallow_paths = bool(getattr(_DECODE_TLS, "disallow_paths", False))
     strict = strict or container_only
     _LAST_DECODE_ERROR = None
     if not b64_or_path or not isinstance(b64_or_path, str):
@@ -6368,7 +6372,11 @@ def decode_ref_audio(b64_or_path: str, strict: bool = False) -> Tuple[np.ndarray
         samples: Optional[np.ndarray] = None
         sr = 24000
 
-        if len(b64_or_path) < 4096 and os.path.exists(b64_or_path):
+        if (
+            not disallow_paths
+            and len(b64_or_path) < 4096
+            and os.path.exists(b64_or_path)
+        ):
             raw = Path(b64_or_path).read_bytes()
         else:
             raw = _decode_reference_payload(b64_or_path)
@@ -6586,7 +6594,12 @@ def _compute_raw_prompt_key(
     """Hash raw reference input before WAV decoding/DSP so repeat requests hit prompt cache in O(bytes)."""
     if not isinstance(ref_audio_raw, str) or not ref_audio_raw:
         return None
-    if len(ref_audio_raw) < 4096 and os.path.exists(ref_audio_raw):
+    disallow_paths = bool(getattr(_DECODE_TLS, "disallow_paths", False))
+    if (
+        not disallow_paths
+        and len(ref_audio_raw) < 4096
+        and os.path.exists(ref_audio_raw)
+    ):
         raw_bytes = Path(ref_audio_raw).read_bytes()
     else:
         trimmed = ref_audio_raw.split(",", 1)[1] if "," in ref_audio_raw else ref_audio_raw
@@ -7711,6 +7724,74 @@ def synthesize(body: Dict[str, Any]) -> Tuple[bytes, int]:
 # ---------------------------------------------------------------------------
 
 
+_SIDECAR_TOKEN_ENV = "VOXFORGE_SIDECAR_TOKEN"
+_SIDECAR_TOKEN_HEADER = "X-VoxForge-Sidecar-Token"
+
+
+def _configured_sidecar_token() -> str:
+    return os.environ.get(_SIDECAR_TOKEN_ENV, "").strip()
+
+
+def _header_value(headers: Any, name: str) -> str:
+    if headers is None:
+        return ""
+    value = None
+    try:
+        value = headers.get(name)
+    except Exception:
+        value = None
+    if value is None:
+        target = name.lower()
+        try:
+            items = headers.items()
+        except Exception:
+            items = ()
+        for key, candidate in items:
+            if str(key).lower() == target:
+                value = candidate
+                break
+    return str(value).strip() if value is not None else ""
+
+
+def _hostname_is_loopback(host_header: str) -> bool:
+    host = host_header.strip().lower()
+    if not host:
+        return True
+    if host.startswith("["):
+        end = host.find("]")
+        if end <= 0:
+            return False
+        hostname = host[1:end]
+        remainder = host[end + 1 :]
+        if remainder and not (
+            remainder.startswith(":") and remainder[1:].isdigit()
+        ):
+            return False
+    elif host.count(":") == 1:
+        hostname, port = host.split(":", 1)
+        if port and not port.isdigit():
+            return False
+    else:
+        hostname = host
+    return (
+        hostname in ("localhost", "127.0.0.1", "::1")
+        or hostname.endswith(".localhost")
+    )
+
+
+def _origin_is_loopback(origin: str) -> bool:
+    origin = origin.strip().lower()
+    if not origin or origin == "null" or "://" not in origin:
+        return False
+    scheme, rest = origin.split("://", 1)
+    if scheme not in ("http", "https"):
+        return False
+    authority = rest.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    if "@" in authority:
+        return False
+    return _hostname_is_loopback(authority)
+
+
 class SidecarHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         log.debug(fmt, *args)
@@ -7755,7 +7836,33 @@ class SidecarHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(wav_bytes)
 
+    def _request_boundary_allowed(self) -> bool:
+        headers = getattr(self, "headers", None)
+        if headers is None:
+            return True
+        if not _hostname_is_loopback(_header_value(headers, "Host")):
+            self._send_json(403, {"error": "Host is not permitted"})
+            return False
+        origin = _header_value(headers, "Origin")
+        if origin and not _origin_is_loopback(origin):
+            self._send_json(403, {"error": "Cross-origin requests are not permitted"})
+            return False
+        if _header_value(headers, "Sec-Fetch-Site").lower() == "cross-site":
+            self._send_json(403, {"error": "Cross-site requests are not permitted"})
+            return False
+        return True
+
+    def _token_authorized(self) -> bool:
+        expected = _configured_sidecar_token()
+        if not expected:
+            return True
+        headers = getattr(self, "headers", None)
+        supplied = _header_value(headers, _SIDECAR_TOKEN_HEADER)
+        return bool(supplied) and hmac.compare_digest(supplied, expected)
+
     def do_GET(self):
+        if not self._request_boundary_allowed():
+            return
         path = self.path.split("?")[0].rstrip("/")
         if path in ("", "/health", "/healthz"):
             payload = _health_payload()
@@ -7767,6 +7874,11 @@ class SidecarHandler(BaseHTTPRequestHandler):
             self._send_json(404, {"error": "not found"})
 
     def do_POST(self):
+        if not self._request_boundary_allowed():
+            return
+        if not self._token_authorized():
+            self._send_json(401, {"error": "Sidecar authentication required"})
+            return
         path = self.path.split("?")[0].rstrip("/")
         raw_length = self.headers.get("Content-Length", "0")
         try:
@@ -7824,7 +7936,14 @@ class SidecarHandler(BaseHTTPRequestHandler):
             if not audio_raw:
                 self._send_json(400, {"error": "Missing 'audio_base64' field"})
                 return
+            prev_container_only = bool(
+                getattr(_DECODE_TLS, "container_only", False)
+            )
+            prev_disallow_paths = bool(
+                getattr(_DECODE_TLS, "disallow_paths", False)
+            )
             _DECODE_TLS.container_only = True
+            _DECODE_TLS.disallow_paths = True
             try:
                 samples, sample_rate, tmp_path = decode_ref_audio(audio_raw)
             except ValueError:
@@ -7839,7 +7958,8 @@ class SidecarHandler(BaseHTTPRequestHandler):
                 )
                 return
             finally:
-                _DECODE_TLS.container_only = False
+                _DECODE_TLS.container_only = prev_container_only
+                _DECODE_TLS.disallow_paths = prev_disallow_paths
             try:
                 if not tmp_path or samples.size == 0:
                     self._send_json(
@@ -7901,35 +8021,46 @@ class SidecarHandler(BaseHTTPRequestHandler):
             return
 
         with _lock:
+            prev_disallow_paths = bool(
+                getattr(_DECODE_TLS, "disallow_paths", False)
+            )
+            _DECODE_TLS.disallow_paths = True
             try:
-                wav_bytes, _ = synthesize(body)
-            except ValueError as exc:
-                warnings = list(_LAST_SYNTH_META.get("warnings", []))
-                self._send_json(
-                    400,
-                    {
-                        "error": str(exc),
-                        **({"warnings": warnings} if warnings else {}),
-                    },
-                )
-                return
-            except Exception as exc:
-                log.exception("Synthesis error")
-                warnings = list(_LAST_SYNTH_META.get("warnings", []))
                 try:
+                    wav_bytes, _ = synthesize(body)
+                except ValueError as exc:
+                    warnings = list(_LAST_SYNTH_META.get("warnings", []))
                     self._send_json(
-                        500,
+                        400,
                         {
                             "error": str(exc),
                             **({"warnings": warnings} if warnings else {}),
                         },
                     )
-                except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError) as send_exc:
-                    log.info(
-                        "Client disconnected before receiving synthesis error response: %s",
-                        send_exc,
-                    )
-                return
+                    return
+                except Exception as exc:
+                    log.exception("Synthesis error")
+                    warnings = list(_LAST_SYNTH_META.get("warnings", []))
+                    try:
+                        self._send_json(
+                            500,
+                            {
+                                "error": str(exc),
+                                **({"warnings": warnings} if warnings else {}),
+                            },
+                        )
+                    except (
+                        BrokenPipeError,
+                        ConnectionAbortedError,
+                        ConnectionResetError,
+                    ) as send_exc:
+                        log.info(
+                            "Client disconnected before receiving synthesis error response: %s",
+                            send_exc,
+                        )
+                    return
+            finally:
+                _DECODE_TLS.disallow_paths = prev_disallow_paths
             try:
                 self._send_wav(wav_bytes, dict(_LAST_SYNTH_META))
             except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError) as exc:

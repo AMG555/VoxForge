@@ -284,7 +284,15 @@ impl Qwen3TtsEngine {
             .map_err(|e| {
                 VoxForgeError::Engine(format!("Failed to build sidecar health probe client: {e}"))
             })?;
-        let resp = client.get(&health_url).send().await.map_err(|e| {
+        let resp = client
+            .get(&health_url)
+            .header(
+                voxforge_core::sidecar_auth::SIDECAR_TOKEN_HEADER,
+                voxforge_core::sidecar_auth::token(),
+            )
+            .send()
+            .await
+            .map_err(|e| {
             VoxForgeError::Engine(format!(
                 "Voice cloning requires a ready, cloning-capable neural sidecar, but {health_url} is unreachable ({e}). Start the neural sidecar in Runtime Setup, or explicitly opt in to non-neural Tone Match (Edge-TTS + DSP) with allow_tone_match=true."
             ))
@@ -417,6 +425,10 @@ impl Qwen3TtsEngine {
         let resp = self
             .client
             .post(&endpoint)
+            .header(
+                voxforge_core::sidecar_auth::SIDECAR_TOKEN_HEADER,
+                voxforge_core::sidecar_auth::token(),
+            )
             .json(&payload)
             .send()
             .await
@@ -1814,7 +1826,17 @@ impl Qwen3TtsEngine {
                 "isolate_vocals": request.isolate_vocals
             });
 
-            match self.client.post(url).json(&payload).send().await {
+            match self
+                .client
+                .post(url)
+                .header(
+                    voxforge_core::sidecar_auth::SIDECAR_TOKEN_HEADER,
+                    voxforge_core::sidecar_auth::token(),
+                )
+                .json(&payload)
+                .send()
+                .await
+            {
                 Ok(resp) => {
                     let status = resp.status();
                     let header_str = |name: &str| {
@@ -3091,7 +3113,16 @@ async fn transcribe_via_sidecar_outcome_with_options_and_autodetect(
 
     let payload = sidecar_transcribe_payload(audio_base64, language, allow_language_fallback);
 
-    match client.post(&endpoint).json(&payload).send().await {
+    match client
+        .post(&endpoint)
+        .header(
+            voxforge_core::sidecar_auth::SIDECAR_TOKEN_HEADER,
+            voxforge_core::sidecar_auth::token(),
+        )
+        .json(&payload)
+        .send()
+        .await
+    {
         Ok(resp) if resp.status().is_success() => {
             let status = resp.status();
             let json = match resp.json::<serde_json::Value>().await {
