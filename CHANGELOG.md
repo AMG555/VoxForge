@@ -6,6 +6,25 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.21] — 2026-12-29
+
+### Security
+- **HTTP & WebSocket origin enforcement**: state-changing `/v1/*` and `/mcp` requests now reject cross-origin `Origin` / `Sec-Fetch-Site` values while allowing same-origin, loopback, explicit `VOXFORGE_ALLOWED_ORIGINS`, and non-browser clients; speech WebSocket upgrades enforce the same origin check and add 1 MiB message/rate limits.
+- **Neural sidecar authentication**: managed sidecar launches receive a per-process `VOXFORGE_SIDECAR_TOKEN`; Rust health/shutdown/synthesis/transcription clients send `X-VoxForge-Sidecar-Token`, and the Python sidecar requires it on POST requests while keeping GET `/health` open. Sidecar also enforces loopback `Host`, rejects cross-origin requests, and rejects local filesystem path audio payloads over HTTP.
+- **SSRF, traversal & input bounds**: router dispatch validates public IPs, pins resolved addresses, and disables redirects; worker registration/leases reject offline/draining states and non-public addresses with response caps/timeouts; Piper clips reject unsafe voice IDs and enforce timeouts; MCP tools validate paths and cap file reads; setup rejects non-HTTP remote URLs; lexicon import is capped at 8 MB.
+- **Fail-closed installer checksums**: `install.sh`, `install.ps1`, and the `npx` launcher require `checksums.txt` with a matching asset hash (explicit `VOXFORGE_ALLOW_UNVERIFIED_DOWNLOAD=1` opt-out) and fall back to source builds instead of installing unverified binaries.
+
+### Fixed
+- Low-sample-rate LUFS normalization no longer loops forever on long audio; watermarking clamps sample rate and strength.
+- Checkpoint saves use unique atomic temp files and reject manifests over 8 MB.
+- Edge-TTS sends and receive loops now have deadlines and a 64 MB MP3 cap; yt-dlp audio extraction enforces its size cap while reading.
+- UI server tokens are bound to the API origin (with legacy migration) and first-run remote server URLs are validated before switching.
+
+### Changed
+- Version `0.14.21` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.20] — 2026-12-28
 
 ### Added
