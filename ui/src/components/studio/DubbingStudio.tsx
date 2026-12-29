@@ -565,10 +565,19 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
           <div className="rounded-lg border border-line bg-well px-3.5 py-2.5 text-2xs text-content-secondary flex items-start gap-2.5">
             <AlertTriangle className="w-3.5 h-3.5 text-caution shrink-0 mt-0.5" />
             <p>
-              <span className="text-content font-medium">Audio-only dubbing.</span>{' '}
-              VoxForge renders the mixed dialogue WAV and SRT timing track. Video upload and video
-              muxing are not available in this build — bring the WAV + SRT into your video editor
-              or use the Story Timeline for scene-level arrangement.
+              {isSimpleMode ? (
+                <>
+                  <span className="text-content font-medium">Audio-only mode.</span>{' '}
+                  Export dialogue audio and captions here, or use Story Timeline to sync with video.
+                </>
+              ) : (
+                <>
+                  <span className="text-content font-medium">Audio-only dubbing.</span>{' '}
+                  VoxForge renders the mixed dialogue WAV and SRT timing track. Video upload and video
+                  muxing are not available in this build — bring the WAV + SRT into your video editor
+                  or use the Story Timeline for scene-level arrangement.
+                </>
+              )}
             </p>
           </div>
 

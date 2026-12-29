@@ -32,6 +32,7 @@ export interface VoiceLabTransportProps {
   onLoadedMetadata: (duration: number) => void;
   onVerifyVoice: () => void;
   onCheckAudio: (blob: Blob, takeId: string) => void;
+  simpleMode?: boolean;
 }
 
 export const VoiceLabTransport: React.FC<VoiceLabTransportProps> = ({
@@ -61,6 +62,7 @@ export const VoiceLabTransport: React.FC<VoiceLabTransportProps> = ({
   onLoadedMetadata,
   onVerifyVoice,
   onCheckAudio,
+  simpleMode = false,
 }) => {
   const setIsPlaying = onPlayingChange;
   const handleVerifyVoice = onVerifyVoice;
@@ -73,13 +75,27 @@ export const VoiceLabTransport: React.FC<VoiceLabTransportProps> = ({
             <span className="inline-flex items-center gap-2 text-content">
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
               <span>
-                Rendering {selectedVoice?.name} · {synthElapsedSecs}s
-                {selectedVoice?.engine_id === 'qwen3-tts' && cpuOnlyOnCudaGpu
-                  ? sidecarCpuFallback
-                    ? ' (CPU fallback)'
-                    : ' (CPU)'
-                  : ''}
+                {simpleMode
+                  ? `Creating speech… ${synthElapsedSecs}s`
+                  : `Rendering ${selectedVoice?.name} · ${synthElapsedSecs}s${
+                      selectedVoice?.engine_id === 'qwen3-tts' && cpuOnlyOnCudaGpu
+                        ? sidecarCpuFallback
+                          ? ' (CPU fallback)'
+                          : ' (CPU)'
+                        : ''
+                    }`}
               </span>
+            </span>
+          ) : simpleMode ? (
+            <span>
+              {selectedVoice?.name}
+              {selectedVoice?.engine_id === 'qwen3-tts'
+                ? neuralRunning && neuralReady
+                  ? ' · Ready'
+                  : neuralStarting
+                  ? ' · Preparing cloning…'
+                  : ' · Cloning not started'
+                : ''}
             </span>
           ) : (
             <span>
@@ -123,6 +139,7 @@ export const VoiceLabTransport: React.FC<VoiceLabTransportProps> = ({
               className="flex-1 max-w-2xl"
               downloadName={voiceOutputFilename(selectedVoice?.name)}
               actions={
+                simpleMode ? undefined : (
                 <>
                   {Boolean(
                     selectedVoice && (isServerBackedClone(selectedVoice) || (selectedVoice as any)?.is_cloned)
@@ -166,12 +183,17 @@ export const VoiceLabTransport: React.FC<VoiceLabTransportProps> = ({
                     <span>Check Audio</span>
                   </button>
                 </>
+                )
               }
             />
           </div>
         ) : (
           <div className="text-2xs font-mono text-content-muted hidden sm:block">
-            {takes.length > 0 ? `${takes.length} recorded take${takes.length > 1 ? 's' : ''}` : 'Standby · no active take'}
+            {simpleMode
+              ? 'Ready'
+              : takes.length > 0
+              ? `${takes.length} recorded take${takes.length > 1 ? 's' : ''}`
+              : 'Standby · no active take'}
           </div>
         )}
       </div>

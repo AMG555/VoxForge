@@ -30,6 +30,7 @@ export interface VoiceLabEngineBannerProps {
   onApiKeyInputChange: (val: string) => void;
   onSaveRouterConfig: () => void;
   onClearRouterKey: () => void;
+  simpleMode?: boolean;
 }
 
 export const VoiceLabEngineBanner: React.FC<VoiceLabEngineBannerProps> = ({
@@ -54,6 +55,7 @@ export const VoiceLabEngineBanner: React.FC<VoiceLabEngineBannerProps> = ({
   onApiKeyInputChange,
   onSaveRouterConfig,
   onClearRouterKey,
+  simpleMode = false,
 }) => {
   const handleInstallRuntimeQuick = onInstallRuntimeQuick;
   const handleInstallModelQuick = onInstallModelQuick;
@@ -78,10 +80,22 @@ export const VoiceLabEngineBanner: React.FC<VoiceLabEngineBannerProps> = ({
                   <Layers className="w-4 h-4 text-content flex-shrink-0 mt-0.5" />
                   <div>
                     <div className="font-semibold text-content">
-                      Piper ONNX Local Engine — {cliReady && modelInstalled ? 'Ready Offline' : 'Setup Required'}
+                      {simpleMode
+                        ? cliReady && modelInstalled
+                          ? 'Offline voice ready'
+                          : 'Offline voice needs setup'
+                        : `Piper ONNX Local Engine — ${cliReady && modelInstalled ? 'Ready Offline' : 'Setup Required'}`}
                     </div>
-                      <p className="text-content-secondary text-2xs mt-0.5">
-                      {!cliReady && !modelInstalled
+                    <p className="text-content-secondary text-2xs mt-0.5">
+                      {simpleMode
+                        ? cliReady && modelInstalled
+                          ? 'Runs privately on your computer with no internet.'
+                          : !cliReady && !modelInstalled
+                          ? 'One-time download needed to use this offline voice.'
+                          : !cliReady
+                          ? 'Install the offline voice engine to start using this voice.'
+                          : 'Download this voice to start using it offline.'
+                        : !cliReady && !modelInstalled
                         ? `Requires Piper CLI runtime and '${catalogModelId}' weights.`
                         : !cliReady
                         ? `Voice weights found, but Piper CLI runtime is not installed on this machine.`
@@ -99,7 +113,11 @@ export const VoiceLabEngineBanner: React.FC<VoiceLabEngineBannerProps> = ({
                       onClick={() => handleInstallRuntimeQuick('piper')}
                       className="vf-btn vf-btn-primary h-7 px-2.5 text-2xs"
                     >
-                      {runtimeActionBusy === 'install-piper' ? 'Installing Piper...' : 'Install Native Piper (No Python)'}
+                      {runtimeActionBusy === 'install-piper'
+                        ? 'Installing…'
+                        : simpleMode
+                        ? 'Set up offline voices'
+                        : 'Install Native Piper (No Python)'}
                     </button>
                   )}
                   {!modelInstalled && (
@@ -109,7 +127,11 @@ export const VoiceLabEngineBanner: React.FC<VoiceLabEngineBannerProps> = ({
                       onClick={() => handleInstallModelQuick(catalogModelId)}
                       className="px-2.5 py-1 rounded bg-elevated hover:bg-elevated text-content border border-line font-semibold text-2xs transition-colors"
                     >
-                      {runtimeActionBusy === `model-${catalogModelId}` ? 'Downloading...' : `Download ${voiceId}`}
+                      {runtimeActionBusy === `model-${catalogModelId}`
+                        ? 'Downloading…'
+                        : simpleMode
+                        ? 'Download voice'
+                        : `Download ${voiceId}`}
                     </button>
                   )}
                   {onNavigateTab && (
@@ -138,11 +160,18 @@ export const VoiceLabEngineBanner: React.FC<VoiceLabEngineBannerProps> = ({
                 <Layers className="w-4 h-4 text-content-secondary flex-shrink-0 mt-0.5" />
                 <div>
                   <div className="font-semibold text-content-secondary">
-                    Kokoro-82M Neural Engine —{' '}
-                    {runtimeStatus?.kokoro_sidecar.running ? 'Sidecar Running (:8880)' : 'Local Runtime Required'}
+                    {simpleMode
+                      ? runtimeStatus?.kokoro_sidecar.running
+                        ? 'Offline voice ready'
+                        : 'Offline voice isn’t running yet'
+                      : `Kokoro-82M Neural Engine — ${runtimeStatus?.kokoro_sidecar.running ? 'Sidecar Running (:8880)' : 'Local Runtime Required'}`}
                   </div>
-                    <p className="text-content-secondary text-2xs mt-0.5">
-                    {runtimeStatus?.kokoro_sidecar.running
+                  <p className="text-content-secondary text-2xs mt-0.5">
+                    {simpleMode
+                      ? runtimeStatus?.kokoro_sidecar.running
+                        ? 'Ready to create speech privately on your computer.'
+                        : 'Start this voice or switch to Aria to generate right away.'
+                      : runtimeStatus?.kokoro_sidecar.running
                       ? 'Connected to Kokoro inference server at http://127.0.0.1:8880.'
                       : 'Kokoro voices require the Kokoro Python package & sidecar server on port 8880 (no silent mock beep fallback).'}
                   </p>
@@ -157,7 +186,11 @@ export const VoiceLabEngineBanner: React.FC<VoiceLabEngineBannerProps> = ({
                       onClick={() => handleStartSidecarQuick('kokoro', 8880)}
                       className="vf-btn vf-btn-primary h-7 px-2.5 text-2xs"
                     >
-                      {runtimeActionBusy === 'start-kokoro' ? 'Starting...' : 'Start Kokoro Sidecar'}
+                      {runtimeActionBusy === 'start-kokoro'
+                        ? 'Starting…'
+                        : simpleMode
+                        ? 'Start voice'
+                        : 'Start Kokoro Sidecar'}
                     </button>
                   ) : runtimeStatus?.python_available && (
                     <button
@@ -166,7 +199,11 @@ export const VoiceLabEngineBanner: React.FC<VoiceLabEngineBannerProps> = ({
                       onClick={() => handleInstallRuntimeQuick('kokoro')}
                       className="vf-btn h-7 px-2.5 text-2xs"
                     >
-                      {runtimeActionBusy === 'install-kokoro' ? 'Installing...' : 'Install Kokoro Runtime'}
+                      {runtimeActionBusy === 'install-kokoro'
+                        ? 'Installing…'
+                        : simpleMode
+                        ? 'Install offline voice'
+                        : 'Install Kokoro Runtime'}
                     </button>
                   )}
                   <button
@@ -179,14 +216,14 @@ export const VoiceLabEngineBanner: React.FC<VoiceLabEngineBannerProps> = ({
                     }}
                     className="vf-btn h-7 px-2.5 text-2xs"
                   >
-                    Switch to Aria (Edge-TTS)
+                    {simpleMode ? 'Switch to Aria' : 'Switch to Aria (Edge-TTS)'}
                   </button>
                 </div>
               )}
             </div>
           )}
 
-          {selectedVoice?.engine_id === 'openai-router' && (
+          {!simpleMode && selectedVoice?.engine_id === 'openai-router' && (
             <div className="p-4 rounded-md bg-well border border-line space-y-3.5 text-xs">
               <div className="flex items-center justify-between border-b border-line pb-2">
                 <div className="flex items-center gap-2 text-content-secondary font-semibold">
@@ -308,7 +345,15 @@ export const VoiceLabEngineBanner: React.FC<VoiceLabEngineBannerProps> = ({
               <div className="flex items-center space-x-2">
                 <AlertTriangle className="w-4 h-4 text-content flex-shrink-0" />
                 <span>
-                  <strong>Calibration Test Tone Generator:</strong> Emits a 440 Hz mathematical sine tone for latency/DSP testing (not human speech).
+                  {simpleMode ? (
+                    <>
+                      <strong>Test tone only:</strong> plays a simple beep instead of a human voice.
+                    </>
+                  ) : (
+                    <>
+                      <strong>Calibration Test Tone Generator:</strong> Emits a 440 Hz mathematical sine tone for latency/DSP testing (not human speech).
+                    </>
+                  )}
                 </span>
               </div>
               <button
@@ -355,6 +400,7 @@ export interface VoiceLabAdvisorProps {
   onSetRefinementSteps: (steps: number) => void;
   onSetText: (next: string) => void;
   onToast: (message: string, isError?: boolean) => void;
+  simpleMode?: boolean;
 }
 
 export const VoiceLabAdvisor: React.FC<VoiceLabAdvisorProps> = ({
@@ -383,6 +429,7 @@ export const VoiceLabAdvisor: React.FC<VoiceLabAdvisorProps> = ({
   onSetRefinementSteps,
   onSetText,
   onToast,
+  simpleMode = false,
 }) => {
   const dispatch = useAppDispatch();
   const detectedLang = { code: detectedLanguageCode };
@@ -412,6 +459,12 @@ export const VoiceLabAdvisor: React.FC<VoiceLabAdvisorProps> = ({
                   <div className="px-3.5 py-2.5 rounded-lg bg-elevated border border-line text-xs flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-content-secondary min-w-0">
                       <AlertTriangle className="w-4 h-4 text-content shrink-0" />
+                      {simpleMode ? (
+                        <span>
+                          <strong className="text-content">Voice cloning is running slowly on CPU.</strong>{' '}
+                          Restart or open Setup to use your graphics card for much faster results.
+                        </span>
+                      ) : (
                       <span>
                         {sidecarCpuFallback ? (
                           <>
@@ -450,6 +503,7 @@ export const VoiceLabAdvisor: React.FC<VoiceLabAdvisorProps> = ({
                           )
                         )}
                       </span>
+                      )}
                     </div>
                     {sidecarCpuFallback ? (
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -459,14 +513,14 @@ export const VoiceLabAdvisor: React.FC<VoiceLabAdvisorProps> = ({
                           onClick={() => void runStartSidecarQuick('omnivoice', 9000, true, true)}
                           className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
                         >
-                          <span>{runtimeActionBusy === 'start-omnivoice' ? 'Restarting…' : 'Restart Engine'}</span>
+                          <span>{runtimeActionBusy === 'start-omnivoice' ? 'Restarting…' : simpleMode ? 'Restart' : 'Restart Engine'}</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => dispatch(setWizardOpen(true))}
                           className="vf-btn h-7 text-2xs shrink-0"
                         >
-                          <span>Runtime Setup</span>
+                          <span>{simpleMode ? 'Open Setup' : 'Runtime Setup'}</span>
                         </button>
                       </div>
                     ) : (
@@ -475,7 +529,7 @@ export const VoiceLabAdvisor: React.FC<VoiceLabAdvisorProps> = ({
                         onClick={() => dispatch(setWizardOpen(true))}
                         className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
                       >
-                        <span>Enable GPU CUDA</span>
+                        <span>{simpleMode ? 'Speed up with GPU' : 'Enable GPU CUDA'}</span>
                       </button>
                     )}
                   </div>
@@ -493,8 +547,17 @@ export const VoiceLabAdvisor: React.FC<VoiceLabAdvisorProps> = ({
                       <div className="flex items-center gap-2 text-content-secondary min-w-0">
                         <Loader2 className="w-4 h-4 text-content shrink-0 animate-spin" />
                         <span>
-                          <strong className="text-content">Neural sidecar loading…</strong>{' '}
-                          OmniVoice weights are loading into memory. This can take several minutes on CPU — synthesis will use it automatically when ready.
+                          {simpleMode ? (
+                            <>
+                              <strong className="text-content">Preparing voice cloning…</strong>{' '}
+                              This can take a minute the first time. Your speech will be ready automatically.
+                            </>
+                          ) : (
+                            <>
+                              <strong className="text-content">Neural sidecar loading…</strong>{' '}
+                              OmniVoice weights are loading into memory. This can take several minutes on CPU — synthesis will use it automatically when ready.
+                            </>
+                          )}
                         </span>
                       </div>
                       <button
@@ -545,11 +608,19 @@ export const VoiceLabAdvisor: React.FC<VoiceLabAdvisorProps> = ({
                       <div className="flex items-center gap-2 text-content-secondary min-w-0">
                         <CheckCircle2 className="w-3.5 h-3.5 text-success shrink-0" />
                         <span>
-                          <strong className="text-content">Neural sidecar ready:</strong>{' '}
-                          {backendLabel}{deviceName} · neural cloning active for this voice.
+                          {simpleMode ? (
+                            <>
+                              <strong className="text-content">Voice cloning ready.</strong>
+                            </>
+                          ) : (
+                            <>
+                              <strong className="text-content">Neural sidecar ready:</strong>{' '}
+                              {backendLabel}{deviceName} · neural cloning active for this voice.
+                            </>
+                          )}
                         </span>
                       </div>
-                      {runtimeActionInfo && (
+                      {!simpleMode && runtimeActionInfo && (
                         <span className="font-mono text-content-muted truncate max-w-[260px]" title={runtimeActionInfo}>
                           {runtimeActionInfo}
                         </span>
@@ -563,12 +634,21 @@ export const VoiceLabAdvisor: React.FC<VoiceLabAdvisorProps> = ({
                       <div className="flex items-center gap-2 text-content-secondary min-w-0">
                         <AlertTriangle className="w-4 h-4 text-danger shrink-0" />
                         <span>
-                          <strong className="text-content">Sidecar running, backend failed to load:</strong>{' '}
-                          {neuralSidecar?.error || 'no speech backend is ready.'}
+                          {simpleMode ? (
+                            <>
+                              <strong className="text-content">Voice cloning couldn’t start.</strong>{' '}
+                              Open Setup to repair it.
+                            </>
+                          ) : (
+                            <>
+                              <strong className="text-content">Sidecar running, backend failed to load:</strong>{' '}
+                              {neuralSidecar?.error || 'no speech backend is ready.'}
+                            </>
+                          )}
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        {neuralSidecar?.log_path && (
+                        {!simpleMode && neuralSidecar?.log_path && (
                           <span className="font-mono text-2xs text-content-muted hidden md:inline max-w-[220px] truncate" title={neuralSidecar.log_path}>
                             log: {neuralSidecar.log_path}
                           </span>
@@ -598,12 +678,23 @@ export const VoiceLabAdvisor: React.FC<VoiceLabAdvisorProps> = ({
                       <div className="flex items-center gap-2 text-content-secondary min-w-0">
                         <Radio className="w-4 h-4 text-caution shrink-0" />
                         <span>
-                          <strong className="text-content">Sidecar offline:</strong>{' '}
-                          {canStartOmni
-                            ? 'OmniVoice is installed but the sidecar is not running. Start it to enable neural cloning (Tone Match requires explicit opt-in).'
-                            : canStartIndic
-                            ? 'start IndicF5 (:9000) for studio Indic cloning accuracy.'
-                            : 'install OmniVoice / IndicF5 in Runtime Setup for neural cloning; offline Tone Match requires explicit opt-in.'}
+                          {simpleMode ? (
+                            <>
+                              <strong className="text-content">Voice cloning isn’t running yet.</strong>{' '}
+                              {canStartOmni || canStartIndic
+                                ? 'Start it to use this cloned voice.'
+                                : 'Open Setup to turn on voice cloning.'}
+                            </>
+                          ) : (
+                            <>
+                              <strong className="text-content">Sidecar offline:</strong>{' '}
+                              {canStartOmni
+                                ? 'OmniVoice is installed but the sidecar is not running. Start it to enable neural cloning (Tone Match requires explicit opt-in).'
+                                : canStartIndic
+                                ? 'start IndicF5 (:9000) for studio Indic cloning accuracy.'
+                                : 'install OmniVoice / IndicF5 in Runtime Setup for neural cloning; offline Tone Match requires explicit opt-in.'}
+                            </>
+                          )}
                         </span>
                       </div>
                       {canStartOmni ? (
@@ -613,7 +704,13 @@ export const VoiceLabAdvisor: React.FC<VoiceLabAdvisorProps> = ({
                           onClick={() => handleStartSidecarQuick('omnivoice', 9000)}
                           className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
                         >
-                          <span>{runtimeActionBusy === 'start-omnivoice' ? 'Starting…' : 'Start OmniVoice (:9000)'}</span>
+                          <span>
+                            {runtimeActionBusy === 'start-omnivoice'
+                              ? 'Starting…'
+                              : simpleMode
+                              ? 'Start cloning'
+                              : 'Start OmniVoice (:9000)'}
+                          </span>
                         </button>
                       ) : canStartIndic ? (
                         <button
@@ -622,7 +719,7 @@ export const VoiceLabAdvisor: React.FC<VoiceLabAdvisorProps> = ({
                           onClick={() => handleStartSidecarQuick('indicf5', 9000)}
                           className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
                         >
-                          <span>Start IndicF5 (:9000)</span>
+                          <span>{simpleMode ? 'Start cloning' : 'Start IndicF5 (:9000)'}</span>
                         </button>
                       ) : (
                         <button
@@ -630,7 +727,7 @@ export const VoiceLabAdvisor: React.FC<VoiceLabAdvisorProps> = ({
                           onClick={() => dispatch(setWizardOpen(true))}
                           className="vf-btn vf-btn-primary h-7 text-2xs shrink-0"
                         >
-                          <span>Setup Neural Runtime</span>
+                          <span>{simpleMode ? 'Set up cloning' : 'Setup Neural Runtime'}</span>
                         </button>
                       )}
                     </div>

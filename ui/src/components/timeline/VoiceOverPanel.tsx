@@ -43,6 +43,7 @@ export interface VoiceOverPanelProps {
   onCancelExportMp4: () => void;
   onSeekFromVideo: (timeSec: number) => void;
   onClose: () => void;
+  simpleMode?: boolean;
 }
 
 export const VoiceOverPanel: React.FC<VoiceOverPanelProps> = ({
@@ -72,6 +73,7 @@ export const VoiceOverPanel: React.FC<VoiceOverPanelProps> = ({
   onCancelExportMp4,
   onSeekFromVideo,
   onClose,
+  simpleMode = false,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
@@ -248,7 +250,7 @@ export const VoiceOverPanel: React.FC<VoiceOverPanelProps> = ({
               </p>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+            <div className={`grid grid-cols-1 ${simpleMode ? '' : 'sm:grid-cols-2'} gap-2.5 pt-1`}>
               <StudioFader
                 label="Bed volume"
                 min={0}
@@ -260,39 +262,43 @@ export const VoiceOverPanel: React.FC<VoiceOverPanelProps> = ({
                 valueDisplay={`${Math.round(state.bgmVolume * 100)}%`}
                 compact
               />
-              <StudioFader
-                label="Duck depth"
-                min={-24}
-                max={-3}
-                step={1}
-                defaultValue={-12}
-                value={state.duckDb}
-                onChange={(v) => onUpdateState({ duckDb: v })}
-                valueDisplay={`${state.duckDb} dB`}
-                compact
-              />
-              <StudioFader
-                label="Fade in"
-                min={0}
-                max={5}
-                step={0.1}
-                defaultValue={0.4}
-                value={state.bgmFadeInSec}
-                onChange={(v) => onUpdateState({ bgmFadeInSec: Math.round(v * 10) / 10 })}
-                valueDisplay={`${state.bgmFadeInSec.toFixed(1)}s`}
-                compact
-              />
-              <StudioFader
-                label="Fade out"
-                min={0}
-                max={5}
-                step={0.1}
-                defaultValue={1.0}
-                value={state.bgmFadeOutSec}
-                onChange={(v) => onUpdateState({ bgmFadeOutSec: Math.round(v * 10) / 10 })}
-                valueDisplay={`${state.bgmFadeOutSec.toFixed(1)}s`}
-                compact
-              />
+              {!simpleMode && (
+                <>
+                  <StudioFader
+                    label="Duck depth"
+                    min={-24}
+                    max={-3}
+                    step={1}
+                    defaultValue={-12}
+                    value={state.duckDb}
+                    onChange={(v) => onUpdateState({ duckDb: v })}
+                    valueDisplay={`${state.duckDb} dB`}
+                    compact
+                  />
+                  <StudioFader
+                    label="Fade in"
+                    min={0}
+                    max={5}
+                    step={0.1}
+                    defaultValue={0.4}
+                    value={state.bgmFadeInSec}
+                    onChange={(v) => onUpdateState({ bgmFadeInSec: Math.round(v * 10) / 10 })}
+                    valueDisplay={`${state.bgmFadeInSec.toFixed(1)}s`}
+                    compact
+                  />
+                  <StudioFader
+                    label="Fade out"
+                    min={0}
+                    max={5}
+                    step={0.1}
+                    defaultValue={1.0}
+                    value={state.bgmFadeOutSec}
+                    onChange={(v) => onUpdateState({ bgmFadeOutSec: Math.round(v * 10) / 10 })}
+                    valueDisplay={`${state.bgmFadeOutSec.toFixed(1)}s`}
+                    compact
+                  />
+                </>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
@@ -301,18 +307,20 @@ export const VoiceOverPanel: React.FC<VoiceOverPanelProps> = ({
                   size="sm"
                   checked={state.duckingEnabled}
                   onChange={(checked) => onUpdateState({ duckingEnabled: checked })}
-                  label="Auto-duck"
+                  label={simpleMode ? 'Lower music under speech' : 'Auto-duck'}
                 />
-                <button
-                  type="button"
-                  onClick={() => onUpdateState({ bgmLoop: !state.bgmLoop })}
-                  aria-pressed={state.bgmLoop}
-                  className={`vf-btn h-6 px-2 text-2xs ${state.bgmLoop ? 'border-brand/60 text-brand' : 'text-content-muted'}`}
-                  title="Repeat music bed across full timeline"
-                >
-                  <Repeat className="w-3 h-3" />
-                  <span>Loop</span>
-                </button>
+                {!simpleMode && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdateState({ bgmLoop: !state.bgmLoop })}
+                    aria-pressed={state.bgmLoop}
+                    className={`vf-btn h-6 px-2 text-2xs ${state.bgmLoop ? 'border-brand/60 text-brand' : 'text-content-muted'}`}
+                    title="Repeat music bed across full timeline"
+                  >
+                    <Repeat className="w-3 h-3" />
+                    <span>Loop</span>
+                  </button>
+                )}
               </div>
               {videoPreviewUrl && (
                 <div className="w-32">
@@ -368,26 +376,28 @@ export const VoiceOverPanel: React.FC<VoiceOverPanelProps> = ({
 
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <div className="vf-segment h-7" role="radiogroup" aria-label="Subtitle import mode">
-                    <button
-                      type="button"
-                      onClick={() => setSubImportMode('replace')}
-                      className={`vf-segment-item h-6 px-2 text-2xs ${
-                        subImportMode === 'replace' ? 'is-active' : ''
-                      }`}
-                    >
-                      Replace
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSubImportMode('append')}
-                      className={`vf-segment-item h-6 px-2 text-2xs ${
-                        subImportMode === 'append' ? 'is-active' : ''
-                      }`}
-                    >
-                      Append
-                    </button>
-                  </div>
+                  {!simpleMode && (
+                    <div className="vf-segment h-7" role="radiogroup" aria-label="Subtitle import mode">
+                      <button
+                        type="button"
+                        onClick={() => setSubImportMode('replace')}
+                        className={`vf-segment-item h-6 px-2 text-2xs ${
+                          subImportMode === 'replace' ? 'is-active' : ''
+                        }`}
+                      >
+                        Replace
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSubImportMode('append')}
+                        className={`vf-segment-item h-6 px-2 text-2xs ${
+                          subImportMode === 'append' ? 'is-active' : ''
+                        }`}
+                      >
+                        Append
+                      </button>
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={() => subInputRef.current?.click()}
@@ -395,9 +405,11 @@ export const VoiceOverPanel: React.FC<VoiceOverPanelProps> = ({
                     title="Import timed SRT or WebVTT captions into timeline clips"
                   >
                     <FileUp className="w-3 h-3" />
-                    <span>Import SRT/VTT</span>
+                    <span>{simpleMode ? 'Import captions' : 'Import SRT/VTT'}</span>
                   </button>
                 </div>
+                {!simpleMode && (
+                  <>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
@@ -482,6 +494,8 @@ export const VoiceOverPanel: React.FC<VoiceOverPanelProps> = ({
                     ))}
                   </div>
                 </div>
+                  </>
+                )}
               </div>
               <input
                 ref={subInputRef}
@@ -497,34 +511,38 @@ export const VoiceOverPanel: React.FC<VoiceOverPanelProps> = ({
             </div>
 
             <div className="pt-2 border-t border-line flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="vf-segment h-7" role="radiogroup" aria-label="MP4 audio export mode">
-                  <button
-                    type="button"
-                    onClick={() => onUpdateState({ exportMode: 'mix' })}
-                    className={`vf-segment-item h-6 px-2 text-2xs ${
-                      state.exportMode === 'mix' ? 'is-active' : ''
-                    }`}
-                  >
-                    Mix orig.
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onUpdateState({ exportMode: 'replace' })}
-                    className={`vf-segment-item h-6 px-2 text-2xs ${
-                      state.exportMode === 'replace' ? 'is-active' : ''
-                    }`}
-                  >
-                    Replace
-                  </button>
+              {!simpleMode ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="vf-segment h-7" role="radiogroup" aria-label="MP4 audio export mode">
+                    <button
+                      type="button"
+                      onClick={() => onUpdateState({ exportMode: 'mix' })}
+                      className={`vf-segment-item h-6 px-2 text-2xs ${
+                        state.exportMode === 'mix' ? 'is-active' : ''
+                      }`}
+                    >
+                      Mix orig.
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateState({ exportMode: 'replace' })}
+                      className={`vf-segment-item h-6 px-2 text-2xs ${
+                        state.exportMode === 'replace' ? 'is-active' : ''
+                      }`}
+                    >
+                      Replace
+                    </button>
+                  </div>
+                  <StudioSwitch
+                    size="sm"
+                    checked={includeSubtitles}
+                    onChange={onToggleIncludeSubtitles}
+                    label="Softsub"
+                  />
                 </div>
-                <StudioSwitch
-                  size="sm"
-                  checked={includeSubtitles}
-                  onChange={onToggleIncludeSubtitles}
-                  label="Softsub"
-                />
-              </div>
+              ) : (
+                <span className="text-2xs text-content-muted">Load a video to export MP4</span>
+              )}
 
               <div className="flex items-center gap-1.5">
                 {isExportingMp4 && (

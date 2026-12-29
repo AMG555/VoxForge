@@ -345,30 +345,32 @@ export const Navigation: React.FC<NavigationProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              if (onOpenApiDocs) onOpenApiDocs();
-              else openExternalUrl(`${getApiBaseUrl()}/docs`);
-              onCloseMobile?.();
-            }}
-            className={`w-full flex items-center ${
-              collapsed && !isDrawer
-                ? 'justify-center px-0 h-7 text-xs'
-                : isDrawer
-                ? 'gap-2.5 px-3 h-10 text-[13px]'
-                : 'justify-center lg:justify-start lg:gap-2.5 px-0 lg:px-2.5 h-7 text-xs'
-            } rounded-md font-medium text-content-muted hover:text-content hover:bg-elevated/60 transition-colors`}
-            title="Interactive API reference"
-            aria-label="API Docs"
-          >
-            <Activity className="w-[15px] h-[15px] text-content-muted shrink-0" strokeWidth={1.75} />
-            {showDesktopLabels && (
-              <span className={`truncate ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
-                API Docs
-              </span>
-            )}
-          </button>
+          {!isEssentials && (
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenApiDocs) onOpenApiDocs();
+                else openExternalUrl(`${getApiBaseUrl()}/docs`);
+                onCloseMobile?.();
+              }}
+              className={`w-full flex items-center ${
+                collapsed && !isDrawer
+                  ? 'justify-center px-0 h-7 text-xs'
+                  : isDrawer
+                  ? 'gap-2.5 px-3 h-10 text-[13px]'
+                  : 'justify-center lg:justify-start lg:gap-2.5 px-0 lg:px-2.5 h-7 text-xs'
+              } rounded-md font-medium text-content-muted hover:text-content hover:bg-elevated/60 transition-colors`}
+              title="Interactive API reference"
+              aria-label="API Docs"
+            >
+              <Activity className="w-[15px] h-[15px] text-content-muted shrink-0" strokeWidth={1.75} />
+              {showDesktopLabels && (
+                <span className={`truncate ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
+                  API Docs
+                </span>
+              )}
+            </button>
+          )}
 
           {onOpenUpdateCenter && (
             <button
@@ -526,7 +528,11 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
             className={`w-1.5 h-1.5 rounded-full ${hardware ? 'bg-success' : 'bg-content-muted'}`}
           />
           <span>
-            {hardware ? `Ready · ${engineCount} voice engines` : 'Offline'}
+            {hardware
+              ? uiMode === 'simple'
+                ? 'Ready'
+                : `Ready · ${engineCount} voice engines`
+              : 'Offline'}
           </span>
         </button>
       </div>
@@ -560,7 +566,7 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
           </button>
         </div>
 
-        {onOpenCommandPalette && (
+        {uiMode === 'studio' && onOpenCommandPalette && (
           <button
             type="button"
             onClick={onOpenCommandPalette}
@@ -597,7 +603,7 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
           </button>
         )}
 
-        <AgentBeacon />
+        {uiMode === 'studio' && <AgentBeacon />}
       </div>
     </header>
   );

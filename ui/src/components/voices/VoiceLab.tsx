@@ -2054,10 +2054,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     />
                   </button>
                 )}
-                {selectedVoice && selectedVoice.engine_id !== 'edge-tts' && getEngineBadge(selectedVoice.engine_id)}
+                {!isSimpleMode && selectedVoice && selectedVoice.engine_id !== 'edge-tts' && getEngineBadge(selectedVoice.engine_id)}
               </div>
               <div className="flex items-center gap-2 text-2xs text-content-muted font-mono vf-tnum mt-0.5">
-                <span>{languageLabel(selectedVoice?.language)} · {selectedVoice?.sample_rate_hz} Hz</span>
+                <span>
+                  {isSimpleMode
+                    ? languageLabel(selectedVoice?.language)
+                    : `${languageLabel(selectedVoice?.language)} · ${selectedVoice?.sample_rate_hz} Hz`}
+                </span>
                 {!isSimpleMode && selectedVoice && ENGINE_REFERENCE_MAP[selectedVoice.engine_id] && (() => {
                   const fit = assessEngineSystemFit(selectedVoice.engine_id, hardware, runtimeStatus);
                   return (
@@ -2284,9 +2288,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
                 {/* File Upload Card */}
                 <div className="p-4 rounded-md bg-well border border-line flex flex-col justify-between gap-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-content flex items-center gap-1.5">
-                      <Upload className="w-3.5 h-3.5 text-content-muted" />
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                    <span className="text-xs font-semibold text-content flex items-center gap-1.5 whitespace-nowrap">
+                      <Upload className="w-3.5 h-3.5 text-content-muted shrink-0" />
                       <span>Audio File Input</span>
                     </span>
                     <span className="text-2xs text-content-muted font-mono">WAV, MP3, OGG, M4A, WEBM</span>
@@ -2476,6 +2480,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
           <VoiceLabEngineBanner
             selectedVoice={selectedVoice}
+            simpleMode={isSimpleMode}
             localVoices={localVoices}
             runtimeStatus={runtimeStatus}
             runtimeActionBusy={runtimeActionBusy}
@@ -2637,6 +2642,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
             <VoiceLabAdvisor
               selectedVoice={selectedVoice}
+              simpleMode={isSimpleMode}
               localVoices={localVoices}
               text={text}
               detectedLanguageCode={detectedLang.code}
@@ -2767,11 +2773,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                                 : '32'
                           }
                           onChange={(val) => setRefinementSteps(Number(val))}
-                          className="w-[118px]"
+                          className="w-[126px]"
                           options={[
-                            { value: '16', label: 'Fast · 16' },
-                            { value: '24', label: 'Balanced · 24' },
-                            { value: '32', label: 'High · 32' },
+                            { value: '16', label: 'Fast' },
+                            { value: '24', label: 'Balanced' },
+                            { value: '32', label: 'High quality' },
                           ]}
                         />
                       )}
@@ -3196,19 +3202,19 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               {/* Synchronized Teleprompter */}
               {spokenPrompt && (
                 <div className="p-4 rounded-md bg-surface border border-line space-y-3">
-                  <div className="flex items-center justify-between border-b border-line pb-2.5">
-                    <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-line pb-2.5">
+                    <div className="flex items-center gap-2 min-w-0">
                       <span
-                        className={`inline-block rounded-full h-2 w-2 ${
+                        className={`inline-block rounded-full h-2 w-2 shrink-0 ${
                           isPlaying ? 'bg-brand' : 'bg-content-muted'
                         }`}
                       />
-                      <span className="text-xs font-semibold text-content flex items-center gap-1.5">
-                        <Activity className="w-3.5 h-3.5 text-content-muted" />
+                      <span className="text-xs font-semibold text-content flex items-center gap-1.5 whitespace-nowrap">
+                        <Activity className="w-3.5 h-3.5 text-content-muted shrink-0" />
                         <span>Synchronized Teleprompter</span>
                       </span>
                     </div>
-                      <div className="flex items-center space-x-3 text-2xs font-mono text-content-secondary">
+                    <div className="flex items-center gap-2 text-2xs font-mono text-content-secondary shrink-0 vf-tnum">
                       <span className="text-content font-bold">
                         {teleprompterCurrentTime.toFixed(1)}s
                       </span>
@@ -3824,6 +3830,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
       <VoiceLabTransport
         audioRef={audioRef}
+        simpleMode={isSimpleMode}
         audioUrl={audioUrl}
         isPlaying={isPlaying}
         isGenerating={isGenerating}
@@ -3858,6 +3865,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
       <VoiceCloningModal
         isOpen={showCloneModal}
+        simpleMode={isSimpleMode}
         initialLanguage={cloneInitialLang}
         onClose={() => setShowCloneModal(false)}
         onOpenTips={() => setShowTipsModal(true)}
