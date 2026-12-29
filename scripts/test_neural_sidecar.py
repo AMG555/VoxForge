@@ -2497,7 +2497,7 @@ def _rust_edge_table():
     import re
 
     source = (
-        _repo_root() / "crates" / "voxforge-engine" / "src" / "qwen3" / "lang.rs"
+        _repo_root() / "crates" / "voxforge-engine" / "src" / "studio_engine" / "lang.rs"
     ).read_text(encoding="utf-8")
     start = source.find("pub(crate) static EDGE_TTS_LANG_TABLE")
     end = source.find("];", start)
