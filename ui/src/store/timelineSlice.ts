@@ -1,5 +1,6 @@
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import {
+  DEFAULT_VOICE_OVER_SETTINGS,
   autoArrangeDialogue,
   clipHasAudioWindow,
   duplicateClipData,
@@ -11,17 +12,23 @@ import {
   type TimelineClipData,
   type TimelineProjectSnapshot,
   type TimelineTrackData,
+  type TimelineVoiceOverSettings,
 } from '../services/timelineStorage.ts';
+
+export type VoiceOverState = TimelineVoiceOverSettings;
 
 export interface TimelineState extends TimelineProjectSnapshot {
   hydrated: boolean;
   isMasterDirty: boolean;
   selectedClipId: string | null;
+  voiceOver: VoiceOverState;
   historyPast: TimelineProjectSnapshot[];
   historyFuture: TimelineProjectSnapshot[];
 }
 
 const HISTORY_LIMIT = 50;
+
+const initialVoiceOverState: VoiceOverState = { ...DEFAULT_VOICE_OVER_SETTINGS };
 
 const initialState: TimelineState = {
   version: 1,
@@ -34,6 +41,7 @@ const initialState: TimelineState = {
   hydrated: false,
   isMasterDirty: true,
   selectedClipId: null,
+  voiceOver: initialVoiceOverState,
   historyPast: [],
   historyFuture: [],
 };
@@ -102,6 +110,9 @@ const timelineSlice = createSlice({
         p.activeTrackId && state.tracks.some((t) => t.id === p.activeTrackId)
           ? p.activeTrackId
           : state.tracks[0]?.id || '';
+      if (p.voiceOver) {
+        state.voiceOver = { ...DEFAULT_VOICE_OVER_SETTINGS, ...p.voiceOver };
+      }
       state.hydrated = true;
       state.isMasterDirty = true;
       state.selectedClipId = null;
@@ -125,6 +136,51 @@ const timelineSlice = createSlice({
     },
     setMasterDirty(state, action: PayloadAction<boolean>) {
       state.isMasterDirty = action.payload;
+    },
+    setVoiceOverState(state, action: PayloadAction<Partial<VoiceOverState>>) {
+      Object.assign(state.voiceOver, action.payload);
+      if (
+        action.payload.bgmFileName !== undefined ||
+        action.payload.bgmVolume !== undefined ||
+        action.payload.bgmMuted !== undefined ||
+        action.payload.bgmOffsetSec !== undefined ||
+        action.payload.bgmLoop !== undefined ||
+        action.payload.bgmFadeInSec !== undefined ||
+        action.payload.bgmFadeOutSec !== undefined ||
+        action.payload.duckingEnabled !== undefined ||
+        action.payload.duckDb !== undefined ||
+        action.payload.targetLufs !== undefined
+      ) {
+        state.isMasterDirty = true;
+      }
+    },
+    setClipFitStretch(
+      state,
+      action: PayloadAction<{
+        trackId: string;
+        clipId: string;
+        fitStretch: number;
+      }>
+    ) {
+      const track = state.tracks.find((t) => t.id === action.payload.trackId);
+      const clip = track?.clips.find((c) => c.id === action.payload.clipId);
+      if (!clip) return;
+      const nextStretch =
+        Math.round(Math.max(0.75, Math.min(1.6, action.payload.fitStretch)) * 100) / 100;
+      const baseDur =
+        typeof clip.sourceDurationSec === 'number' && clip.sourceDurationSec > 0
+          ? clip.sourceDurationSec
+          : clip.durationSec * (clip.fitStretch ?? 1);
+      pushHistory(state);
+      clip.sourceDurationSec = Math.round(baseDur * 100) / 100;
+      if (Math.abs(nextStretch - 1) <= 0.01) {
+        delete clip.fitStretch;
+        clip.durationSec = Math.max(0.3, Math.round(baseDur * 10) / 10);
+      } else {
+        clip.fitStretch = nextStretch;
+        clip.durationSec = Math.max(0.3, Math.round((baseDur / nextStretch) * 10) / 10);
+      }
+      state.isMasterDirty = true;
     },
     selectClip(state, action: PayloadAction<string | null>) {
       state.selectedClipId = action.payload;
@@ -154,6 +210,7 @@ const timelineSlice = createSlice({
           clip.audioRev = 0;
           clip.backend = undefined;
           // A new voice re-synthesizes the full line from text; drop old cuts.
+          delete clip.fitStretch;
           delete clip.sourceAudioClipId;
           delete clip.sourceOffsetSec;
           delete clip.sourceDurationSec;
@@ -236,6 +293,7 @@ const timelineSlice = createSlice({
         clip.backend = undefined;
         // New synthesis produces the full line's audio; old trim windows no
         // longer apply. Text/speed/voice edits legitimately require synthesis.
+        delete clip.fitStretch;
         delete clip.sourceAudioClipId;
         delete clip.sourceOffsetSec;
         delete clip.sourceDurationSec;
@@ -430,6 +488,8 @@ export const {
   setGapSec,
   setActiveTrackId,
   setMasterDirty,
+  setVoiceOverState,
+  setClipFitStretch,
   selectClip,
   addTrack,
   updateTrack,

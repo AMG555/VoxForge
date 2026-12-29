@@ -14,7 +14,7 @@ pub use dsp::{
     VocalChorus, VocalTractResonator, WatermarkDetectionResult, WsolaTimeStretch,
     DEFAULT_SIGNATURE_PAYLOAD,
 };
-pub use media::MediaProcessor;
+pub use media::{MediaProcessor, MuxAudioMode, MuxOptions};
 pub use merge::AudioMerger;
 pub use metrics::{
     AnomalySeverity, AudioAnalyzer, AudioQualityMetrics, AudioSignalReport, SignalAnomaly,

@@ -976,6 +976,8 @@ pub fn voice_id_may_clone(voice: &str) -> bool {
     let lower = voice.trim().to_ascii_lowercase();
     [
         "cloned-",
+        "studio-cloned-",
+        "studio-blended-",
         "qwen3-cloned-",
         "designed-",
         "persona-",

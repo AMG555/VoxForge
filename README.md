@@ -4,10 +4,20 @@
 
 # VoxForge
 
-**Rust-first local speech studio: offline Piper ONNX, Kokoro-82M & optional local neural voice cloning**
+VoxForge turns text into natural speech on your own computer — free, private, and no account required.
+Clone a voice from a short clip, build multi-speaker stories or video voice-overs, and export studio audio.
+Built for creators, podcasters, indie developers, and AI agent builders who want control without cloud fees.
 
 [![Download VoxForge](https://img.shields.io/badge/⬇️_Download-VoxForge_v0.14.21-20bf6b?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyem0tMiAxNWwtNS01IDEuNDEtMS40MUwxMCAxNC4xN2w3LjU5LTcuNTlMMTkgOGwtOSA5eiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/AMG555/VoxForge/releases/latest)
 [![Release](https://img.shields.io/badge/Release-v0.14.21-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
+
+<br />
+
+<img src="assets/demo.gif" alt="VoxForge v0.14.21 walkthrough: simple mode, studio voice lab, multi-speaker timeline with video filmstrip and ducked music bed, and model catalog" width="800" />
+
+<sub>[▶ Watch / download 19s demo video with real VoxForge voice audio (MP4 · 919 KB)](assets/demo.mp4)</sub>
+
+<br />
 
 [![Status](https://img.shields.io/badge/Status-Public_Beta_v0.14.21-orange.svg)](docs/architecture.md)
 [![License](https://img.shields.io/badge/License-AGPL_3.0-blue.svg)](#license)
@@ -16,17 +26,20 @@
 [![API](https://img.shields.io/badge/API-OpenAI_TTS_Compatible-green.svg)](docs/api.md)
 [![Platform](https://img.shields.io/badge/Platform-Linux_%7C_macOS_%7C_Windows-lightgrey.svg)](docs/architecture.md)
 
-*Local-first speech studio in Rust + Tauri v2: native offline Piper ONNX (0.97 s median / RTF 0.151 on laptop CPU, zero Python), Kokoro-82M, optional neural sidecar cloning (OmniVoice, CosyVoice, F5-TTS), broadcast DSP mastering, a 34-tool MCP server, and optional Edge-TTS cloud fallback (no cloning).*
-
 [Quick Start](#-quick-start--run-in-1-step) • [Downloads](#-direct-downloads--instant-setup) • [Proof & Audio](#-proof-what-actually-runs) • [Benchmarks](docs/benchmarks.md) • [Docs Hub](docs/README.md) • [TTS Engines](docs/tts-engines.md) • [API Spec](docs/api.md) • [MCP](docs/mcp.md)
 
 </div>
 
 ---
 
-> [!NOTE]
-> **Public Beta v0.14.21 — Know what runs locally vs cloud**  
-> Core runtime needs no Python (`Native Rust Core` + resident native Piper C++ worker). **Edge-TTS** relays text to Microsoft online (first-use disclosure shown in UI). **Neural cloning** requires a ready, cloning-capable optional Python sidecar (OmniVoice, Chatterbox-Turbo, CosyVoice, F5-TTS, gated Pocket TTS, or isolated VoxCPM2) — requests fail closed otherwise unless `allow_tone_match: true` opts into non-neural Tone Match. Restricted/non-commercial weights and IndicF5 (`VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1`) are never bundled and require explicit license acknowledgment; IndicF5 runs a sidecar-owned inline runtime (never mirror Python code). Legacy ID `qwen3-tts` displays as **VoxForge Studio Engine**. Auto-updater checks GitHub Releases unless `VOXFORGE_DISABLE_UPDATE_CHECK=1`. No telemetry, no tracking.
+<details>
+<summary><strong>Public Beta v0.14.21 — Local vs cloud engines, licensing &amp; privacy details</strong></summary>
+
+<br />
+
+Core runtime needs no Python (`Native Rust Core` + resident native Piper C++ worker). **Edge-TTS** relays text to Microsoft online (first-use disclosure shown in UI). **Neural cloning** requires a ready, cloning-capable optional Python sidecar (OmniVoice, Chatterbox-Turbo, CosyVoice, F5-TTS, gated Pocket TTS, or isolated VoxCPM2) — requests fail closed otherwise unless `allow_tone_match: true` opts into non-neural Tone Match. Restricted/non-commercial weights and IndicF5 (`VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1`) are never bundled and require explicit license acknowledgment; IndicF5 runs a sidecar-owned inline runtime (never mirror Python code). Legacy ID `qwen3-tts` displays as **VoxForge Studio Engine**. Non-streaming `POST /v1/audio/speech` outputs embed an imperceptible spread-spectrum provenance signature (`VX` / `0x5658`, ~-49 dBFS; opt out with `VOXFORGE_AUTO_WATERMARK=0`). Auto-updater checks GitHub Releases unless `VOXFORGE_DISABLE_UPDATE_CHECK=1`. No telemetry, no tracking.
+
+</details>
 
 ---
 
@@ -74,7 +87,7 @@ Full documentation mirroring every workflow, engine, and API route is available 
 | :---: | :---: |
 | ![Voice Lab with studio controls, auto-detect language selector, and voice roster](assets/screenshots/voice-lab.png) | ![Model Catalog showing local runtimes, hardware fit filters, and Verified badges](assets/screenshots/catalog.png) |
 
-Both screenshots were captured from the `v0.14.5` UI build on Windows 11.
+Both screenshots were captured from the `v0.14.20` UI build on Windows 11.
 The left panel shows Voice Lab with the searchable voice roster, auto-detect language
 bar, and single primary action; the right panel shows Model Catalog with local runtime
 telemetry, quality/hardware filters, and digest-backed `Verified` badges. Measured

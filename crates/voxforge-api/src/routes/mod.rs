@@ -22,6 +22,7 @@ pub mod setup;
 pub mod speech;
 pub mod system;
 pub mod telephony;
+pub mod video;
 pub mod voice_ci;
 pub mod voice_identity;
 pub mod voices;
@@ -30,6 +31,7 @@ pub mod workers;
 
 use crate::state::AppState;
 use axum::{
+    extract::DefaultBodyLimit,
     routing::{delete, get, post},
     Router,
 };
@@ -196,6 +198,11 @@ pub fn build_api_router() -> Router<AppState> {
         .route("/v1/audio/dub/stream", post(dub::dub_script_stream))
         // Batch script/CSV rendering into a named WAV ZIP + SRT
         .route("/v1/audio/batch", post(batch::render_batch))
+        // Voice-over MP4 muxing (multipart streaming, 512 MB cap on this route only)
+        .route(
+            "/v1/video/mux",
+            post(video::mux_video_handler).layer(DefaultBodyLimit::max(512 * 1024 * 1024)),
+        )
         // Speech-to-Speech (Neural Voice Conversion)
         .route(
             "/v1/audio/speech-to-speech",

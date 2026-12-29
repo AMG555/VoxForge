@@ -5,9 +5,11 @@ export function isCustomVoice(v: Voice | null | undefined): boolean {
   return (
     Boolean(v.tags?.some((t) => ['cloned', 'designed', 'blended', 'imported', 'custom'].includes(t))) ||
     v.id.startsWith('cloned-') ||
+    v.id.startsWith('studio-cloned-') ||
     v.id.startsWith('qwen3-cloned-') ||
     v.id.startsWith('designed-') ||
     v.id.startsWith('blended-') ||
+    v.id.startsWith('studio-blended-') ||
     v.id.startsWith('qwen3-blended-') ||
     v.id.startsWith('persona-') ||
     v.id.startsWith('custom-')
@@ -17,6 +19,7 @@ export function isCustomVoice(v: Voice | null | undefined): boolean {
 export function isServerBackedClone(v: Voice): boolean {
   return (
     v.tags?.includes('cloned') === true ||
+    v.id.startsWith('studio-cloned-') ||
     v.id.startsWith('qwen3-cloned-') ||
     v.id.startsWith('cloned-')
   );
@@ -32,7 +35,7 @@ export function formatTimecode(seconds: number): string {
 
 export function compactEngineCode(engineId?: string): string {
   const id = (engineId || '').toLowerCase();
-  if (id.includes('qwen')) return 'STUDIO';
+  if (id === 'studio-engine' || id.includes('qwen')) return 'STUDIO';
   if (id.includes('edge')) return 'EDGE';
   if (id.includes('piper')) return 'PIPER';
   if (id.includes('kokoro')) return 'KOKORO';
@@ -49,8 +52,18 @@ export function getVoiceFallbackDisplayName(voiceId?: string | null): string {
   const raw = (voiceId || '').trim();
   if (!raw) return 'Unknown voice';
   const normalized = raw.toLowerCase();
-  if (normalized.startsWith('qwen3-cloned-') || normalized.startsWith('cloned-')) return 'Cloned voice';
-  if (normalized.startsWith('qwen3-blended-') || normalized.startsWith('blended-')) return 'Blended voice';
+  if (
+    normalized.startsWith('studio-cloned-') ||
+    normalized.startsWith('qwen3-cloned-') ||
+    normalized.startsWith('cloned-')
+  )
+    return 'Cloned voice';
+  if (
+    normalized.startsWith('studio-blended-') ||
+    normalized.startsWith('qwen3-blended-') ||
+    normalized.startsWith('blended-')
+  )
+    return 'Blended voice';
   if (normalized.startsWith('designed-')) return 'Designed voice';
   if (normalized.startsWith('persona-')) return 'Voice profile';
   if (normalized.includes('qwen')) return 'Studio voice';

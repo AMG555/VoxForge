@@ -132,7 +132,7 @@ export const VoiceTipsModal: React.FC<VoiceTipsModalProps> = ({
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex items-center px-4 sm:px-5 border-b border-line bg-well gap-1 overflow-x-auto shrink-0 select-none scrollbar-none">
+        <div className="flex items-center px-4 sm:px-5 border-b border-line bg-well gap-1 overflow-x-auto shrink-0 select-none vf-scroll-none">
           <button
             type="button"
             role="tab"
@@ -239,7 +239,7 @@ export const VoiceTipsModal: React.FC<VoiceTipsModalProps> = ({
               </div>
 
               <div className="p-3.5 rounded-lg bg-well border border-line font-mono text-xs text-content-secondary">
-                <span className="text-content font-semibold">Pro studio tip:</span> Click the <strong className="text-content">Assess Audio Quality</strong> button inside the Clone Voice modal before saving. VoxForge will instantly verify SNR ratio, clipping thresholds, and frequency response.
+                <span className="text-content font-semibold">Pro studio tip:</span> Audio quality (SNR, clipping, level, and duration) is assessed automatically as soon as you record or upload a clip. Use <strong className="text-content">Preview clean</strong> if room hum or silence needs trimming.
               </div>
             </div>
           )}

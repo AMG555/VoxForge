@@ -45,6 +45,7 @@ pub(crate) const TAG_DESCRIPTIONS: &[(&str, &str)] = &[
         "Pronunciation",
         "Pronunciation overrides applied before synthesis",
     ),
+    ("Media", "Video and audio muxing and export"),
     ("Pipeline", "Modular DSP and audio graph processing"),
     (
         "Quality Assurance",
@@ -328,6 +329,13 @@ pub(crate) const ROUTE_OPERATIONS: &[RouteOperation] = &[
         POST,
         "Speech",
         "Verify an embedded provenance watermark",
+    ),
+    // Media
+    op(
+        "/v1/video/mux",
+        POST,
+        "Media",
+        "Mux a video with a voiceover audio track into an MP4",
     ),
     // Pronunciation
     op(

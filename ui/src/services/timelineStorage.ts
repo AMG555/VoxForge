@@ -18,6 +18,10 @@ export interface TimelineClipData {
    * preserved) and flows other clips around them; Auto-arrange clears it.
    */
   pinnedStart?: boolean;
+  /** Optional target cue duration (in seconds) imported from SRT/VTT captions. */
+  targetDurationSec?: number;
+  /** Non-destructive local WSOLA time-stretch factor (`[0.75, 1.6]`). */
+  fitStretch?: number;
   /**
    * Non-destructive edit metadata. Trim/split/duplicate never re-synthesize:
    * they point at cached rendered audio (owned by `sourceAudioClipId`, or the
@@ -41,6 +45,42 @@ export interface TimelineTrackData {
   clips: TimelineClipData[];
 }
 
+export type LoudnessTargetLufs = -14 | -16 | -23 | null;
+
+export interface TimelineVoiceOverSettings {
+  panelOpen: boolean;
+  bgmFileName: string | null;
+  bgmVolume: number;
+  bgmMuted: boolean;
+  bgmOffsetSec: number;
+  bgmLoop: boolean;
+  bgmFadeInSec: number;
+  bgmFadeOutSec: number;
+  duckingEnabled: boolean;
+  duckDb: number;
+  videoOriginalVolume: number;
+  videoMuted: boolean;
+  exportMode: 'replace' | 'mix';
+  targetLufs: LoudnessTargetLufs;
+}
+
+export const DEFAULT_VOICE_OVER_SETTINGS: TimelineVoiceOverSettings = {
+  panelOpen: false,
+  bgmFileName: null,
+  bgmVolume: 0.3,
+  bgmMuted: false,
+  bgmOffsetSec: 0,
+  bgmLoop: true,
+  bgmFadeInSec: 0.4,
+  bgmFadeOutSec: 1.0,
+  duckingEnabled: true,
+  duckDb: -12,
+  videoOriginalVolume: 0.35,
+  videoMuted: false,
+  exportMode: 'mix',
+  targetLufs: null,
+};
+
 export interface TimelineProjectSnapshot {
   version: 1;
   projectName: string;
@@ -49,6 +89,7 @@ export interface TimelineProjectSnapshot {
   gapSec: number;
   activeTrackId: string;
   tracks: TimelineTrackData[];
+  voiceOver?: TimelineVoiceOverSettings;
 }
 
 export const TIMELINE_STORAGE_KEY = 'voxforge_timeline_project_v1';
@@ -163,9 +204,12 @@ export function getClipSourceDurationSec(
 
 /** True when the clip plays only a sub-window of its cached source audio. */
 export function clipHasAudioWindow(
-  clip: Pick<TimelineClipData, 'sourceOffsetSec' | 'durationSec' | 'sourceDurationSec'>
+  clip: Pick<TimelineClipData, 'sourceOffsetSec' | 'durationSec' | 'sourceDurationSec' | 'fitStretch'>
 ): boolean {
   if (getClipSourceOffsetSec(clip) > 0.0001) return true;
+  if (typeof clip.fitStretch === 'number' && Math.abs(clip.fitStretch - 1) > 0.005) {
+    return false;
+  }
   if (Number.isFinite(clip.sourceDurationSec) && (clip.sourceDurationSec ?? 0) > 0) {
     return Math.abs(Number(clip.sourceDurationSec) - clip.durationSec) > 0.005;
   }
@@ -370,6 +414,7 @@ export function computeTimelineRenderFingerprint(tracks: TimelineTrackData[]): s
       text: clip.text,
       voiceId: clip.voiceId,
       speed: Math.round((clip.speed ?? 1) * 1000) / 1000,
+      fitStretch: Math.round((clip.fitStretch ?? 1) * 100) / 100,
     })),
   }));
   return hashString(JSON.stringify(payload));
@@ -676,6 +721,7 @@ export function serializeTimelineProject(snapshot: TimelineProjectSnapshot): str
       autoSequence: snapshot.autoSequence,
       gapSec: snapshot.gapSec,
       activeTrackId: snapshot.activeTrackId,
+      ...(snapshot.voiceOver ? { voiceOver: snapshot.voiceOver } : {}),
       tracks: snapshot.tracks.map((t) => ({
         id: t.id,
         name: t.name,
@@ -696,6 +742,16 @@ export function serializeTimelineProject(snapshot: TimelineProjectSnapshot): str
           audioRev: c.audioRev ?? 0,
           backend: c.backend,
           ...(c.pinnedStart ? { pinnedStart: true } : {}),
+          ...(typeof c.targetDurationSec === 'number' &&
+          Number.isFinite(c.targetDurationSec) &&
+          c.targetDurationSec > 0
+            ? { targetDurationSec: Math.round(c.targetDurationSec * 10) / 10 }
+            : {}),
+          ...(typeof c.fitStretch === 'number' &&
+          Number.isFinite(c.fitStretch) &&
+          Math.abs(c.fitStretch - 1) > 0.005
+            ? { fitStretch: Math.round(Math.max(0.75, Math.min(1.6, c.fitStretch)) * 100) / 100 }
+            : {}),
           ...(c.sourceAudioClipId && c.sourceAudioClipId !== c.id
             ? { sourceAudioClipId: c.sourceAudioClipId }
             : {}),
@@ -757,6 +813,15 @@ export function deserializeTimelineProject(raw: string): TimelineProjectSnapshot
               ...(Number.isFinite(c.sourceDurationSec) && Number(c.sourceDurationSec) > 0
                 ? { sourceDurationSec: Number(c.sourceDurationSec) }
                 : {}),
+              ...(Number.isFinite(c.targetDurationSec) && Number(c.targetDurationSec) > 0
+                ? { targetDurationSec: Math.round(Number(c.targetDurationSec) * 10) / 10 }
+                : {}),
+              ...(Number.isFinite(c.fitStretch) && Math.abs(Number(c.fitStretch) - 1) > 0.005
+                ? {
+                    fitStretch:
+                      Math.round(Math.max(0.75, Math.min(1.6, Number(c.fitStretch))) * 100) / 100,
+                  }
+                : {}),
             }))
         : [];
       tracks.push({
@@ -776,6 +841,50 @@ export function deserializeTimelineProject(raw: string): TimelineProjectSnapshot
       tracks.some((t) => t.id === parsed.activeTrackId)
         ? parsed.activeTrackId
         : tracks[0]?.id || '';
+    const rawVo = parsed.voiceOver as Partial<TimelineVoiceOverSettings> | undefined;
+    const validLufs: LoudnessTargetLufs =
+      rawVo?.targetLufs === -14 || rawVo?.targetLufs === -16 || rawVo?.targetLufs === -23
+        ? rawVo.targetLufs
+        : null;
+    const voiceOver: TimelineVoiceOverSettings | undefined = rawVo
+      ? {
+          panelOpen: Boolean(rawVo.panelOpen),
+          bgmFileName:
+            typeof rawVo.bgmFileName === 'string' && rawVo.bgmFileName.trim()
+              ? rawVo.bgmFileName.trim().slice(0, 160)
+              : null,
+          bgmVolume: Number.isFinite(rawVo.bgmVolume)
+            ? Math.max(0, Math.min(1, Number(rawVo.bgmVolume)))
+            : DEFAULT_VOICE_OVER_SETTINGS.bgmVolume,
+          bgmMuted: Boolean(rawVo.bgmMuted),
+          bgmOffsetSec: Number.isFinite(rawVo.bgmOffsetSec)
+            ? Math.max(0, Math.round(Number(rawVo.bgmOffsetSec) * 10) / 10)
+            : DEFAULT_VOICE_OVER_SETTINGS.bgmOffsetSec,
+          bgmLoop:
+            typeof rawVo.bgmLoop === 'boolean'
+              ? rawVo.bgmLoop
+              : DEFAULT_VOICE_OVER_SETTINGS.bgmLoop,
+          bgmFadeInSec: Number.isFinite(rawVo.bgmFadeInSec)
+            ? Math.max(0, Math.min(10, Math.round(Number(rawVo.bgmFadeInSec) * 10) / 10))
+            : DEFAULT_VOICE_OVER_SETTINGS.bgmFadeInSec,
+          bgmFadeOutSec: Number.isFinite(rawVo.bgmFadeOutSec)
+            ? Math.max(0, Math.min(10, Math.round(Number(rawVo.bgmFadeOutSec) * 10) / 10))
+            : DEFAULT_VOICE_OVER_SETTINGS.bgmFadeOutSec,
+          duckingEnabled:
+            typeof rawVo.duckingEnabled === 'boolean'
+              ? rawVo.duckingEnabled
+              : DEFAULT_VOICE_OVER_SETTINGS.duckingEnabled,
+          duckDb: Number.isFinite(rawVo.duckDb)
+            ? Math.max(-24, Math.min(-3, Math.round(Number(rawVo.duckDb))))
+            : DEFAULT_VOICE_OVER_SETTINGS.duckDb,
+          videoOriginalVolume: Number.isFinite(rawVo.videoOriginalVolume)
+            ? Math.max(0, Math.min(1, Number(rawVo.videoOriginalVolume)))
+            : DEFAULT_VOICE_OVER_SETTINGS.videoOriginalVolume,
+          videoMuted: Boolean(rawVo.videoMuted),
+          exportMode: rawVo.exportMode === 'replace' ? 'replace' : 'mix',
+          targetLufs: validLufs,
+        }
+      : undefined;
     return {
       version: 1,
       projectName:
@@ -789,6 +898,7 @@ export function deserializeTimelineProject(raw: string): TimelineProjectSnapshot
       gapSec: Number.isFinite(parsed.gapSec) ? Math.max(0, Math.min(5, Number(parsed.gapSec))) : 0.35,
       activeTrackId,
       tracks,
+      ...(voiceOver ? { voiceOver } : {}),
     };
   } catch {
     return null;
@@ -1051,4 +1161,24 @@ export async function loadMasterAudioBlob(fingerprint: string): Promise<Blob | u
 
 export function getCachedMasterAudioBlob(fingerprint: string): Blob | undefined {
   return getCachedClipAudioBlob(`${MASTER_CACHE_PREFIX}${fingerprint}`);
+}
+
+const BED_AUDIO_KEY = '__voiceover_bgm__';
+
+/** Persist the optional Voice-Over background music / audio bed in IndexedDB. */
+export async function saveBedAudioBlob(blob: Blob): Promise<boolean> {
+  return saveClipAudioBlob(BED_AUDIO_KEY, blob);
+}
+
+/** Load the persisted Voice-Over background music / audio bed if present. */
+export async function loadBedAudioBlob(): Promise<Blob | undefined> {
+  return loadClipAudioBlob(BED_AUDIO_KEY);
+}
+
+export function getCachedBedAudioBlob(): Blob | undefined {
+  return getCachedClipAudioBlob(BED_AUDIO_KEY);
+}
+
+export async function deleteBedAudioBlob(): Promise<void> {
+  await deleteClipAudioBlobs([BED_AUDIO_KEY]);
 }
