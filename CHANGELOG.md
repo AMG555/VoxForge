@@ -6,6 +6,31 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.22] — 2026-12-30
+
+### Added
+- **Story Timeline voice-over and video export**:
+  - Added a voice-over workflow with video preview, local thumbnail filmstrip scrubbing (click or drag to seek), and SRT/VTT caption import and export.
+  - Added a music-bed lane with live Web Audio ducked preview, SVG ducking/fade envelope, optional looping, shared envelope automation for preview and offline renders, and ducked master WAV export.
+  - Added pitch-preserving WSOLA time-stretch (`Fit`) with no TTS re-synthesis, dry VO and ducked bed stereo WAV stem exports, and `POST /v1/video/mux` for streaming video + master voice-over into MP4 with mix/replace audio and optional embedded softsub captions. FFmpeg is required for MP4 export; WAV mixes, ducking, preview, and SRT/VTT work offline.
+  - Added voice-over persistence in timeline storage, Redux state, API upload progress reporting, and unit coverage (`ui/tests/voiceover.test.mjs`).
+- **Simpler Essentials experience**:
+  - Simplified Essentials navigation into focused Create and Models groups with collapsible More tools, plain-English labels, and clearer empty/placeholder copy across Voice Lab, cloning, timeline, audiobooks, dubbing, and Model Catalog.
+  - Streamlined Voice Cloning in Essentials by hiding advanced URL/options surfaces, improved plain-language hardware/model guidance, and tightened header spacing at 1280px.
+- **README refresh**: simplified hero section, added a 19s demo GIF/MP4 with real VoxForge audio, and refreshed Voice Lab and Model Catalog screenshots.
+
+### Changed
+- Split `routes/system.rs` into focused modules (`runtime_install`, `runtime_probe`, `self_restart`, `sidecar_lifecycle`, `updates`, `tests`) and `qwen3/mod.rs` into `f0_probe`, `sidecar_client`, and `tests`; renamed the legacy `qwen3` engine module to `studio_engine` while keeping `qwen3` compatibility aliases.
+- Extracted `VoiceCloningModal`, `VoiceLabDiagnostics`, and `VoiceLabTransport` from `VoiceLab` and polished `VoiceTipsModal`.
+- Version `0.14.22` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+### Fixed
+- Qualified `std::time::Instant` in the API sidecar shutdown wait so non-Windows builds compile cleanly.
+- Updated the sidecar language routing test path to `studio_engine/lang.rs` after the module rename.
+- Polished Essentials placeholder copy and 1280px header spacing.
+
+---
+
 ## [0.14.21] — 2026-12-29
 
 ### Security
