@@ -2054,10 +2054,14 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     />
                   </button>
                 )}
-                {selectedVoice && selectedVoice.engine_id !== 'edge-tts' && getEngineBadge(selectedVoice.engine_id)}
+                {!isSimpleMode && selectedVoice && selectedVoice.engine_id !== 'edge-tts' && getEngineBadge(selectedVoice.engine_id)}
               </div>
               <div className="flex items-center gap-2 text-2xs text-content-muted font-mono vf-tnum mt-0.5">
-                <span>{languageLabel(selectedVoice?.language)} · {selectedVoice?.sample_rate_hz} Hz</span>
+                <span>
+                  {isSimpleMode
+                    ? languageLabel(selectedVoice?.language)
+                    : `${languageLabel(selectedVoice?.language)} · ${selectedVoice?.sample_rate_hz} Hz`}
+                </span>
                 {!isSimpleMode && selectedVoice && ENGINE_REFERENCE_MAP[selectedVoice.engine_id] && (() => {
                   const fit = assessEngineSystemFit(selectedVoice.engine_id, hardware, runtimeStatus);
                   return (
@@ -2476,6 +2480,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
           <VoiceLabEngineBanner
             selectedVoice={selectedVoice}
+            simpleMode={isSimpleMode}
             localVoices={localVoices}
             runtimeStatus={runtimeStatus}
             runtimeActionBusy={runtimeActionBusy}
@@ -2637,6 +2642,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
             <VoiceLabAdvisor
               selectedVoice={selectedVoice}
+              simpleMode={isSimpleMode}
               localVoices={localVoices}
               text={text}
               detectedLanguageCode={detectedLang.code}
@@ -2767,11 +2773,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                                 : '32'
                           }
                           onChange={(val) => setRefinementSteps(Number(val))}
-                          className="w-[118px]"
+                          className="w-[126px]"
                           options={[
-                            { value: '16', label: 'Fast · 16' },
-                            { value: '24', label: 'Balanced · 24' },
-                            { value: '32', label: 'High · 32' },
+                            { value: '16', label: 'Fast' },
+                            { value: '24', label: 'Balanced' },
+                            { value: '32', label: 'High quality' },
                           ]}
                         />
                       )}
@@ -3824,6 +3830,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
       <VoiceLabTransport
         audioRef={audioRef}
+        simpleMode={isSimpleMode}
         audioUrl={audioUrl}
         isPlaying={isPlaying}
         isGenerating={isGenerating}
@@ -3858,6 +3865,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
       <VoiceCloningModal
         isOpen={showCloneModal}
+        simpleMode={isSimpleMode}
         initialLanguage={cloneInitialLang}
         onClose={() => setShowCloneModal(false)}
         onOpenTips={() => setShowTipsModal(true)}

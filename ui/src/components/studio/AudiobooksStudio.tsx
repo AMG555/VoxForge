@@ -839,10 +839,19 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
           <div className="rounded-lg border border-line bg-well px-3.5 py-2.5 text-2xs text-content-secondary flex items-start gap-2.5">
             <AlertTriangle className="w-3.5 h-3.5 text-caution shrink-0 mt-0.5" />
             <p>
-              <span className="text-content font-medium">Browser-rendered audiobook workflow.</span>{' '}
-              Chapters are synthesized one at a time in this tab and checkpointed to the server after
-              each finished WAV. The server remembers which chapters are done, but not the audio
-              files themselves — export a ZIP before closing the tab.
+              {isSimpleMode ? (
+                <>
+                  <span className="text-content font-medium">Keep your audio safe.</span>{' '}
+                  Chapters are created right in this tab — download the ZIP before closing to save all audio files.
+                </>
+              ) : (
+                <>
+                  <span className="text-content font-medium">Browser-rendered audiobook workflow.</span>{' '}
+                  Chapters are synthesized one at a time in this tab and checkpointed to the server after
+                  each finished WAV. The server remembers which chapters are done, but not the audio
+                  files themselves — export a ZIP before closing the tab.
+                </>
+              )}
             </p>
           </div>
 
@@ -1185,7 +1194,7 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
                 <div className="vf-panel-header">
                   <span className="flex items-center gap-2">
                     <RotateCcw className="w-3.5 h-3.5 text-content-muted" />
-                    Saved checkpoints
+                    {isSimpleMode ? 'Saved progress' : 'Saved checkpoints'}
                   </span>
                   <button
                     type="button"
@@ -1209,7 +1218,7 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
                     </div>
                   )}
                   {checkpointsLoading && checkpoints.length === 0 ? (
-                    <p className="text-2xs text-content-muted">Loading saved checkpoints…</p>
+                    <p className="text-2xs text-content-muted">{isSimpleMode ? 'Loading saved progress…' : 'Loading saved checkpoints…'}</p>
                   ) : checkpoints.length === 0 ? (
                     <div className="rounded-md border border-dashed border-line bg-well/60 p-4 text-center space-y-1">
                       <FileAudio className="w-5 h-5 text-content-muted mx-auto" />

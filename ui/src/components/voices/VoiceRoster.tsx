@@ -258,15 +258,17 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
             size="sm"
             searchPlaceholder="Search language or code"
           />
-          <StudioSelect
-            aria-label="Filter voices by installed model"
-            value={modelFilter}
-            onChange={onModelFilterChange}
-            options={modelOptions}
-            disabled={!hasInstalledModels}
-            size="sm"
-            searchPlaceholder="Search installed models"
-          />
+          {!simpleMode && (
+            <StudioSelect
+              aria-label="Filter voices by installed model"
+              value={modelFilter}
+              onChange={onModelFilterChange}
+              options={modelOptions}
+              disabled={!hasInstalledModels}
+              size="sm"
+              searchPlaceholder="Search installed models"
+            />
+          )}
           {!simpleMode && (
             <StudioSelect
               aria-label="Sort voices"
@@ -277,7 +279,7 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
               size="sm"
             />
           )}
-          {!hasInstalledModels && (
+          {!simpleMode && !hasInstalledModels && (
             <p
               className="text-[10px] leading-snug text-content-muted"
               role={!runtimeStatusLoaded && !runtimeStatusError ? 'status' : undefined}
@@ -397,30 +399,32 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
                           : voice.language}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between gap-1.5 text-2xs text-content-muted leading-tight">
-                      <span
-                        className="font-mono opacity-80"
-                        title={
-                          engineTag === 'STUDIO'
-                            ? 'VoxForge Studio Engine (sidecar cloning or explicit Tone Match)'
-                            : getEngineDisplayName(voice.engine_id)
-                        }
-                      >
-                        {engineTag}
-                      </span>
-                      <span className="flex items-center gap-1.5 shrink-0">
-                        {isLow && <span className="text-content-muted">compact</span>}
-                        {custom && voice.similarity_score !== undefined && (
-                          <span
-                            className={`font-mono vf-tnum ${
-                              voice.similarity_score >= 0.85 ? 'text-success' : 'text-content-muted'
-                            }`}
-                          >
-                            {(voice.similarity_score * 100).toFixed(0)}%
-                          </span>
-                        )}
-                      </span>
-                    </div>
+                    {!simpleMode && (
+                      <div className="flex items-center justify-between gap-1.5 text-2xs text-content-muted leading-tight">
+                        <span
+                          className="font-mono opacity-80"
+                          title={
+                            engineTag === 'STUDIO'
+                              ? 'VoxForge Studio Engine (sidecar cloning or explicit Tone Match)'
+                              : getEngineDisplayName(voice.engine_id)
+                          }
+                        >
+                          {engineTag}
+                        </span>
+                        <span className="flex items-center gap-1.5 shrink-0">
+                          {isLow && <span className="text-content-muted">compact</span>}
+                          {custom && voice.similarity_score !== undefined && (
+                            <span
+                              className={`font-mono vf-tnum ${
+                                voice.similarity_score >= 0.85 ? 'text-success' : 'text-content-muted'
+                              }`}
+                            >
+                              {(voice.similarity_score * 100).toFixed(0)}%
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    )}
                   </button>
 
                   <button

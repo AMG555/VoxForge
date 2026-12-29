@@ -3828,30 +3828,34 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <TimelineCueChipRow
-            onInsert={handleInsertTagIntoAdd}
-            label="Cues"
-            ariaLabel={`Insert emotion or delivery cue at cursor (${PARALINGUISTIC_TAG_CHIPS.length} supported; select text and click [whisper] to wrap)`}
-            testIdPrefix="timeline-chip"
-          />
+          {!isSimpleMode && (
+            <TimelineCueChipRow
+              onInsert={handleInsertTagIntoAdd}
+              label="Cues"
+              ariaLabel={`Insert emotion or delivery cue at cursor (${PARALINGUISTIC_TAG_CHIPS.length} supported; select text and click [whisper] to wrap)`}
+              testIdPrefix="timeline-chip"
+            />
+          )}
 
-          <div
-            className="hidden lg:flex items-center gap-1.5 ml-auto text-2xs font-mono text-content-muted"
-            aria-label="Timeline keyboard shortcuts"
-          >
-            <kbd className="px-1 py-0.5 rounded bg-surface border border-line">Space</kbd>
-            <span>Play</span>
-            <kbd className="px-1 py-0.5 rounded bg-surface border border-line">←/→</kbd>
-            <span>Scrub</span>
-            <kbd className="px-1 py-0.5 rounded bg-surface border border-line">Del</kbd>
-            <span>Remove</span>
-            <kbd className="px-1 py-0.5 rounded bg-surface border border-line">S</kbd>
-            <span>Split</span>
-            <kbd className="px-1 py-0.5 rounded bg-surface border border-line">Ctrl+D</kbd>
-            <span>Duplicate</span>
-            <kbd className="px-1 py-0.5 rounded bg-surface border border-line">Ctrl+Z</kbd>
-            <span>Undo</span>
-          </div>
+          {!isSimpleMode && (
+            <div
+              className="hidden lg:flex items-center gap-1.5 ml-auto text-2xs font-mono text-content-muted"
+              aria-label="Timeline keyboard shortcuts"
+            >
+              <kbd className="px-1 py-0.5 rounded bg-surface border border-line">Space</kbd>
+              <span>Play</span>
+              <kbd className="px-1 py-0.5 rounded bg-surface border border-line">←/→</kbd>
+              <span>Scrub</span>
+              <kbd className="px-1 py-0.5 rounded bg-surface border border-line">Del</kbd>
+              <span>Remove</span>
+              <kbd className="px-1 py-0.5 rounded bg-surface border border-line">S</kbd>
+              <span>Split</span>
+              <kbd className="px-1 py-0.5 rounded bg-surface border border-line">Ctrl+D</kbd>
+              <span>Duplicate</span>
+              <kbd className="px-1 py-0.5 rounded bg-surface border border-line">Ctrl+Z</kbd>
+              <span>Undo</span>
+            </div>
+          )}
 
           {timelineStatus && (
             <div className="flex items-center gap-2 min-w-0">
@@ -4032,6 +4036,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       {voiceOver.panelOpen && (
         <VoiceOverPanel
           state={voiceOver}
+          simpleMode={isSimpleMode}
           videoFile={videoFile}
           videoPreviewUrl={videoPreviewUrl}
           currentTimeSec={currentTimeSec}

@@ -140,6 +140,7 @@ export interface VoiceCloningModalProps {
   neuralDeviceDetail: string;
   onStartSidecarQuick: (backend: 'auto' | 'omnivoice' | 'indicf5' | 'kokoro', port: number) => void;
   onRestartSidecarQuick: () => void;
+  simpleMode?: boolean;
 }
 
 export const VoiceCloningModal: React.FC<VoiceCloningModalProps> = ({
@@ -164,6 +165,7 @@ export const VoiceCloningModal: React.FC<VoiceCloningModalProps> = ({
   neuralDeviceDetail,
   onStartSidecarQuick,
   onRestartSidecarQuick,
+  simpleMode = false,
 }) => {
   const dispatch = useAppDispatch();
   const cloneDetectionAbortRef = useRef<AbortController | null>(null);
@@ -222,6 +224,11 @@ export const VoiceCloningModal: React.FC<VoiceCloningModalProps> = ({
   const [showCloneTranscriptEditor, setShowCloneTranscriptEditor] = useState<boolean>(false);
   const [showCloneAdvanced, setShowCloneAdvanced] = useState<boolean>(false);
   const cloneAdvancedRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (simpleMode && cloneMode === 'url') {
+      setCloneMode('record');
+    }
+  }, [simpleMode, cloneMode]);
   useEffect(() => {
     if (!showCloneAdvanced) return;
     const id = window.requestAnimationFrame(() => {
@@ -1234,8 +1241,14 @@ export const VoiceCloningModal: React.FC<VoiceCloningModalProps> = ({
                   <Mic className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-content">Voice Cloning Studio</h3>
-                    <p className="text-2xs text-content-secondary">Record or upload a clean voice clip to clone any voice offline.</p>
+                  <h3 className="text-sm font-bold text-content">
+                    {simpleMode ? 'Create a voice' : 'Voice Cloning Studio'}
+                  </h3>
+                  <p className="text-2xs text-content-secondary">
+                    {simpleMode
+                      ? 'Record or upload a short, clear clip of any voice.'
+                      : 'Record or upload a clean voice clip to clone any voice offline.'}
+                  </p>
                 </div>
               </div>
               <div className="flex items-center space-x-2">
@@ -1400,7 +1413,13 @@ export const VoiceCloningModal: React.FC<VoiceCloningModalProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-line/60 text-2xs text-content-secondary">
                       <span>
                         {neuralStarting
-                          ? 'Sidecar loading OmniVoice weights… neural cloning activates automatically when ready.'
+                          ? simpleMode
+                            ? 'Preparing voice cloning… you can finish this as soon as it’s ready.'
+                            : 'Sidecar loading OmniVoice weights… neural cloning activates automatically when ready.'
+                          : simpleMode
+                          ? runtimeStatus?.python_packages.omnivoice
+                            ? 'Voice cloning isn’t running yet. Start it below, or use the quick online option.'
+                            : 'Voice cloning isn’t installed yet. Turn on the quick online option below or open Setup.'
                           : `Sidecar offline · neural cloning unavailable${runtimeStatus?.python_packages.omnivoice ? '; start sidecar for OmniVoice, or opt in to non-neural Tone Match.' : '; enable Tone Match opt-in for Edge-TTS + DSP.'}`}
                       </span>
                       {!neuralStarting && runtimeStatus?.python_packages.omnivoice && (
@@ -1410,7 +1429,11 @@ export const VoiceCloningModal: React.FC<VoiceCloningModalProps> = ({
                           onClick={() => onStartSidecarQuick('omnivoice', 9000)}
                           className="vf-btn h-7 px-2.5 text-2xs font-mono shrink-0"
                         >
-                          {runtimeActionBusy === 'start-omnivoice' ? 'Starting...' : 'Start Sidecar'}
+                          {runtimeActionBusy === 'start-omnivoice'
+                            ? 'Starting…'
+                            : simpleMode
+                            ? 'Start cloning'
+                            : 'Start Sidecar'}
                         </button>
                       )}
                     </div>
@@ -1510,40 +1533,44 @@ export const VoiceCloningModal: React.FC<VoiceCloningModalProps> = ({
                         <Upload className="w-3.5 h-3.5" />
                         <span>Upload File</span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCloneMode('url');
-                          resetRecording();
-                        }}
-                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md font-medium transition-colors ${
-                          cloneMode === 'url'
-                            ? 'bg-elevated text-content font-semibold shadow-elev1'
-                            : 'text-content-muted hover:text-content'
-                        }`}
-                      >
-                        <Globe className="w-3.5 h-3.5" />
-                        <span>From URL</span>
-                      </button>
+                      {!simpleMode && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCloneMode('url');
+                            resetRecording();
+                          }}
+                          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md font-medium transition-colors ${
+                            cloneMode === 'url'
+                              ? 'bg-elevated text-content font-semibold shadow-elev1'
+                              : 'text-content-muted hover:text-content'
+                          }`}
+                        >
+                          <Globe className="w-3.5 h-3.5" />
+                          <span>From URL</span>
+                        </button>
+                      )}
                     </div>
 
-                    <div className="flex items-center gap-1.5 text-2xs font-mono">
-                      <span className="text-content-muted">Demo:</span>
-                      <button
-                        type="button"
-                        onClick={() => handleLoadDemoSample('broadcaster')}
-                        className="vf-btn h-7 px-2.5 text-2xs"
-                      >
-                        Host (5.5s)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleLoadDemoSample('dispatcher')}
-                        className="vf-btn h-7 px-2.5 text-2xs"
-                      >
-                        Dispatch (4.8s)
-                      </button>
-                    </div>
+                    {!simpleMode && (
+                      <div className="flex items-center gap-1.5 text-2xs font-mono">
+                        <span className="text-content-muted">Demo:</span>
+                        <button
+                          type="button"
+                          onClick={() => handleLoadDemoSample('broadcaster')}
+                          className="vf-btn h-7 px-2.5 text-2xs"
+                        >
+                          Host (5.5s)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleLoadDemoSample('dispatcher')}
+                          className="vf-btn h-7 px-2.5 text-2xs"
+                        >
+                          Dispatch (4.8s)
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   {cloneMode === 'record' ? (
@@ -2094,6 +2121,7 @@ export const VoiceCloningModal: React.FC<VoiceCloningModalProps> = ({
                 )}
 
                 {/* Collapsible Advanced Controls (Steps, Precision, Extra Clips) */}
+                {!simpleMode && (
                 <div ref={cloneAdvancedRef} className="bg-well border border-line rounded-lg overflow-hidden">
                   <button
                     type="button"
@@ -2262,6 +2290,7 @@ export const VoiceCloningModal: React.FC<VoiceCloningModalProps> = ({
                     }}
                   />
                 </div>
+                )}
               </div>
 
               {/* Sticky Modal Footer */}
@@ -2328,20 +2357,30 @@ export const VoiceCloningModal: React.FC<VoiceCloningModalProps> = ({
                       className="mt-0.5"
                     />
                     <span className="text-content-secondary">
-                      <strong className="text-content">Use instant Tone Match fallback (cloud Edge-TTS + tuning)</strong> — works immediately when the local voice cloning engine is not ready.
+                      {simpleMode ? (
+                        <>
+                          <strong className="text-content">Use quick online voice match</strong> — works right away while offline cloning isn&apos;t ready.
+                        </>
+                      ) : (
+                        <>
+                          <strong className="text-content">Use instant Tone Match fallback (cloud Edge-TTS + tuning)</strong> — works immediately when the local voice cloning engine is not ready.
+                        </>
+                      )}
                     </span>
                   </label>
                   {cloneAllowToneMatch && (
                     <p role="note" className="mt-1.5 pl-5 text-2xs text-content-muted leading-snug">
-                      Edge cloud disclosure: Tone Match is not neural voice cloning. It synthesizes with
-                      Microsoft Edge online TTS (text is sent to Microsoft&apos;s online relay) and applies local
-                      DSP timbre/prosody matching.
+                      {simpleMode
+                        ? 'Uses Microsoft’s online voice service to approximate this voice (text is sent online).'
+                        : "Edge cloud disclosure: Tone Match is not neural voice cloning. It synthesizes with Microsoft Edge online TTS (text is sent to Microsoft's online relay) and applies local DSP timbre/prosody matching."}
                     </p>
                   )}
                 </div>
-                <p className="text-2xs text-content-muted mb-2 text-right leading-snug">
-                  Record or upload clean speech without background music for best voice similarity. Enable vocal isolation in Synthesis if your clip has music.
-                </p>
+                {!simpleMode && (
+                  <p className="text-2xs text-content-muted mb-2 text-right leading-snug">
+                    Record or upload clean speech without background music for best voice similarity. Enable vocal isolation in Synthesis if your clip has music.
+                  </p>
+                )}
                 <div className="flex items-center justify-end space-x-3">
                 <button
                   type="button"
@@ -2368,12 +2407,16 @@ export const VoiceCloningModal: React.FC<VoiceCloningModalProps> = ({
                   {isCloning ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Extracting Profile...</span>
+                      <span>{simpleMode ? 'Creating voice…' : 'Extracting Profile...'}</span>
                     </>
                   ) : (
                     <>
                       <Mic className="w-3.5 h-3.5" />
-                      <span>Clone Profile{additionalSamples.length > 0 ? ` (${1 + additionalSamples.length} samples)` : ''}</span>
+                      <span>
+                        {simpleMode
+                          ? 'Create voice'
+                          : `Clone Profile${additionalSamples.length > 0 ? ` (${1 + additionalSamples.length} samples)` : ''}`}
+                      </span>
                     </>
                   )}
                 </button>

@@ -17,6 +17,10 @@ import {
   Search,
   Layers,
   Lock,
+  Cloud,
+  HardDrive,
+  Mic,
+  ArrowRight,
 } from 'lucide-react';
 import { CatalogItem, HardwareProfile, InstallProgress, LicenseRisk, MaxSetupPlan, RuntimeStatusResponse } from '../../types';
 import { ScreenHeader } from '../common/ScreenHeader';
@@ -24,8 +28,9 @@ import { StudioSelect, StudioSwitch } from '../common/StudioControls';
 import { ConsentModal } from '../common/ConsentModal';
 import { isTauriRuntime, openExternalUrl } from '../../services/desktopBridge';
 import { api } from '../../services/api';
-import { useAppDispatch } from '../../store';
+import { useAppDispatch, useAppSelector } from '../../store';
 import { setWizardOpen } from '../../store/setupSlice';
+import { setUiMode } from '../../store/uiSlice';
 import { getLicenseChipInfo } from '../../services/engineMetadata';
 import {
   installFooterStatus,
@@ -150,6 +155,8 @@ type LicensePrompt =
 
 export const ModelCatalog: React.FC = () => {
   const dispatch = useAppDispatch();
+  const uiMode = useAppSelector((s) => s.ui.uiMode);
+  const isSimpleMode = uiMode === 'simple';
   const [models, setModels] = useState<CatalogItem[]>([]);
   const [hostHardware, setHostHardware] = useState<HardwareProfile | null>(null);
   const [runtimes, setRuntimes] = useState<RuntimeStatusResponse | null>(null);
@@ -791,6 +798,112 @@ export const ModelCatalog: React.FC = () => {
       : licensePrompt?.kind === 'max-setup-install'
         ? licensePrompt.models.map((model) => model.id)
         : [];
+
+  if (isSimpleMode) {
+    const offlineReady = Boolean(runtimes?.piper_cli_available || runtimes?.kokoro_sidecar?.running);
+    const cloningReady = Boolean(runtimes?.neural_sidecar?.running || runtimes?.python_packages?.omnivoice);
+    return (
+      <div className="flex-1 flex flex-col h-full bg-app overflow-y-auto vf-scroll">
+        <ScreenHeader
+          title="Voices & features"
+          description="Pick what you want to use — no technical setup required."
+          actions={
+            <button
+              type="button"
+              onClick={() => dispatch(setUiMode('studio'))}
+              className="vf-btn"
+            >
+              <span>Browse all models</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          }
+        />
+
+        <div className="max-w-[920px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-32 space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="p-4 rounded-lg bg-surface border border-line flex flex-col justify-between gap-4">
+              <div className="space-y-2">
+                <div className="w-9 h-9 rounded-md bg-elevated border border-line flex items-center justify-center text-brand">
+                  <Cloud className="w-4 h-4" />
+                </div>
+                <h3 className="text-sm font-semibold text-content">Online voices</h3>
+                <p className="text-xs text-content-secondary leading-relaxed">
+                  130+ natural voices ready right away with no downloads. Uses internet when you generate speech.
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 text-xs text-success font-medium">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Ready now</span>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-lg bg-surface border border-line flex flex-col justify-between gap-4">
+              <div className="space-y-2">
+                <div className="w-9 h-9 rounded-md bg-elevated border border-line flex items-center justify-center text-content">
+                  <HardDrive className="w-4 h-4" />
+                </div>
+                <h3 className="text-sm font-semibold text-content">Private offline voices</h3>
+                <p className="text-xs text-content-secondary leading-relaxed">
+                  Generate speech completely offline on your computer without sending text anywhere.
+                </p>
+              </div>
+              {offlineReady ? (
+                <div className="flex items-center gap-1.5 text-xs text-success font-medium">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Ready offline</span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => dispatch(setWizardOpen(true))}
+                  className="vf-btn vf-btn-primary h-8 w-full justify-center text-xs"
+                >
+                  Set up offline voices
+                </button>
+              )}
+            </div>
+
+            <div className="p-4 rounded-lg bg-surface border border-line flex flex-col justify-between gap-4">
+              <div className="space-y-2">
+                <div className="w-9 h-9 rounded-md bg-elevated border border-line flex items-center justify-center text-content">
+                  <Mic className="w-4 h-4" />
+                </div>
+                <h3 className="text-sm font-semibold text-content">Voice cloning</h3>
+                <p className="text-xs text-content-secondary leading-relaxed">
+                  Clone a voice from a short recording or audio clip directly on your computer.
+                </p>
+              </div>
+              {cloningReady ? (
+                <div className="flex items-center gap-1.5 text-xs text-success font-medium">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Installed</span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => dispatch(setWizardOpen(true))}
+                  className="vf-btn vf-btn-primary h-8 w-full justify-center text-xs"
+                >
+                  Set up cloning
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-lg bg-well border border-line flex flex-wrap items-center justify-between gap-3 text-xs text-content-secondary">
+            <span>Want individual models, license details, or disk sizes? Switch to Studio mode anytime.</span>
+            <button
+              type="button"
+              onClick={() => dispatch(setUiMode('studio'))}
+              className="vf-btn h-7 px-3 text-2xs shrink-0"
+            >
+              Open Studio catalog
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex-1 flex flex-col h-full bg-app overflow-y-auto vf-scroll">
