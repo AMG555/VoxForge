@@ -3781,7 +3781,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               onKeyDown={handleAddInputKeyDown}
               placeholder={
                 isSimpleMode
-                  ? 'Type a line… click a Cue chip or type [ for emotion tags'
+                  ? 'Type a line to add to the story…'
                   : 'Type dialogue line… click a Cue chip or type [ for emotion tags'
               }
               className="vf-input w-full h-8 px-3 text-xs select-text"

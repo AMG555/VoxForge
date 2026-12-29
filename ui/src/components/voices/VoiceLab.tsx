@@ -2288,9 +2288,9 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
                 {/* File Upload Card */}
                 <div className="p-4 rounded-md bg-well border border-line flex flex-col justify-between gap-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-content flex items-center gap-1.5">
-                      <Upload className="w-3.5 h-3.5 text-content-muted" />
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                    <span className="text-xs font-semibold text-content flex items-center gap-1.5 whitespace-nowrap">
+                      <Upload className="w-3.5 h-3.5 text-content-muted shrink-0" />
                       <span>Audio File Input</span>
                     </span>
                     <span className="text-2xs text-content-muted font-mono">WAV, MP3, OGG, M4A, WEBM</span>
@@ -3202,19 +3202,19 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               {/* Synchronized Teleprompter */}
               {spokenPrompt && (
                 <div className="p-4 rounded-md bg-surface border border-line space-y-3">
-                  <div className="flex items-center justify-between border-b border-line pb-2.5">
-                    <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-line pb-2.5">
+                    <div className="flex items-center gap-2 min-w-0">
                       <span
-                        className={`inline-block rounded-full h-2 w-2 ${
+                        className={`inline-block rounded-full h-2 w-2 shrink-0 ${
                           isPlaying ? 'bg-brand' : 'bg-content-muted'
                         }`}
                       />
-                      <span className="text-xs font-semibold text-content flex items-center gap-1.5">
-                        <Activity className="w-3.5 h-3.5 text-content-muted" />
+                      <span className="text-xs font-semibold text-content flex items-center gap-1.5 whitespace-nowrap">
+                        <Activity className="w-3.5 h-3.5 text-content-muted shrink-0" />
                         <span>Synchronized Teleprompter</span>
                       </span>
                     </div>
-                      <div className="flex items-center space-x-3 text-2xs font-mono text-content-secondary">
+                    <div className="flex items-center gap-2 text-2xs font-mono text-content-secondary shrink-0 vf-tnum">
                       <span className="text-content font-bold">
                         {teleprompterCurrentTime.toFixed(1)}s
                       </span>

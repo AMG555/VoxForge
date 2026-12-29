@@ -1223,7 +1223,9 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
                     <div className="rounded-md border border-dashed border-line bg-well/60 p-4 text-center space-y-1">
                       <FileAudio className="w-5 h-5 text-content-muted mx-auto" />
                       <p className="text-2xs text-content-secondary">
-                        No audiobook checkpoints yet. Parse a manuscript to register one.
+                        {isSimpleMode
+                          ? 'No saved books yet. Parse a manuscript to start.'
+                          : 'No audiobook checkpoints yet. Parse a manuscript to register one.'}
                       </p>
                     </div>
                   ) : (
