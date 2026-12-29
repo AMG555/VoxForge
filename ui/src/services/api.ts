@@ -1374,6 +1374,90 @@ export const api = {
     return parseJson(res);
   },
 
+  async muxVideoVoiceOver(options: {
+    video: File;
+    audio: Blob;
+    subtitles?: Blob | null;
+    mode: 'replace' | 'mix';
+    originalVolume?: number;
+    signal?: AbortSignal;
+    onUploadProgress?: (percent: number) => void;
+    onStageChange?: (stage: 'uploading' | 'muxing') => void;
+  }): Promise<Blob> {
+    const form = new FormData();
+    form.append('video', options.video, options.video.name || 'video.mp4');
+    form.append('audio', options.audio, 'voxforge-master.wav');
+    if (options.subtitles) {
+      form.append('subtitles', options.subtitles, 'captions.srt');
+    }
+    form.append('mode', options.mode);
+    form.append('original_volume', String(options.originalVolume ?? 0.35));
+
+    return new Promise<Blob>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${BASE_URL}/v1/video/mux`, true);
+      xhr.responseType = 'blob';
+      const headers = getHeaders();
+      for (const [k, v] of Object.entries(headers)) {
+        if (k.toLowerCase() !== 'content-type') {
+          xhr.setRequestHeader(k, v);
+        }
+      }
+
+      const onAbort = () => {
+        xhr.abort();
+      };
+      if (options.signal) {
+        if (options.signal.aborted) {
+          reject(new DOMException('MP4 export cancelled', 'AbortError'));
+          return;
+        }
+        options.signal.addEventListener('abort', onAbort, { once: true });
+      }
+      const cleanup = () => {
+        options.signal?.removeEventListener('abort', onAbort);
+      };
+
+      options.onStageChange?.('uploading');
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          const pct = Math.min(100, Math.round((ev.loaded / ev.total) * 100));
+          options.onUploadProgress?.(pct);
+          if (pct >= 100) options.onStageChange?.('muxing');
+        }
+      };
+      xhr.upload.onload = () => {
+        options.onUploadProgress?.(100);
+        options.onStageChange?.('muxing');
+      };
+      xhr.onabort = () => {
+        cleanup();
+        reject(new DOMException('MP4 export cancelled', 'AbortError'));
+      };
+      xhr.onerror = () => {
+        cleanup();
+        reject(new Error('Network error while uploading video for MP4 export.'));
+      };
+      xhr.onload = async () => {
+        cleanup();
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(xhr.response as Blob);
+          return;
+        }
+        let msg = `Video MP4 export failed (${xhr.status})`;
+        try {
+          const text = await (xhr.response as Blob).text();
+          const parsed = JSON.parse(text) as { detail?: string; title?: string; error?: { message?: string } };
+          msg = parsed.detail || parsed.error?.message || parsed.title || msg;
+        } catch {
+          // Keep status message fallback.
+        }
+        reject(new Error(msg));
+      };
+      xhr.send(form);
+    });
+  },
+
   async installRuntimePackage(
     pkg: 'kokoro' | 'piper' | 'whisper' | 'chatterbox' | 'kitten' | 'canto' | 'indicf5' | 'demucs' | 'pocket',
     options?: { acknowledgeLicense?: boolean }

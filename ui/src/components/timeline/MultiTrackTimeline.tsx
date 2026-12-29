@@ -25,6 +25,7 @@ import {
   Copy,
   CopyPlus,
   ClipboardPaste,
+  Film,
 } from 'lucide-react';
 import { Voice } from '../../types';
 import { api, isAbortError } from '../../services/api';
@@ -56,9 +57,11 @@ import {
   selectClip,
   setActiveTrackId,
   setAutoSequence,
+  setClipFitStretch,
   setGapSec,
   setMasterDirty,
   setProjectName,
+  setVoiceOverState,
   setZoomPxPerSec,
   splitClip,
   trimClip,
@@ -90,6 +93,10 @@ import {
   pickTimelineColor,
   saveClipAudioBlob,
   saveMasterAudioBlob,
+  saveBedAudioBlob,
+  loadBedAudioBlob,
+  getCachedBedAudioBlob,
+  deleteBedAudioBlob,
   saveTimelineProjectToStorage,
   serializeTimelineProject,
   slicePeakEnvelope,
@@ -110,6 +117,25 @@ import {
   TimelineCueChipRow,
   TimelineTagSuggestions,
 } from './TimelineCueControls';
+import { VoiceOverPanel } from './VoiceOverPanel';
+import { BgmTimelineTrack } from './BgmTimelineTrack';
+import { VideoFilmstripTrack } from './VideoFilmstripTrack';
+import {
+  buildSrtFromTracks,
+  buildVttFromTracks,
+  computeBgmEnvelope,
+  computeCueFit,
+  computeLocalStretchFit,
+  parseSubtitleFile,
+  type TimeRange,
+} from '../../services/subtitleService';
+import {
+  applyLoudnessTarget,
+  computeWaveformPeaksFromChannel,
+  encodeMonoPcm16Wav,
+  encodeStereoPcm16Wav,
+  wsolaTimeStretch,
+} from '../../services/audioStretch';
 import {
   StudioAudioDeck,
   StudioFader,
@@ -300,6 +326,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     hydrated,
     isMasterDirty,
     selectedClipId,
+    voiceOver,
     historyPast,
     historyFuture,
   } = useAppSelector((s) => s.timeline);
@@ -324,6 +351,143 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     return () => window.clearInterval(timer);
   }, [isRenderingMaster]);
   const [masterAudioUrl, setMasterAudioUrl] = useState<string | null>(null);
+  const masterBlobRef = useRef<Blob | null>(null);
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
+  const [ffmpegAvailable, setFfmpegAvailable] = useState<boolean | null>(null);
+  const [isExportingMp4, setIsExportingMp4] = useState<boolean>(false);
+  const [mp4Progress, setMp4Progress] = useState<{
+    stage: 'uploading' | 'muxing';
+    percent: number;
+  } | null>(null);
+  const [includeSubtitles, setIncludeSubtitles] = useState<boolean>(true);
+  const mp4AbortRef = useRef<AbortController | null>(null);
+  const [isExportingStem, setIsExportingStem] = useState<'vo' | 'bgm' | null>(null);
+  const [bgmDurationSec, setBgmDurationSec] = useState<number | null>(null);
+  const [bgmPeaks, setBgmPeaks] = useState<number[]>([]);
+  const [bgmRevision, setBgmRevision] = useState<number>(0);
+  const [isLiveBgmPreviewing, setIsLiveBgmPreviewing] = useState<boolean>(false);
+  const liveBgmRef = useRef<{
+    ctx: AudioContext;
+    source: AudioBufferSourceNode;
+    rafId: number;
+  } | null>(null);
+
+  const stopLiveBgmPreview = useCallback(() => {
+    const active = liveBgmRef.current;
+    if (!active) return;
+    liveBgmRef.current = null;
+    window.cancelAnimationFrame(active.rafId);
+    try {
+      active.source.stop();
+    } catch {
+      // Ignore already-stopped source nodes.
+    }
+    active.ctx.close().catch(() => {});
+    if (isMountedRef.current) setIsLiveBgmPreviewing(false);
+  }, []);
+
+  useEffect(() => stopLiveBgmPreview, [stopLiveBgmPreview]);
+
+  const voiceOverMixKey = useMemo(
+    () =>
+      JSON.stringify({
+        bgm: !voiceOver.bgmMuted ? voiceOver.bgmFileName : null,
+        vol: Math.round(voiceOver.bgmVolume * 100) / 100,
+        off: Math.round(voiceOver.bgmOffsetSec * 10) / 10,
+        loop: voiceOver.bgmLoop,
+        fi: Math.round(voiceOver.bgmFadeInSec * 10) / 10,
+        fo: Math.round(voiceOver.bgmFadeOutSec * 10) / 10,
+        duck: voiceOver.duckingEnabled ? voiceOver.duckDb : null,
+        lufs: voiceOver.targetLufs,
+      }),
+    [voiceOver]
+  );
+
+  // Restore persisted BGM waveform peaks & duration from IndexedDB on reload.
+  useEffect(() => {
+    if (!hydrated || !voiceOver.bgmFileName) {
+      setBgmDurationSec(null);
+      setBgmPeaks([]);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const blob = getCachedBedAudioBlob() || (await loadBedAudioBlob());
+      if (cancelled || !blob) return;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      try {
+        const raw = await blob.arrayBuffer();
+        const decoded = await ctx.decodeAudioData(raw.slice(0));
+        if (cancelled) return;
+        setBgmDurationSec(decoded.duration);
+        setBgmPeaks(computeWaveformPeaksFromChannel(decoded.getChannelData(0), 140));
+      } catch (err) {
+        console.warn('Failed to decode persisted music bed for waveform:', err);
+      } finally {
+        ctx.close().catch(() => {});
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, voiceOver.bgmFileName, bgmRevision]);
+
+  const activeVoiceRanges = useMemo<TimeRange[]>(() => {
+    const anySoloed = tracks.some((t) => t.isSoloed);
+    return tracks
+      .filter((t) => (anySoloed ? t.isSoloed && !t.isMuted : !t.isMuted))
+      .flatMap((t) =>
+        t.clips.map((c) => ({
+          startSec: c.startSec,
+          endSec: c.startSec + c.durationSec,
+        }))
+      );
+  }, [tracks]);
+
+  useEffect(() => {
+    if (!voiceOver.panelOpen || ffmpegAvailable !== null) return;
+    let active = true;
+    api
+      .getRuntimeStatus()
+      .then((res) => {
+        if (active) setFfmpegAvailable(Boolean(res.ffmpeg_available));
+      })
+      .catch(() => {
+        if (active) setFfmpegAvailable(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [voiceOver.panelOpen, ffmpegAvailable]);
+
+  useEffect(() => {
+    return () => {
+      if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+    };
+  }, [videoPreviewUrl]);
+
+  const overrunCount = useMemo(() => {
+    let count = 0;
+    for (const t of tracks) {
+      for (const c of t.clips) {
+        if (!c.targetDurationSec) continue;
+        const baseDur =
+          typeof c.sourceDurationSec === 'number' &&
+          c.sourceDurationSec > 0 &&
+          !getClipSourceOffsetSec(c)
+            ? c.sourceDurationSec
+            : c.durationSec * (c.fitStretch ?? 1);
+        const fit = computeLocalStretchFit(baseDur, c.targetDurationSec, c.fitStretch ?? 1);
+        if (fit.status === 'overrun') count += 1;
+      }
+    }
+    return count;
+  }, [tracks]);
   const [timelineStatus, setTimelineStatus] = useState<{
     text: string;
     isError?: boolean;
@@ -598,7 +762,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated]);
 
-  // Auto-save project metadata to localStorage whenever Redux timeline changes
+  // Auto-save project metadata & Voice-Over settings to localStorage whenever Redux timeline changes
   useEffect(() => {
     if (!hydrated) return;
     const timer = window.setTimeout(() => {
@@ -610,10 +774,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         gapSec,
         activeTrackId,
         tracks,
+        voiceOver,
       });
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [hydrated, projectName, zoomPxPerSec, autoSequence, gapSec, activeTrackId, tracks]);
+  }, [hydrated, projectName, zoomPxPerSec, autoSequence, gapSec, activeTrackId, tracks, voiceOver]);
 
   // Abort renders & revoke transient object URLs on unmount (blobs stay safe in IndexedDB!)
   useEffect(() => {
@@ -880,9 +1045,10 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     if (!hydrated || !isMasterDirty || isRenderingMaster) return;
     const hasClips = tracks.some((t) => t.clips.length > 0);
     if (!hasClips) return;
-    const fingerprint = computeTimelineRenderFingerprint(tracks);
+    const fingerprint = `${computeTimelineRenderFingerprint(tracks)}::vo:${voiceOverMixKey}`;
     const cached = getCachedMasterAudioBlob(fingerprint);
     if (cached) {
+      masterBlobRef.current = cached;
       setNewMasterAudioBlob(cached);
       dispatch(setMasterDirty(false));
       return;
@@ -890,7 +1056,8 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     let cancelled = false;
     void loadMasterAudioBlob(fingerprint).then((blob) => {
       if (cancelled || !blob) return;
-      if (computeTimelineRenderFingerprint(tracksRef.current) !== fingerprint) return;
+      if (`${computeTimelineRenderFingerprint(tracksRef.current)}::vo:${voiceOverMixKey}` !== fingerprint) return;
+      masterBlobRef.current = blob;
       setNewMasterAudioBlob(blob);
       dispatch(setMasterDirty(false));
       setTimelineStatus({ text: 'Restored saved master mix for this timeline.' });
@@ -898,7 +1065,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     return () => {
       cancelled = true;
     };
-  }, [hydrated, isMasterDirty, isRenderingMaster, tracks, dispatch, setNewMasterAudioBlob]);
+  }, [hydrated, isMasterDirty, isRenderingMaster, tracks, voiceOverMixKey, dispatch, setNewMasterAudioBlob]);
 
   const decodeBlobDurationSec = useCallback(async (blob: Blob): Promise<number | null> => {
     try {
@@ -1134,13 +1301,14 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         return null;
       }
 
-      // Reuse an already-rendered master for identical tracks/clips/timing.
-      const initialFingerprint = computeTimelineRenderFingerprint(tracks);
+      // Reuse an already-rendered master for identical tracks/clips/timing + Voice-Over bed.
+      const initialFingerprint = `${computeTimelineRenderFingerprint(tracks)}::vo:${voiceOverMixKey}`;
       const cachedMaster =
         getCachedMasterAudioBlob(initialFingerprint) ||
         (await loadMasterAudioBlob(initialFingerprint));
       if (cachedMaster) {
         if (controller.signal.aborted) return null;
+        masterBlobRef.current = cachedMaster;
         const cachedUrl = setNewMasterAudioBlob(cachedMaster);
         dispatch(setMasterDirty(false));
         setTimelineStatus({
@@ -1160,8 +1328,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
             isSoloed: t.isSoloed,
             clips: t.clips.map((c) => ({
               id: c.id,
-              startSec: c.startSec,
-              durationSec: c.durationSec,
+              // Only guard manually pinned positions; synthesis itself updates
+              // real durationSec and auto-sequences unpinned clips.
+              ...(c.pinnedStart ? { startSec: c.startSec } : {}),
               sourceAudioClipId: c.sourceAudioClipId ?? null,
               sourceOffsetSec: getClipSourceOffsetSec(c),
               text: c.text,
@@ -1243,26 +1412,130 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         });
       }
 
+      const applyFitStretchToBuffer = (
+        ctx: BaseAudioContext,
+        buf: AudioBuffer,
+        clip: TimelineClipData
+      ): AudioBuffer => {
+        const stretch = clip.fitStretch ?? 1;
+        if (Math.abs(stretch - 1) <= 0.01) return buf;
+        const startFrame = Math.min(
+          buf.length,
+          Math.max(0, Math.round(getClipSourceOffsetSec(clip) * buf.sampleRate))
+        );
+        const sourceSpan =
+          startFrame > 0 && clip.sourceDurationSec
+            ? Math.round(Math.min(buf.duration - getClipSourceOffsetSec(clip), clip.durationSec * stretch) * buf.sampleRate)
+            : buf.length - startFrame;
+        const endFrame = Math.min(buf.length, Math.max(startFrame + 1, startFrame + sourceSpan));
+        const stretchedCh0 = wsolaTimeStretch(
+          buf.getChannelData(0).subarray(startFrame, endFrame),
+          buf.sampleRate,
+          stretch
+        );
+        const out = ctx.createBuffer(buf.numberOfChannels, stretchedCh0.length, buf.sampleRate);
+        out.getChannelData(0).set(stretchedCh0);
+        for (let ch = 1; ch < buf.numberOfChannels; ch++) {
+          out.getChannelData(ch).set(
+            wsolaTimeStretch(
+              buf.getChannelData(ch).subarray(startFrame, endFrame),
+              buf.sampleRate,
+              stretch
+            )
+          );
+        }
+        return out;
+      };
+
       const mixItemEndTime = (item: { clip: TimelineClipData; buffer: AudioBuffer }) => {
+        if (item.clip.fitStretch && Math.abs(item.clip.fitStretch - 1) > 0.01) {
+          return item.clip.startSec + Math.max(0.01, item.buffer.duration);
+        }
         const sourceOffset = Math.min(
           getClipSourceOffsetSec(item.clip),
           Math.max(0, item.buffer.duration - 0.01)
         );
         const visibleDuration = clipHasAudioWindow(item.clip)
           ? Math.min(item.clip.durationSec, Math.max(0.01, item.buffer.duration - sourceOffset))
-          : item.clip.durationSec;
+          : item.buffer.duration;
         return item.clip.startSec + Math.max(0.01, visibleDuration);
       };
-      const actualEndTime = Math.max(...decodedClips.map((d) => mixItemEndTime(d)));
+      const bgmBlob =
+        !voiceOver.bgmMuted && voiceOver.bgmFileName
+          ? getCachedBedAudioBlob() || (await loadBedAudioBlob())
+          : undefined;
+      let bgmBuffer: AudioBuffer | null = null;
+      if (bgmBlob) {
+        try {
+          const rawBgm = await bgmBlob.arrayBuffer();
+          bgmBuffer = await decodeCtx.decodeAudioData(rawBgm.slice(0));
+        } catch (bgmErr: any) {
+          throw new Error(
+            `Music bed "${voiceOver.bgmFileName}" failed to decode: ${bgmErr?.message || bgmErr}`
+          );
+        }
+      }
+
+      const stretchedClips = decodedClips.map((d) => ({
+        ...d,
+        buffer: applyFitStretchToBuffer(decodeCtx, d.buffer, d.clip),
+      }));
+
+      const dialogueEndTime = stretchedClips.reduce((m, d) => Math.max(m, mixItemEndTime(d)), 0);
+      const bedNaturalEnd = bgmBuffer
+        ? voiceOver.bgmOffsetSec + bgmBuffer.duration
+        : 0;
+      const actualEndTime = Math.max(
+        dialogueEndTime,
+        voiceOver.bgmLoop ? dialogueEndTime : bedNaturalEnd
+      );
+      const renderLengthSec = Math.max(1, actualEndTime + 0.5);
       const mixCtx = new (window.OfflineAudioContext ||
         (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext })
           .webkitOfflineAudioContext)(
         2,
-        Math.max(sampleRate, Math.ceil((actualEndTime + 0.5) * sampleRate)),
+        Math.max(sampleRate, Math.ceil(renderLengthSec * sampleRate)),
         sampleRate
       );
 
-      for (const item of decodedClips) {
+      if (bgmBuffer) {
+        const bgmSource = mixCtx.createBufferSource();
+        bgmSource.buffer = bgmBuffer;
+        if (voiceOver.bgmLoop) bgmSource.loop = true;
+        const bgmGain = mixCtx.createGain();
+        const voiceRanges = stretchedClips.map((d) => ({
+          startSec: d.clip.startSec,
+          endSec: mixItemEndTime(d),
+        }));
+        const bedEndSec = voiceOver.bgmLoop
+          ? renderLengthSec
+          : Math.min(renderLengthSec, voiceOver.bgmOffsetSec + bgmBuffer.duration);
+        const points = computeBgmEnvelope({
+          voiceRanges,
+          totalDurationSec: renderLengthSec,
+          baseGain: Math.max(0, Math.min(1, voiceOver.bgmVolume)),
+          duckingEnabled: voiceOver.duckingEnabled,
+          duckDb: voiceOver.duckDb,
+          offsetSec: voiceOver.bgmOffsetSec,
+          fadeInSec: voiceOver.bgmFadeInSec,
+          fadeOutSec: voiceOver.bgmFadeOutSec,
+          bedEndSec,
+        });
+        bgmGain.gain.setValueAtTime(points[0].gain, 0);
+        for (let i = 1; i < points.length; i++) {
+          bgmGain.gain.linearRampToValueAtTime(points[i].gain, points[i].time);
+        }
+        bgmSource.connect(bgmGain);
+        bgmGain.connect(mixCtx.destination);
+        const safeStart = Math.max(0, voiceOver.bgmOffsetSec);
+        if (voiceOver.bgmLoop) {
+          bgmSource.start(safeStart, 0, Math.max(0.05, renderLengthSec - safeStart));
+        } else {
+          bgmSource.start(safeStart);
+        }
+      }
+
+      for (const item of stretchedClips) {
         const source = mixCtx.createBufferSource();
         source.buffer = item.buffer;
 
@@ -1279,7 +1552,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
 
         source.connect(gainNode);
         lastNode.connect(mixCtx.destination);
-        if (clipHasAudioWindow(item.clip)) {
+        if (item.clip.fitStretch && Math.abs(item.clip.fitStretch - 1) > 0.01) {
+          source.start(item.clip.startSec);
+        } else if (clipHasAudioWindow(item.clip)) {
           const sourceOffset = Math.min(
             getClipSourceOffsetSec(item.clip),
             Math.max(0, item.buffer.duration - 0.01)
@@ -1310,12 +1585,29 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         total: decodedClips.length,
         itemLabel: 'Encoding stereo WAV master…',
       });
-      const wavBlob = audioBufferToWav(renderedBuffer);
-      const finalFingerprint = computeTimelineRenderFingerprint(tracksRef.current);
+      const norm = applyLoudnessTarget(
+        renderedBuffer.getChannelData(0),
+        renderedBuffer.numberOfChannels > 1
+          ? renderedBuffer.getChannelData(1)
+          : renderedBuffer.getChannelData(0),
+        renderedBuffer.sampleRate,
+        voiceOver.targetLufs
+      );
+      const wavBlob =
+        voiceOver.targetLufs !== null
+          ? encodeStereoPcm16Wav(norm.left, norm.right, renderedBuffer.sampleRate)
+          : audioBufferToWav(renderedBuffer);
+      const finalFingerprint = `${computeTimelineRenderFingerprint(tracksRef.current)}::vo:${voiceOverMixKey}`;
       await saveMasterAudioBlob(finalFingerprint, wavBlob);
+      masterBlobRef.current = wavBlob;
       const url = setNewMasterAudioBlob(wavBlob);
       dispatch(setMasterDirty(false));
-      setTimelineStatus({ text: `Master mix ready (${actualEndTime.toFixed(1)}s stereo WAV).` });
+      const tags: string[] = [];
+      if (bgmBuffer) tags.push(voiceOver.duckingEnabled ? 'ducked bed' : 'with bed');
+      if (voiceOver.targetLufs !== null) tags.push(`${voiceOver.targetLufs} LUFS`);
+      setTimelineStatus({
+        text: `Master mix ready (${actualEndTime.toFixed(1)}s stereo WAV${tags.length ? ` · ${tags.join(' · ')}` : ''}).`,
+      });
       return url;
     } catch (err: any) {
       if (isAbortError(err)) {
@@ -1388,6 +1680,549 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     action();
   };
 
+  const handlePickVideoFile = (file: File) => {
+    if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+    setVideoFile(file);
+    setVideoPreviewUrl(URL.createObjectURL(file));
+    dispatch(setVoiceOverState({ panelOpen: true }));
+    setTimelineStatus({
+      text: `Loaded local video preview "${file.name}" (session-only; re-select after reload).`,
+    });
+  };
+
+  const handleClearVideo = () => {
+    if (videoPreviewUrl) URL.revokeObjectURL(videoPreviewUrl);
+    setVideoFile(null);
+    setVideoPreviewUrl(null);
+  };
+
+  const handlePickBgmFile = async (file: File) => {
+    const MAX_BED_BYTES = 25 * 1024 * 1024;
+    if (file.size > MAX_BED_BYTES) {
+      setTimelineStatus({
+        text: 'Music bed exceeds 25 MB browser cache limit — trim or compress it first.',
+        isError: true,
+      });
+      return;
+    }
+    const saved = await saveBedAudioBlob(file);
+    setBgmRevision((r) => r + 1);
+    dispatch(setVoiceOverState({ bgmFileName: file.name, bgmMuted: false, bgmOffsetSec: 0 }));
+    setTimelineStatus({
+      text: saved
+        ? `Music bed "${file.name}" saved locally with auto-ducking.`
+        : `Music bed "${file.name}" loaded for this session.`,
+    });
+  };
+
+  const handleClearBgm = async () => {
+    stopLiveBgmPreview();
+    await deleteBedAudioBlob();
+    setBgmDurationSec(null);
+    setBgmPeaks([]);
+    dispatch(setVoiceOverState({ bgmFileName: null, bgmOffsetSec: 0 }));
+    setTimelineStatus({ text: 'Removed music bed.' });
+  };
+
+  const handleToggleLiveBgmPreview = async () => {
+    if (liveBgmRef.current) {
+      stopLiveBgmPreview();
+      return;
+    }
+    if (voiceOver.bgmMuted || !voiceOver.bgmFileName) return;
+    if (masterAudioRef.current && !masterAudioRef.current.paused) {
+      masterAudioRef.current.pause();
+    }
+    if (clipAudioRef.current || playingClipId) {
+      auditionTokenRef.current += 1;
+      stopClipAudio();
+    }
+    const blob = getCachedBedAudioBlob() || (await loadBedAudioBlob());
+    if (!blob) {
+      setTimelineStatus({ text: 'Music bed audio not available — re-import file.', isError: true });
+      return;
+    }
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    try {
+      const buf = await ctx.decodeAudioData((await blob.arrayBuffer()).slice(0));
+      const startAt = Math.max(0, Math.min(totalDurationSec - 0.1, currentTimeSec));
+      const playLength = Math.max(0.1, totalDurationSec - startAt);
+      const source = ctx.createBufferSource();
+      source.buffer = buf;
+      source.loop = voiceOver.bgmLoop;
+      const gain = ctx.createGain();
+      const bedEndSec = voiceOver.bgmLoop
+        ? totalDurationSec
+        : Math.min(totalDurationSec, voiceOver.bgmOffsetSec + buf.duration);
+      const env = computeBgmEnvelope({
+        voiceRanges: activeVoiceRanges,
+        totalDurationSec,
+        baseGain: Math.max(0, Math.min(1, voiceOver.bgmVolume)),
+        duckingEnabled: voiceOver.duckingEnabled,
+        duckDb: voiceOver.duckDb,
+        offsetSec: voiceOver.bgmOffsetSec,
+        fadeInSec: voiceOver.bgmFadeInSec,
+        fadeOutSec: voiceOver.bgmFadeOutSec,
+        bedEndSec,
+      });
+      const now = ctx.currentTime;
+      const initial = env.find((p) => p.time >= startAt)?.gain ?? 0;
+      gain.gain.setValueAtTime(initial, now);
+      for (const pt of env) {
+        if (pt.time > startAt) {
+          gain.gain.linearRampToValueAtTime(pt.gain, now + (pt.time - startAt));
+        }
+      }
+      source.connect(gain);
+      gain.connect(ctx.destination);
+
+      const relToBed = startAt - voiceOver.bgmOffsetSec;
+      if (relToBed >= 0) {
+        const offsetInBuf = voiceOver.bgmLoop ? relToBed % buf.duration : relToBed;
+        if (offsetInBuf < buf.duration) {
+          source.start(now, offsetInBuf, playLength);
+        } else {
+          ctx.close().catch(() => {});
+          return;
+        }
+      } else {
+        source.start(now + Math.abs(relToBed), 0, Math.max(0.05, playLength - Math.abs(relToBed)));
+      }
+      source.onended = () => {
+        if (liveBgmRef.current?.source === source) stopLiveBgmPreview();
+      };
+      setIsLiveBgmPreviewing(true);
+      const tick = () => {
+        if (!liveBgmRef.current || liveBgmRef.current.source !== source) return;
+        const pos = startAt + (ctx.currentTime - now);
+        if (pos >= totalDurationSec) {
+          setCurrentTimeSec(0);
+          stopLiveBgmPreview();
+          return;
+        }
+        setCurrentTimeSec(pos);
+        liveBgmRef.current.rafId = window.requestAnimationFrame(tick);
+      };
+      liveBgmRef.current = {
+        ctx,
+        source,
+        rafId: window.requestAnimationFrame(tick),
+      };
+    } catch (err: any) {
+      ctx.close().catch(() => {});
+      setTimelineStatus({ text: `Live bed preview failed: ${err?.message || err}`, isError: true });
+    }
+  };
+
+  const handleExportStem = async (stem: 'vo' | 'bgm') => {
+    setIsExportingStem(stem);
+    try {
+      const sampleRate = 24000;
+      const decodeCtx = new (window.OfflineAudioContext ||
+        (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext })
+          .webkitOfflineAudioContext)(1, sampleRate, sampleRate);
+      if (stem === 'vo') {
+        const anySoloed = tracks.some((t) => t.isSoloed);
+        const activeClips = tracks
+          .filter((t) => (anySoloed ? t.isSoloed && !t.isMuted : !t.isMuted))
+          .flatMap((t) => t.clips.map((c) => ({ track: t, clip: c })))
+          .sort((a, b) => a.clip.startSec - b.clip.startSec);
+        if (activeClips.length === 0) {
+          setTimelineStatus({ text: 'No unmuted clips to export VO stem.', isError: true });
+          return;
+        }
+        const items: Array<{ track: TimelineTrackData; clip: TimelineClipData; buffer: AudioBuffer }> = [];
+        for (const { track, clip } of activeClips) {
+          const blob = await synthesizeAndPersistClip(track, clip);
+          const buf = await decodeCtx.decodeAudioData((await blob.arrayBuffer()).slice(0));
+          const stretch = clip.fitStretch ?? 1;
+          let finalBuf = buf;
+          if (Math.abs(stretch - 1) > 0.01) {
+            const startFrame = Math.min(buf.length, Math.max(0, Math.round(getClipSourceOffsetSec(clip) * buf.sampleRate)));
+            const ch0 = wsolaTimeStretch(buf.getChannelData(0).subarray(startFrame), buf.sampleRate, stretch);
+            finalBuf = decodeCtx.createBuffer(buf.numberOfChannels, ch0.length, buf.sampleRate);
+            finalBuf.getChannelData(0).set(ch0);
+            for (let ch = 1; ch < buf.numberOfChannels; ch++) {
+              finalBuf.getChannelData(ch).set(
+                wsolaTimeStretch(buf.getChannelData(ch).subarray(startFrame), buf.sampleRate, stretch)
+              );
+            }
+          }
+          items.push({ track, clip, buffer: finalBuf });
+        }
+        const endSec = Math.max(1, ...items.map((it) => it.clip.startSec + it.buffer.duration));
+        const mixCtx = new OfflineAudioContext(2, Math.ceil((endSec + 0.3) * sampleRate), sampleRate);
+        for (const it of items) {
+          const src = mixCtx.createBufferSource();
+          src.buffer = it.buffer;
+          const gain = mixCtx.createGain();
+          gain.gain.value = it.track.volume;
+          src.connect(gain);
+          if (typeof mixCtx.createStereoPanner === 'function' && it.track.pan !== 0) {
+            const pan = mixCtx.createStereoPanner();
+            pan.pan.value = Math.max(-1, Math.min(1, it.track.pan));
+            gain.connect(pan);
+            pan.connect(mixCtx.destination);
+          } else {
+            gain.connect(mixCtx.destination);
+          }
+          src.start(it.clip.startSec);
+        }
+        const rendered = await mixCtx.startRendering();
+        const norm = applyLoudnessTarget(
+          rendered.getChannelData(0),
+          rendered.numberOfChannels > 1 ? rendered.getChannelData(1) : rendered.getChannelData(0),
+          rendered.sampleRate,
+          voiceOver.targetLufs
+        );
+        const wav = encodeStereoPcm16Wav(norm.left, norm.right, rendered.sampleRate);
+        const url = URL.createObjectURL(wav);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${sanitizeFileName(projectName)}_vo_stem.wav`;
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setTimelineStatus({ text: `Exported VO stem (${endSec.toFixed(1)}s stereo WAV).` });
+      } else {
+        const bgmBlob = getCachedBedAudioBlob() || (await loadBedAudioBlob());
+        if (!bgmBlob) {
+          setTimelineStatus({ text: 'Import a music bed first to export Bed stem.', isError: true });
+          return;
+        }
+        const bgmBuf = await decodeCtx.decodeAudioData((await bgmBlob.arrayBuffer()).slice(0));
+        const lengthSec = Math.max(
+          totalDurationSec,
+          voiceOver.bgmLoop ? totalDurationSec : voiceOver.bgmOffsetSec + bgmBuf.duration
+        );
+        const mixCtx = new OfflineAudioContext(2, Math.ceil(lengthSec * sampleRate), sampleRate);
+        const src = mixCtx.createBufferSource();
+        src.buffer = bgmBuf;
+        if (voiceOver.bgmLoop) src.loop = true;
+        const gain = mixCtx.createGain();
+        const points = computeBgmEnvelope({
+          voiceRanges: activeVoiceRanges,
+          totalDurationSec: lengthSec,
+          baseGain: Math.max(0, Math.min(1, voiceOver.bgmVolume)),
+          duckingEnabled: voiceOver.duckingEnabled,
+          duckDb: voiceOver.duckDb,
+          offsetSec: voiceOver.bgmOffsetSec,
+          fadeInSec: voiceOver.bgmFadeInSec,
+          fadeOutSec: voiceOver.bgmFadeOutSec,
+          bedEndSec: voiceOver.bgmLoop ? lengthSec : Math.min(lengthSec, voiceOver.bgmOffsetSec + bgmBuf.duration),
+        });
+        gain.gain.setValueAtTime(points[0].gain, 0);
+        for (let i = 1; i < points.length; i++) {
+          gain.gain.linearRampToValueAtTime(points[i].gain, points[i].time);
+        }
+        src.connect(gain);
+        gain.connect(mixCtx.destination);
+        const safeStart = Math.max(0, voiceOver.bgmOffsetSec);
+        if (voiceOver.bgmLoop) src.start(safeStart, 0, Math.max(0.05, lengthSec - safeStart));
+        else src.start(safeStart);
+        const rendered = await mixCtx.startRendering();
+        const wav = encodeStereoPcm16Wav(
+          rendered.getChannelData(0),
+          rendered.numberOfChannels > 1 ? rendered.getChannelData(1) : rendered.getChannelData(0),
+          rendered.sampleRate
+        );
+        const url = URL.createObjectURL(wav);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${sanitizeFileName(projectName)}_bed_stem.wav`;
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setTimelineStatus({ text: `Exported ducked music bed stem (${lengthSec.toFixed(1)}s stereo WAV).` });
+      }
+    } catch (err: any) {
+      setTimelineStatus({
+        text: err?.message || `Failed exporting ${stem.toUpperCase()} stem.`,
+        isError: true,
+      });
+    } finally {
+      setIsExportingStem(null);
+    }
+  };
+
+  const handleImportSubtitles = async (file: File, mode: 'replace' | 'append' = 'replace') => {
+    try {
+      const text = await file.text();
+      const cues = parseSubtitleFile(text);
+      if (cues.length === 0) {
+        setTimelineStatus({
+          text: `No valid SRT/VTT captions found in "${file.name}".`,
+          isError: true,
+        });
+        return;
+      }
+      const nextTracks: TimelineTrackData[] =
+        mode === 'replace'
+          ? []
+          : tracks.map((t) => ({
+              ...t,
+              clips: t.clips.map((c) => ({ ...c })),
+            }));
+      const findOrCreateTrack = (speakerName: string): TimelineTrackData => {
+        const existing = nextTracks.find(
+          (t) => t.name.toLowerCase() === speakerName.toLowerCase()
+        );
+        if (existing) return existing;
+        const created: TimelineTrackData = {
+          id: `track_${Date.now()}_${nextTracks.length}_${Math.random().toString(36).slice(2, 6)}`,
+          name: speakerName,
+          voiceId: pickReadyDefaultVoice(voicePool, '', nextTracks.length, [
+            'edge-tts',
+            'piper-tts',
+            'kokoro',
+            'qwen3-tts',
+          ]),
+          color: pickTimelineColor(nextTracks.length),
+          volume: 0.9,
+          pan: 0,
+          isMuted: false,
+          isSoloed: false,
+          clips: [],
+        };
+        nextTracks.push(created);
+        return created;
+      };
+      let defaultTrack: TimelineTrackData | undefined =
+        nextTracks.find((t) => t.id === activeTrackId) || nextTracks[0];
+      const getDefaultTrack = (): TimelineTrackData => {
+        if (!defaultTrack) {
+          defaultTrack = findOrCreateTrack('Narrator');
+        }
+        return defaultTrack;
+      };
+
+      for (const cue of cues) {
+        const target = cue.speaker ? findOrCreateTrack(cue.speaker) : getDefaultTrack();
+        target.clips.push({
+          id: `clip_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          startSec: cue.startSec,
+          durationSec: cue.targetDurationSec,
+          targetDurationSec: cue.targetDurationSec,
+          text: cue.text,
+          voiceId: target.voiceId,
+          speed: 1.0,
+          pinnedStart: true,
+          isSynthesized: false,
+          audioRev: 0,
+        });
+      }
+      dispatch(
+        replaceAllTracks({
+          tracks: nextTracks,
+          activeTrackId: (defaultTrack || nextTracks[0]).id,
+        })
+      );
+      setTimelineStatus({
+        text: `Imported ${cues.length} timed cue${cues.length === 1 ? '' : 's'} from "${file.name}".`,
+      });
+    } catch (err: any) {
+      setTimelineStatus({
+        text: `Failed importing captions: ${err?.message || err}`,
+        isError: true,
+      });
+    }
+  };
+
+  const handleExportSubtitles = (format: 'srt' | 'vtt') => {
+    const content = format === 'srt' ? buildSrtFromTracks(tracks) : buildVttFromTracks(tracks);
+    if (!content.trim() || (format === 'vtt' && content.trim() === 'WEBVTT')) {
+      setTimelineStatus({ text: 'No unmuted clips to export captions for.', isError: true });
+      return;
+    }
+    const blob = new Blob([content], {
+      type: format === 'srt' ? 'application/x-subrip;charset=utf-8' : 'text/vtt;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${sanitizeFileName(projectName)}.${format}`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimelineStatus({ text: `Exported ${format.toUpperCase()} captions.` });
+  };
+
+  const handleFitClipToCue = (track: TimelineTrackData, clip: TimelineClipData) => {
+    if (!clip.targetDurationSec) return;
+    const hasLocalAudio =
+      clip.isSynthesized &&
+      (hydratedClipIds.has(clip.id) || hydratedClipIds.has(getClipAudioSourceId(clip)));
+    if (hasLocalAudio) {
+      const baseDur =
+        typeof clip.sourceDurationSec === 'number' &&
+        clip.sourceDurationSec > 0 &&
+        !getClipSourceOffsetSec(clip)
+          ? clip.sourceDurationSec
+          : clip.durationSec * (clip.fitStretch ?? 1);
+      const localFit = computeLocalStretchFit(
+        baseDur,
+        clip.targetDurationSec,
+        clip.fitStretch ?? 1
+      );
+      if (!localFit.canAutoFit) return;
+      dispatch(
+        setClipFitStretch({
+          trackId: track.id,
+          clipId: clip.id,
+          fitStretch: localFit.suggestedStretch,
+        })
+      );
+      const estDur = Math.max(0.3, Math.round((baseDur / localFit.suggestedStretch) * 10) / 10);
+      setTimelineStatus({
+        text: `Time-stretched locally to ${localFit.suggestedStretch.toFixed(2)}x (~${estDur.toFixed(1)}s, pitch preserved — no re-synthesis).`,
+      });
+      return;
+    }
+    const fit = computeCueFit(clip.durationSec, clip.targetDurationSec, clip.speed ?? 1);
+    if (!fit.canAutoFit) return;
+    dispatch(
+      updateClip({
+        fromTrackId: track.id,
+        clipId: clip.id,
+        speed: fit.suggestedSpeed,
+      })
+    );
+    setTimelineStatus({
+      text: `Adjusted clip speed to ${fit.suggestedSpeed.toFixed(2)}x to fit ${clip.targetDurationSec.toFixed(1)}s cue — click play/render to update audio.`,
+    });
+  };
+
+  const handleFitAllOverruns = () => {
+    let stretched = 0;
+    let adjusted = 0;
+    for (const track of tracks) {
+      for (const clip of track.clips) {
+        if (!clip.targetDurationSec) continue;
+        const hasLocalAudio =
+          clip.isSynthesized &&
+          (hydratedClipIds.has(clip.id) || hydratedClipIds.has(getClipAudioSourceId(clip)));
+        if (hasLocalAudio) {
+          const baseDur =
+            typeof clip.sourceDurationSec === 'number' &&
+            clip.sourceDurationSec > 0 &&
+            !getClipSourceOffsetSec(clip)
+              ? clip.sourceDurationSec
+              : clip.durationSec * (clip.fitStretch ?? 1);
+          const localFit = computeLocalStretchFit(
+            baseDur,
+            clip.targetDurationSec,
+            clip.fitStretch ?? 1
+          );
+          if (localFit.status === 'overrun' && localFit.canAutoFit) {
+            dispatch(
+              setClipFitStretch({
+                trackId: track.id,
+                clipId: clip.id,
+                fitStretch: localFit.suggestedStretch,
+              })
+            );
+            stretched += 1;
+          }
+        } else {
+          const fit = computeCueFit(clip.durationSec, clip.targetDurationSec, clip.speed ?? 1);
+          if (fit.status === 'overrun' && fit.canAutoFit) {
+            dispatch(
+              updateClip({
+                fromTrackId: track.id,
+                clipId: clip.id,
+                speed: fit.suggestedSpeed,
+              })
+            );
+            adjusted += 1;
+          }
+        }
+      }
+    }
+    if (stretched === 0 && adjusted === 0) {
+      setTimelineStatus({ text: 'All overrun cues are already at maximum safe fit speed.' });
+      return;
+    }
+    const parts: string[] = [];
+    if (stretched > 0) parts.push(`${stretched} stretched locally (pitch preserved)`);
+    if (adjusted > 0) parts.push(`${adjusted} speed-adjusted for next render`);
+    setTimelineStatus({ text: `Fit all: ${parts.join(', ')}.` });
+  };
+
+  const handleCancelExportMp4 = () => {
+    mp4AbortRef.current?.abort();
+  };
+
+  const handleExportMp4 = async () => {
+    if (!videoFile) return;
+    mp4AbortRef.current?.abort();
+    const controller = new AbortController();
+    mp4AbortRef.current = controller;
+    setIsExportingMp4(true);
+    setMp4Progress({ stage: 'uploading', percent: 0 });
+    try {
+      let masterBlob = masterBlobRef.current;
+      if (!masterBlob || isMasterDirty) {
+        const renderedUrl = await handleRenderMaster();
+        if (controller.signal.aborted || !renderedUrl || !masterBlobRef.current) return;
+        masterBlob = masterBlobRef.current;
+      }
+      const srtContent = includeSubtitles ? buildSrtFromTracks(tracksRef.current) : '';
+      const subtitlesBlob =
+        includeSubtitles && srtContent.trim()
+          ? new Blob([srtContent], { type: 'application/x-subrip;charset=utf-8' })
+          : null;
+      setTimelineStatus({
+        text: subtitlesBlob
+          ? 'Uploading & muxing MP4 with embedded softsub captions…'
+          : 'Uploading & muxing voice-over into MP4 with FFmpeg…',
+      });
+      const mp4Blob = await api.muxVideoVoiceOver({
+        video: videoFile,
+        audio: masterBlob,
+        subtitles: subtitlesBlob,
+        mode: voiceOver.exportMode,
+        originalVolume: voiceOver.videoMuted ? 0 : voiceOver.videoOriginalVolume,
+        signal: controller.signal,
+        onUploadProgress: (percent) => {
+          setMp4Progress((prev) => ({
+            stage: percent >= 100 ? 'muxing' : prev?.stage ?? 'uploading',
+            percent,
+          }));
+        },
+        onStageChange: (stage) => {
+          setMp4Progress((prev) => ({ stage, percent: prev?.percent ?? 0 }));
+        },
+      });
+      const url = URL.createObjectURL(mp4Blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${sanitizeFileName(projectName)}-voiceover.mp4`;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setTimelineStatus({
+        text: subtitlesBlob
+          ? 'Exported MP4 voice-over video with softsub captions.'
+          : 'Exported MP4 voice-over video.',
+      });
+    } catch (err: any) {
+      if (isAbortError(err)) {
+        setTimelineStatus({ text: 'MP4 export cancelled.' });
+      } else {
+        setTimelineStatus({
+          text: err?.message || 'MP4 export failed — verify FFmpeg is installed.',
+          isError: true,
+        });
+      }
+    } finally {
+      if (mp4AbortRef.current === controller) {
+        mp4AbortRef.current = null;
+      }
+      setIsExportingMp4(false);
+      setMp4Progress(null);
+    }
+  };
+
   const handleConfirmEdgeCloud = () => {
     acknowledgeEdgeCloud();
     setShowEdgeConsent(false);
@@ -1397,6 +2232,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   };
 
   const handleToggleTransportPlay = async () => {
+    stopLiveBgmPreview();
     // Never let the single-clip auditioner and the master mix play together.
     if (clipAudioRef.current || playingClipId) {
       auditionTokenRef.current += 1;
@@ -1443,6 +2279,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     }
 
     // Stop any previously auditioning clip and invalidate its pending result.
+    stopLiveBgmPreview();
     auditionTokenRef.current += 1;
     const token = auditionTokenRef.current;
     stopClipAudio();
@@ -1472,7 +2309,37 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         return;
       }
       let playableBlob = blob;
-      if (clipHasAudioWindow(current.clip)) {
+      if (current.clip.fitStretch && Math.abs(current.clip.fitStretch - 1) > 0.01) {
+        try {
+          const AudioCtx =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+          const ctx = new AudioCtx();
+          try {
+            const decoded = await ctx.decodeAudioData((await blob.arrayBuffer()).slice(0));
+            const offsetFrames = Math.min(
+              decoded.length,
+              Math.max(0, Math.round(getClipSourceOffsetSec(current.clip) * decoded.sampleRate))
+            );
+            const stretched = wsolaTimeStretch(
+              decoded.getChannelData(0).subarray(offsetFrames),
+              decoded.sampleRate,
+              current.clip.fitStretch
+            );
+            playableBlob = encodeMonoPcm16Wav(stretched, decoded.sampleRate);
+          } finally {
+            ctx.close().catch(() => {});
+          }
+        } catch (stretchErr: any) {
+          console.error('Failed to locally time-stretch clip audio:', stretchErr);
+          stopClipAudio();
+          setTimelineStatus({
+            text: `Could not stretch clip audio: ${stretchErr?.message || stretchErr}`,
+            isError: true,
+          });
+          return;
+        }
+      } else if (clipHasAudioWindow(current.clip)) {
         try {
           playableBlob = await extractClipWindowBlob(
             blob,
@@ -2692,6 +3559,22 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
 
           <button
             type="button"
+            onClick={() => dispatch(setVoiceOverState({ panelOpen: !voiceOver.panelOpen }))}
+            aria-pressed={voiceOver.panelOpen}
+            className={`vf-btn h-8 whitespace-nowrap text-xs ${
+              voiceOver.panelOpen ? 'vf-tint-brand' : ''
+            }`}
+            title="Show or hide Voice-Over panel (video preview, SRT/VTT, music bed ducking, MP4 export)"
+          >
+            <Film className="w-3.5 h-3.5 text-content-muted" />
+            <span>Voice-Over</span>
+            {overrunCount > 0 && (
+              <span className="text-2xs font-mono text-warning vf-tnum">({overrunCount})</span>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowScriptModal(true)}
             className="vf-btn h-8 whitespace-nowrap text-xs"
             title="Paste multi-character dialogue script"
@@ -3146,6 +4029,40 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         </div>
       )}
 
+      {voiceOver.panelOpen && (
+        <VoiceOverPanel
+          state={voiceOver}
+          videoFile={videoFile}
+          videoPreviewUrl={videoPreviewUrl}
+          currentTimeSec={currentTimeSec}
+          isPlaying={isPlaying}
+          ffmpegAvailable={ffmpegAvailable}
+          isExportingMp4={isExportingMp4}
+          mp4Progress={mp4Progress}
+          includeSubtitles={includeSubtitles}
+          isExportingStem={isExportingStem}
+          hasClips={totalClipsCount > 0}
+          overrunCount={overrunCount}
+          onUpdateState={(patch) => dispatch(setVoiceOverState(patch))}
+          onPickVideoFile={handlePickVideoFile}
+          onClearVideo={handleClearVideo}
+          onPickBgmFile={(file) => void handlePickBgmFile(file)}
+          onClearBgm={() => void handleClearBgm()}
+          onImportSubtitles={(file, mode) => void handleImportSubtitles(file, mode)}
+          onExportSubtitles={handleExportSubtitles}
+          onExportStem={(stem) => void handleExportStem(stem)}
+          onFitAllOverruns={handleFitAllOverruns}
+          onToggleIncludeSubtitles={setIncludeSubtitles}
+          onExportMp4={() => void handleExportMp4()}
+          onCancelExportMp4={handleCancelExportMp4}
+          onSeekFromVideo={(t) => {
+            setCurrentTimeSec(t);
+            if (masterAudioRef.current) masterAudioRef.current.currentTime = t;
+          }}
+          onClose={() => dispatch(setVoiceOverState({ panelOpen: false }))}
+        />
+      )}
+
       {/* Main Timeline Workspace */}
       {tracks.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center p-8 text-center gap-4">
@@ -3244,6 +4161,19 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
 
             {/* Track Rows */}
             <div className="relative divide-y divide-line">
+              {videoPreviewUrl && videoFile && (
+                <VideoFilmstripTrack
+                  consoleWidthPx={CONSOLE_WIDTH_PX}
+                  zoomPxPerSec={zoomPxPerSec}
+                  totalDurationSec={totalDurationSec}
+                  videoPreviewUrl={videoPreviewUrl}
+                  videoFileName={videoFile.name}
+                  onSeek={(t) => {
+                    setCurrentTimeSec(t);
+                    if (masterAudioRef.current) masterAudioRef.current.currentTime = t;
+                  }}
+                />
+              )}
               {tracks.map((track) => {
                 const anySoloed = tracks.some((t) => t.isSoloed);
                 const isInactive = anySoloed ? !track.isSoloed || track.isMuted : track.isMuted;
@@ -3751,22 +4681,96 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                               </p>
                             )}
 
-                            <div className="flex items-center justify-between text-2xs font-mono gap-1.5">
-                              <span className="truncate text-content-muted">
+                            <div className="flex items-center justify-between text-2xs font-mono gap-1 min-w-0 overflow-hidden">
+                              <span
+                                className={`truncate text-content-muted ${
+                                  (clip.targetDurationSec || clip.fitStretch) && clipWidth < 155
+                                    ? 'hidden'
+                                    : ''
+                                }`}
+                              >
                                 {peaks ? (
                                   <CueTaggedText text={clip.text} />
                                 ) : (
                                   voiceById.get(clip.voiceId)?.name || 'Voice'
                                 )}
                               </span>
-                              <span
-                                className={`inline-flex items-center gap-1 shrink-0 ${
-                                  isSaved
-                                    ? 'text-success'
-                                    : isSynthesizing
-                                    ? 'text-brand'
-                                    : 'text-content-muted'
-                                }`}
+                              <div className="flex items-center gap-1 shrink-0 ml-auto min-w-0">
+                                {clip.fitStretch && Math.abs(clip.fitStretch - 1) > 0.01 && (
+                                  <button
+                                    type="button"
+                                    onPointerDown={(e) => e.stopPropagation()}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      dispatch(
+                                        setClipFitStretch({
+                                          trackId: track.id,
+                                          clipId: clip.id,
+                                          fitStretch: 1.0,
+                                        })
+                                      );
+                                      setTimelineStatus({ text: 'Reset local time-stretch to 1.00x.' });
+                                    }}
+                                    className="px-1 rounded border border-brand/50 bg-brand/10 text-brand hover:bg-brand/20 shrink-0"
+                                    title={
+                                      clip.targetDurationSec
+                                        ? `Local pitch-preserving stretch (${clip.fitStretch.toFixed(2)}x) · target cue ${clip.targetDurationSec.toFixed(1)}s — click to reset`
+                                        : 'Local pitch-preserving stretch active — click to reset to 1.00x'
+                                    }
+                                  >
+                                    {clip.fitStretch.toFixed(1)}x×
+                                  </button>
+                                )}
+                                {clip.targetDurationSec && (() => {
+                                  const baseDur =
+                                    typeof clip.sourceDurationSec === 'number' &&
+                                    clip.sourceDurationSec > 0 &&
+                                    !getClipSourceOffsetSec(clip)
+                                      ? clip.sourceDurationSec
+                                      : previewClip.durationSec * (clip.fitStretch ?? 1);
+                                  const fit = computeLocalStretchFit(
+                                    baseDur,
+                                    clip.targetDurationSec,
+                                    clip.fitStretch ?? 1
+                                  );
+                                  if (fit.status !== 'overrun') return null;
+                                  const hideDeltaOnTinyStretched =
+                                    clipWidth < 115 && Boolean(clip.fitStretch) && !fit.canAutoFit;
+                                  if (hideDeltaOnTinyStretched) return null;
+                                  return (
+                                    <span className="inline-flex items-center gap-1 text-warning">
+                                      <span title={`Exceeds ${clip.targetDurationSec.toFixed(1)}s caption cue`}>
+                                        +{fit.deltaSec.toFixed(1)}s
+                                      </span>
+                                      {fit.canAutoFit && (
+                                        <button
+                                          type="button"
+                                          onPointerDown={(e) => e.stopPropagation()}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleFitClipToCue(track, clip);
+                                          }}
+                                          className="px-1 rounded border border-warning/60 hover:bg-warning/20 text-warning"
+                                          title={
+                                            isSaved
+                                              ? `Stretch locally to ${fit.suggestedStretch.toFixed(2)}x (pitch preserved, no re-synth)`
+                                              : `Adjust speed to ${fit.suggestedStretch.toFixed(2)}x`
+                                          }
+                                        >
+                                          Fit
+                                        </button>
+                                      )}
+                                    </span>
+                                  );
+                                })()}
+                                <span
+                                  className={`inline-flex items-center gap-1 shrink-0 ${
+                                    isSaved
+                                      ? 'text-success'
+                                      : isSynthesizing
+                                      ? 'text-brand'
+                                      : 'text-content-muted'
+                                  }`}
                                 title={
                                   isSynthesizing
                                     ? 'Generating audio now…'
@@ -3784,10 +4788,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                                       : 'bg-content-muted/50'
                                   }`}
                                 />
-                                <span>
+                                <span className={clipWidth < 165 ? 'sr-only' : ''}>
                                   {isSynthesizing ? 'Synthesizing…' : isSaved ? 'Saved' : 'Pending'}
                                 </span>
                               </span>
+                              </div>
                             </div>
                           </div>
                         );
@@ -3796,6 +4801,22 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                   </div>
                 );
               })}
+              {voiceOver.bgmFileName && (
+                <BgmTimelineTrack
+                  consoleWidthPx={CONSOLE_WIDTH_PX}
+                  zoomPxPerSec={zoomPxPerSec}
+                  totalDurationSec={totalDurationSec}
+                  voiceOver={voiceOver}
+                  bgmDurationSec={bgmDurationSec}
+                  bgmPeaks={bgmPeaks}
+                  voiceRanges={activeVoiceRanges}
+                  isActiveNow={(isPlaying || isLiveBgmPreviewing) && !voiceOver.bgmMuted}
+                  isLivePreviewing={isLiveBgmPreviewing}
+                  onToggleLivePreview={() => void handleToggleLiveBgmPreview()}
+                  onUpdateState={(patch) => dispatch(setVoiceOverState(patch))}
+                  onRemoveBgm={() => void handleClearBgm()}
+                />
+              )}
             </div>
           </div>
         </div>
