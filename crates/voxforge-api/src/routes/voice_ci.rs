@@ -57,6 +57,20 @@ pub async fn create_profile(
 ) -> Result<(StatusCode, Json<VoiceProfile>), (StatusCode, Json<ProblemDetails>)> {
     let profile_id = format!("{}:{}", body.engine_id, body.voice_id);
     let created = state.voice_ci_store.get(&profile_id).await.is_none();
+    let _sidecar_lease = if crate::sidecar_supervisor::engine_voice_needs_sidecar(
+        &state.engine_registry,
+        &body.engine_id,
+        &body.voice_id,
+        "",
+    )
+    .await
+    {
+        let lease = crate::sidecar_supervisor::begin_request_lease();
+        let _ = crate::sidecar_supervisor::ensure_ready_for_request().await;
+        Some(lease)
+    } else {
+        None
+    };
 
     let profile = capture_profile(
         &state.voice_ci_store,
@@ -80,6 +94,25 @@ pub async fn compare(
     State(state): State<AppState>,
     Json(body): Json<CompareRequest>,
 ) -> Result<Json<VoiceRegressionReport>, (StatusCode, Json<ProblemDetails>)> {
+    let needs_sidecar = match state.voice_ci_store.get(&body.profile_id).await {
+        Some(profile) => {
+            crate::sidecar_supervisor::engine_voice_needs_sidecar(
+                &state.engine_registry,
+                &profile.engine_id,
+                &profile.voice_id,
+                "",
+            )
+            .await
+        }
+        None => false,
+    };
+    let _sidecar_lease = if needs_sidecar {
+        let lease = crate::sidecar_supervisor::begin_request_lease();
+        let _ = crate::sidecar_supervisor::ensure_ready_for_request().await;
+        Some(lease)
+    } else {
+        None
+    };
     let report = compare_profile(
         &state.voice_ci_store,
         &state.engine_registry,

@@ -223,6 +223,10 @@ pub fn build_api_router() -> Router<AppState> {
             post(system::start_sidecar_handler),
         )
         .route(
+            "/v1/system/sidecar/prewarm",
+            post(system::prewarm_sidecar_handler),
+        )
+        .route(
             "/v1/system/runtimes/install",
             post(system::install_runtime_package_handler),
         )

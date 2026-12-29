@@ -143,7 +143,7 @@ pub struct Qwen3TtsEngine {
     endpoint_url: Option<String>,
     client: reqwest::Client,
     cloned_profiles: Arc<RwLock<HashMap<String, VoiceProfile>>>,
-    sidecar_cache: std::sync::RwLock<Option<(std::time::Instant, Option<String>)>>,
+    sidecar_cache: std::sync::RwLock<Option<(std::time::Instant, u64, Option<String>)>>,
 }
 
 impl Default for Qwen3TtsEngine {
@@ -203,8 +203,11 @@ impl Qwen3TtsEngine {
             }
         }
 
-        let sidecar_cache =
-            std::sync::RwLock::new(Some((std::time::Instant::now(), endpoint_url.clone())));
+        let sidecar_cache = std::sync::RwLock::new(Some((
+            std::time::Instant::now(),
+            sidecar_cache_generation(),
+            endpoint_url.clone(),
+        )));
 
         let sidecar_timeout_secs = std::env::var("VOXFORGE_SIDECAR_TIMEOUT_SECS")
             .ok()
@@ -232,7 +235,11 @@ impl Qwen3TtsEngine {
         let u = url.into();
         self.endpoint_url = Some(u.clone());
         if let Ok(mut guard) = self.sidecar_cache.write() {
-            *guard = Some((std::time::Instant::now(), Some(u)));
+            *guard = Some((
+                std::time::Instant::now(),
+                sidecar_cache_generation(),
+                Some(u),
+            ));
         }
         self
     }
@@ -246,9 +253,12 @@ impl Qwen3TtsEngine {
         }
 
         let now = std::time::Instant::now();
+        let generation = sidecar_cache_generation();
         if let Ok(guard) = self.sidecar_cache.read() {
-            if let Some((checked_at, ref cached_url)) = *guard {
-                if now.duration_since(checked_at) < std::time::Duration::from_secs(10) {
+            if let Some((checked_at, cached_generation, ref cached_url)) = *guard {
+                if cached_generation == generation
+                    && now.duration_since(checked_at) < std::time::Duration::from_secs(10)
+                {
                     return cached_url.clone();
                 }
             }
@@ -257,7 +267,7 @@ impl Qwen3TtsEngine {
         let detected = auto_detected_sidecar_url();
 
         if let Ok(mut guard) = self.sidecar_cache.write() {
-            *guard = Some((now, detected.clone()));
+            *guard = Some((now, generation, detected.clone()));
         }
 
         detected
@@ -2699,6 +2709,22 @@ fn compute_l2_centroid(embeddings: &[Vec<f32>]) -> Vec<f32> {
         }
     }
     centroid
+}
+
+/// Bumped whenever the API's sidecar supervisor starts or stops a managed
+/// sidecar, so engine-side auto-detection caches cannot keep returning a stale
+/// ``None``/dead URL after a lazy start or idle stop.
+static SIDECAR_CACHE_GENERATION: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+fn sidecar_cache_generation() -> u64 {
+    SIDECAR_CACHE_GENERATION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Force every `Qwen3TtsEngine` instance to re-scan local sidecar ports on the
+/// next URL resolution.
+pub fn invalidate_sidecar_detection_cache() {
+    SIDECAR_CACHE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Auto-discover a local neural sidecar on the well-known ports.

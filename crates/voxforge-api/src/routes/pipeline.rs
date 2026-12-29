@@ -87,6 +87,59 @@ pub async fn execute_pipeline(
         _ => None,
     };
 
+    // ASR/cloning nodes and neural TTS voices need the sidecar; hold a lease
+    // for the whole execution so the idle reaper cannot stop it mid-pipeline,
+    // and lazily start it first if it was stopped while idle.
+    let mut voice_candidates: Vec<String> = Vec::new();
+    for node in &payload.pipeline.nodes {
+        if matches!(
+            node.node_type,
+            voxforge_core::models::NodeType::Synthesizer
+                | voxforge_core::models::NodeType::CharacterVoice
+        ) {
+            for key in ["voice", "voice_id"] {
+                if let Some(voice) = node.params.get(key).and_then(|v| v.as_str()) {
+                    voice_candidates.push(voice.to_string());
+                }
+            }
+        }
+        if matches!(
+            node.node_type,
+            voxforge_core::models::NodeType::VoiceAssigner
+        ) {
+            if let Some(voice) = node.params.get("default_voice").and_then(|v| v.as_str()) {
+                voice_candidates.push(voice.to_string());
+            }
+            if let Some(map) = node.params.get("speaker_map").and_then(|v| v.as_object()) {
+                for voice in map.values().filter_map(|v| v.as_str()) {
+                    voice_candidates.push(voice.to_string());
+                }
+            }
+        }
+    }
+    let mut cloned_voice = false;
+    for voice in &voice_candidates {
+        if crate::sidecar_supervisor::voice_name_needs_sidecar(&state.voice_profiles, voice).await {
+            cloned_voice = true;
+            break;
+        }
+    }
+    let needs_sidecar = cloned_voice
+        || payload.pipeline.nodes.iter().any(|node| {
+            matches!(
+                node.node_type,
+                voxforge_core::models::NodeType::AsrTranscriber
+                    | voxforge_core::models::NodeType::VoiceConversion
+            )
+        });
+    let _sidecar_lease = if needs_sidecar {
+        let lease = crate::sidecar_supervisor::begin_request_lease();
+        let _ = crate::sidecar_supervisor::ensure_ready_for_request().await;
+        Some(lease)
+    } else {
+        None
+    };
+
     let exec_started = std::time::Instant::now();
     let output = state
         .pipeline_executor

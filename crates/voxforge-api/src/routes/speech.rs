@@ -793,6 +793,15 @@ pub async fn synthesize_speech(
 
     let (engine, voice) = resolve_engine_and_voice(&state, &payload).await?;
     ensure_engine_runtime_ready(engine.as_ref(), &voice, "/v1/audio/speech").await?;
+    let needs_sidecar_fallback = matches!(
+        voxforge_engine::qwen3::detect_script_lang(&payload.input),
+        "pa" | "or"
+    );
+    let _sidecar_lease =
+        needs_sidecar_fallback.then(crate::sidecar_supervisor::begin_request_lease);
+    if needs_sidecar_fallback {
+        let _ = crate::sidecar_supervisor::ensure_ready_for_request().await;
+    }
     let crossfade_ms = payload.crossfade_ms.unwrap_or(30);
 
     let start = std::time::Instant::now();
@@ -1133,6 +1142,12 @@ async fn synthesize_cloned_profile_chunks(
             )
         })?;
 
+    // Keep the sidecar alive for the whole synthesis and lazily start it when
+    // this profile actually needs neural cloning. The lease is acquired before
+    // ensure so the idle reaper can never stop it between the two steps.
+    let _sidecar_lease = crate::sidecar_supervisor::begin_request_lease();
+    let _ = crate::sidecar_supervisor::ensure_ready_for_request().await;
+
     let effective_lang = payload
         .language
         .as_deref()
@@ -1289,6 +1304,7 @@ pub async fn synthesize_speech_stream(
 ) -> Result<Response, (StatusCode, Json<ProblemDetails>)> {
     validate_speech_request(&payload)?;
     validate_stream_format(payload.response_format, "/v1/audio/speech/stream")?;
+    let mut _stream_sidecar_lease: Option<crate::sidecar_supervisor::SidecarLease> = None;
 
     let (mut rx, synthesis_meta, apply_instruct): (
         mpsc::Receiver<CoreResult<AudioChunk>>,
@@ -1302,6 +1318,14 @@ pub async fn synthesize_speech_stream(
     } else {
         let (engine, voice) = resolve_engine_and_voice(&state, &payload).await?;
         ensure_engine_runtime_ready(engine.as_ref(), &voice, "/v1/audio/speech/stream").await?;
+        let needs_sidecar_fallback = matches!(
+            voxforge_engine::qwen3::detect_script_lang(&payload.input),
+            "pa" | "or"
+        );
+        if needs_sidecar_fallback {
+            _stream_sidecar_lease = Some(crate::sidecar_supervisor::begin_request_lease());
+            let _ = crate::sidecar_supervisor::ensure_ready_for_request().await;
+        }
 
         let rx = if has_paralinguistic_tags(&payload.input) {
             let (tx, rx) = mpsc::channel(16);

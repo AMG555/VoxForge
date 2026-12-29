@@ -1316,6 +1316,21 @@ export const api = {
     return parseJson(res);
   },
 
+  async prewarmSidecar(): Promise<{ status: string; accepted: boolean }> {
+    // Fire-and-forget warm-up for an idle-stopped sidecar. Callers swallow
+    // network errors because the actual synthesis request still lazily starts
+    // the sidecar if this background hint did not reach the server.
+    const res = await request(`${BASE_URL}/v1/system/sidecar/prewarm`, {
+      method: 'POST',
+      headers: getHeaders({ 'Content-Type': 'application/json' }),
+      body: '{}',
+    });
+    if (!res.ok) {
+      throw new Error(await apiError(res, 'Failed prewarming neural sidecar'));
+    }
+    return parseJson(res);
+  },
+
   async installNativeRuntime(
     target: 'piper'
   ): Promise<{ status: string; target: string; python_required: boolean; binary_path: string; message: string }> {

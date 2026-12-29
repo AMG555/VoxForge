@@ -521,6 +521,12 @@ pub(crate) const ROUTE_OPERATIONS: &[RouteOperation] = &[
         "Start the neural sidecar",
     ),
     op(
+        "/v1/system/sidecar/prewarm",
+        POST,
+        "System",
+        "Prewarm the neural sidecar in the background",
+    ),
+    op(
         "/v1/system/runtimes/install",
         POST,
         "System",

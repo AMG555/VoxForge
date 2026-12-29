@@ -65,6 +65,7 @@ import os
 import random
 import re
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -7788,6 +7789,24 @@ class SidecarHandler(BaseHTTPRequestHandler):
             )
             return
         raw = self.rfile.read(length) if length else b"{}"
+        if path == "/shutdown":
+            client_ip = (
+                str(self.client_address[0]) if getattr(self, "client_address", None) else ""
+            )
+            authorized = (
+                client_ip in ("127.0.0.1", "::1", "localhost")
+                and self.headers.get("X-VoxForge-Shutdown") == "1"
+            )
+            if not authorized:
+                self._send_json(403, {"error": "shutdown requires local VoxForge request"})
+                return
+            self._send_json(202, {"status": "shutting_down"})
+            try:
+                self.wfile.flush()
+            except Exception:
+                pass
+            self.server.request_shutdown()
+            return
         try:
             body = json.loads(raw.decode("utf-8"))
         except Exception as exc:
@@ -7929,11 +7948,106 @@ class SidecarHTTPServer(http.server.ThreadingHTTPServer):
     # On Windows, SO_REUSEADDR lets a second live process bind the same port and
     # silently shadow/split requests. Keep POSIX TIME_WAIT reuse elsewhere.
     allow_reuse_address = os.name != "nt"
+    daemon_threads = True
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._shutdown_requested = threading.Event()
+        self._shutdown_started = threading.Lock()
+
+    def request_shutdown(self) -> None:
+        """Ask serve_forever() to stop. Safe from HTTP/signal/watchdog threads."""
+        if not self._shutdown_started.acquire(blocking=False):
+            return
+        self._shutdown_requested.set()
+        threading.Thread(
+            target=self.shutdown, name="sidecar-shutdown", daemon=True
+        ).start()
 
     def server_bind(self) -> None:
         if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
+
+
+def _parent_process_alive(pid: int) -> bool:
+    """Return True while the owning VoxForge process still exists."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return True
+    if pid <= 0:
+        return True
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            open_process = kernel32.OpenProcess
+            open_process.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            open_process.restype = wintypes.HANDLE
+            wait_for_single_object = kernel32.WaitForSingleObject
+            wait_for_single_object.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            wait_for_single_object.restype = wintypes.DWORD
+            close_handle = kernel32.CloseHandle
+            close_handle.argtypes = [wintypes.HANDLE]
+            close_handle.restype = wintypes.BOOL
+
+            handle = open_process(0x00100000 | 0x1000, False, pid)
+            if not handle:
+                # ERROR_ACCESS_DENIED means the process exists but is not ours;
+                # treat it as alive instead of falsely triggering a shutdown.
+                return getattr(ctypes, "get_last_error", lambda: 0)() == 5
+            try:
+                # WAIT_TIMEOUT (258) means the process is still running.
+                return wait_for_single_object(handle, 0) == 0x00000102
+            finally:
+                close_handle(handle)
+        except Exception:
+            return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except Exception:
+        return True
+
+
+def _start_parent_watchdog(parent_pid: int, server: "SidecarHTTPServer") -> None:
+    if parent_pid <= 0:
+        return
+
+    def watch() -> None:
+        while not server._shutdown_requested.wait(2.0):
+            if not _parent_process_alive(parent_pid):
+                log.warning(
+                    "Parent process %d exited; shutting down orphaned sidecar", parent_pid
+                )
+                server.request_shutdown()
+                return
+
+    threading.Thread(
+        target=watch, name="sidecar-parent-watchdog", daemon=True
+    ).start()
+
+
+def _install_shutdown_signals(server: "SidecarHTTPServer") -> None:
+    def handle(signum, _frame):
+        log.info("Received signal %s; shutting down sidecar...", signum)
+        server.request_shutdown()
+
+    for name in ("SIGTERM", "SIGINT"):
+        sig = getattr(signal, name, None)
+        if sig is None:
+            continue
+        try:
+            signal.signal(sig, handle)
+        except Exception:
+            pass
 
 
 def main():
@@ -7948,6 +8062,12 @@ def main():
         type=int,
         default=int(os.environ.get("VOXFORGE_SIDECAR_PORT", 9000)),
     )
+    parser.add_argument(
+        "--parent-pid",
+        type=int,
+        default=int(os.environ.get("VOXFORGE_PARENT_PID", "0") or "0"),
+        help="Owning VoxForge process PID; sidecar exits if that process exits.",
+    )
     args = parser.parse_args()
 
     loaded = load_backend(preferred=args.backend)
@@ -7961,6 +8081,8 @@ def main():
     if loaded and ACTIVE_BACKEND != "pocket" and _is_cloning_capable(ACTIVE_BACKEND):
         _prefetch_malayalam_asr_async()
     server = SidecarHTTPServer(("127.0.0.1", args.port), SidecarHandler)
+    _install_shutdown_signals(server)
+    _start_parent_watchdog(args.parent_pid, server)
     log.info(
         "VoxForge Neural Sidecar listening on http://127.0.0.1:%d (backend=%s, device=%s, ready=%s)",
         args.port,
@@ -7971,8 +8093,10 @@ def main():
     try:
         server.serve_forever()
     except KeyboardInterrupt:
+        server.request_shutdown()
+    finally:
         log.info("Shutting down sidecar...")
-        server.shutdown()
+        server.server_close()
 
 
 if __name__ == "__main__":

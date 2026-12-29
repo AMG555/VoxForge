@@ -399,6 +399,8 @@ pub async fn clone_voice(
     // clip (even when a transcript was supplied), then falls back to transcript
     // text detection, then honestly keeps AUTO. The sidecar also auto-transcribes
     // a missing transcript when it is live.
+    let _sidecar_lease = crate::sidecar_supervisor::begin_request_lease();
+    let _ = crate::sidecar_supervisor::ensure_ready_for_request().await;
     let prep = voxforge_engine::qwen3::prepare_clone_reference(
         body.language.as_str(),
         body.reference_transcript.as_deref(),
@@ -571,6 +573,8 @@ pub async fn refine_voice_profile(
             )
         })?;
 
+    let _sidecar_lease = crate::sidecar_supervisor::begin_request_lease();
+    let _ = crate::sidecar_supervisor::ensure_ready_for_request().await;
     let mut refined = engine
         .refine_voice_embedding(&profile, &body.audio_base64, body.transcript.as_deref())
         .await

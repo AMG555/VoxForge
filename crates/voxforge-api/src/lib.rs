@@ -8,6 +8,7 @@ pub mod metrics;
 pub mod middleware;
 pub mod routes;
 pub mod server;
+pub mod sidecar_supervisor;
 pub mod state;
 
 use axum::http::{header, HeaderName, HeaderValue, Method};

@@ -123,6 +123,7 @@ export const App: React.FC = () => {
   const [isMobileNavOpen, setIsMobileNavOpen] = useState<boolean>(false);
   const autoOpenedWizardRef = useRef<boolean>(false);
   const canvasLeaveGuardRef = useRef<(() => boolean) | null>(null);
+  const lastSidecarPrewarmRef = useRef<number>(0);
   const activeTabRef = useRef<TabId>(activeTab);
   activeTabRef.current = activeTab;
 
@@ -184,6 +185,50 @@ export const App: React.FC = () => {
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
   }, []);
+
+  const requestSidecarPrewarm = useCallback(() => {
+    // Background hint so an idle-stopped neural sidecar starts loading while
+    // the user is already interacting with the app. Throttled to avoid hitting
+    // the server on every keystroke/click; cycle/synthesis requests still
+    // lazily start the sidecar if this hint is skipped or fails.
+    const now = Date.now();
+    if (now - lastSidecarPrewarmRef.current < 15000) return;
+    lastSidecarPrewarmRef.current = now;
+    void api.prewarmSidecar().catch((err) => {
+      console.debug('Sidecar prewarm request failed (non-fatal)', err);
+    });
+  }, []);
+
+  useEffect(() => {
+    requestSidecarPrewarm();
+    const onFocus = () => requestSidecarPrewarm();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') requestSidecarPrewarm();
+    };
+    const onInteraction = () => requestSidecarPrewarm();
+    // While the app is visible, check in below the server's default 5-minute
+    // idle TTL so an active reading/editing session never pays a neural-sidecar
+    // cold start. Hidden tabs stop checking in, letting idle auto-stop reclaim
+    // model memory normally.
+    const keepWarmTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') requestSidecarPrewarm();
+    }, 60000);
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pointerdown', onInteraction, { passive: true, capture: true });
+    window.addEventListener('keydown', onInteraction, { capture: true });
+    return () => {
+      window.clearInterval(keepWarmTimer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pointerdown', onInteraction, { capture: true });
+      window.removeEventListener('keydown', onInteraction, { capture: true });
+    };
+  }, [requestSidecarPrewarm]);
+
+  useEffect(() => {
+    requestSidecarPrewarm();
+  }, [activeTab, requestSidecarPrewarm]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

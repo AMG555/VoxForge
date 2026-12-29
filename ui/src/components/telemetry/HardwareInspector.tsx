@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Cpu,
   Server,
@@ -171,6 +171,14 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
     backend: 'omnivoice';
     port: number;
   } | null>(null);
+  const unmountedRef = useRef(false);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+    };
+  }, []);
 
   const toggleEngineDetails = (engineId: string) => {
     setExpandedEngines((prev) => {
@@ -184,10 +192,12 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
   const refreshRuntimes = async (): Promise<RuntimeStatusResponse | null> => {
     try {
       const data = await api.getRuntimeStatus();
+      if (unmountedRef.current) return data;
       setRuntimes(data);
       setRuntimesError(null);
       return data;
     } catch (err: any) {
+      if (unmountedRef.current) return null;
       setRuntimesError(err?.message || 'Unable to reach VoxForge host runtime status.');
       return null;
     }
@@ -195,6 +205,21 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
 
   useEffect(() => {
     void refreshRuntimes();
+    // Background prewarm/lazy-start can bring an idle-stopped sidecar online
+    // while this page is already open. Poll on a light interval (server caches
+    // the probe) so the Hardware page transitions from stopped/loading to live
+    // without requiring a manual refresh.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshRuntimes();
+    }, 5000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void refreshRuntimes();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, []);
 
   const runStartSidecar = async (
@@ -206,20 +231,45 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
     setActionNotice(null);
     try {
       const res = await api.startSidecar(backend, port, { acknowledgeLicense });
+      if (unmountedRef.current) return;
       setActionNotice({ text: res.message });
-      for (let i = 0; i < 8; i++) {
-        await new Promise((r) => setTimeout(r, 1000));
-        const rt = await refreshRuntimes();
-        const isLive = backend === 'kokoro' ? rt?.kokoro_sidecar.running : rt?.neural_sidecar.running;
-        if (isLive) {
-          setActionNotice({ text: `Sidecar (${backend}) active on :${port}.` });
-          break;
+      if (res.status === 'already_running') {
+        setActionNotice({ text: `Sidecar (${backend}) active on :${port}.` });
+        return;
+      }
+      // Cold OmniVoice/PyTorch loads on CPU can take 25-40s; keep polling so
+      // the Hardware page reflects "Sidecar live" without a manual refresh.
+      for (let attempt = 1; attempt <= 24; attempt++) {
+        await new Promise((r) => setTimeout(r, 2500));
+        if (unmountedRef.current) return;
+        try {
+          const rt = await refreshRuntimes();
+          if (unmountedRef.current) return;
+          const isLive =
+            backend === 'kokoro'
+              ? Boolean(rt?.kokoro_sidecar.running)
+              : Boolean(rt?.neural_sidecar.running && rt?.neural_sidecar.ready);
+          if (isLive) {
+            setActionNotice({ text: `Sidecar (${backend}) active on :${port}.` });
+            return;
+          }
+        } catch {
+          // Ignore transient poll errors while weights load.
         }
       }
+      if (!unmountedRef.current) {
+        setActionNotice({
+          text: `Sidecar (${backend}) is still warming up in the background — refresh in a moment if it is not shown live yet.`,
+        });
+      }
     } catch (err: any) {
-      setActionNotice({ text: err?.message || 'Failed starting sidecar', isError: true });
+      if (!unmountedRef.current) {
+        setActionNotice({ text: err?.message || 'Failed starting sidecar', isError: true });
+      }
     } finally {
-      setBusyAction(null);
+      if (!unmountedRef.current) {
+        setBusyAction(null);
+      }
     }
   };
 
@@ -293,6 +343,9 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
         return { isReady: false, badge: { label: `Sidecar error (${portSuffix})`, dot: 'bg-danger' } };
       }
       if (running) {
+        return { isReady: false, badge: { label: `Loading weights (${portSuffix})`, dot: 'bg-caution' } };
+      }
+      if (runtimes.neural_sidecar.starting) {
         return { isReady: false, badge: { label: `Loading weights (${portSuffix})`, dot: 'bg-caution' } };
       }
       return {
@@ -567,7 +620,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
                             <span>Install native Piper</span>
                           </button>
                         )}
-                        {engineId === 'qwen3-tts' && runtimes && !runtimes.neural_sidecar.running && runtimes.python_packages.omnivoice && (
+                        {engineId === 'qwen3-tts' && runtimes && !runtimes.neural_sidecar.running && !runtimes.neural_sidecar.starting && runtimes.python_packages.omnivoice && (
                           <button
                             type="button"
                             disabled={busyAction !== null}

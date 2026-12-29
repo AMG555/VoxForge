@@ -40,7 +40,6 @@ static UPDATE_PROGRESS: OnceLock<RwLock<UpdateProgress>> = OnceLock::new();
 static UPDATE_APPLY_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static RUNTIME_PACKAGE_INSTALL_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 static NATIVE_PIPER_INSTALL_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
-static SIDECAR_LAUNCH_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 /// Upper bound for the standalone Piper archive. The pinned release is tens of
 /// MB; anything past this is a bad mirror/error payload, not a real binary.
 const MAX_PIPER_ARCHIVE_BYTES: usize = 128 * 1024 * 1024;
@@ -1429,7 +1428,7 @@ fn materialize_embedded_sidecar_to(data_dir: &Path) -> std::io::Result<PathBuf> 
     Ok(target)
 }
 
-fn find_sidecar_script() -> Option<PathBuf> {
+pub(crate) fn find_sidecar_script() -> Option<PathBuf> {
     // Always materialize the sidecar script embedded in this binary first so a
     // stale copy under cwd/exe ancestors or an older AppData runtime never wins
     // over the version that shipped with the running build.
@@ -1761,7 +1760,28 @@ pub(crate) async fn probe_python_packages(python_exe: Option<&str>) -> PythonPac
     status
 }
 
-async fn probe_http_health(url: &str) -> RuntimeEndpointStatus {
+/// Fast package-spec probe for sidecar auto-start eligibility. Unlike
+/// `probe_python_packages`, this skips the multi-second `import torch` CUDA
+/// check; startup only needs to know whether OmniVoice can be imported.
+pub(crate) async fn probe_python_has_omnivoice(python_exe: &str) -> bool {
+    let snippet = concat!(
+        "import importlib.util, json; ",
+        "print(json.dumps({p: importlib.util.find_spec(p) is not None for p in ('torch','omnivoice')}))"
+    );
+    let Some(parsed) = run_python_json_probe(
+        python_exe,
+        snippet,
+        Duration::from_secs(8),
+        "omnivoice_spec",
+    )
+    .await
+    else {
+        return false;
+    };
+    parsed["torch"].as_bool().unwrap_or(false) && parsed["omnivoice"].as_bool().unwrap_or(false)
+}
+
+pub(crate) async fn probe_http_health(url: &str) -> RuntimeEndpointStatus {
     probe_http_health_timeout(url, Duration::from_millis(1500)).await
 }
 
@@ -2166,7 +2186,7 @@ async fn probe_runtime_status() -> RuntimeStatusResponse {
     }
 }
 
-fn embedded_sidecar_hash() -> String {
+pub(crate) fn embedded_sidecar_hash() -> String {
     let mut hash: u64 = 0xcbf29ce484222325;
     for byte in EMBEDDED_NEURAL_SIDECAR_PY.as_bytes() {
         hash ^= u64::from(*byte);
@@ -2219,7 +2239,7 @@ fn find_managed_sidecar_pids_on_port(port: u16) -> Vec<u32> {
         .collect()
 }
 
-fn has_managed_sidecar_on_port(port: u16) -> bool {
+pub(crate) fn has_managed_sidecar_on_port(port: u16) -> bool {
     launch_job_process(port).is_some() || !find_managed_sidecar_pids_on_port(port).is_empty()
 }
 
@@ -2238,7 +2258,7 @@ fn sidecar_job_is_stale(port: u16) -> bool {
     }
 }
 
-fn sidecar_probe_is_stale(probe: &RuntimeEndpointStatus, port: u16) -> bool {
+pub(crate) fn sidecar_probe_is_stale(probe: &RuntimeEndpointStatus, port: u16) -> bool {
     let expected = embedded_sidecar_hash();
     match probe.script_hash.as_deref() {
         Some(live_hash) if live_hash != expected => true,
@@ -2249,12 +2269,59 @@ fn sidecar_probe_is_stale(probe: &RuntimeEndpointStatus, port: u16) -> bool {
     }
 }
 
+/// Ask a managed sidecar to drain and exit through its local `/shutdown`
+/// endpoint. Used before force-killing so in-memory models/VRAM are released
+/// through Python's orderly shutdown path instead of abrupt termination.
+fn request_graceful_sidecar_shutdown(port: u16) -> bool {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(150)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(300)));
+    let request = format!(
+        "POST /shutdown HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-VoxForge-Shutdown: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(request.as_bytes()).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 256];
+    let _ = stream.read(&mut buf);
+    true
+}
+
 /// Terminate a VoxForge-managed sidecar process recorded for `port` AND any
 /// orphaned `neural_sidecar.py --port <port>` processes (e.g. from pre-v0.14.10
 /// builds missing `job.json`, or Windows `uv` trampoline children).
 pub fn stop_managed_sidecar_on_port(port: u16) -> bool {
     let mut stopped_any = false;
     let path = sidecar_job_state_path(port);
+
+    // Graceful drain first: the sidecar handles `/shutdown` in a worker thread
+    // and exits `serve_forever` cleanly. If it does not exit promptly (older
+    // build, hung request, or killed endpoint) fall through to verified kill.
+    let managed_present =
+        launch_job_process(port).is_some() || !find_managed_sidecar_pids_on_port(port).is_empty();
+    if managed_present {
+        let _ = request_graceful_sidecar_shutdown(port);
+        let deadline = Instant::now() + Duration::from_millis(2500);
+        while Instant::now() < deadline {
+            if launch_job_process(port).is_none() {
+                // Give any wrapper/orphan process a brief moment to exit, then
+                // verify below; most launches are a single Python process.
+                std::thread::sleep(Duration::from_millis(100));
+                if find_managed_sidecar_pids_on_port(port).is_empty() {
+                    let _ = std::fs::remove_file(&path);
+                    tracing::info!(port, "Stopped managed neural sidecar gracefully");
+                    return true;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
     if let Ok(raw) = std::fs::read_to_string(&path) {
         if let Ok(v) = serde_json::from_str::<Value>(&raw) {
             if let Some(pid) = v.get("pid").and_then(|x| x.as_u64()).map(|p| p as u32) {
@@ -2268,12 +2335,14 @@ pub fn stop_managed_sidecar_on_port(port: u16) -> bool {
                             .iter()
                             .map(|s| s.to_string_lossy().to_string())
                             .collect();
-                        if process_status_is_live(proc_info.status())
+                        let live = process_status_is_live(proc_info.status());
+                        if live
+                            && !args.is_empty()
+                            && matches_managed_sidecar_cmd(&args)
                             && process_start_time_matches(
                                 recorded_started_at,
                                 proc_info.start_time(),
                             )
-                            && matches_managed_sidecar_cmd(&args)
                         {
                             if proc_info.kill() {
                                 stopped_any = true;
@@ -2289,11 +2358,17 @@ pub fn stop_managed_sidecar_on_port(port: u16) -> bool {
                                 }
                                 tracing::info!(port, pid, "Stopped managed neural sidecar");
                             }
-                        } else {
+                        } else if live && !args.is_empty() {
                             tracing::warn!(
                                 port,
                                 pid,
                                 "Refusing to kill PID from stale sidecar job file; process identity no longer matches"
+                            );
+                        } else {
+                            tracing::debug!(
+                                port,
+                                pid,
+                                "Sidecar job PID already exited; clearing stale job file"
                             );
                         }
                     }
@@ -2343,7 +2418,7 @@ pub fn stop_managed_sidecars() {
     }
 }
 
-fn sidecar_job_state_path(port: u16) -> PathBuf {
+pub(crate) fn sidecar_job_state_path(port: u16) -> PathBuf {
     crate::routes::setup::active_data_dir()
         .join("logs")
         .join(format!("neural_sidecar_{port}.job.json"))
@@ -2378,7 +2453,7 @@ fn process_start_time_matches(recorded_started_at: Option<u64>, actual_start_tim
     }
 }
 
-fn write_job_state_atomic(path: &std::path::Path, state: &Value) -> std::io::Result<()> {
+pub(crate) fn write_job_state_atomic(path: &std::path::Path, state: &Value) -> std::io::Result<()> {
     let payload = serde_json::to_string_pretty(state).map_err(std::io::Error::other)?;
     let tmp = path.with_extension(format!(
         "{}.{}.tmp",
@@ -2438,11 +2513,11 @@ fn launch_job_process_at(path: &std::path::Path) -> Option<(u32, Option<String>)
     }
 }
 
-fn launch_job_process(port: u16) -> Option<(u32, Option<String>)> {
+pub(crate) fn launch_job_process(port: u16) -> Option<(u32, Option<String>)> {
     launch_job_process_at(&sidecar_job_state_path(port))
 }
 
-fn remove_job_state_if_owned(path: &std::path::Path, pid: u32, started_at: Option<u64>) {
+pub(crate) fn remove_job_state_if_owned(path: &std::path::Path, pid: u32, started_at: Option<u64>) {
     let Some(v) = std::fs::read_to_string(path)
         .ok()
         .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
@@ -2464,7 +2539,7 @@ fn remove_job_state_if_owned(path: &std::path::Path, pid: u32, started_at: Optio
 
 /// Reap the launched sidecar when it exits so Unix never leaves a zombie and
 /// the job marker is removed only if it still belongs to this launch.
-fn reap_sidecar_child(
+pub(crate) fn reap_sidecar_child(
     mut child: std::process::Child,
     pid: u32,
     started_at: Option<u64>,
@@ -2549,6 +2624,12 @@ pub async fn maybe_autostart_sidecar() {
         && (!probe.ready || sidecar_probe_is_stale(&probe, port))
         && has_managed_sidecar_on_port(port);
     if probe.running && !should_replace_managed {
+        crate::sidecar_supervisor::supervisor().note_running(
+            port,
+            &url,
+            probe.backend.clone(),
+            probe.ready,
+        );
         if probe.ready {
             tracing::info!(
                 url = %url,
@@ -2573,8 +2654,7 @@ pub async fn maybe_autostart_sidecar() {
     let Some(py) = resolution.executable else {
         return;
     };
-    let packages = probe_python_packages(Some(&py)).await;
-    if !packages.omnivoice {
+    if !probe_python_has_omnivoice(&py).await {
         tracing::info!(
             "Skipping sidecar auto-start: Full Cloning profile is selected but OmniVoice is not installed in the managed Python environment"
         );
@@ -2582,6 +2662,7 @@ pub async fn maybe_autostart_sidecar() {
     }
     let autostart_payload = serde_json::json!({
         "backend": "omnivoice",
+        "port": port,
         "acknowledge_license": true,
         "restart": should_replace_managed
     })
@@ -2592,6 +2673,56 @@ pub async fn maybe_autostart_sidecar() {
             tracing::warn!(detail = %err.detail, "Neural sidecar auto-start failed")
         }
     }
+}
+
+/// Remember the user's explicit OmniVoice license acknowledgment from the
+/// runtime start confirmation so background auto-start remains allowed.
+fn record_omnivoice_license_acknowledgment_in(data_dir: &Path) -> Result<bool, String> {
+    let mut cfg = crate::routes::setup::load_desktop_config_from(data_dir);
+    if cfg.omnivoice_license_acknowledged {
+        return Ok(false);
+    }
+    if !cfg
+        .runtime_profile
+        .trim()
+        .eq_ignore_ascii_case("full_cloning")
+    {
+        return Ok(false);
+    }
+    cfg.omnivoice_license_acknowledged = true;
+    crate::routes::setup::save_desktop_config_to(data_dir, &cfg)?;
+    Ok(true)
+}
+
+fn record_omnivoice_license_acknowledgment() {
+    match record_omnivoice_license_acknowledgment_in(&crate::routes::setup::active_data_dir()) {
+        Ok(true) => {
+            tracing::info!("Recorded explicit OmniVoice license acknowledgment in desktop config")
+        }
+        Ok(false) => {}
+        Err(err) => tracing::warn!(
+            error = %err,
+            "Failed saving OmniVoice license acknowledgment to desktop config"
+        ),
+    }
+}
+
+/// POST /v1/system/sidecar/prewarm — best-effort background warm-up for an
+/// idle-stopped sidecar. Triggered by UI focus/interaction. Never blocks and
+/// honors VOXFORGE_AUTOSTART_SIDECAR plus the saved runtime/consent config.
+pub async fn prewarm_sidecar_handler() -> Json<Value> {
+    let status = crate::sidecar_supervisor::supervisor().prewarm_async();
+    if matches!(status, "warming" | "starting" | "ready") {
+        // The background warm-up may have just spawned or stopped the process;
+        // drop cached host telemetry so a page opened at the same moment sees
+        // "starting"/live instead of a stale stopped snapshot.
+        invalidate_runtime_status_cache().await;
+    }
+    tracing::debug!(status, "Neural sidecar prewarm request");
+    Json(json!({
+        "status": status,
+        "accepted": matches!(status, "warming" | "starting" | "ready"),
+    }))
 }
 
 /// POST /v1/system/sidecar/start — start the local Python neural sidecar in the background.
@@ -2639,15 +2770,20 @@ pub async fn start_sidecar_handler(
                 "/v1/system/sidecar/start",
             ));
         }
+        // Persist an explicit OmniVoice acknowledgment made from the runtime
+        // start dialog so background prewarm/lazy starts stay authorized after
+        // the sidecar later idles out or the app restarts.
+        if backend == "omnivoice" {
+            record_omnivoice_license_acknowledgment();
+        }
     }
 
-    // Serialize launch/restart: check-then-spawn across await points otherwise
-    // races and can start two sidecars on the same port, sharing one job marker
-    // and log file.
-    let launch_lock = SIDECAR_LAUNCH_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
-    let _launch_guard = match launch_lock.try_lock() {
-        Ok(guard) => guard,
-        Err(_) => {
+    // Serialize launch/restart with the supervisor's transition lock: lazy
+    // request starts and manual UI starts must never race on the same port.
+    let supervisor = crate::sidecar_supervisor::supervisor();
+    let _launch_guard = match supervisor.try_begin_control() {
+        Some(guard) => guard,
+        None => {
             return Err((
                 StatusCode::CONFLICT,
                 Json(ProblemDetails {
@@ -2666,10 +2802,17 @@ pub async fn start_sidecar_handler(
     let target_url = format!("http://127.0.0.1:{port}");
     if req.restart.unwrap_or(false) {
         let _ = stop_managed_sidecar_on_port(port);
+        supervisor.note_stopped(port);
         invalidate_runtime_status_cache().await;
     }
     let existing = probe_http_health(&target_url).await;
     if existing.running {
+        supervisor.note_running(
+            port,
+            &target_url,
+            existing.backend.clone().or(Some(backend.clone())),
+            existing.ready,
+        );
         invalidate_runtime_status_cache().await;
         return Ok(Json(json!({
             "status": "already_running",
@@ -2704,6 +2847,7 @@ pub async fn start_sidecar_handler(
     // A process launched earlier may still be loading weights before binding
     // its port. Never spawn a second copy on the same port.
     if let Some((pid, log_path)) = launch_job_process(port) {
+        supervisor.note_starting(port, &target_url, Some(backend.clone()), log_path.clone());
         invalidate_runtime_status_cache().await;
         return Ok(Json(json!({
             "status": "already_starting",
@@ -2817,6 +2961,7 @@ pub async fn start_sidecar_handler(
     if backend != "auto" {
         cmd.arg("--backend").arg(&backend);
     }
+    cmd.arg("--parent-pid").arg(std::process::id().to_string());
     cmd.stdout(std::process::Stdio::from(log_file_out))
         .stderr(std::process::Stdio::from(log_file_err));
     #[cfg(windows)]
@@ -2839,6 +2984,7 @@ pub async fn start_sidecar_handler(
     })?;
 
     let pid = child.id();
+    supervisor.note_starting(port, &target_url, Some(backend.clone()), None);
     let job_path = sidecar_job_state_path(port);
     if let Some(parent) = job_path.parent() {
         if let Err(e) = std::fs::create_dir_all(parent) {
@@ -2856,7 +3002,8 @@ pub async fn start_sidecar_handler(
         "url": target_url,
         "script_hash": embedded_sidecar_hash(),
         "log_path": log_path.to_string_lossy(),
-        "started_at": started_at
+        "started_at": started_at,
+        "parent_pid": std::process::id()
     });
     if let Err(e) = write_job_state_atomic(&job_path, &job_state) {
         tracing::warn!(error = %e, path = %job_path.display(), "Failed to persist sidecar launch state");
@@ -2874,6 +3021,7 @@ pub async fn start_sidecar_handler(
                 .await
                 .unwrap_or_default();
             remove_job_state_if_owned(&job_path, pid, Some(started_at));
+            supervisor.note_stopped(port);
             return Err((
                 StatusCode::FAILED_DEPENDENCY,
                 Json(ProblemDetails {
@@ -2900,6 +3048,16 @@ pub async fn start_sidecar_handler(
         }
     }
     let is_up = health.running;
+    supervisor.note_running(
+        port,
+        &target_url,
+        if health.ready && health.backend.is_some() {
+            health.backend.clone()
+        } else {
+            Some(backend.clone())
+        },
+        health.ready,
+    );
     // The returned sidecar/health state feeds both probes, so drop the cached
     // host inspection; a fresh GET should reflect what was just started/stopped.
     invalidate_runtime_status_cache().await;
@@ -4768,6 +4926,43 @@ f82d8e7479d0c4d0a55eb522abc4eed38bdc926a6f56c1f46c37ae59e3f79f0f  voxforge-windo
         assert_eq!(parsed["pid"], 2);
         assert_eq!(parsed["started_at"], 20);
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn test_record_omnivoice_license_acknowledgment_persists_for_full_cloning() {
+        let tmp = std::env::temp_dir().join(format!(
+            "voxforge_license_ack_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let mut cfg = crate::routes::setup::DesktopConfig {
+            setup_completed: true,
+            runtime_profile: "full_cloning".to_string(),
+            runtime_dir: tmp.join("runtime").to_string_lossy().to_string(),
+            custom_python: None,
+            remote_server_url: None,
+            telemetry_opt_in: false,
+            omnivoice_license_acknowledged: false,
+        };
+        crate::routes::setup::save_desktop_config_to(&tmp, &cfg).unwrap();
+
+        assert!(record_omnivoice_license_acknowledgment_in(&tmp).unwrap());
+        let reloaded = crate::routes::setup::load_desktop_config_from(&tmp);
+        assert!(reloaded.omnivoice_license_acknowledged);
+        assert_eq!(reloaded.runtime_profile, "full_cloning");
+        assert_eq!(reloaded.runtime_dir, cfg.runtime_dir);
+        // A second call is idempotent and does not rewrite unnecessarily.
+        assert!(!record_omnivoice_license_acknowledgment_in(&tmp).unwrap());
+
+        // Non-full_cloning configs keep their flag untouched.
+        cfg.runtime_profile = "rust_core".to_string();
+        cfg.omnivoice_license_acknowledged = false;
+        crate::routes::setup::save_desktop_config_to(&tmp, &cfg).unwrap();
+        assert!(!record_omnivoice_license_acknowledgment_in(&tmp).unwrap());
+        let reloaded = crate::routes::setup::load_desktop_config_from(&tmp);
+        assert!(!reloaded.omnivoice_license_acknowledged);
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

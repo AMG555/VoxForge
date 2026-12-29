@@ -53,6 +53,14 @@ pub async fn run_ab_test(
         return Err((StatusCode::BAD_REQUEST, Json(err)));
     }
 
+    let _sidecar_lease = if scenario_needs_sidecar(&state, &scenario).await {
+        let lease = crate::sidecar_supervisor::begin_request_lease();
+        let _ = crate::sidecar_supervisor::ensure_ready_for_request().await;
+        Some(lease)
+    } else {
+        None
+    };
+
     let runner = AbTestRunner::new(state.engine_registry.clone());
     let include_audio = query.include_audio.unwrap_or(false);
 
@@ -79,6 +87,25 @@ pub async fn run_ab_test(
     };
 
     Ok(Json(response))
+}
+
+async fn scenario_needs_sidecar(state: &AppState, scenario: &AbTestScenario) -> bool {
+    for voice in [&scenario.variant_a.voice_id, &scenario.variant_b.voice_id] {
+        let Ok((engine, _)) = state.engine_registry.resolve_voice(voice).await else {
+            continue;
+        };
+        if crate::sidecar_supervisor::engine_voice_needs_sidecar(
+            &state.engine_registry,
+            engine.id(),
+            voice,
+            &scenario.text,
+        )
+        .await
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn map_ab_test_error(e: voxforge_core::error::VoxForgeError) -> (StatusCode, Json<ProblemDetails>) {

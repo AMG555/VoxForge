@@ -710,6 +710,8 @@ pub(crate) async fn synthesize_script_line(
         };
 
         if let Some(eng) = target_engine {
+            let _sidecar_lease = crate::sidecar_supervisor::begin_request_lease();
+            let _ = crate::sidecar_supervisor::ensure_ready_for_request().await;
             let eff_lang = line
                 .language
                 .map(str::trim)
@@ -841,6 +843,15 @@ async fn synthesize_via_registry(
                 }),
             )
         })?;
+    let needs_sidecar_fallback = matches!(
+        voxforge_engine::qwen3::detect_script_lang(text),
+        "pa" | "or"
+    );
+    let _sidecar_lease =
+        needs_sidecar_fallback.then(crate::sidecar_supervisor::begin_request_lease);
+    if needs_sidecar_fallback {
+        let _ = crate::sidecar_supervisor::ensure_ready_for_request().await;
+    }
 
     let eff_lang = language
         .map(str::trim)

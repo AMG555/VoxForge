@@ -67,7 +67,9 @@ impl StartedServer {
     /// Trigger graceful shutdown and wait for the server task to exit.
     pub async fn shutdown(mut self) -> Result<(), String> {
         self.signal_shutdown();
-        self.wait().await
+        let result = self.wait().await;
+        crate::sidecar_supervisor::supervisor().shutdown().await;
+        result
     }
 
     /// Wait for the running server task to finish.
@@ -230,6 +232,8 @@ pub async fn start_embedded_server(config: EmbeddedServerConfig) -> Result<Start
         }
     };
     let state = AppState::new(registry, store, hardware, config.api_key.clone());
+    // Ensure the supervisor/reaper exists for the whole server lifetime.
+    let _ = crate::sidecar_supervisor::supervisor();
     let app = create_app(state);
 
     let listener = bind_listener(&config.host, config.port, config.allow_port_fallback).await?;

@@ -230,7 +230,8 @@ fn main() {
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
-            voxforge_api::routes::system::stop_managed_sidecars();
+            // Stop accepting requests first so the supervisor can drain
+            // in-flight sidecar requests before releasing model memory.
             if let Some(state) = app_handle.try_state::<DesktopState>() {
                 if let Ok(mut guard) = state.server.lock() {
                     if let Some(mut srv) = guard.take() {
@@ -238,6 +239,7 @@ fn main() {
                     }
                 }
             }
+            voxforge_api::sidecar_supervisor::supervisor().shutdown_blocking();
         }
     });
 }

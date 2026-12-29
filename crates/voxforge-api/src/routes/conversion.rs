@@ -247,6 +247,10 @@ pub async fn speech_to_speech(
     // from the audio. The neural sidecar is only used when no explicit
     // non-Whisper ASR engine was requested, so `asr_model` is honored.
     let source_duration_sec = pcm_samples.len() as f64 / sample_rate.max(1) as f64;
+    // Speech conversion may use the sidecar for ASR and/or cloning; hold one
+    // lease for the whole request and lazily start it if it is not warm.
+    let _sidecar_lease = crate::sidecar_supervisor::begin_request_lease();
+    let _ = crate::sidecar_supervisor::ensure_ready_for_request().await;
     let mut detected_language: Option<String> = None;
     let mut detected_probability: Option<f32> = None;
     let sidecar_eligible =
