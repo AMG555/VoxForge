@@ -266,10 +266,10 @@ pub(super) fn wait_for_pid_exit(pid: u32, max_wait: Duration) {
     extern "C" {
         fn kill(pid: i32, sig: i32) -> i32;
     }
-    let deadline = Instant::now() + max_wait;
+    let deadline = std::time::Instant::now() + max_wait;
     #[cfg(unix)]
     if let Ok(raw_pid) = i32::try_from(pid) {
-        while Instant::now() < deadline {
+        while std::time::Instant::now() < deadline {
             // SAFETY: signal 0 queries process existence without delivering any signal.
             let res = unsafe { kill(raw_pid, 0) };
             if res != 0 && std::io::Error::last_os_error().raw_os_error() != Some(1) {
