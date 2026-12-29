@@ -358,6 +358,7 @@ export const api = {
         model:
           options.model ||
           (options.voice.startsWith('qwen3') ||
+          options.voice.startsWith('studio-') ||
           options.voice.startsWith('cloned-') ||
           options.voice.startsWith('designed-') ||
           options.voice.startsWith('persona-') ||

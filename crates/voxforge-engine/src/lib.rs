@@ -15,12 +15,16 @@ pub mod persona;
 pub mod piper;
 pub mod profile_store;
 pub mod pronunciation;
-pub mod qwen3;
 pub mod registry;
 pub mod router;
+pub mod studio_engine;
 pub mod traits;
 pub mod voice_design;
 pub mod vram_budget;
+
+/// Backward-compatibility module alias for [`studio_engine`].
+/// Prefer `voxforge_engine::studio_engine` in new code.
+pub use studio_engine as qwen3;
 
 pub use ab_test::{AbTestComparison, AbTestRunner, AbTestScenario, VariantResult};
 pub use cache::AudioCache;
@@ -32,9 +36,9 @@ pub use persona::{PersonaBundle, PersonaBundleError};
 pub use piper::PiperTtsEngine;
 pub use profile_store::VoiceProfileStore;
 pub use pronunciation::{PronunciationLexicon, PronunciationRule, SsmlLite, SsmlSegment};
-pub use qwen3::Qwen3TtsEngine;
 pub use registry::EngineRegistry;
 pub use router::OpenAiRouterEngine;
+pub use studio_engine::{Qwen3TtsEngine, StudioVoiceEngine};
 pub use traits::{ClonedSynthesisMeta, EngineCapabilities, SynthesisRequest, TtsEngine};
 pub use voice_design::{ArchetypeBank, VoiceDesignRequest};
 pub use vram_budget::{ModelMemoryFootprint, VramBudgetConfig, VramBudgetManager};

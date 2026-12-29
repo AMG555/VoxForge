@@ -63,7 +63,13 @@ impl EngineRegistry {
 
     pub async fn get(&self, engine_id: &str) -> Option<Arc<dyn TtsEngine>> {
         let lock = self.engines.read().await;
-        lock.get(engine_id).cloned()
+        lock.get(engine_id).cloned().or_else(|| {
+            if engine_id == "studio-engine" {
+                lock.get("qwen3-tts").cloned()
+            } else {
+                None
+            }
+        })
     }
 
     pub async fn list_engines(&self) -> Vec<String> {
@@ -103,13 +109,16 @@ impl EngineRegistry {
         // "alloy") must NOT be silently accepted as a custom voice, or the
         // caller gets a different speaker back with no error.
         if voice_id.starts_with("cloned-")
+            || voice_id.starts_with("studio-cloned-")
+            || voice_id.starts_with("studio-blended-")
             || voice_id.starts_with("qwen3-cloned-")
             || voice_id.starts_with("designed-")
             || voice_id.starts_with("persona-")
             || voice_id.starts_with("custom-")
         {
             if let Some(engine) = lock
-                .get("qwen3-tts")
+                .get("studio-engine")
+                .or_else(|| lock.get("qwen3-tts"))
                 .or_else(|| lock.get("edge-tts"))
                 .or_else(|| lock.values().next())
                 .cloned()

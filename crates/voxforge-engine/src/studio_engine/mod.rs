@@ -153,7 +153,7 @@ fn effective_cloned_instruct(profile: &VoiceProfile, explicit: Option<&str>) -> 
 /// Neural reference cloning is provided by the optional Python sidecar; when no
 /// cloning-capable sidecar is ready, only the explicit `allow_tone_match`
 /// opt-in selects the non-neural Edge-TTS + DSP Tone Match path.
-pub struct Qwen3TtsEngine {
+pub struct StudioVoiceEngine {
     sample_rate: u32,
     clone_count: AtomicUsize,
     endpoint_url: Option<String>,
@@ -162,13 +162,18 @@ pub struct Qwen3TtsEngine {
     sidecar_cache: std::sync::RwLock<Option<(std::time::Instant, u64, Option<String>)>>,
 }
 
-impl Default for Qwen3TtsEngine {
+/// Backward-compatibility type alias for [`StudioVoiceEngine`].
+/// Prefer `StudioVoiceEngine` in new code; legacy ID `"qwen3-tts"` stays
+/// registered for saved profiles and existing API clients.
+pub type Qwen3TtsEngine = StudioVoiceEngine;
+
+impl Default for StudioVoiceEngine {
     fn default() -> Self {
         Self::new(24000)
     }
 }
 
-impl Qwen3TtsEngine {
+impl StudioVoiceEngine {
     pub fn new(sample_rate: u32) -> Self {
         let endpoint_url = match explicit_sidecar_config() {
             Some(url) => url,
@@ -742,7 +747,7 @@ fn compute_spectral_timbre_deltas(ref_pcm: &[i16], synth_pcm: &[i16]) -> (f32, f
 }
 
 #[async_trait]
-impl TtsEngine for Qwen3TtsEngine {
+impl TtsEngine for StudioVoiceEngine {
     fn id(&self) -> &'static str {
         "qwen3-tts"
     }
@@ -896,7 +901,8 @@ impl TtsEngine for Qwen3TtsEngine {
 
         // Fail closed for missing custom/cloned profile IDs so callers never silently
         // receive Microsoft Edge-TTS base synthesis under an unknown voice ID.
-        if request.voice_id.starts_with("qwen3-cloned-")
+        if request.voice_id.starts_with("studio-cloned-")
+            || request.voice_id.starts_with("qwen3-cloned-")
             || request.voice_id.starts_with("cloned-")
             || request.voice_id.starts_with("designed-")
             || request.voice_id.starts_with("persona-")
@@ -1268,7 +1274,7 @@ impl TtsEngine for Qwen3TtsEngine {
         let sample_count = all_embeddings.len() as u32;
 
         self.clone_count.fetch_add(1, Ordering::SeqCst);
-        let profile_id = format!("qwen3-cloned-{}", Uuid::new_v4());
+        let profile_id = format!("studio-cloned-{}", Uuid::new_v4());
 
         let mut metadata = HashMap::new();
         metadata.extend(request.metadata.clone());
@@ -1608,7 +1614,7 @@ impl TtsEngine for Qwen3TtsEngine {
     }
 }
 
-impl Qwen3TtsEngine {
+impl StudioVoiceEngine {
     async fn synthesize_cloned_hq_inner(
         &self,
         request: &ClonedSynthesisRequest,
