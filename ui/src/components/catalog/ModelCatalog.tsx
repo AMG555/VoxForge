@@ -20,7 +20,6 @@ import {
   Cloud,
   HardDrive,
   Mic,
-  ArrowRight,
 } from 'lucide-react';
 import { CatalogItem, HardwareProfile, InstallProgress, LicenseRisk, MaxSetupPlan, RuntimeStatusResponse } from '../../types';
 import { ScreenHeader } from '../common/ScreenHeader';
@@ -807,16 +806,6 @@ export const ModelCatalog: React.FC = () => {
         <ScreenHeader
           title="Voices & features"
           description="Pick what you want to use — no technical setup required."
-          actions={
-            <button
-              type="button"
-              onClick={() => dispatch(setUiMode('studio'))}
-              className="vf-btn"
-            >
-              <span>Browse all models</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          }
         />
 
         <div className="max-w-[920px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-32 space-y-4">
@@ -891,13 +880,13 @@ export const ModelCatalog: React.FC = () => {
           </div>
 
           <div className="p-3.5 rounded-lg bg-well border border-line flex flex-wrap items-center justify-between gap-3 text-xs text-content-secondary">
-            <span>Want individual models, license details, or disk sizes? Switch to Studio mode anytime.</span>
+            <span>Want individual models, license details, or disk sizes? Switch to Pro mode anytime.</span>
             <button
               type="button"
               onClick={() => dispatch(setUiMode('studio'))}
               className="vf-btn h-7 px-3 text-2xs shrink-0"
             >
-              Open Studio catalog
+              Switch to Pro mode
             </button>
           </div>
         </div>
@@ -996,8 +985,15 @@ export const ModelCatalog: React.FC = () => {
                 <div className="flex items-center gap-2 min-w-0">
                   <Terminal className="w-3.5 h-3.5 text-content-muted shrink-0" />
                   <span className="truncate">Local runtimes</span>
-                  <span className="text-2xs font-normal font-mono text-content-muted truncate hidden sm:inline">
-                    {runtimes.python_executable || 'Python not detected'}
+                  <span
+                    className="text-2xs font-normal font-mono text-content-muted truncate hidden sm:inline"
+                    title={runtimes.python_executable || undefined}
+                  >
+                    {!runtimes.python_executable
+                      ? 'Python not detected'
+                      : /voxforge[\\/]runtime/i.test(runtimes.python_executable)
+                      ? 'Managed Python'
+                      : 'System Python'}
                   </span>
                 </div>
                 <span className="text-2xs font-normal font-mono vf-tnum text-content-muted shrink-0">

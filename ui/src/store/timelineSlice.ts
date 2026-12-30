@@ -14,6 +14,14 @@ import {
   type TimelineTrackData,
   type TimelineVoiceOverSettings,
 } from '../services/timelineStorage.ts';
+import {
+  MAX_ZOOM_PX_PER_SEC,
+  MIN_ZOOM_PX_PER_SEC,
+  clampClipFadeSec,
+  clampClipGainDb,
+  type TimelineMarkerData,
+  type TimelineSnapMode,
+} from '../services/timelineDaw.ts';
 
 export type VoiceOverState = TimelineVoiceOverSettings;
 
@@ -21,6 +29,11 @@ export interface TimelineState extends TimelineProjectSnapshot {
   hydrated: boolean;
   isMasterDirty: boolean;
   selectedClipId: string | null;
+  markers: TimelineMarkerData[];
+  snapMode: TimelineSnapMode;
+  loopEnabled: boolean;
+  loopInSec: number | null;
+  loopOutSec: number | null;
   voiceOver: VoiceOverState;
   historyPast: TimelineProjectSnapshot[];
   historyFuture: TimelineProjectSnapshot[];
@@ -38,6 +51,11 @@ const initialState: TimelineState = {
   gapSec: 0.35,
   activeTrackId: '',
   tracks: [],
+  markers: [],
+  snapMode: 0.1,
+  loopEnabled: false,
+  loopInSec: null,
+  loopOutSec: null,
   hydrated: false,
   isMasterDirty: true,
   selectedClipId: null,
@@ -54,6 +72,7 @@ function projectSnapshot(state: TimelineState): TimelineProjectSnapshot {
     autoSequence: state.autoSequence,
     gapSec: state.gapSec,
     activeTrackId: state.activeTrackId,
+    markers: state.markers.map((m) => ({ ...m })),
     tracks: state.tracks.map((track) => ({
       ...track,
       clips: track.clips.map((clip) => ({ ...clip })),
@@ -74,6 +93,9 @@ function applySnapshot(state: TimelineState, snapshot: TimelineProjectSnapshot) 
   state.zoomPxPerSec = snapshot.zoomPxPerSec;
   state.autoSequence = snapshot.autoSequence;
   state.gapSec = snapshot.gapSec;
+  state.markers = Array.isArray(snapshot.markers)
+    ? snapshot.markers.map((m) => ({ ...m }))
+    : [];
   state.tracks = snapshot.tracks.map((track) => ({
     ...track,
     clips: track.clips.map((clip) => ({ ...clip })),
@@ -106,6 +128,7 @@ const timelineSlice = createSlice({
       state.autoSequence = p.autoSequence;
       state.gapSec = p.gapSec;
       state.tracks = tracks;
+      state.markers = Array.isArray(p.markers) ? p.markers.map((m) => ({ ...m })) : [];
       state.activeTrackId =
         p.activeTrackId && state.tracks.some((t) => t.id === p.activeTrackId)
           ? p.activeTrackId
@@ -123,7 +146,108 @@ const timelineSlice = createSlice({
       state.projectName = action.payload.slice(0, 80);
     },
     setZoomPxPerSec(state, action: PayloadAction<number>) {
-      state.zoomPxPerSec = Math.max(25, Math.min(90, Math.round(action.payload)));
+      state.zoomPxPerSec = Math.max(
+        MIN_ZOOM_PX_PER_SEC,
+        Math.min(MAX_ZOOM_PX_PER_SEC, Math.round(action.payload))
+      );
+    },
+    setSnapMode(state, action: PayloadAction<TimelineSnapMode>) {
+      state.snapMode = action.payload;
+    },
+    setLoopRange(
+      state,
+      action: PayloadAction<{
+        loopInSec?: number | null;
+        loopOutSec?: number | null;
+        loopEnabled?: boolean;
+      }>
+    ) {
+      if (action.payload.loopInSec !== undefined) {
+        state.loopInSec =
+          action.payload.loopInSec === null
+            ? null
+            : Math.max(0, Math.round(action.payload.loopInSec * 20) / 20);
+      }
+      if (action.payload.loopOutSec !== undefined) {
+        state.loopOutSec =
+          action.payload.loopOutSec === null
+            ? null
+            : Math.max(0, Math.round(action.payload.loopOutSec * 20) / 20);
+      }
+      if (
+        state.loopInSec !== null &&
+        state.loopOutSec !== null &&
+        state.loopOutSec <= state.loopInSec + 0.1
+      ) {
+        state.loopOutSec = Math.round((state.loopInSec + 1.0) * 20) / 20;
+      }
+      if (action.payload.loopEnabled !== undefined) {
+        state.loopEnabled = action.payload.loopEnabled;
+      }
+    },
+    addMarker(state, action: PayloadAction<TimelineMarkerData>) {
+      pushHistory(state);
+      state.markers.push({
+        id: action.payload.id,
+        timeSec: Math.round(Math.max(0, action.payload.timeSec) * 100) / 100,
+        label: action.payload.label.trim().slice(0, 80) || 'Marker',
+        ...(action.payload.color ? { color: action.payload.color } : {}),
+      });
+      state.markers.sort((a, b) => a.timeSec - b.timeSec);
+    },
+    updateMarker(
+      state,
+      action: PayloadAction<{ id: string; label?: string; timeSec?: number; color?: string }>
+    ) {
+      const marker = state.markers.find((m) => m.id === action.payload.id);
+      if (!marker) return;
+      pushHistory(state);
+      if (action.payload.label !== undefined) {
+        marker.label = action.payload.label.trim().slice(0, 80) || 'Marker';
+      }
+      if (action.payload.timeSec !== undefined) {
+        marker.timeSec = Math.round(Math.max(0, action.payload.timeSec) * 100) / 100;
+      }
+      if (action.payload.color !== undefined) {
+        marker.color = action.payload.color;
+      }
+      state.markers.sort((a, b) => a.timeSec - b.timeSec);
+    },
+    deleteMarker(state, action: PayloadAction<string>) {
+      if (!state.markers.some((m) => m.id === action.payload)) return;
+      pushHistory(state);
+      state.markers = state.markers.filter((m) => m.id !== action.payload);
+    },
+    setClipMixProps(
+      state,
+      action: PayloadAction<{
+        trackId: string;
+        clipId: string;
+        gainDb?: number;
+        fadeInSec?: number;
+        fadeOutSec?: number;
+      }>
+    ) {
+      const track = state.tracks.find((t) => t.id === action.payload.trackId);
+      const clip = track?.clips.find((c) => c.id === action.payload.clipId);
+      if (!track || !clip || track.isLocked) return;
+      pushHistory(state);
+      if (action.payload.gainDb !== undefined) {
+        const g = clampClipGainDb(action.payload.gainDb);
+        if (g === 0) delete clip.gainDb;
+        else clip.gainDb = g;
+      }
+      if (action.payload.fadeInSec !== undefined) {
+        const fi = clampClipFadeSec(action.payload.fadeInSec, clip.durationSec);
+        if (fi <= 0) delete clip.fadeInSec;
+        else clip.fadeInSec = fi;
+      }
+      if (action.payload.fadeOutSec !== undefined) {
+        const fo = clampClipFadeSec(action.payload.fadeOutSec, clip.durationSec);
+        if (fo <= 0) delete clip.fadeOutSec;
+        else clip.fadeOutSec = fo;
+      }
+      state.isMasterDirty = true;
     },
     setAutoSequence(state, action: PayloadAction<boolean>) {
       state.autoSequence = action.payload;
@@ -164,7 +288,7 @@ const timelineSlice = createSlice({
     ) {
       const track = state.tracks.find((t) => t.id === action.payload.trackId);
       const clip = track?.clips.find((c) => c.id === action.payload.clipId);
-      if (!clip) return;
+      if (!track || track.isLocked || !clip) return;
       const nextStretch =
         Math.round(Math.max(0.75, Math.min(1.6, action.payload.fitStretch)) * 100) / 100;
       const baseDur =
@@ -264,6 +388,7 @@ const timelineSlice = createSlice({
       const targetTrack = movedTrack
         ? state.tracks.find((t) => t.id === toTrackId) || fromTrack
         : fromTrack;
+      if (fromTrack.isLocked || targetTrack.isLocked) return;
 
       const textChanged = text !== undefined && text !== clip.text;
       const speedChanged = speed !== undefined && Math.abs(speed - (clip.speed ?? 1.0)) > 1e-3;
@@ -312,12 +437,49 @@ const timelineSlice = createSlice({
     ) {
       const track = state.tracks.find((t) => t.id === action.payload.trackId);
       const clip = track?.clips.find((c) => c.id === action.payload.clipId);
-      if (!clip) return;
+      if (!track || !clip || track.isLocked) return;
       // Record a single undo step when a clip first becomes manually pinned;
       // subsequent pointermove updates during the same drag stay coalesced.
       if (!clip.pinnedStart) pushHistory(state);
-      clip.startSec = Math.max(0, Math.round(action.payload.startSec * 10) / 10);
+      clip.startSec = Math.max(0, Math.round(action.payload.startSec * 100) / 100);
       clip.pinnedStart = true;
+      state.isMasterDirty = true;
+    },
+    moveClipToTrack(
+      state,
+      action: PayloadAction<{
+        fromTrackId: string;
+        toTrackId: string;
+        clipId: string;
+        startSec: number;
+      }>
+    ) {
+      const fromTrack = state.tracks.find((t) => t.id === action.payload.fromTrackId);
+      const toTrack = state.tracks.find((t) => t.id === action.payload.toTrackId);
+      if (!fromTrack || !toTrack || fromTrack.isLocked || toTrack.isLocked) return;
+      const idx = fromTrack.clips.findIndex((c) => c.id === action.payload.clipId);
+      if (idx < 0) return;
+      const clip = fromTrack.clips[idx];
+      pushHistory(state);
+      clip.startSec = Math.max(0, Math.round(action.payload.startSec * 100) / 100);
+      clip.pinnedStart = true;
+      if (toTrack.id !== fromTrack.id) {
+        const voiceChanged = toTrack.voiceId !== clip.voiceId;
+        clip.voiceId = toTrack.voiceId;
+        if (voiceChanged) {
+          clip.isSynthesized = false;
+          clip.audioRev = 0;
+          clip.backend = undefined;
+          delete clip.fitStretch;
+          delete clip.sourceAudioClipId;
+          delete clip.sourceOffsetSec;
+          delete clip.sourceDurationSec;
+        }
+        fromTrack.clips.splice(idx, 1);
+        toTrack.clips.push(clip);
+        state.activeTrackId = toTrack.id;
+      }
+      state.selectedClipId = clip.id;
       state.isMasterDirty = true;
     },
     splitClip(
@@ -330,7 +492,7 @@ const timelineSlice = createSlice({
       }>
     ) {
       const track = state.tracks.find((t) => t.id === action.payload.trackId);
-      if (!track) return;
+      if (!track || track.isLocked) return;
       const idx = track.clips.findIndex((c) => c.id === action.payload.clipId);
       if (idx < 0) return;
       const split = splitClipAtTime(track.clips[idx], action.payload.atSec, action.payload.newClipId);
@@ -351,7 +513,7 @@ const timelineSlice = createSlice({
     ) {
       const track = state.tracks.find((t) => t.id === action.payload.trackId);
       const clip = track?.clips.find((c) => c.id === action.payload.clipId);
-      if (!clip) return;
+      if (!track || !clip || track.isLocked) return;
       const next = trimClipWindow(clip, action.payload.edge, action.payload.deltaSec);
       if (!next) return;
       pushHistory(state);
@@ -369,7 +531,7 @@ const timelineSlice = createSlice({
       }>
     ) {
       const track = state.tracks.find((t) => t.id === action.payload.trackId);
-      if (!track) return;
+      if (!track || track.isLocked) return;
       const idx = track.clips.findIndex((c) => c.id === action.payload.clipId);
       if (idx < 0) return;
       pushHistory(state);
@@ -390,7 +552,7 @@ const timelineSlice = createSlice({
     ) {
       const track = state.tracks.find((t) => t.id === action.payload.trackId);
       const clip = track?.clips.find((c) => c.id === action.payload.clipId);
-      if (!clip) return;
+      if (!track || track.isLocked || !clip) return;
       // Render completion is metadata, not a user edit: don't pollute undo
       // history with one entry per rendered clip during Render all / Master.
       const fullDuration = Math.max(
@@ -422,15 +584,41 @@ const timelineSlice = createSlice({
     clearClipRenderedFlag(state, action: PayloadAction<{ trackId: string; clipId: string }>) {
       const track = state.tracks.find((t) => t.id === action.payload.trackId);
       const clip = track?.clips.find((c) => c.id === action.payload.clipId);
-      if (!clip) return;
+      if (!track || track.isLocked || !clip) return;
       clip.isSynthesized = false;
       clip.audioRev = 0;
     },
     deleteClip(state, action: PayloadAction<{ trackId: string; clipId: string }>) {
       const track = state.tracks.find((t) => t.id === action.payload.trackId);
-      if (!track || !track.clips.some((c) => c.id === action.payload.clipId)) return;
+      if (!track || track.isLocked || !track.clips.some((c) => c.id === action.payload.clipId)) return;
       pushHistory(state);
       track.clips = track.clips.filter((c) => c.id !== action.payload.clipId);
+      if (state.selectedClipId === action.payload.clipId) state.selectedClipId = null;
+      state.isMasterDirty = true;
+    },
+    rippleDeleteClip(state, action: PayloadAction<{ trackId: string; clipId: string }>) {
+      const track = state.tracks.find((t) => t.id === action.payload.trackId);
+      const removed = track?.clips.find((c) => c.id === action.payload.clipId);
+      if (!track || track.isLocked || !removed) return;
+      pushHistory(state);
+      const removedStart = removed.startSec;
+      const removedSpan = removed.durationSec;
+      const later = track.clips
+        .filter((c) => c.id !== removed.id && c.startSec > removedStart)
+        .sort((a, b) => a.startSec - b.startSec);
+      // Close the deleted clip's hole plus any natural gap to the very next clip.
+      const shiftBy = later.length > 0 ? Math.max(removedSpan, later[0].startSec - removedStart) : removedSpan;
+      track.clips = track.clips
+        .filter((c) => c.id !== removed.id)
+        .map((c) =>
+          c.startSec > removedStart
+            ? {
+                ...c,
+                startSec: Math.max(0, Math.round((c.startSec - shiftBy) * 100) / 100),
+                pinnedStart: true,
+              }
+            : c
+        );
       if (state.selectedClipId === action.payload.clipId) state.selectedClipId = null;
       state.isMasterDirty = true;
     },
@@ -484,6 +672,12 @@ export const {
   hydrateTimeline,
   setProjectName,
   setZoomPxPerSec,
+  setSnapMode,
+  setLoopRange,
+  addMarker,
+  updateMarker,
+  deleteMarker,
+  setClipMixProps,
   setAutoSequence,
   setGapSec,
   setActiveTrackId,
@@ -497,12 +691,14 @@ export const {
   addClip,
   updateClip,
   moveClipStart,
+  moveClipToTrack,
   splitClip,
   trimClip,
   duplicateClip,
   markClipRendered,
   clearClipRenderedFlag,
   deleteClip,
+  rippleDeleteClip,
   autoArrangeAllTracks,
   replaceAllTracks,
   undo,

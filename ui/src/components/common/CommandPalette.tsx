@@ -198,7 +198,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'act-layout-mode',
         group: 'Actions',
-        label: uiMode === 'simple' ? 'Switch to Studio layout' : 'Switch to Essentials layout',
+        label: uiMode === 'simple' ? 'Switch to Pro mode' : 'Switch to Simple mode',
         subtitle:
           uiMode === 'simple'
             ? 'Unlock Pipeline Canvas, Workflows, advanced mixing, and diagnostics'

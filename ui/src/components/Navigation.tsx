@@ -17,6 +17,7 @@ import {
   Scale,
   Search,
   SlidersHorizontal,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { HardwareInfo, SystemUpdateInfo } from '../types';
@@ -104,10 +105,10 @@ export const TAB_META: Record<TabId, { group: string; label: string }> = {
   dubbing: { group: 'Studio', label: 'Dubbing' },
   timeline: { group: 'Studio', label: 'Story Timeline' },
   audiobooks: { group: 'Studio', label: 'Audiobooks' },
-  canvas: { group: 'Studio', label: 'Pipeline Canvas' },
+  canvas: { group: 'Studio', label: 'Canvas' },
   workflows: { group: 'Studio', label: 'Workflows' },
-  catalog: { group: 'Infrastructure', label: 'Model Catalog' },
-  hardware: { group: 'Infrastructure', label: 'Hardware & Engines' },
+  catalog: { group: 'Infrastructure', label: 'Catalog' },
+  hardware: { group: 'Infrastructure', label: 'Hardware' },
   qa: { group: 'Infrastructure', label: 'QA Lab' },
 };
 
@@ -123,9 +124,9 @@ export const Navigation: React.FC<NavigationProps> = ({
   mobileOpen = false,
   onCloseMobile,
 }) => {
+  const dispatch = useAppDispatch();
   const isDesktop = useAppSelector((s) => s.setup.isDesktop);
   const uiMode = useAppSelector((s) => s.ui.uiMode);
-  const [showMoreInEssentials, setShowMoreInEssentials] = useState<boolean>(false);
   const isEssentials = uiMode === 'simple';
   const drawerRef = useDialogFocus<HTMLDivElement>(mobileOpen);
   const [collapsed, setCollapsed] = useState<boolean>(() => {
@@ -271,46 +272,50 @@ export const Navigation: React.FC<NavigationProps> = ({
             <div className="space-y-1">
               {showDesktopLabels && (
                 <div className={`px-2.5 pb-1 vf-label ${isDrawer ? 'block' : 'hidden lg:block'}`}>
-                  {isEssentials ? 'Create' : 'Studio'}
+                  {isEssentials ? 'Create' : 'Workspace'}
                 </div>
               )}
               {STUDIO_NAV.filter((item) =>
-                !isEssentials || showMoreInEssentials || ESSENTIALS_PRIMARY_IDS.has(item.id) || activeTab === item.id
+                !isEssentials || ESSENTIALS_PRIMARY_IDS.has(item.id) || activeTab === item.id
               ).map((item) => renderNavItem(item, isDrawer))}
             </div>
 
             <div className="space-y-1">
               {showDesktopLabels && (
                 <div className={`px-2.5 pb-1 vf-label ${isDrawer ? 'block' : 'hidden lg:block'}`}>
-                  {isEssentials ? 'Models' : 'Infrastructure'}
+                  {isEssentials ? 'Models' : 'System'}
                 </div>
               )}
               {SYSTEM_NAV.filter((item) =>
-                !isEssentials || showMoreInEssentials || ESSENTIALS_PRIMARY_IDS.has(item.id) || activeTab === item.id
+                !isEssentials || ESSENTIALS_PRIMARY_IDS.has(item.id) || activeTab === item.id
               ).map((item) => renderNavItem(item, isDrawer))}
             </div>
 
             {isEssentials && (
               <button
                 type="button"
-                onClick={() => setShowMoreInEssentials((v) => !v)}
-                aria-expanded={showMoreInEssentials}
-                title="Show or hide Pipeline Canvas, Workflows, Hardware & Engines, and QA Lab"
-                className={`w-full flex items-center ${
+                onClick={() => dispatch(setUiMode('studio'))}
+                title="Switch to Pro mode to unlock Pipeline Canvas, Workflows, Hardware, QA Lab, and mixing controls"
+                className={`group w-full flex items-center ${
                   collapsed && !isDrawer
                     ? 'justify-center px-0 h-7 text-xs'
                     : isDrawer
-                    ? 'gap-2.5 px-3 h-9 text-[13px]'
-                    : 'justify-center lg:justify-start lg:gap-2 px-0 lg:px-2.5 h-7 text-2xs'
+                    ? 'justify-between gap-2 px-3 h-10 text-[13px]'
+                    : 'justify-center lg:justify-between lg:gap-2 px-0 lg:px-2.5 h-7 text-2xs'
                 } rounded-md text-content-muted hover:text-content hover:bg-elevated/60 transition-colors`}
               >
-                <ChevronRight
-                  className={`w-3.5 h-3.5 shrink-0 transition-transform ${showMoreInEssentials ? 'rotate-90' : ''}`}
-                />
+                <span className="flex items-center gap-2 min-w-0">
+                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 text-content-muted group-hover:text-brand transition-colors" />
+                  {showDesktopLabels && (
+                    <span className={`truncate ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
+                      Unlock 4 Pro tools
+                    </span>
+                  )}
+                </span>
                 {showDesktopLabels && (
-                  <span className={`truncate ${isDrawer ? 'inline' : 'hidden lg:inline'}`}>
-                    {showMoreInEssentials ? 'Fewer tools' : 'More tools'}
-                  </span>
+                  <ChevronRight
+                    className={`w-3.5 h-3.5 shrink-0 text-content-muted group-hover:text-content ${isDrawer ? 'inline' : 'hidden lg:inline'}`}
+                  />
                 )}
               </button>
             )}
@@ -318,7 +323,7 @@ export const Navigation: React.FC<NavigationProps> = ({
         </div>
 
         {/* Pinned bottom utilities */}
-        <div className="p-2 border-t border-line space-y-1 shrink-0 bg-ink-900/50">
+        <div className="p-2 border-t border-line space-y-1.5 shrink-0 bg-ink-900/50">
           {!isDesktop && onOpenRuntimeSetup && (
             <button
               type="button"
@@ -432,6 +437,100 @@ export const Navigation: React.FC<NavigationProps> = ({
               )}
             </button>
           )}
+
+          {/* Bottom-left workspace mode switcher (pinned last = 0px shift) */}
+          {collapsed && !isDrawer ? (
+            <button
+              type="button"
+              onClick={() => dispatch(setUiMode(isEssentials ? 'studio' : 'simple'))}
+              aria-label={`Workspace view: ${isEssentials ? 'Simple' : 'Pro'} — click to switch`}
+              title={`Workspace view: ${isEssentials ? 'Simple' : 'Pro'} — click to switch to ${isEssentials ? 'Pro' : 'Simple'} mode`}
+              className="relative w-full h-8 rounded-md flex items-center justify-center bg-surface border border-line text-content-secondary hover:text-content hover:border-line-strong transition-colors"
+            >
+              {isEssentials ? (
+                <Sparkles className="w-[15px] h-[15px] text-content-secondary" strokeWidth={1.75} />
+              ) : (
+                <SlidersHorizontal className="w-[15px] h-[15px] text-brand" strokeWidth={1.75} />
+              )}
+              {!isEssentials && (
+                <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-brand" aria-hidden />
+              )}
+            </button>
+          ) : (
+            <div
+              className={`rounded-md bg-surface border border-line p-1.5 space-y-1 ${
+                isDrawer ? 'block' : 'hidden lg:block'
+              }`}
+            >
+              <div className="flex items-center justify-between px-1">
+                <span className="vf-label text-content-muted">View</span>
+                <span className="text-[10px] font-mono text-content-muted truncate">
+                  {isEssentials ? 'Focused' : 'Full suite'}
+                </span>
+              </div>
+              <div
+                className="vf-segment w-full grid grid-cols-2"
+                role="group"
+                aria-label="Workspace interface mode"
+              >
+                <button
+                  type="button"
+                  aria-pressed={isEssentials}
+                  onClick={() => dispatch(setUiMode('simple'))}
+                  title="Simple mode — focused voice, dubbing, story, and audiobook tools without advanced mixing or diagnostics"
+                  data-testid="ui-mode-simple"
+                  className={`vf-segment-item justify-center px-1.5 text-2xs ${
+                    isDrawer ? 'h-9 text-xs' : 'h-7'
+                  } ${
+                    isEssentials
+                      ? 'is-active ring-1 ring-brand/40 font-semibold'
+                      : ''
+                  }`}
+                >
+                  <Sparkles
+                    className={`w-3 h-3 shrink-0 ${isEssentials ? 'text-brand' : 'text-content-muted'}`}
+                    strokeWidth={2}
+                  />
+                  <span>Simple</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={!isEssentials}
+                  onClick={() => dispatch(setUiMode('studio'))}
+                  title="Pro mode — all tools including Pipeline Canvas, Workflows, DAW mixing, Hardware, and QA Lab"
+                  data-testid="ui-mode-studio"
+                  className={`vf-segment-item justify-center px-1.5 text-2xs ${
+                    isDrawer ? 'h-9 text-xs' : 'h-7'
+                  } ${
+                    !isEssentials
+                      ? 'is-active ring-1 ring-brand/40 font-semibold'
+                      : ''
+                  }`}
+                >
+                  <SlidersHorizontal
+                    className={`w-3 h-3 shrink-0 ${!isEssentials ? 'text-brand' : 'text-content-muted'}`}
+                    strokeWidth={2}
+                  />
+                  <span>Pro</span>
+                </button>
+              </div>
+            </div>
+          )}
+          {!isDrawer && !collapsed && (
+            <button
+              type="button"
+              onClick={() => dispatch(setUiMode(isEssentials ? 'studio' : 'simple'))}
+              aria-label={`Workspace view: ${isEssentials ? 'Simple' : 'Pro'} — click to switch`}
+              title={`Workspace view: ${isEssentials ? 'Simple' : 'Pro'} — click to switch`}
+              className="relative w-full h-8 rounded-md flex lg:hidden items-center justify-center bg-surface border border-line text-content-secondary hover:text-content transition-colors"
+            >
+              {isEssentials ? (
+                <Sparkles className="w-[15px] h-[15px]" strokeWidth={1.75} />
+              ) : (
+                <SlidersHorizontal className="w-[15px] h-[15px] text-brand" strokeWidth={1.75} />
+              )}
+            </button>
+          )}
         </div>
       </aside>
     );
@@ -480,7 +579,6 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
   onOpenCommandPalette,
   onOpenMobileNav,
 }) => {
-  const dispatch = useAppDispatch();
   const uiMode = useAppSelector((s) => s.ui.uiMode);
   const meta = TAB_META[activeTab];
   const groupLabel =
@@ -490,6 +588,10 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
         : meta.group === 'Infrastructure'
         ? 'Models'
         : meta.group
+      : meta.group === 'Studio'
+      ? 'Workspace'
+      : meta.group === 'Infrastructure'
+      ? 'System'
       : meta.group;
   const engineCount = hardware?.registered_engines?.length ?? 0;
 
@@ -537,35 +639,8 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
         </button>
       </div>
 
-      {/* Right: Essentials/Studio toggle + Command palette + Dictate + MCP */}
+      {/* Right: session actions only (workspace mode lives in sidebar footer) */}
       <div className="flex items-center gap-1.5 shrink-0">
-        <div
-          className="vf-segment h-7 shrink-0"
-          role="group"
-          aria-label="Workspace interface mode"
-        >
-          <button
-            type="button"
-            aria-pressed={uiMode === 'simple'}
-            onClick={() => dispatch(setUiMode('simple'))}
-            title="Essentials layout — focused voice, dubbing, stories, and audiobooks tools without advanced mixing or diagnostics"
-            data-testid="ui-mode-simple"
-            className={`vf-segment-item h-6 px-2 text-2xs ${uiMode === 'simple' ? 'is-active' : ''}`}
-          >
-            Essentials
-          </button>
-          <button
-            type="button"
-            aria-pressed={uiMode === 'studio'}
-            onClick={() => dispatch(setUiMode('studio'))}
-            title="Studio layout — full workbench with Pipeline Canvas, Workflows, advanced mixing, checkpoint details, and diagnostics"
-            data-testid="ui-mode-studio"
-            className={`vf-segment-item h-6 px-2 text-2xs ${uiMode === 'studio' ? 'is-active' : ''}`}
-          >
-            Studio
-          </button>
-        </div>
-
         {uiMode === 'studio' && onOpenCommandPalette && (
           <button
             type="button"

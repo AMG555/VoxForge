@@ -2235,7 +2235,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       }
       if (rect.width < 40 || rect.height < 40) return;
       initialFitDoneRef.current = true;
-      handleFitToView(0.78);
+      handleFitToView(0);
     };
     frame = window.requestAnimationFrame(attemptFit);
     return () => window.cancelAnimationFrame(frame);
