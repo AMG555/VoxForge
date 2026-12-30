@@ -1,4 +1,11 @@
 import type { Voice } from '../types';
+import {
+  MAX_ZOOM_PX_PER_SEC,
+  MIN_ZOOM_PX_PER_SEC,
+  clampClipFadeSec,
+  clampClipGainDb,
+  type TimelineMarkerData,
+} from './timelineDaw.ts';
 
 export interface TimelineClipData {
   id: string;
@@ -22,6 +29,12 @@ export interface TimelineClipData {
   targetDurationSec?: number;
   /** Non-destructive local WSOLA time-stretch factor (`[0.75, 1.6]`). */
   fitStretch?: number;
+  /** Non-destructive per-clip gain trim in dB (`[-24, +12]`, default `0`). */
+  gainDb?: number;
+  /** Non-destructive per-clip linear fade-in duration in seconds (`[0, 5]`). */
+  fadeInSec?: number;
+  /** Non-destructive per-clip linear fade-out duration in seconds (`[0, 5]`). */
+  fadeOutSec?: number;
   /**
    * Non-destructive edit metadata. Trim/split/duplicate never re-synthesize:
    * they point at cached rendered audio (owned by `sourceAudioClipId`, or the
@@ -42,6 +55,8 @@ export interface TimelineTrackData {
   pan: number; // -1 to 1
   isMuted: boolean;
   isSoloed: boolean;
+  /** Prevent accidental dragging, trimming, splitting, or deleting on this lane. */
+  isLocked?: boolean;
   clips: TimelineClipData[];
 }
 
@@ -89,6 +104,7 @@ export interface TimelineProjectSnapshot {
   gapSec: number;
   activeTrackId: string;
   tracks: TimelineTrackData[];
+  markers?: TimelineMarkerData[];
   voiceOver?: TimelineVoiceOverSettings;
 }
 
@@ -415,6 +431,9 @@ export function computeTimelineRenderFingerprint(tracks: TimelineTrackData[]): s
       voiceId: clip.voiceId,
       speed: Math.round((clip.speed ?? 1) * 1000) / 1000,
       fitStretch: Math.round((clip.fitStretch ?? 1) * 100) / 100,
+      gainDb: clampClipGainDb(clip.gainDb),
+      fadeInSec: clampClipFadeSec(clip.fadeInSec, clip.durationSec),
+      fadeOutSec: clampClipFadeSec(clip.fadeOutSec, clip.durationSec),
     })),
   }));
   return hashString(JSON.stringify(payload));
@@ -722,6 +741,16 @@ export function serializeTimelineProject(snapshot: TimelineProjectSnapshot): str
       gapSec: snapshot.gapSec,
       activeTrackId: snapshot.activeTrackId,
       ...(snapshot.voiceOver ? { voiceOver: snapshot.voiceOver } : {}),
+      ...(snapshot.markers && snapshot.markers.length > 0
+        ? {
+            markers: snapshot.markers.map((m) => ({
+              id: m.id,
+              timeSec: Math.round(Math.max(0, m.timeSec) * 100) / 100,
+              label: m.label.trim().slice(0, 80) || 'Marker',
+              ...(m.color ? { color: m.color } : {}),
+            })),
+          }
+        : {}),
       tracks: snapshot.tracks.map((t) => ({
         id: t.id,
         name: t.name,
@@ -731,6 +760,7 @@ export function serializeTimelineProject(snapshot: TimelineProjectSnapshot): str
         pan: t.pan,
         isMuted: t.isMuted,
         isSoloed: t.isSoloed,
+        ...(t.isLocked ? { isLocked: true } : {}),
         clips: t.clips.map((c) => ({
           id: c.id,
           startSec: c.startSec,
@@ -742,6 +772,13 @@ export function serializeTimelineProject(snapshot: TimelineProjectSnapshot): str
           audioRev: c.audioRev ?? 0,
           backend: c.backend,
           ...(c.pinnedStart ? { pinnedStart: true } : {}),
+          ...(clampClipGainDb(c.gainDb) !== 0 ? { gainDb: clampClipGainDb(c.gainDb) } : {}),
+          ...(clampClipFadeSec(c.fadeInSec, c.durationSec) > 0
+            ? { fadeInSec: clampClipFadeSec(c.fadeInSec, c.durationSec) }
+            : {}),
+          ...(clampClipFadeSec(c.fadeOutSec, c.durationSec) > 0
+            ? { fadeOutSec: clampClipFadeSec(c.fadeOutSec, c.durationSec) }
+            : {}),
           ...(typeof c.targetDurationSec === 'number' &&
           Number.isFinite(c.targetDurationSec) &&
           c.targetDurationSec > 0
@@ -822,6 +859,13 @@ export function deserializeTimelineProject(raw: string): TimelineProjectSnapshot
                       Math.round(Math.max(0.75, Math.min(1.6, Number(c.fitStretch))) * 100) / 100,
                   }
                 : {}),
+              ...(clampClipGainDb(c.gainDb) !== 0 ? { gainDb: clampClipGainDb(c.gainDb) } : {}),
+              ...(clampClipFadeSec(c.fadeInSec) > 0
+                ? { fadeInSec: clampClipFadeSec(c.fadeInSec) }
+                : {}),
+              ...(clampClipFadeSec(c.fadeOutSec) > 0
+                ? { fadeOutSec: clampClipFadeSec(c.fadeOutSec) }
+                : {}),
             }))
         : [];
       tracks.push({
@@ -833,6 +877,7 @@ export function deserializeTimelineProject(raw: string): TimelineProjectSnapshot
         pan: Number.isFinite(t.pan) ? Math.max(-1, Math.min(1, Number(t.pan))) : 0,
         isMuted: Boolean(t.isMuted),
         isSoloed: Boolean(t.isSoloed),
+        ...(t.isLocked === true ? { isLocked: true } : {}),
         clips,
       });
     }
@@ -885,6 +930,20 @@ export function deserializeTimelineProject(raw: string): TimelineProjectSnapshot
           targetLufs: validLufs,
         }
       : undefined;
+    const markers: TimelineMarkerData[] = Array.isArray(parsed.markers)
+      ? (parsed.markers as Partial<TimelineMarkerData>[])
+          .filter(
+            (m): m is Partial<TimelineMarkerData> & { id: string; timeSec: number } =>
+              Boolean(m && typeof m.id === 'string' && Number.isFinite(m.timeSec))
+          )
+          .map((m) => ({
+            id: m.id,
+            timeSec: Math.round(Math.max(0, m.timeSec) * 100) / 100,
+            label: typeof m.label === 'string' && m.label.trim() ? m.label.trim().slice(0, 80) : 'Marker',
+            ...(typeof m.color === 'string' && m.color.trim() ? { color: m.color } : {}),
+          }))
+          .sort((a, b) => a.timeSec - b.timeSec)
+      : [];
     return {
       version: 1,
       projectName:
@@ -892,12 +951,13 @@ export function deserializeTimelineProject(raw: string): TimelineProjectSnapshot
           ? parsed.projectName.trim().slice(0, 80)
           : 'Untitled Story',
       zoomPxPerSec: Number.isFinite(parsed.zoomPxPerSec)
-        ? Math.max(25, Math.min(90, Number(parsed.zoomPxPerSec)))
+        ? Math.max(MIN_ZOOM_PX_PER_SEC, Math.min(MAX_ZOOM_PX_PER_SEC, Number(parsed.zoomPxPerSec)))
         : 45,
       autoSequence: typeof parsed.autoSequence === 'boolean' ? parsed.autoSequence : true,
       gapSec: Number.isFinite(parsed.gapSec) ? Math.max(0, Math.min(5, Number(parsed.gapSec))) : 0.35,
       activeTrackId,
       tracks,
+      ...(markers.length > 0 ? { markers } : {}),
       ...(voiceOver ? { voiceOver } : {}),
     };
   } catch {

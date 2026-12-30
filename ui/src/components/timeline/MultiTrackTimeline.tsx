@@ -26,6 +26,12 @@ import {
   CopyPlus,
   ClipboardPaste,
   Film,
+  Flag,
+  Lock,
+  Unlock,
+  Magnet,
+  Maximize2,
+  Repeat,
 } from 'lucide-react';
 import { Voice } from '../../types';
 import { api, isAbortError } from '../../services/api';
@@ -43,32 +49,54 @@ import {
 } from '../../utils/studioHelpers';
 import {
   addClip,
+  addMarker,
   addTrack,
   autoArrangeAllTracks,
   clearClipRenderedFlag,
   deleteClip,
+  deleteMarker,
   deleteTrack,
   duplicateClip,
   hydrateTimeline,
   markClipRendered,
   moveClipStart,
+  moveClipToTrack,
   redo,
   replaceAllTracks,
+  rippleDeleteClip,
   selectClip,
   setActiveTrackId,
   setAutoSequence,
   setClipFitStretch,
+  setClipMixProps,
   setGapSec,
+  setLoopRange,
   setMasterDirty,
   setProjectName,
+  setSnapMode,
   setVoiceOverState,
   setZoomPxPerSec,
   splitClip,
   trimClip,
   undo,
   updateClip,
+  updateMarker,
   updateTrack,
 } from '../../store/timelineSlice';
+import {
+  MAX_ZOOM_PX_PER_SEC,
+  MIN_ZOOM_PX_PER_SEC,
+  clampClipFadeSec,
+  clampClipGainDb,
+  computeFitZoomPxPerSec,
+  computeRulerTicks,
+  dbToLinearGain,
+  formatChaptersText,
+  resolveClipFades,
+  scheduleClipGainEnvelope,
+  snapTimeSec,
+  type TimelineSnapMode,
+} from '../../services/timelineDaw';
 import {
   buildDemoTimelineTracks,
   clipAudioFingerprint,
@@ -323,6 +351,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     gapSec,
     activeTrackId,
     tracks,
+    markers,
+    snapMode,
+    loopEnabled,
+    loopInSec,
+    loopOutSec,
     hydrated,
     isMasterDirty,
     selectedClipId,
@@ -532,14 +565,23 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     text: string;
     startSec: string;
     speed: string;
+    gainDb: string;
+    fadeInSec: string;
+    fadeOutSec: string;
   } | null>(null);
   const [draggedClip, setDraggedClip] = useState<{
     trackId: string;
     clipId: string;
     startX: number;
+    startY: number;
     initialStartSec: number;
+    hoverTrackId: string;
     moved: boolean;
   } | null>(null);
+  const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
+  const [editingMarkerId, setEditingMarkerId] = useState<string | null>(null);
+  const [editingMarkerLabel, setEditingMarkerLabel] = useState<string>('');
+  const timelineScrollRef = useRef<HTMLDivElement | null>(null);
   const [isScrubbingRuler, setIsScrubbingRuler] = useState<boolean>(false);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
@@ -774,11 +816,12 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         gapSec,
         activeTrackId,
         tracks,
+        ...(markers.length > 0 ? { markers } : {}),
         voiceOver,
       });
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [hydrated, projectName, zoomPxPerSec, autoSequence, gapSec, activeTrackId, tracks, voiceOver]);
+  }, [hydrated, projectName, zoomPxPerSec, autoSequence, gapSec, activeTrackId, tracks, markers, voiceOver]);
 
   // Abort renders & revoke transient object URLs on unmount (blobs stay safe in IndexedDB!)
   useEffect(() => {
@@ -885,30 +928,82 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     return null;
   }, [selectedClipInfo, tracks, activeTrackId, currentTimeSec]);
 
-  // Drag clips horizontally with 0.1s snap. A small threshold keeps plain
-  // clicks (select clip) from pinning or nudging it.
+  const dragRef = useRef<typeof draggedClip>(null);
+  dragRef.current = draggedClip;
+
+  // Magnetic clip drag (horizontal snap to playhead/clip edges/markers + Alt bypass + cross-track drop).
+  const isDraggingClip = draggedClip !== null;
   useEffect(() => {
-    if (!draggedClip) return;
+    if (!isDraggingClip) return;
     const onMove = (e: PointerEvent) => {
-      const deltaX = e.clientX - draggedClip.startX;
-      if (!draggedClip.moved && Math.abs(deltaX) < 4) return;
+      const cur = dragRef.current;
+      if (!cur) return;
+      const deltaX = e.clientX - cur.startX;
+      const deltaY = e.clientY - cur.startY;
+      if (!cur.moved && Math.abs(deltaX) < 4 && Math.abs(deltaY) < 8) return;
+
       const deltaSec = deltaX / zoomPxPerSec;
-      const newStartSec = Math.max(
-        0,
-        Math.round((draggedClip.initialStartSec + deltaSec) * 10) / 10
-      );
-      if (!draggedClip.moved) {
-        setDraggedClip((cur) => (cur ? { ...cur, moved: true } : cur));
+      const rawStart = Math.max(0, cur.initialStartSec + deltaSec);
+      const targets: number[] = [currentTimeSec];
+      for (const m of markers) targets.push(m.timeSec);
+      for (const t of tracksRef.current) {
+        for (const c of t.clips) {
+          if (c.id === cur.clipId) continue;
+          targets.push(c.startSec, c.startSec + c.durationSec);
+        }
+      }
+      const snapped = snapTimeSec(rawStart, snapMode, targets, zoomPxPerSec, 9, e.altKey);
+      setSnapGuideSec(snapped.snappedToSec);
+
+      let hoverTrackId = cur.hoverTrackId;
+      if (typeof document.elementsFromPoint === 'function') {
+        const els = document.elementsFromPoint(e.clientX, e.clientY);
+        const laneEl = els.find((el) => el instanceof HTMLElement && el.dataset.trackLaneId) as
+          | HTMLElement
+          | undefined;
+        if (laneEl?.dataset.trackLaneId) {
+          const targetTrack = tracksRef.current.find((t) => t.id === laneEl.dataset.trackLaneId);
+          if (targetTrack && !targetTrack.isLocked) hoverTrackId = targetTrack.id;
+        }
+      }
+
+      if (!cur.moved || hoverTrackId !== cur.hoverTrackId) {
+        setDraggedClip((prev) => (prev ? { ...prev, moved: true, hoverTrackId } : prev));
       }
       dispatch(
         moveClipStart({
-          trackId: draggedClip.trackId,
-          clipId: draggedClip.clipId,
-          startSec: newStartSec,
+          trackId: cur.trackId,
+          clipId: cur.clipId,
+          startSec: snapped.timeSec,
         })
       );
     };
-    const onUp = () => setDraggedClip(null);
+    const onUp = () => {
+      const cur = dragRef.current;
+      setSnapGuideSec(null);
+      setDraggedClip(null);
+      if (cur && cur.moved && cur.hoverTrackId && cur.hoverTrackId !== cur.trackId) {
+        const found = findCurrentClip(tracksRef.current, cur.clipId);
+        if (found) {
+          dispatch(
+            moveClipToTrack({
+              fromTrackId: cur.trackId,
+              toTrackId: cur.hoverTrackId,
+              clipId: cur.clipId,
+              startSec: found.clip.startSec,
+            })
+          );
+          const dst = tracksRef.current.find((t) => t.id === cur.hoverTrackId);
+          if (dst) {
+            setTimelineStatus({
+              text: `Moved clip to ${dst.name}${
+                dst.voiceId !== found.track.voiceId ? ' (re-render to match voice).' : '.'
+              }`,
+            });
+          }
+        }
+      }
+    };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
@@ -917,7 +1012,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, [draggedClip, zoomPxPerSec, dispatch]);
+  }, [isDraggingClip, zoomPxPerSec, snapMode, currentTimeSec, markers, dispatch]);
 
   // Non-destructive trim handles: preview locally while dragging, commit one
   // undoable reducer action on release. Cached audio is never re-synthesized.
@@ -1540,7 +1635,31 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         source.buffer = item.buffer;
 
         const gainNode = mixCtx.createGain();
-        gainNode.gain.value = item.track.volume;
+        const clipBaseGain = item.track.volume * dbToLinearGain(item.clip.gainDb);
+        const clipPlayDuration =
+          item.clip.fitStretch && Math.abs(item.clip.fitStretch - 1) > 0.01
+            ? item.buffer.duration
+            : clipHasAudioWindow(item.clip)
+            ? Math.max(
+                0.01,
+                Math.min(
+                  item.clip.durationSec,
+                  item.buffer.duration -
+                    Math.min(
+                      getClipSourceOffsetSec(item.clip),
+                      Math.max(0, item.buffer.duration - 0.01)
+                    )
+                )
+              )
+            : item.buffer.duration;
+        scheduleClipGainEnvelope(
+          gainNode.gain,
+          clipBaseGain,
+          item.clip.startSec,
+          clipPlayDuration,
+          item.clip.fadeInSec,
+          item.clip.fadeOutSec
+        );
 
         let lastNode: AudioNode = gainNode;
         if (typeof mixCtx.createStereoPanner === 'function' && item.track.pan !== 0) {
@@ -1860,7 +1979,14 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
           const src = mixCtx.createBufferSource();
           src.buffer = it.buffer;
           const gain = mixCtx.createGain();
-          gain.gain.value = it.track.volume;
+          scheduleClipGainEnvelope(
+            gain.gain,
+            it.track.volume * dbToLinearGain(it.clip.gainDb),
+            it.clip.startSec,
+            it.buffer.duration,
+            it.clip.fadeInSec,
+            it.clip.fadeOutSec
+          );
           src.connect(gain);
           if (typeof mixCtx.createStereoPanner === 'function' && it.track.pan !== 0) {
             const pan = mixCtx.createStereoPanner();
@@ -2356,10 +2482,43 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
           return;
         }
       }
+      const hasClipMix =
+        clampClipGainDb(current.clip.gainDb) !== 0 ||
+        clampClipFadeSec(current.clip.fadeInSec, current.clip.durationSec) > 0 ||
+        clampClipFadeSec(current.clip.fadeOutSec, current.clip.durationSec) > 0;
+      if (hasClipMix) {
+        try {
+          const OfflineCtx =
+            window.OfflineAudioContext ||
+            (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext })
+              .webkitOfflineAudioContext;
+          const tmpDecode = new OfflineCtx(1, 24000, 24000);
+          const decoded = await tmpDecode.decodeAudioData((await playableBlob.arrayBuffer()).slice(0));
+          const mixCtx = new OfflineCtx(decoded.numberOfChannels, decoded.length, decoded.sampleRate);
+          const src = mixCtx.createBufferSource();
+          src.buffer = decoded;
+          const g = mixCtx.createGain();
+          scheduleClipGainEnvelope(
+            g.gain,
+            current.track.volume * dbToLinearGain(current.clip.gainDb),
+            0,
+            decoded.duration,
+            current.clip.fadeInSec,
+            current.clip.fadeOutSec
+          );
+          src.connect(g);
+          g.connect(mixCtx.destination);
+          src.start(0);
+          const rendered = await mixCtx.startRendering();
+          playableBlob = encodeMonoPcm16Wav(rendered.getChannelData(0), rendered.sampleRate);
+        } catch (envErr) {
+          console.warn('Could not apply clip gain/fade envelope to audition preview:', envErr);
+        }
+      }
       const clipUrl = URL.createObjectURL(playableBlob);
       clipAudioUrlRef.current = clipUrl;
       const audio = new Audio(clipUrl);
-      audio.volume = Math.max(0, Math.min(1, current.track.volume));
+      audio.volume = hasClipMix ? 1 : Math.max(0, Math.min(1, current.track.volume));
       clipAudioRef.current = audio;
       audio.onended = () => {
         if (clipAudioRef.current !== audio) return;
@@ -2513,6 +2672,11 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
   };
 
   const handleDeleteClip = (trackId: string, clipId: string) => {
+    const t = tracksRef.current.find((tr) => tr.id === trackId);
+    if (t?.isLocked) {
+      setTimelineStatus({ text: `"${t.name}" is locked — unlock the track first.`, isError: true });
+      return;
+    }
     // Keep the cached blob so Undo can restore the rendered clip immediately.
     if (playingClipId === clipId) {
       auditionTokenRef.current += 1;
@@ -2522,6 +2686,55 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     dispatch(deleteClip({ trackId, clipId }));
     setTimelineStatus({ text: 'Clip deleted — Ctrl+Z restores it with cached audio.' });
   };
+
+  const handleRippleDeleteClip = (trackId: string, clipId: string) => {
+    const t = tracksRef.current.find((tr) => tr.id === trackId);
+    if (t?.isLocked) {
+      setTimelineStatus({ text: `"${t.name}" is locked — unlock the track first.`, isError: true });
+      return;
+    }
+    if (playingClipId === clipId) {
+      auditionTokenRef.current += 1;
+      stopClipAudio();
+    }
+    if (editingClip?.clipId === clipId) closeClipEditor();
+    dispatch(rippleDeleteClip({ trackId, clipId }));
+    setTimelineStatus({ text: 'Ripple deleted — following clips shifted left (Ctrl+Z restores).' });
+  };
+
+  const handleAddMarkerAtPlayhead = useCallback(() => {
+    const nextNum = markers.length + 1;
+    const id = generateCryptoSafeId('marker');
+    dispatch(
+      addMarker({
+        id,
+        timeSec: Math.round(currentTimeSec * 100) / 100,
+        label: `Marker ${nextNum}`,
+      })
+    );
+    setTimelineStatus({ text: `Added Marker ${nextNum} at ${currentTimeSec.toFixed(1)}s.` });
+  }, [markers.length, currentTimeSec, dispatch]);
+
+  const handleCopyChapters = async () => {
+    if (markers.length === 0) {
+      setTimelineStatus({ text: 'Add markers first (press M at the playhead).', isError: true });
+      return;
+    }
+    const text = formatChaptersText(markers);
+    try {
+      await navigator.clipboard.writeText(text);
+      setTimelineStatus({ text: `Copied ${markers.length} chapter timestamp(s) to clipboard.` });
+    } catch {
+      setTimelineStatus({ text: text.replace(/\n/g, ' · ') });
+    }
+    setShowProjectMenu(false);
+  };
+
+  const handleFitZoomToProject = useCallback(() => {
+    const containerWidth = timelineScrollRef.current?.clientWidth || window.innerWidth - 220;
+    const nextZoom = computeFitZoomPxPerSec(containerWidth, CONSOLE_WIDTH_PX, totalDurationSec);
+    dispatch(setZoomPxPerSec(nextZoom));
+  }, [totalDurationSec, dispatch]);
 
   const closeClipEditor = () => {
     editSelectionRef.current = null;
@@ -2543,6 +2756,9 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       text: clip.text,
       startSec: String(clip.startSec),
       speed: String(clip.speed ?? 1.0),
+      gainDb: String(clampClipGainDb(clip.gainDb)),
+      fadeInSec: String(clampClipFadeSec(clip.fadeInSec, clip.durationSec)),
+      fadeOutSec: String(clampClipFadeSec(clip.fadeOutSec, clip.durationSec)),
     });
     window.requestAnimationFrame(() => {
       const input = editInputRef.current;
@@ -2601,6 +2817,26 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         speed: nextSpeed,
       })
     );
+    const parsedGain = parseFloat(editingClip.gainDb);
+    const parsedFadeIn = parseFloat(editingClip.fadeInSec);
+    const parsedFadeOut = parseFloat(editingClip.fadeOutSec);
+    const gainDb = Number.isFinite(parsedGain) ? clampClipGainDb(parsedGain) : 0;
+    const fadeInSec = Number.isFinite(parsedFadeIn) ? clampClipFadeSec(parsedFadeIn) : 0;
+    const fadeOutSec = Number.isFinite(parsedFadeOut) ? clampClipFadeSec(parsedFadeOut) : 0;
+    const origGain = clampClipGainDb(origClip?.gainDb);
+    const origFi = clampClipFadeSec(origClip?.fadeInSec);
+    const origFo = clampClipFadeSec(origClip?.fadeOutSec);
+    if (gainDb !== origGain || fadeInSec !== origFi || fadeOutSec !== origFo) {
+      dispatch(
+        setClipMixProps({
+          trackId: editingClip.toTrackId,
+          clipId: editingClip.clipId,
+          gainDb,
+          fadeInSec,
+          fadeOutSec,
+        })
+      );
+    }
     closeClipEditor();
   };
 
@@ -2891,6 +3127,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       autoSequence,
       gapSec,
       activeTrackId,
+      ...(markers.length > 0 ? { markers } : {}),
       tracks,
     });
     const blob = new Blob([json], { type: 'application/json' });
@@ -3291,7 +3528,43 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         const current = findCurrentClip(tracksRef.current, selectedClipId);
         if (!current) return;
         e.preventDefault();
-        handleDeleteClip(current.track.id, selectedClipId);
+        if (e.shiftKey) handleRippleDeleteClip(current.track.id, selectedClipId);
+        else handleDeleteClip(current.track.id, selectedClipId);
+        return;
+      }
+      if (e.key.toLowerCase() === 'm' && !isInteractive) {
+        e.preventDefault();
+        handleAddMarkerAtPlayhead();
+        return;
+      }
+      if (e.key.toLowerCase() === 'l' && !isInteractive) {
+        e.preventDefault();
+        dispatch(
+          setLoopRange({
+            loopEnabled: !loopEnabled,
+            ...(loopInSec === null && loopOutSec === null
+              ? { loopInSec: 0, loopOutSec: Math.min(totalDurationSec, 6) }
+              : {}),
+          })
+        );
+        return;
+      }
+      if (e.key === '[' && !isInteractive) {
+        e.preventDefault();
+        dispatch(setLoopRange({ loopInSec: currentTimeSec, loopEnabled: true }));
+        setTimelineStatus({ text: `Loop In set to ${currentTimeSec.toFixed(1)}s.` });
+        return;
+      }
+      if (e.key === ']' && !isInteractive) {
+        e.preventDefault();
+        dispatch(
+          setLoopRange({
+            loopOutSec: currentTimeSec,
+            ...(loopInSec === null ? { loopInSec: 0 } : {}),
+            loopEnabled: true,
+          })
+        );
+        setTimelineStatus({ text: `Loop Out set to ${currentTimeSec.toFixed(1)}s.` });
         return;
       }
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -3347,7 +3620,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     splitCandidate,
     totalDurationSec,
     dispatch,
+    handleAddMarkerAtPlayhead,
     handleDeleteClip,
+    handleRippleDeleteClip,
+    loopEnabled,
+    loopInSec,
+    loopOutSec,
+    currentTimeSec,
     handleToggleTransportPlay,
     handleDuplicateClip,
     handleCopyClip,
@@ -3511,28 +3790,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         </div>
 
         {/* Right Action Bar */}
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-          {!isSimpleMode && (
-            <div className="hidden xl:flex items-center gap-1 text-xs text-content-secondary vf-tnum mr-1">
-              <button
-                type="button"
-                onClick={() => dispatch(setZoomPxPerSec(zoomPxPerSec - 10))}
-                aria-label="Zoom out timeline"
-                className="w-6 h-6 flex items-center justify-center rounded bg-elevated hover:bg-line text-content border border-line transition-colors"
-              >
-                -
-              </button>
-              <span className="w-9 text-center font-mono text-2xs">{zoomPxPerSec}px</span>
-              <button
-                type="button"
-                onClick={() => dispatch(setZoomPxPerSec(zoomPxPerSec + 10))}
-                aria-label="Zoom in timeline"
-                className="w-6 h-6 flex items-center justify-center rounded bg-elevated hover:bg-line text-content border border-line transition-colors"
-              >
-                +
-              </button>
-            </div>
-          )}
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
 
           <div className="flex items-center gap-1.5 shrink-0">
             <button
@@ -3661,6 +3919,16 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>Save project JSON</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={markers.length === 0}
+                  onClick={() => void handleCopyChapters()}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-left text-content-secondary hover:text-content hover:bg-elevated disabled:opacity-35"
+                >
+                  <Flag className="w-3.5 h-3.5" />
+                  <span>Copy chapters ({markers.length})</span>
                 </button>
                 <button
                   type="button"
@@ -3838,22 +4106,112 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
           )}
 
           {!isSimpleMode && (
-            <div
-              className="hidden lg:flex items-center gap-1.5 ml-auto text-2xs font-mono text-content-muted"
-              aria-label="Timeline keyboard shortcuts"
-            >
-              <kbd className="px-1 py-0.5 rounded bg-surface border border-line">Space</kbd>
-              <span>Play</span>
-              <kbd className="px-1 py-0.5 rounded bg-surface border border-line">←/→</kbd>
-              <span>Scrub</span>
-              <kbd className="px-1 py-0.5 rounded bg-surface border border-line">Del</kbd>
-              <span>Remove</span>
-              <kbd className="px-1 py-0.5 rounded bg-surface border border-line">S</kbd>
-              <span>Split</span>
-              <kbd className="px-1 py-0.5 rounded bg-surface border border-line">Ctrl+D</kbd>
-              <span>Duplicate</span>
-              <kbd className="px-1 py-0.5 rounded bg-surface border border-line">Ctrl+Z</kbd>
-              <span>Undo</span>
+            <div className="flex flex-wrap items-center gap-2 ml-auto">
+              <div className="flex items-center gap-1 text-xs text-content-secondary vf-tnum">
+                <button
+                  type="button"
+                  onClick={() => dispatch(setZoomPxPerSec(zoomPxPerSec - (zoomPxPerSec > 80 ? 20 : 10)))}
+                  disabled={zoomPxPerSec <= MIN_ZOOM_PX_PER_SEC}
+                  aria-label="Zoom out timeline"
+                  className="w-6 h-6 flex items-center justify-center rounded bg-elevated hover:bg-line text-content border border-line transition-colors disabled:opacity-35"
+                >
+                  -
+                </button>
+                <span className="w-10 text-center font-mono text-2xs">{zoomPxPerSec}px</span>
+                <button
+                  type="button"
+                  onClick={() => dispatch(setZoomPxPerSec(zoomPxPerSec + (zoomPxPerSec >= 80 ? 20 : 10)))}
+                  disabled={zoomPxPerSec >= MAX_ZOOM_PX_PER_SEC}
+                  aria-label="Zoom in timeline"
+                  className="w-6 h-6 flex items-center justify-center rounded bg-elevated hover:bg-line text-content border border-line transition-colors disabled:opacity-35"
+                >
+                  +
+                </button>
+                <button
+                  type="button"
+                  onClick={handleFitZoomToProject}
+                  aria-label="Fit project to timeline width"
+                  title="Fit entire story into view"
+                  data-testid="timeline-zoom-fit"
+                  className="h-6 px-1.5 flex items-center gap-1 rounded bg-elevated hover:bg-line text-content-secondary hover:text-content border border-line transition-colors text-2xs font-mono"
+                >
+                  <Maximize2 className="w-3 h-3" />
+                  <span>Fit</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const order: TimelineSnapMode[] = ['off', 0.1, 0.5, 1];
+                    const next = order[(order.indexOf(snapMode) + 1) % order.length];
+                    dispatch(setSnapMode(next));
+                    setTimelineStatus({
+                      text: next === 'off' ? 'Snap off (free placement).' : `Magnetic snap: ${next}s + clip edges (hold Alt to bypass).`,
+                    });
+                  }}
+                  aria-label={`Cycle snap grid (current ${snapMode})`}
+                  title="Magnetic snap to grid, playhead, clip edges & markers (hold Alt while dragging to bypass)"
+                  data-testid="timeline-snap-toggle"
+                  className={`h-6 px-1.5 flex items-center gap-1 rounded border transition-colors text-2xs font-mono ${
+                    snapMode === 'off'
+                      ? 'bg-well border-line text-content-muted'
+                      : 'bg-elevated border-brand/40 text-brand'
+                  }`}
+                >
+                  <Magnet className="w-3 h-3" />
+                  <span>{snapMode === 'off' ? 'Off' : `${snapMode}s`}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    dispatch(
+                      setLoopRange({
+                        loopEnabled: !loopEnabled,
+                        ...(loopInSec === null && loopOutSec === null
+                          ? { loopInSec: 0, loopOutSec: Math.min(totalDurationSec, 6) }
+                          : {}),
+                      })
+                    );
+                  }}
+                  aria-pressed={loopEnabled}
+                  aria-label="Toggle loop region playback"
+                  title="Loop region playback (L · [ sets In · ] sets Out)"
+                  data-testid="timeline-loop-toggle"
+                  className={`h-6 px-1.5 flex items-center gap-1 rounded border transition-colors text-2xs font-mono ${
+                    loopEnabled
+                      ? 'vf-tint-brand border-brand/60 text-brand'
+                      : 'bg-elevated border-line text-content-secondary hover:text-content'
+                  }`}
+                >
+                  <Repeat className="w-3 h-3" />
+                  <span>Loop</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAddMarkerAtPlayhead}
+                  aria-label="Add marker at playhead"
+                  title="Add timeline marker / chapter cue at playhead (M)"
+                  data-testid="timeline-add-marker"
+                  className="h-6 px-1.5 flex items-center gap-1 rounded bg-elevated hover:bg-line text-content-secondary hover:text-content border border-line transition-colors text-2xs font-mono"
+                >
+                  <Flag className="w-3 h-3" />
+                  <span>Mark</span>
+                </button>
+              </div>
+              <div
+                className="hidden 2xl:flex items-center gap-1.5 text-2xs font-mono text-content-muted"
+                aria-label="Timeline keyboard shortcuts"
+              >
+                <kbd className="px-1 py-0.5 rounded bg-surface border border-line">S</kbd>
+                <span>Split</span>
+                <kbd className="px-1 py-0.5 rounded bg-surface border border-line">Shift+Del</kbd>
+                <span>Ripple</span>
+                <kbd className="px-1 py-0.5 rounded bg-surface border border-line">M</kbd>
+                <span>Mark</span>
+                <kbd className="px-1 py-0.5 rounded bg-surface border border-line">L</kbd>
+                <span>Loop</span>
+                <kbd className="px-1 py-0.5 rounded bg-surface border border-line">[/]</kbd>
+                <span>In/Out</span>
+              </div>
             </div>
           )}
 
@@ -3973,37 +4331,6 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                 />
               )}
             </div>
-            {!isSimpleMode && (
-              <>
-                <label className="flex items-center gap-1.5 text-2xs font-mono text-content-muted whitespace-nowrap shrink-0">
-                  <span>Start</span>
-                  <input
-                    type="number"
-                    aria-label="Clip start time in seconds"
-                    step="0.1"
-                    min="0"
-                    value={editingClip.startSec}
-                    onChange={(e) => setEditingClip({ ...editingClip, startSec: e.target.value })}
-                    className="vf-input w-16 h-8 px-2 text-2xs font-mono vf-tnum select-text"
-                  />
-                  <span>s</span>
-                </label>
-                <label className="flex items-center gap-1.5 text-2xs font-mono text-content-muted whitespace-nowrap shrink-0">
-                  <span>Speed</span>
-                  <input
-                    type="number"
-                    aria-label="Clip speaking speed"
-                    step="0.05"
-                    min="0.5"
-                    max="2.0"
-                    value={editingClip.speed}
-                    onChange={(e) => setEditingClip({ ...editingClip, speed: e.target.value })}
-                    className="vf-input w-16 h-8 px-2 text-2xs font-mono vf-tnum select-text"
-                  />
-                  <span>x</span>
-                </label>
-              </>
-            )}
             <div className="flex items-center gap-1.5 shrink-0 ml-auto">
               <button
                 type="button"
@@ -4024,6 +4351,82 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               </button>
             </div>
           </div>
+          {!isSimpleMode && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1 border-t border-line/60">
+              <span className="text-2xs font-mono text-content-muted whitespace-nowrap shrink-0">
+                Timing &amp; envelope
+              </span>
+              <label className="flex items-center gap-1.5 text-2xs font-mono text-content-muted whitespace-nowrap shrink-0">
+                <span>Start</span>
+                <input
+                  type="number"
+                  aria-label="Clip start time in seconds"
+                  step="0.1"
+                  min="0"
+                  value={editingClip.startSec}
+                  onChange={(e) => setEditingClip({ ...editingClip, startSec: e.target.value })}
+                  className="vf-input w-16 h-7 px-2 text-2xs font-mono vf-tnum select-text"
+                />
+                <span>s</span>
+              </label>
+              <label className="flex items-center gap-1.5 text-2xs font-mono text-content-muted whitespace-nowrap shrink-0">
+                <span>Speed</span>
+                <input
+                  type="number"
+                  aria-label="Clip speaking speed"
+                  step="0.05"
+                  min="0.5"
+                  max="2.0"
+                  value={editingClip.speed}
+                  onChange={(e) => setEditingClip({ ...editingClip, speed: e.target.value })}
+                  className="vf-input w-16 h-7 px-2 text-2xs font-mono vf-tnum select-text"
+                />
+                <span>x</span>
+              </label>
+              <label className="flex items-center gap-1.5 text-2xs font-mono text-content-muted whitespace-nowrap shrink-0">
+                <span>Gain</span>
+                <input
+                  type="number"
+                  aria-label="Clip gain in dB"
+                  step="0.5"
+                  min="-24"
+                  max="12"
+                  value={editingClip.gainDb}
+                  onChange={(e) => setEditingClip({ ...editingClip, gainDb: e.target.value })}
+                  className="vf-input w-14 h-7 px-1.5 text-2xs font-mono vf-tnum select-text"
+                />
+                <span>dB</span>
+              </label>
+              <label className="flex items-center gap-1.5 text-2xs font-mono text-content-muted whitespace-nowrap shrink-0">
+                <span>Fade in</span>
+                <input
+                  type="number"
+                  aria-label="Clip fade-in seconds"
+                  step="0.05"
+                  min="0"
+                  max="5"
+                  value={editingClip.fadeInSec}
+                  onChange={(e) => setEditingClip({ ...editingClip, fadeInSec: e.target.value })}
+                  className="vf-input w-14 h-7 px-1.5 text-2xs font-mono vf-tnum select-text"
+                />
+                <span>s</span>
+              </label>
+              <label className="flex items-center gap-1.5 text-2xs font-mono text-content-muted whitespace-nowrap shrink-0">
+                <span>Fade out</span>
+                <input
+                  type="number"
+                  aria-label="Clip fade-out seconds"
+                  step="0.05"
+                  min="0"
+                  max="5"
+                  value={editingClip.fadeOutSec}
+                  onChange={(e) => setEditingClip({ ...editingClip, fadeOutSec: e.target.value })}
+                  className="vf-input w-14 h-7 px-1.5 text-2xs font-mono vf-tnum select-text"
+                />
+                <span>s</span>
+              </label>
+            </div>
+          )}
           <TimelineCueChipRow
             onInsert={handleInsertTagIntoEdit}
             label="Insert at cursor"
@@ -4097,13 +4500,22 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
           </div>
         </div>
       ) : (
-        <div className="flex-1 overflow-auto bg-app relative vf-scroll">
+        <div
+          ref={timelineScrollRef}
+          onWheel={(e) => {
+            if (!e.ctrlKey && !e.metaKey) return;
+            e.preventDefault();
+            const step = e.deltaY < 0 ? (zoomPxPerSec >= 80 ? 15 : 8) : -(zoomPxPerSec > 80 ? 15 : 8);
+            dispatch(setZoomPxPerSec(zoomPxPerSec + step));
+          }}
+          className="flex-1 overflow-auto bg-app relative vf-scroll"
+        >
           <div
             className="flex flex-col relative min-w-full"
             style={{ width: `${CONSOLE_WIDTH_PX + totalDurationSec * zoomPxPerSec}px` }}
           >
-            {/* Sticky Ruler Row */}
-            <div className="sticky top-0 z-30 flex h-8 border-b border-line bg-well shrink-0">
+            {/* Sticky Ruler Row (top lane: markers, bottom lane: adaptive time ticks) */}
+            <div className="sticky top-0 z-30 flex h-11 border-b border-line bg-well shrink-0">
               <div
                 className="sticky left-0 z-40 shrink-0 border-r border-line bg-surface px-3 flex items-center justify-between"
                 style={{ width: `${CONSOLE_WIDTH_PX}px` }}
@@ -4130,18 +4542,87 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                   setIsScrubbingRuler(true);
                 }}
               >
-                {Array.from({ length: Math.ceil(totalDurationSec / 2) + 1 }).map((_, i) => {
-                  const sec = i * 2;
-                  return (
-                    <div
-                      key={sec}
-                      className="absolute top-0 bottom-0 border-l border-line pl-1 text-2xs font-mono text-content-muted vf-tnum flex items-center pointer-events-none"
-                      style={{ left: `${sec * zoomPxPerSec}px` }}
-                    >
-                      {sec}s
-                    </div>
-                  );
-                })}
+                {loopEnabled && loopInSec !== null && loopOutSec !== null && loopOutSec > loopInSec && (
+                  <div
+                    className="pointer-events-none absolute top-0 bottom-0 bg-brand/20 border-x border-brand/70"
+                    style={{
+                      left: `${loopInSec * zoomPxPerSec}px`,
+                      width: `${Math.max(4, (loopOutSec - loopInSec) * zoomPxPerSec)}px`,
+                    }}
+                    title={`Loop region ${loopInSec.toFixed(1)}s – ${loopOutSec.toFixed(1)}s`}
+                  />
+                )}
+                {computeRulerTicks(totalDurationSec, zoomPxPerSec).map((tick) => (
+                  <div
+                    key={tick.sec}
+                    className={`absolute bottom-0 pointer-events-none ${
+                      tick.isMajor
+                        ? 'top-0 border-l border-line-strong/80 pl-1 text-2xs font-mono text-content-muted vf-tnum flex items-end pb-1'
+                        : 'h-2 border-l border-line/60'
+                    }`}
+                    style={{ left: `${tick.sec * zoomPxPerSec}px` }}
+                  >
+                    {tick.label}
+                  </div>
+                ))}
+                {markers.map((marker) => (
+                  <div
+                    key={marker.id}
+                    className="absolute top-0 z-30 flex items-center"
+                    style={{ left: `${marker.timeSec * zoomPxPerSec}px` }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                  >
+                    {editingMarkerId === marker.id ? (
+                      <div className="flex items-center gap-1 bg-surface border border-brand rounded px-1 py-0.5 shadow-elev2">
+                        <input
+                          type="text"
+                          autoFocus
+                          value={editingMarkerLabel}
+                          aria-label="Edit marker label"
+                          onChange={(e) => setEditingMarkerLabel(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              dispatch(updateMarker({ id: marker.id, label: editingMarkerLabel }));
+                              setEditingMarkerId(null);
+                            } else if (e.key === 'Escape') {
+                              setEditingMarkerId(null);
+                            }
+                          }}
+                          className="bg-well text-2xs font-mono text-content w-24 px-1 py-0.5 rounded focus:outline-none select-text"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            dispatch(deleteMarker(marker.id));
+                            setEditingMarkerId(null);
+                          }}
+                          aria-label="Delete marker"
+                          className="text-danger hover:opacity-80"
+                        >
+                          <Trash2 className="w-2.5 h-2.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid={`timeline-marker-${marker.id}`}
+                        onClick={() => {
+                          setCurrentTimeSec(marker.timeSec);
+                          if (masterAudioRef.current) masterAudioRef.current.currentTime = marker.timeSec;
+                        }}
+                        onDoubleClick={() => {
+                          setEditingMarkerId(marker.id);
+                          setEditingMarkerLabel(marker.label);
+                        }}
+                        title={`${marker.label} (${marker.timeSec.toFixed(1)}s) · Click to jump · Double-click to rename/delete`}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-r bg-brand/90 text-ink-1000 text-[10px] font-mono font-semibold whitespace-nowrap shadow-elev1 hover:bg-brand-strong"
+                      >
+                        <Flag className="w-2.5 h-2.5 shrink-0" />
+                        <span>{marker.label}</span>
+                      </button>
+                    )}
+                  </div>
+                ))}
                 {/* Playhead handle inside ruler */}
                 <div
                   className="pointer-events-none absolute top-0 bottom-0 w-3 -translate-x-1/2 flex flex-col items-center z-40"
@@ -4153,11 +4634,33 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               </div>
             </div>
 
-            {/* Playhead Needle Overlay across all track lanes */}
+            {/* Playhead Needle + Loop Band + Snap Guide + Marker Guide Overlay */}
             <div
-              className="pointer-events-none absolute top-8 bottom-0 right-0 z-20 overflow-hidden"
+              className="pointer-events-none absolute top-11 bottom-0 right-0 z-20 overflow-hidden"
               style={{ left: `${CONSOLE_WIDTH_PX}px` }}
             >
+              {loopEnabled && loopInSec !== null && loopOutSec !== null && loopOutSec > loopInSec && (
+                <div
+                  className="absolute top-0 bottom-0 bg-brand/[0.045] border-x border-brand/30"
+                  style={{
+                    left: `${loopInSec * zoomPxPerSec}px`,
+                    width: `${Math.max(4, (loopOutSec - loopInSec) * zoomPxPerSec)}px`,
+                  }}
+                />
+              )}
+              {markers.map((marker) => (
+                <div
+                  key={`line-${marker.id}`}
+                  className="absolute top-0 bottom-0 w-px bg-brand/25"
+                  style={{ left: `${marker.timeSec * zoomPxPerSec}px` }}
+                />
+              ))}
+              {snapGuideSec !== null && (
+                <div
+                  className="absolute top-0 bottom-0 w-px bg-accent-teal/90"
+                  style={{ left: `${snapGuideSec * zoomPxPerSec}px` }}
+                />
+              )}
               <div
                 className="absolute top-0 bottom-0 w-0.5 -translate-x-1/2 bg-brand/90"
                 style={{ left: `${currentTimeSec * zoomPxPerSec}px` }}
@@ -4371,6 +4874,32 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                               >
                                 S
                               </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  dispatch(
+                                    updateTrack({
+                                      trackId: track.id,
+                                      patch: { isLocked: !track.isLocked },
+                                    })
+                                  );
+                                }}
+                                className={`p-1 rounded transition-colors border ${
+                                  track.isLocked
+                                    ? 'vf-tint-brand border-brand/60 text-brand'
+                                    : 'bg-elevated border-line text-content-muted hover:text-content'
+                                }`}
+                                title={track.isLocked ? 'Unlock track' : 'Lock track (prevent edits)'}
+                                aria-label={track.isLocked ? `Unlock ${track.name}` : `Lock ${track.name}`}
+                                aria-pressed={Boolean(track.isLocked)}
+                              >
+                                {track.isLocked ? (
+                                  <Lock className="w-2.5 h-2.5" />
+                                ) : (
+                                  <Unlock className="w-2.5 h-2.5" />
+                                )}
+                              </button>
                             </div>
 
                             <StudioFader
@@ -4409,9 +4938,14 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
 
                     {/* Clip Lane */}
                     <div
+                      data-track-lane-id={track.id}
                       className={`relative flex-1 bg-app hover:bg-well/30 transition-opacity ${
                         isInactive ? 'opacity-40' : ''
-                      }`}
+                      } ${
+                        draggedClip && draggedClip.moved && draggedClip.hoverTrackId === track.id && draggedClip.trackId !== track.id
+                          ? 'ring-1 ring-inset ring-brand/70 bg-brand/[0.04]'
+                          : ''
+                      } ${track.isLocked ? 'bg-well/20' : ''}`}
                       style={{ width: `${totalDurationSec * zoomPxPerSec}px` }}
                       onPointerDown={() => dispatch(selectClip(null))}
                     >
@@ -4468,17 +5002,27 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                             }}
                             onPointerDown={(e) => {
                               e.stopPropagation();
+                              if (e.button !== 0) return;
                               setContextMenu(null);
                               dispatch(selectClip(clip.id));
+                              if (track.isLocked) {
+                                setTimelineStatus({
+                                  text: `"${track.name}" is locked — unlock to drag or edit.`,
+                                  isError: true,
+                                });
+                                return;
+                              }
                               setDraggedClip({
                                 trackId: track.id,
                                 clipId: clip.id,
                                 startX: e.clientX,
+                                startY: e.clientY,
                                 initialStartSec: clip.startSec,
+                                hoverTrackId: track.id,
                                 moved: false,
                               });
                             }}
-                            className={`group absolute top-2 bottom-2 rounded-md border bg-surface px-2.5 py-1.5 flex flex-col justify-between overflow-hidden transition-colors cursor-grab active:cursor-grabbing ${
+                            className={`group isolate absolute top-2 bottom-2 rounded-md border bg-surface px-2.5 py-1.5 flex flex-col justify-between overflow-hidden transition-colors cursor-grab active:cursor-grabbing ${
                               trimDrag?.clipId === clip.id
                                 ? 'ring-1 ring-brand border-brand z-20'
                                 : draggedClip?.clipId === clip.id
@@ -4552,7 +5096,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                                 />
                               </>
                             )}
-                            <div className="flex items-center justify-between gap-1 text-2xs font-mono">
+                            <div className="relative z-10 flex items-center justify-between gap-1 text-2xs font-mono">
                               <span className="font-semibold truncate text-content vf-tnum flex items-center gap-1">
                                 {isOverlapping &&
                                   (isManualOverlap ? (
@@ -4573,6 +5117,12 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                                   />
                                 )}
                                 {previewClip.startSec.toFixed(1)}s · {previewClip.durationSec.toFixed(1)}s
+                                {clampClipGainDb(previewClip.gainDb) !== 0 && (
+                                  <span className="ml-1 px-1 rounded bg-brand/15 text-brand">
+                                    {clampClipGainDb(previewClip.gainDb) > 0 ? '+' : ''}
+                                    {clampClipGainDb(previewClip.gainDb)}dB
+                                  </span>
+                                )}
                               </span>
                               <div className="flex items-center gap-0.5 shrink-0">
                                 <button
@@ -4648,11 +5198,42 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                               </div>
                             </div>
 
+                            {(() => {
+                              const { fadeIn, fadeOut } = resolveClipFades(
+                                previewClip.durationSec,
+                                previewClip.fadeInSec,
+                                previewClip.fadeOutSec
+                              );
+                              if (fadeIn <= 0.005 && fadeOut <= 0.005) return null;
+                              const fiPct = Math.min(100, (fadeIn / Math.max(0.05, previewClip.durationSec)) * 100);
+                              const foPct = Math.min(100, (fadeOut / Math.max(0.05, previewClip.durationSec)) * 100);
+                              return (
+                                <svg
+                                  viewBox="0 0 100 100"
+                                  preserveAspectRatio="none"
+                                  className="pointer-events-none absolute inset-0 w-full h-full z-0"
+                                  aria-hidden="true"
+                                >
+                                  {fadeIn > 0.005 && (
+                                    <>
+                                      <polygon points={`0,0 ${fiPct},0 0,100`} fill="rgba(7,7,9,0.52)" />
+                                      <line x1="0" y1="100" x2={fiPct} y2="0" stroke="var(--vf-brand, #f5a524)" strokeWidth="1.5" strokeOpacity="0.65" vectorEffect="non-scaling-stroke" />
+                                    </>
+                                  )}
+                                  {fadeOut > 0.005 && (
+                                    <>
+                                      <polygon points={`100,0 ${100 - foPct},0 100,100`} fill="rgba(7,7,9,0.52)" />
+                                      <line x1={100 - foPct} y1="0" x2="100" y2="100" stroke="var(--vf-brand, #f5a524)" strokeWidth="1.5" strokeOpacity="0.65" vectorEffect="non-scaling-stroke" />
+                                    </>
+                                  )}
+                                </svg>
+                              );
+                            })()}
                             {peaks ? (
                               <svg
                                 viewBox={`0 0 ${peaks.length * 2} 28`}
                                 preserveAspectRatio="none"
-                                className="w-full h-6 my-0.5 block"
+                                className="relative z-10 w-full h-6 my-0.5 block"
                                 aria-hidden="true"
                               >
                                 <line
@@ -4681,12 +5262,12 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                                 })}
                               </svg>
                             ) : (
-                              <p className="text-2xs text-content-secondary line-clamp-2 leading-tight">
+                              <p className="relative z-10 text-2xs text-content-secondary line-clamp-2 leading-tight">
                                 <CueTaggedText text={clip.text} />
                               </p>
                             )}
 
-                            <div className="flex items-center justify-between text-2xs font-mono gap-1 min-w-0 overflow-hidden">
+                            <div className="relative z-10 flex items-center justify-between text-2xs font-mono gap-1 min-w-0 overflow-hidden">
                               <span
                                 className={`truncate text-content-muted ${
                                   (clip.targetDurationSec || clip.fitStretch) && clipWidth < 155
@@ -4839,7 +5420,21 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               setIsPlaying(false);
               setCurrentTimeSec(0);
             }}
-            onTimeUpdate={(e) => setCurrentTimeSec(e.currentTarget.currentTime)}
+            onTimeUpdate={(e) => {
+              const t = e.currentTarget.currentTime;
+              if (
+                loopEnabled &&
+                loopInSec !== null &&
+                loopOutSec !== null &&
+                loopOutSec > loopInSec + 0.1 &&
+                t >= loopOutSec
+              ) {
+                e.currentTarget.currentTime = loopInSec;
+                setCurrentTimeSec(loopInSec);
+                return;
+              }
+              setCurrentTimeSec(t);
+            }}
             className="hidden"
             preload="metadata"
           />
@@ -4997,11 +5592,72 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               >
                 <span>Trim end to playhead</span>
               </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={Boolean(menuTrack.isLocked)}
+                className={itemClass}
+                onClick={() =>
+                  closeAnd(() => {
+                    dispatch(
+                      setClipMixProps({
+                        trackId: menuTrack.id,
+                        clipId: menuClip.id,
+                        fadeInSec: 0.15,
+                        fadeOutSec: 0.2,
+                      })
+                    );
+                    setTimelineStatus({ text: 'Applied smooth fade-in (0.15s) / fade-out (0.20s).' });
+                  })
+                }
+              >
+                <span>Apply smooth fades (0.15 / 0.2s)</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={
+                  Boolean(menuTrack.isLocked) ||
+                  (clampClipGainDb(menuClip.gainDb) === 0 &&
+                    clampClipFadeSec(menuClip.fadeInSec) === 0 &&
+                    clampClipFadeSec(menuClip.fadeOutSec) === 0)
+                }
+                className={itemClass}
+                onClick={() =>
+                  closeAnd(() => {
+                    dispatch(
+                      setClipMixProps({
+                        trackId: menuTrack.id,
+                        clipId: menuClip.id,
+                        gainDb: 0,
+                        fadeInSec: 0,
+                        fadeOutSec: 0,
+                      })
+                    );
+                    setTimelineStatus({ text: 'Reset clip gain & fades to unity.' });
+                  })
+                }
+              >
+                <span>Reset gain &amp; fades</span>
+              </button>
               <div className="border-t border-line my-1" />
               <button
                 type="button"
                 role="menuitem"
-                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded text-left text-danger hover:bg-danger/10"
+                disabled={Boolean(menuTrack.isLocked)}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded text-left text-content-secondary hover:text-warning hover:bg-warning/10 disabled:opacity-30"
+                onClick={() => closeAnd(() => handleRippleDeleteClip(menuTrack.id, menuClip.id))}
+              >
+                <span className="flex items-center gap-2">
+                  <Scissors className="w-3.5 h-3.5" /> Ripple delete
+                </span>
+                <span className="text-2xs font-mono text-content-muted">Shift+Del</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={Boolean(menuTrack.isLocked)}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded text-left text-danger hover:bg-danger/10 disabled:opacity-30"
                 onClick={() => closeAnd(() => handleDeleteClip(menuTrack.id, menuClip.id))}
               >
                 <span className="flex items-center gap-2">
