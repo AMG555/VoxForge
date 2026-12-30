@@ -59,13 +59,20 @@ async function main() {
     await page.getByRole('button', { name: /Generate Audio/i }).waitFor({ timeout: 10000 });
 
     await page.getByRole('button', { name: 'Catalog' }).click();
-    await page.getByText(/Model Catalog/i).first().waitFor({ timeout: 10000 });
+    await page
+      .getByRole('heading', { name: /Voices & features|Model catalog/i })
+      .first()
+      .waitFor({ timeout: 10000 });
 
-    // Simple mode is default: expand "More tools" to reach Infrastructure diagnostics
-    const moreToolsBtn = page.getByRole('button', { name: 'More tools' });
-    if (await moreToolsBtn.isVisible().catch(() => false)) {
-      await moreToolsBtn.click();
-    }
+    // Simple mode is default on a clean context: switch to Pro mode via sidebar CTA to reach Hardware diagnostics
+    const unlockProBtn = page.getByRole('button', { name: 'Unlock 4 Pro tools' });
+    await unlockProBtn.waitFor({ state: 'visible', timeout: 10000 });
+    await unlockProBtn.click();
+    assert.equal(
+      await page.getByTestId('ui-mode-studio').getAttribute('aria-pressed'),
+      'true',
+      'Expected Unlock 4 Pro tools to switch workspace into Pro mode'
+    );
     await page.getByRole('button', { name: 'Hardware' }).click();
     await page.getByText(/Hardware Capability Profile/i).waitFor({ timeout: 10000 });
 
