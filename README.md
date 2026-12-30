@@ -13,9 +13,9 @@ Built for creators, podcasters, indie developers, and AI agent builders who want
 
 <br />
 
-<img src="assets/demo.gif" alt="VoxForge v0.14.22 walkthrough: simple mode, studio voice lab, multi-speaker timeline with video filmstrip and ducked music bed, and model catalog" width="800" />
+<img src="assets/demo.gif" alt="VoxForge v0.14.22 motion graphics demo: Essentials to Studio morph, zero-shot GPU voice cloning pipeline, Story Timeline with music ducking, 23 scripts, 34-tool MCP, and VX watermarking" width="760" />
 
-<sub>[▶ Watch / download 19s demo video with real VoxForge voice audio (MP4 · 919 KB)](assets/demo.mp4)</sub>
+<sub>[▶ Watch / download 26.5s HD motion demo with offline Piper narration (MP4 · 2.9 MB)](assets/demo.mp4)</sub>
 
 <br />
 
