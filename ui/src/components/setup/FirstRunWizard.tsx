@@ -564,7 +564,7 @@ export const FirstRunWizard: React.FC = () => {
                   },
                   {
                     id: 'core_neural' as const,
-                    title: 'Offline Studio Voices',
+                    title: 'Offline Neural Voices',
                     badge: '~1.4 GB · Py 3.11',
                     desc: 'Isolated Python 3.11 environment with Kokoro-82M offline voices, Piper ONNX, and Whisper transcription.',
                     icon: Terminal,
@@ -574,7 +574,7 @@ export const FirstRunWizard: React.FC = () => {
                     id: 'full_cloning' as const,
                     title: 'Full Voice Cloning',
                     badge: '~4.5 GB · PyTorch',
-                    desc: 'Everything in Offline Studio Voices plus OmniVoice 600+ language voice cloning and Demucs vocal isolation.',
+                    desc: 'Everything in Offline Neural Voices plus OmniVoice 600+ language voice cloning and Demucs vocal isolation.',
                     icon: Cpu,
                     accent: 'text-content-muted',
                   },
@@ -730,7 +730,7 @@ export const FirstRunWizard: React.FC = () => {
                         ? 'Finish setup'
                         : selectedProfile === 'full_cloning'
                           ? 'Install Full Voice Cloning'
-                          : 'Install Offline Studio Voices'}
+                          : 'Install Offline Neural Voices'}
                   </span>
                 </button>
 
@@ -1038,7 +1038,7 @@ export const FirstRunWizard: React.FC = () => {
                         onClick={handleFinishProgress}
                         className="vf-btn vf-btn-primary h-8 px-4 text-xs"
                       >
-                        Open VoxForge Studio
+                        Open VoxForge
                       </button>
                     </>
                   )}

@@ -774,14 +774,14 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
                   ) : (
                     <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-content-muted">
                       <span>
-                        Pitch, broadcast mastering, and cloned-voice fallback live in Studio layout.
+                        Pitch, broadcast mastering, and cloned-voice fallback live in Pro mode.
                       </span>
                       <button
                         type="button"
                         onClick={() => dispatch(setUiMode('studio'))}
                         className="text-content-secondary hover:text-content underline underline-offset-2"
                       >
-                        Open Studio layout
+                        Switch to Pro mode
                       </button>
                     </div>
                   )}

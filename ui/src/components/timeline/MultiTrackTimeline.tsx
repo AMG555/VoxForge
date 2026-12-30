@@ -4994,7 +4994,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                               e.stopPropagation();
                               dispatch(selectClip(clip.id));
                               setContextMenu({
-                                x: Math.max(8, Math.min(e.clientX, window.innerWidth - 224)),
+                                x: Math.max(8, Math.min(e.clientX, window.innerWidth - 252)),
                                 y: Math.max(8, Math.min(e.clientY, window.innerHeight - 460)),
                                 trackId: track.id,
                                 clipId: clip.id,
@@ -5479,7 +5479,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
               role="menu"
               aria-label="Clip context menu"
               data-testid="timeline-clip-context-menu"
-              className="fixed z-50 w-52 max-h-[75vh] overflow-y-auto rounded-md bg-surface border border-line-strong shadow-elev2 p-1 text-xs space-y-0.5"
+              className="fixed z-50 w-60 max-h-[75vh] overflow-y-auto rounded-md bg-surface border border-line-strong shadow-elev2 p-1 text-xs space-y-0.5"
               style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
             >
               <div className="px-2.5 py-1 text-2xs font-mono text-content-muted truncate">

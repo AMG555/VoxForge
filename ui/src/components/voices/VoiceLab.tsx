@@ -2507,7 +2507,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
           />
 
           <div className="space-y-3">
-            {/* Compact 1-Line Multilingual & Sample Bar (hidden in Essentials layout) */}
+            {/* Compact 1-Line Multilingual & Sample Bar (hidden in Simple mode) */}
             {!isSimpleMode && (
               <LanguageDialectBar
                 selectedLanguageCode={selectedLanguageCode}
@@ -2797,8 +2797,8 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                           setInspectorTab('controls');
                         }}
                         className="vf-icon-btn w-7 h-7"
-                        aria-label="Open Studio controls"
-                        title="Switch to Studio layout for full tuning, mastering, seed, and takes"
+                        aria-label="Open Pro controls"
+                        title="Switch to Pro mode for full tuning, mastering, seed, and takes"
                       >
                         <SlidersHorizontal className="w-3.5 h-3.5" />
                       </button>

@@ -91,7 +91,7 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
     {
       value: 'all',
       label: 'All languages',
-      badge: String(totalVoiceCount),
+      badge: availableLanguageOptions.length > 0 ? String(availableLanguageOptions.length) : undefined,
       keywords: 'all languages',
     },
     ...availableLanguageOptions.map((option) => ({
@@ -107,7 +107,7 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
     {
       value: 'all',
       label: 'All models',
-      badge: String(totalVoiceCount),
+      badge: installedModels.length > 0 ? String(installedModels.length) : undefined,
       keywords: 'all models',
     },
     ...installedModels.map((model) => ({
