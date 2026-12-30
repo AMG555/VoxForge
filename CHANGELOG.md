@@ -6,6 +6,28 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.23] — 2026-12-31
+
+### Added
+- **Story Timeline DAW parity**:
+  - Added an adaptive time ruler with sticky playhead, professional zoom range (10–240 px/s), zoom controls/mouse-wheel zoom, and Fit-to-project.
+  - Added magnetic snapping to grid (off / 0.1 s / 0.5 s / 1 s), playhead, clip edges, and markers with Alt bypass and a live snap guide.
+  - Added loop-region playback with `L` toggle and `[` / `]` In/Out shortcuts, plus timeline markers/chapter cues (`M`, click to jump, double-click to rename/delete, and Copy chapters as YouTube/podcast timestamps).
+  - Added non-destructive per-clip gain trim (`-24` to `+12` dB) and fade-in/out (up to 5 s) shared across master mix, VO stem export, and clip audition, with clip-editor controls and waveform fade overlays.
+  - Added track lock/unlock protection, ripple delete (`Shift+Delete`), cross-track clip move with speaker reassignment, and copy/cut/paste/duplicate clip shortcuts with undo/redo and project persistence coverage (`ui/tests/timelineDaw.test.mjs`).
+- **Motion-graphics demo**: replaced the README screenshot slideshow with a 26.5 s HD motion-graphics demo (`assets/demo.gif` and `assets/demo.mp4`) narrated offline with Piper, and updated the banner MCP badge to 34 tools.
+
+### Changed
+- Moved the Simple/Pro workspace mode switcher from the top bar to the sidebar footer, aligned user-facing labels to Simple/Pro (internal `simple`/`studio` IDs unchanged), renamed navigation entries to Canvas, Catalog, and Hardware, and added an “Unlock 4 Pro tools” CTA and Pro-mode catalog guidance.
+- Updated dependencies: `@fontsource-variable/inter`, `noto-sans-devanagari`, `noto-sans-kannada`, and `noto-sans-malayalam` 6.0.0; `react-redux` 9.3.3; `vite` 8.4.6; Rust `async-trait` 0.1.95, `tracing` 0.1.45, and `tracing-attributes` 0.1.32.
+- Version `0.14.23` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+### Fixed
+- Aligned the E2E browser smoke flow with the Catalog heading and Unlock 4 Pro tools workspace switch.
+- Clip gain/fade edits now invalidate the master-mix cache without discarding cached clip synthesis.
+
+---
+
 ## [0.14.22] — 2026-12-30
 
 ### Added
