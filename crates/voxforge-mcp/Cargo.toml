@@ -18,7 +18,7 @@ voxforge-worker        = { workspace = true }
 voxforge-pronunciation = { workspace = true }
 voxforge-benchmark     = { workspace = true }
 async-trait.workspace = true
-tokio                 = { workspace = true, features = ["sync", "rt", "io-util", "macros"] }
+tokio                 = { workspace = true, features = ["sync", "rt", "io-util", "io-std", "macros"] }
 serde.workspace       = true
 serde_json.workspace  = true
 tracing.workspace     = true

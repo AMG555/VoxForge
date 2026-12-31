@@ -65,13 +65,20 @@ jobs:
 
       - name: Build Standalone Rust Binary & Desktop App (Windows & Linux)
         if: runner.os != 'macOS'
-        run: cargo build --profile release-small --bin voxforge --bin voxforge-desktop
+        shell: bash
+        run: |
+          # Build separately so Cargo does not unify voxforge-api/embedded-ui into voxforge-desktop.
+          cargo build --profile release-small -p voxforge-cli --bin voxforge
+          cargo build --profile release-small -p voxforge-desktop --bin voxforge-desktop
 
       - name: Build Standalone Rust Binary & Desktop App (macOS Universal via lipo)
         if: runner.os == 'macOS'
         run: |
-          cargo build --profile release-small --bin voxforge --bin voxforge-desktop --target aarch64-apple-darwin
-          cargo build --profile release-small --bin voxforge --bin voxforge-desktop --target x86_64-apple-darwin
+          # Build separately so Cargo does not unify voxforge-api/embedded-ui into voxforge-desktop.
+          cargo build --profile release-small -p voxforge-cli --bin voxforge --target aarch64-apple-darwin
+          cargo build --profile release-small -p voxforge-desktop --bin voxforge-desktop --target aarch64-apple-darwin
+          cargo build --profile release-small -p voxforge-cli --bin voxforge --target x86_64-apple-darwin
+          cargo build --profile release-small -p voxforge-desktop --bin voxforge-desktop --target x86_64-apple-darwin
 
       - name: Stage Windows Release Files
         if: runner.os == 'Windows'

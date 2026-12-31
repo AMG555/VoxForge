@@ -22,7 +22,7 @@ voxforge-mcp = { workspace = true }
 voxforge-api = { workspace = true }
 axum.workspace = true
 clap.workspace = true
-tokio = { workspace = true, features = ["full"] }
+tokio = { workspace = true }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 anyhow.workspace = true

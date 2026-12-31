@@ -18,7 +18,7 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-voxforge-api = { workspace = true }
+voxforge-api = { path = "../voxforge-api", default-features = false }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"

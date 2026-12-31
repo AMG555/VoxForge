@@ -12,7 +12,7 @@ voxforge-audio = { workspace = true }
 voxforge-asr = { workspace = true }
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["full"] }
+tokio = { workspace = true }
 async-trait.workspace = true
 regex.workspace = true
 tracing.workspace = true
