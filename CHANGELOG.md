@@ -6,6 +6,17 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.27] — 2027-01-01
+
+### Fixed
+- **GitHub API rate-limit fallback for update checks & 1-click updates**: on HTTP `403`/`429` from the default `api.github.com` endpoint, `updates.rs` now resolves the latest release tag via `https://github.com/AMG555/VoxForge/releases/latest` redirect (no REST API quota), fetches `checksums.txt`, and probes primary/sibling assets via `HEAD` with direct `Content-Length` header parsing. Custom `VOXFORGE_RELEASE_API_URL` mirrors remain isolated.
+- **Guard `Update & Restart` during mid-release uploads**: disabled the apply button with `Waiting for release upload…` until both `asset_url` and `checksum_sha256` are present (also enforced inside `handleApplyAndRestart`), preventing premature `No pre-built asset found` errors while CI platform builds finish.
+
+### Changed
+- Version `0.14.27` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.26] — 2026-12-31
 
 ### Changed

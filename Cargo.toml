@@ -19,7 +19,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.14.26"
+version = "0.14.27"
 edition = "2021"
 authors = ["VoxForge Core Contributors"]
 license = "AGPL-3.0-only"
