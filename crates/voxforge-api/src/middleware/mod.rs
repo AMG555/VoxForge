@@ -345,43 +345,33 @@ pub async fn auth_middleware(
 /// prefix test let `http://localhost.evil.com` (and `127.0.0.1.evil.com`) pass
 /// as if they were the local workstation.
 pub(crate) fn is_allowed_origin(origin_str: &str) -> bool {
-    // Non-browser application schemes (desktop shells / editors). These have no
-    // DNS authority to spoof, so a literal prefix match is acceptable.
-    const APP_SCHEME_PREFIXES: &[&str] = &[
-        "tauri://localhost",
-        "http://tauri.localhost",
-        "https://tauri.localhost",
-        "vscode-webview://",
-        "app://",
-    ];
-    if APP_SCHEME_PREFIXES
-        .iter()
-        .any(|p| origin_str.starts_with(p))
+    let lower = origin_str.trim().to_ascii_lowercase();
+    // Exact host check for loopback and Tauri webview origins so spoofs like
+    // `http://tauri.localhost.evil.com` or `http://localhost.evil.com` fail.
+    if let Some(rest) = lower
+        .strip_prefix("tauri://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .or_else(|| lower.strip_prefix("https://"))
     {
-        return true;
+        // Authority ends at the first path/query/fragment delimiter.
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        // Drop userinfo, then the port.
+        let host_port = authority.rsplit('@').next().unwrap_or(authority);
+        let host = if let Some(bracketed) = host_port.strip_prefix('[') {
+            // IPv6 literal, e.g. `[::1]:8080`.
+            match bracketed.split(']').next() {
+                Some(inner) => inner,
+                None => return false,
+            }
+        } else {
+            host_port.split(':').next().unwrap_or("")
+        };
+        return matches!(host, "localhost" | "127.0.0.1" | "::1" | "tauri.localhost");
     }
 
-    let rest = match origin_str
-        .strip_prefix("http://")
-        .or_else(|| origin_str.strip_prefix("https://"))
-    {
-        Some(r) => r,
-        None => return false,
-    };
-    // Authority ends at the first path/query/fragment delimiter.
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    // Drop userinfo, then the port.
-    let host_port = authority.rsplit('@').next().unwrap_or(authority);
-    let host = if let Some(bracketed) = host_port.strip_prefix('[') {
-        // IPv6 literal, e.g. `[::1]:8080`.
-        match bracketed.split(']').next() {
-            Some(inner) => inner,
-            None => return false,
-        }
-    } else {
-        host_port.split(':').next().unwrap_or("")
-    };
-    matches!(host, "localhost" | "127.0.0.1" | "::1")
+    // Non-browser editor/desktop shell schemes without DNS authority.
+    const EDITOR_SCHEME_PREFIXES: &[&str] = &["vscode-webview://", "app://"];
+    EDITOR_SCHEME_PREFIXES.iter().any(|p| lower.starts_with(p))
 }
 
 /// True when `origin` is explicitly allowed by configuration or matches the
@@ -446,6 +436,11 @@ fn enforce_same_origin_mutation(req: &Request) -> Result<(), (StatusCode, Json<P
         if !origin_allowed_for_request(origin, host) {
             return Err(forbidden_origin(req.uri().path()));
         }
+        // WebView2 / Chromium emit `Sec-Fetch-Site: cross-site` when the desktop
+        // bundle origin (`http://tauri.localhost` / `tauri://localhost`) calls the
+        // embedded `http://127.0.0.1:8080` API. Trust the validated forbidden
+        // `Origin` header rather than rejecting legitimate desktop mutations.
+        return Ok(());
     }
 
     if req
