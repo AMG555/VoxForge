@@ -1954,6 +1954,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_csrf_allows_trusted_tauri_origin_with_cross_site_fetch_metadata() {
+        let state = setup_test_state(None).await;
+        let app = create_app(state);
+
+        // Tauri v2 desktop origins emit `Sec-Fetch-Site: cross-site` when calling 127.0.0.1:8080.
+        for origin in [
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+            "tauri://localhost",
+            "http://localhost:3000",
+        ] {
+            let req = Request::builder()
+                .method("POST")
+                .uri("/v1/system/update/apply")
+                .header("host", "127.0.0.1:8080")
+                .header("origin", origin)
+                .header("sec-fetch-site", "cross-site")
+                .header("content-type", "application/json")
+                .body(Body::from("{invalid"))
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_ne!(
+                res.status(),
+                StatusCode::FORBIDDEN,
+                "Trusted origin {origin} must not be CSRF-blocked"
+            );
+        }
+
+        // Spoofed prefix/subdomain origins must still be rejected with 403.
+        for spoof in [
+            "http://tauri.localhost.evil.com",
+            "https://localhost.evil.com",
+            "tauri://evil.com",
+            "null",
+        ] {
+            let req = Request::builder()
+                .method("POST")
+                .uri("/v1/system/update/apply")
+                .header("host", "127.0.0.1:8080")
+                .header("origin", spoof)
+                .header("sec-fetch-site", "cross-site")
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(
+                res.status(),
+                StatusCode::FORBIDDEN,
+                "Untrusted spoofed origin {spoof} must be CSRF-blocked"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn test_cors_hardening_blocks_evil_origin() {
         let state = setup_test_state(None).await;
         let app = create_app(state);
