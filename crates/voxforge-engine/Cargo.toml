@@ -9,7 +9,7 @@ authors.workspace = true
 voxforge-core = { workspace = true }
 voxforge-audio = { workspace = true }
 async-trait.workspace = true
-tokio = { workspace = true, features = ["full"] }
+tokio = { workspace = true }
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -429,7 +429,18 @@ pub fn cleanup_stale_update_backups() {
                 for entry in entries.flatten() {
                     let name = entry.file_name();
                     let name_str = name.to_string_lossy();
-                    if name_str.starts_with(&prefix) && name_str.ends_with(".old") {
+                    let is_current_backup =
+                        name_str.starts_with(&prefix) && name_str.ends_with(".old");
+                    let is_sibling_voxforge_backup = matches!(
+                        name_str.as_ref(),
+                        "voxforge.exe.old" | "voxforge.old" | "voxforge-desktop.exe.old"
+                    ) || ((name_str
+                        .starts_with("voxforge-desktop")
+                        || name_str.starts_with("voxforge-windows-")
+                        || name_str.starts_with("voxforge-linux-")
+                        || name_str.starts_with("voxforge-macos-"))
+                        && name_str.ends_with(".old"));
+                    if is_current_backup || is_sibling_voxforge_backup {
                         let _ = std::fs::remove_file(entry.path());
                     }
                 }

@@ -509,7 +509,7 @@ impl EdgeTtsClient {
         debug!("Sending Edge TTS config message");
         tokio::time::timeout(
             Duration::from_secs(8),
-            write.send(Message::Text(config_message)),
+            write.send(Message::Text(config_message.into())),
         )
         .await
         .map_err(|_| {
@@ -528,7 +528,7 @@ impl EdgeTtsClient {
         debug!("Sending Edge TTS SSML request");
         tokio::time::timeout(
             Duration::from_secs(8),
-            write.send(Message::Text(ssml_message)),
+            write.send(Message::Text(ssml_message.into())),
         )
         .await
         .map_err(|_| {
