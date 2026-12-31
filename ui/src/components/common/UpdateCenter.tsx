@@ -155,7 +155,7 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
   }, [isOpen, isApplying, isRestarting]);
 
   const handleApplyAndRestart = useCallback(async () => {
-    if (isApplying || isRestarting) return;
+    if (isApplying || isRestarting || !updateInfo?.asset_url || !updateInfo?.checksum_sha256) return;
     const initialMessage = `Downloading, verifying & installing v${
       updateInfo?.latest_version || 'latest'
     } — will restart automatically…`;
@@ -234,7 +234,16 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
     } finally {
       setIsApplying(false);
     }
-  }, [isApplying, isRestarting, startHealthReconnectPoll, updateInfo?.asset_size_bytes, updateInfo?.asset_name, updateInfo?.latest_version]);
+  }, [
+    isApplying,
+    isRestarting,
+    startHealthReconnectPoll,
+    updateInfo?.asset_size_bytes,
+    updateInfo?.asset_name,
+    updateInfo?.asset_url,
+    updateInfo?.checksum_sha256,
+    updateInfo?.latest_version,
+  ]);
 
   const handleCheckNow = async () => {
     setCheckError(null);
@@ -633,27 +642,37 @@ export const UpdateCenter: React.FC<UpdateCenterProps> = ({
           </button>
 
           <div className="flex items-center space-x-2">
-            {hasUpdate && updateInfo?.can_self_update && !applyResult && (
-              <button
-                type="button"
-                onClick={handleApplyAndRestart}
-                disabled={isApplying || isRestarting}
-                className="vf-btn vf-btn-primary"
-              >
-                {isApplying || isRestarting ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Download className="w-3.5 h-3.5" />
-                )}
-                <span>
-                  {isApplying || isRestarting
-                    ? progressPercent != null
-                      ? `Updating & Restarting (${Math.round(progressPercent)}%)…`
-                      : 'Updating & Restarting…'
-                    : `Update & Restart (v${latestVersion})`}
-                </span>
-              </button>
-            )}
+            {hasUpdate && updateInfo?.can_self_update && !applyResult && (() => {
+              const packageReady = Boolean(updateInfo?.asset_url && updateInfo?.checksum_sha256);
+              return (
+                <button
+                  type="button"
+                  onClick={handleApplyAndRestart}
+                  disabled={isApplying || isRestarting || !packageReady}
+                  title={
+                    !packageReady && !isApplying && !isRestarting
+                      ? 'Release asset or SHA-256 checksum is still uploading. Click Check Now in a few minutes.'
+                      : undefined
+                  }
+                  className="vf-btn vf-btn-primary"
+                >
+                  {isApplying || isRestarting || !packageReady ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {isApplying || isRestarting
+                      ? progressPercent != null
+                        ? `Updating & Restarting (${Math.round(progressPercent)}%)…`
+                        : 'Updating & Restarting…'
+                      : packageReady
+                      ? `Update & Restart (v${latestVersion})`
+                      : 'Waiting for release upload…'}
+                  </span>
+                </button>
+              );
+            })()}
             <button
               type="button"
               onClick={requestClose}

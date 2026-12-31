@@ -17,6 +17,7 @@ use crate::routes::system::self_restart::schedule_self_restart;
 
 pub(super) const DEFAULT_RELEASE_API_URL: &str =
     "https://api.github.com/repos/AMG555/VoxForge/releases/latest";
+const DEFAULT_RELEASE_WEB_LATEST_URL: &str = "https://github.com/AMG555/VoxForge/releases/latest";
 const UPDATE_CACHE_TTL: Duration = Duration::from_secs(900);
 const MAX_UPDATE_BINARY_BYTES: usize = 128 * 1024 * 1024;
 
@@ -574,7 +575,205 @@ pub async fn check_for_updates(force: bool) -> UpdateCheckResponse {
     fresh
 }
 
+fn resolve_fallback_release_latest_url(api_url: &str) -> Option<&'static str> {
+    if api_url == DEFAULT_RELEASE_API_URL {
+        Some(DEFAULT_RELEASE_WEB_LATEST_URL)
+    } else {
+        None
+    }
+}
+
+pub(super) fn extract_release_tag_from_url(url: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    let segments: Vec<&str> = parsed.path_segments()?.collect();
+    for pair in segments.windows(3) {
+        if pair[0] == "releases" && pair[1] == "tag" && !pair[2].is_empty() {
+            let tag = pair[2].to_string();
+            if parse_semver(&tag).is_some() {
+                return Some(tag);
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn release_download_base_from_tag_url(tag_url: &str, tag: &str) -> Option<String> {
+    let mut parsed = reqwest::Url::parse(tag_url).ok()?;
+    let segments: Vec<String> = parsed.path_segments()?.map(|s| s.to_string()).collect();
+    let tag_idx = segments
+        .windows(3)
+        .position(|pair| pair[0] == "releases" && pair[1] == "tag" && pair[2] == tag)?;
+    let mut new_path = String::new();
+    for seg in &segments[..tag_idx] {
+        new_path.push('/');
+        new_path.push_str(seg);
+    }
+    new_path.push_str("/releases/download/");
+    new_path.push_str(tag);
+    parsed.set_path(&new_path);
+    parsed.set_query(None);
+    parsed.set_fragment(None);
+    Some(parsed.to_string())
+}
+
+fn response_content_length(res: &reqwest::Response) -> Option<u64> {
+    res.headers()
+        .get(reqwest::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .or_else(|| res.content_length())
+        .filter(|len| *len > 0)
+}
+
+async fn check_for_updates_via_web_redirect(
+    client: &reqwest::Client,
+    api_url: &str,
+    web_latest_url: &str,
+    mut resp: UpdateCheckResponse,
+) -> Option<UpdateCheckResponse> {
+    let no_redirect_client = reqwest::Client::builder()
+        .user_agent(concat!("VoxForge/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| tracing::debug!("Failed building redirect probe client: {e}"))
+        .ok()?;
+
+    let redirect_res = no_redirect_client
+        .get(web_latest_url)
+        .send()
+        .await
+        .map_err(|e| tracing::debug!("Web release redirect probe failed ({web_latest_url}): {e}"))
+        .ok()?;
+
+    if !redirect_res.status().is_redirection() {
+        tracing::debug!(
+            "Web release redirect probe returned HTTP {} for {web_latest_url}",
+            redirect_res.status()
+        );
+        return None;
+    }
+
+    let loc = redirect_res.headers().get(reqwest::header::LOCATION)?;
+    let loc_str = loc.to_str().ok()?.trim();
+    let base_url = reqwest::Url::parse(web_latest_url).ok()?;
+    let resolved_tag_url = base_url.join(loc_str).ok()?.to_string();
+
+    if !is_trusted_release_download_url(&resolved_tag_url, api_url) {
+        tracing::debug!("Blocked untrusted release redirect target: {resolved_tag_url}");
+        return None;
+    }
+
+    let tag = extract_release_tag_from_url(&resolved_tag_url)?;
+    let download_base = release_download_base_from_tag_url(&resolved_tag_url, &tag)?;
+    let clean_latest = tag.trim_start_matches(['v', 'V']).to_string();
+
+    resp.check_status = "ok".to_string();
+    resp.error = None;
+    resp.latest_tag = Some(tag.clone());
+    resp.latest_version = Some(clean_latest.clone());
+    resp.update_available = is_newer_version(&resp.current_version, &clean_latest);
+    resp.release_name = Some(tag);
+    resp.release_url = resolved_tag_url;
+
+    let sums_url = format!("{download_base}/checksums.txt");
+    if is_trusted_release_download_url(&sums_url, api_url) {
+        match client.get(&sums_url).send().await {
+            Ok(sums_res) if sums_res.status().is_success() => {
+                resp.checksums_url = Some(sums_url.clone());
+                match sums_res.text().await {
+                    Ok(sums_body) => {
+                        let exe_path =
+                            std::env::current_exe().unwrap_or_else(|_| PathBuf::from("voxforge"));
+                        let is_desktop = is_desktop_executable(&exe_path);
+
+                        let (_, candidates) = resolve_platform_asset_candidates_for_binary(
+                            &resp.platform,
+                            &resp.arch,
+                            is_desktop,
+                        );
+                        for name in candidates {
+                            let Some(sha) = parse_checksums_txt(&sums_body, name) else {
+                                continue;
+                            };
+                            let candidate_url = format!("{download_base}/{name}");
+                            if !is_trusted_release_download_url(&candidate_url, api_url) {
+                                continue;
+                            }
+                            match client.head(&candidate_url).send().await {
+                                Ok(head_res) if head_res.status().is_success() => {
+                                    resp.asset_name = (*name).to_string();
+                                    resp.asset_url = Some(candidate_url);
+                                    resp.asset_size_bytes = response_content_length(&head_res);
+                                    resp.checksum_sha256 = Some(sha);
+                                    break;
+                                }
+                                Ok(head_res) => {
+                                    tracing::debug!(
+                                        "Fallback HEAD returned HTTP {} for {candidate_url}",
+                                        head_res.status()
+                                    );
+                                }
+                                Err(e) => {
+                                    tracing::debug!(
+                                        "Fallback HEAD failed for {candidate_url}: {e}"
+                                    );
+                                }
+                            }
+                        }
+
+                        let (_, sibling_candidates) = resolve_platform_asset_candidates_for_binary(
+                            &resp.platform,
+                            &resp.arch,
+                            !is_desktop,
+                        );
+                        for sib_name in sibling_candidates {
+                            let Some(sib_sha) = parse_checksums_txt(&sums_body, sib_name) else {
+                                continue;
+                            };
+                            let sib_url = format!("{download_base}/{sib_name}");
+                            if !is_trusted_release_download_url(&sib_url, api_url) {
+                                continue;
+                            }
+                            if let Ok(head_res) = client.head(&sib_url).send().await {
+                                if head_res.status().is_success() {
+                                    resp.sibling_asset_name = Some((*sib_name).to_string());
+                                    resp.sibling_asset_url = Some(sib_url);
+                                    resp.sibling_checksum_sha256 = Some(sib_sha);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        tracing::debug!("Failed reading fallback checksums.txt body: {e}");
+                    }
+                }
+            }
+            Ok(sums_res) => {
+                tracing::debug!(
+                    "Fallback checksums.txt returned HTTP {} for {sums_url}",
+                    sums_res.status()
+                );
+            }
+            Err(e) => {
+                tracing::debug!("Fallback checksums.txt request failed ({sums_url}): {e}");
+            }
+        }
+    }
+
+    Some(resp)
+}
+
 pub async fn check_for_updates_from_url(api_url: &str) -> UpdateCheckResponse {
+    check_for_updates_from_url_with_fallback(api_url, resolve_fallback_release_latest_url(api_url))
+        .await
+}
+
+pub(super) async fn check_for_updates_from_url_with_fallback(
+    api_url: &str,
+    fallback_web_latest_url: Option<&str>,
+) -> UpdateCheckResponse {
     let mut resp = build_base_response("ok", None);
     let client = match build_update_client() {
         Ok(c) => c,
@@ -608,6 +807,18 @@ pub async fn check_for_updates_from_url(api_url: &str) -> UpdateCheckResponse {
     if http_res.status() == StatusCode::FORBIDDEN
         || http_res.status() == StatusCode::TOO_MANY_REQUESTS
     {
+        if let Some(web_latest_url) = fallback_web_latest_url {
+            tracing::debug!(
+                "Update API returned HTTP {} ({api_url}); falling back to web release redirect {web_latest_url}",
+                http_res.status()
+            );
+            if let Some(fallback_resp) =
+                check_for_updates_via_web_redirect(&client, api_url, web_latest_url, resp.clone())
+                    .await
+            {
+                return fallback_resp;
+            }
+        }
         resp.check_status = "rate_limited".to_string();
         resp.error =
             Some("Update service rate limit reached. Please try again shortly.".to_string());

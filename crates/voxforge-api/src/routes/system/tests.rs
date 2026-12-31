@@ -172,6 +172,142 @@ async fn test_check_for_updates_from_mock_github_release() {
 }
 
 #[test]
+fn test_release_tag_and_download_base_parsing() {
+    assert_eq!(
+        extract_release_tag_from_url("https://github.com/AMG555/VoxForge/releases/tag/v0.14.26")
+            .as_deref(),
+        Some("v0.14.26")
+    );
+    assert_eq!(
+        extract_release_tag_from_url("https://github.com/AMG555/VoxForge/releases/latest"),
+        None
+    );
+    assert_eq!(
+        extract_release_tag_from_url("https://github.com/AMG555/VoxForge/releases/tag/not-semver"),
+        None
+    );
+    assert_eq!(
+        release_download_base_from_tag_url(
+            "https://github.com/AMG555/VoxForge/releases/tag/v0.14.26",
+            "v0.14.26"
+        )
+        .as_deref(),
+        Some("https://github.com/AMG555/VoxForge/releases/download/v0.14.26")
+    );
+}
+
+#[tokio::test]
+async fn test_rate_limited_update_check_falls_back_to_web_redirect() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base = format!("http://{addr}");
+    let (primary, _) =
+        resolve_platform_asset_candidates(std::env::consts::OS, std::env::consts::ARCH);
+    let expected_hash = "b".repeat(64);
+    let sums_body = format!("{expected_hash}  {primary}\n");
+    let tag_location = format!("{base}/AMG555/VoxForge/releases/tag/v99.1.0");
+    let asset_bytes = vec![0u8; 4096];
+
+    let router = Router::new()
+        .route(
+            "/api/releases/latest",
+            get(|| async { StatusCode::FORBIDDEN }),
+        )
+        .route(
+            "/AMG555/VoxForge/releases/latest",
+            get(move || {
+                let loc = tag_location.clone();
+                async move { (StatusCode::FOUND, [(axum::http::header::LOCATION, loc)]) }
+            }),
+        )
+        .route(
+            "/AMG555/VoxForge/releases/download/v99.1.0/checksums.txt",
+            get(move || {
+                let text = sums_body.clone();
+                async move { text }
+            }),
+        )
+        .route(
+            &format!("/AMG555/VoxForge/releases/download/v99.1.0/{primary}"),
+            axum::routing::head(|| async {
+                (
+                    StatusCode::OK,
+                    [(axum::http::header::CONTENT_LENGTH, "4096")],
+                )
+            })
+            .get(move || {
+                let body = asset_bytes.clone();
+                async move { body }
+            }),
+        );
+
+    let srv = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let res = check_for_updates_from_url_with_fallback(
+        &format!("{base}/api/releases/latest"),
+        Some(&format!("{base}/AMG555/VoxForge/releases/latest")),
+    )
+    .await;
+    srv.abort();
+
+    assert_eq!(res.check_status, "ok");
+    assert!(res.error.is_none());
+    assert_eq!(res.latest_tag.as_deref(), Some("v99.1.0"));
+    assert_eq!(res.latest_version.as_deref(), Some("99.1.0"));
+    assert!(res.update_available);
+    assert_eq!(res.asset_name, primary);
+    assert_eq!(
+        res.asset_url.as_deref(),
+        Some(format!("{base}/AMG555/VoxForge/releases/download/v99.1.0/{primary}").as_str())
+    );
+    assert_eq!(res.asset_size_bytes, Some(4096));
+    assert_eq!(res.checksum_sha256.as_deref(), Some(expected_hash.as_str()));
+}
+
+#[tokio::test]
+async fn test_rate_limited_fallback_rejects_untrusted_redirect_and_preserves_status() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base = format!("http://{addr}");
+
+    let router = Router::new()
+        .route(
+            "/api/releases/latest",
+            get(|| async { StatusCode::TOO_MANY_REQUESTS }),
+        )
+        .route(
+            "/AMG555/VoxForge/releases/latest",
+            get(|| async {
+                (
+                    StatusCode::FOUND,
+                    [(
+                        axum::http::header::LOCATION,
+                        "https://evil.example.com/AMG555/VoxForge/releases/tag/v99.9.9",
+                    )],
+                )
+            }),
+        );
+
+    let srv = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let res = check_for_updates_from_url_with_fallback(
+        &format!("{base}/api/releases/latest"),
+        Some(&format!("{base}/AMG555/VoxForge/releases/latest")),
+    )
+    .await;
+    srv.abort();
+
+    assert_eq!(res.check_status, "rate_limited");
+    assert!(res.latest_version.is_none());
+    assert!(res.asset_url.is_none());
+    assert!(res.error.is_some());
+}
+
+#[test]
 fn test_runtime_allowlists() {
     assert_eq!(
         resolve_runtime_install_packages("kokoro").unwrap(),
