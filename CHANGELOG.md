@@ -6,6 +6,19 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.26] — 2026-12-31
+
+### Changed
+- **Removed double-embedded UI in Desktop binary**: gated `voxforge-api`'s `rust-embed` / `mime_guess` behind default feature `embedded-ui`, disabled it in `voxforge-desktop`, and split `release.yml` builds (`-p voxforge-cli` vs `-p voxforge-desktop`) so Cargo never unifies `embedded-ui` back into the Desktop executable. CLI, Docker, and browser builds keep full embedded UI unchanged.
+- **Trimmed duplicate font subsets (`-495.8 KB` / `-22` `.woff2` files)**: replaced bare `@fontsource-variable/noto-sans-*` imports with `ui/src/fonts/scriptFallbacks.css` keeping only the 9 native-script variable subsets (`devanagari`, `malayalam`, `tamil`, `telugu`, `kannada`, `bengali`, `gujarati`, `gurmukhi`, `arabic`).
+- **Dependency & feature cleanup**: dropped `tokio = ["full"]` in `voxforge-cli`, `voxforge-engine`, and `voxforge-pipeline` (adding explicit `"io-std"` to `voxforge-mcp`), and unified `tokio-tungstenite` from `0.24` to `0.29`.
+- Version `0.14.26` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+### Fixed
+- **Sibling `.old` update backup cleanup**: `cleanup_stale_update_backups()` now also removes allowlisted sibling `voxforge*.old` backups left behind by CLI/desktop self-update swaps.
+
+---
+
 ## [0.14.25] — 2026-12-31
 
 ### Added
