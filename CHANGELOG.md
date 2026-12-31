@@ -6,6 +6,18 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.24] — 2026-12-31
+
+### Fixed
+- **Desktop 1-click self-update CSRF check**: allowed explicitly validated `Origin` headers (including Tauri v2 `http://tauri.localhost`, `https://tauri.localhost`, `tauri://localhost`, and `http://localhost:*`) when WebView2/Chromium attaches `Sec-Fetch-Site: cross-site` to requests against the embedded `127.0.0.1:8080` API. Missing-`Origin` `Sec-Fetch-Site: cross-site` requests, `Origin: null`, and untrusted origins remain blocked (`403`).
+- **Origin matching hardening**: switched `is_allowed_origin` for `tauri.localhost` and loopback hosts to exact case-insensitive host matching so prefix spoofs like `http://tauri.localhost.evil.com` are rejected with `403`.
+- Added `test_csrf_allows_trusted_tauri_origin_with_cross_site_fetch_metadata` regression test (`#80`).
+
+### Changed
+- Version `0.14.24` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.23] — 2026-12-31
 
 ### Added
