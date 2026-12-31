@@ -144,6 +144,9 @@ impl PipelineTemplates {
 
         PipelineDefinition {
             id: Uuid::new_v4(),
+            category: None,
+            tags: Vec::new(),
+            sticky_notes: None,
             name: name.to_string(),
             description: Some("Automated speech recognition, speaker diarization, voice matching, time alignment, and audio mix".to_string()),
             nodes,
@@ -277,6 +280,9 @@ impl PipelineTemplates {
 
         PipelineDefinition {
             id: Uuid::new_v4(),
+            category: None,
+            tags: Vec::new(),
+            sticky_notes: None,
             name: format!("Audiobook Pipeline: {title}"),
             description: Some(
                 "Chapter chunking, multi-character voice assignment, and EBU R128 audio mastering"

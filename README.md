@@ -8,18 +8,18 @@ VoxForge turns text into natural speech on your own computer — free, private, 
 Clone a voice from a short clip, build multi-speaker stories or video voice-overs, and export studio audio.
 Built for creators, podcasters, indie developers, and AI agent builders who want control without cloud fees.
 
-[![Download VoxForge](https://img.shields.io/badge/⬇️_Download-VoxForge_v0.14.24-20bf6b?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyem0tMiAxNWwtNS01IDEuNDEtMS40MUwxMCAxNC4xN2w3LjU5LTcuNTlMMTkgOGwtOSA5eiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/AMG555/VoxForge/releases/latest)
-[![Release](https://img.shields.io/badge/Release-v0.14.24-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
+[![Download VoxForge](https://img.shields.io/badge/⬇️_Download-VoxForge_v0.14.25-20bf6b?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyem0tMiAxNWwtNS01IDEuNDEtMS40MUwxMCAxNC4xN2w3LjU5LTcuNTlMMTkgOGwtOSA5eiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/AMG555/VoxForge/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.14.25-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
 
 <br />
 
-<img src="assets/demo.gif" alt="VoxForge v0.14.24 motion graphics demo: Essentials to Studio morph, zero-shot GPU voice cloning pipeline, Story Timeline with music ducking, 23 scripts, 34-tool MCP, and VX watermarking" width="760" />
+<img src="assets/demo.gif" alt="VoxForge v0.14.25 motion graphics demo: Essentials to Studio morph, zero-shot GPU voice cloning pipeline, Story Timeline with music ducking, 23 scripts, 34-tool MCP, and VX watermarking" width="760" />
 
 <sub>[▶ Watch / download 26.5s HD motion demo with offline Piper narration (MP4 · 2.9 MB)](assets/demo.mp4)</sub>
 
 <br />
 
-[![Status](https://img.shields.io/badge/Status-Public_Beta_v0.14.24-orange.svg)](docs/architecture.md)
+[![Status](https://img.shields.io/badge/Status-Public_Beta_v0.14.25-orange.svg)](docs/architecture.md)
 [![License](https://img.shields.io/badge/License-AGPL_3.0-blue.svg)](#license)
 [![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange.svg)](https://www.rust-lang.org)
 [![Desktop](https://img.shields.io/badge/Desktop-Tauri_v2_%2B_React_19-61dafb.svg)](https://v2.tauri.app)
@@ -33,7 +33,7 @@ Built for creators, podcasters, indie developers, and AI agent builders who want
 ---
 
 <details>
-<summary><strong>Public Beta v0.14.24 — Local vs cloud engines, licensing &amp; privacy details</strong></summary>
+<summary><strong>Public Beta v0.14.25 — Local vs cloud engines, licensing &amp; privacy details</strong></summary>
 
 <br />
 
@@ -142,7 +142,7 @@ Factual comparison against common cloud and self-hosted TTS workflows:
 - **🧬 Reference-Conditioned Voice Cloning & Voice Lab**: Extract a 512-D handcrafted acoustic feature vector (F0, formants, HNR, shimmer, cepstra — not a learned neural embedding) from 3-second reference audio (`POST /v1/voices/clone`). Cloning requires a ready, cloning-capable neural sidecar and fails closed without one; explicit `allow_tone_match: true` opts into non-neural Edge-TTS + DSP Tone Match. Includes 80Hz Butterworth filtering, adaptive energy VAD, peak normalization (-0.5 dBFS), 5-axis Director AI controls, and portable `.voxpersona` bundle sharing.
 - **🌐 Multi-Language & Cross-Lingual Synthesis**: Native script detection for 23 writing systems (Devanagari, Arabic, CJK, Malayalam, Cyrillic, Latin) routes text to the best available voice. Edge-TTS exposes 130+ BCP-47 locales; Piper/Kokoro/sidecar coverage depends on the installed weights (see [TTS Engines & Models](docs/tts-engines.md)).
 - **🔀 Voice Blend Studio & Biometric Verification**: Interpolate continuous acoustic feature vectors between two voice profiles with spherical linear interpolation (`POST /v1/voices/profiles/blend`), and verify speaker identity similarity across 5 acoustic dimensions (`POST /v1/voices/verify`).
-- **🎛️ Visual DAG Pipeline Studio**: Infinite node canvas with focal zoom (`0.25x` to `2.5x`), Kahn's topological execution, magnetic snapping, multi-node clipboard copying (`Ctrl+C`), video dubbing time-stretching (WSOLA), and audiobook resumption checkpointing (`resume.json`).
+- **🎛️ Visual DAG Pipeline Studio**: Infinite node canvas with focal zoom (`0.2x` to `2.5x`), server-synced workflow library (`/v1/pipelines`), backend topological execution with measured per-stage latency + output summaries, magnetic snapping, multi-node clipboard copying (`Ctrl+C`), browser-uploaded background beds for video dubbing, WSOLA time-stretching, and honest node semantics (DSP-only pitch/warmth morph, heuristic speaker labels). Audiobook/longform resumption checkpoints (`resume.json`) are available through the jobs API and `manage_jobs` MCP tool.
 - **🤖 Model Context Protocol (MCP) Server**: Built-in JSON-RPC 2.0 server over `stdio` and Streamable HTTP (`POST /mcp`) providing 34 speech tools, 4 resource streams, and 2 prompts with 1-click config export in the Studio navbar (`MCP Bridge`) for Claude Desktop, Cursor, Google Antigravity, and Windsurf.
 - **🔄 Release & Auto-Update Manager**: Built-in GitHub Releases checker (`GET /v1/system/update`) and SHA-256 verified atomic binary self-updater (`voxforge update --yes` and in-app Release Manager modal).
 - **🎧 Studio Broadcast DSP Mastering**: Two-pass EBU R128 LUFS loudness normalization (-16 LUFS voice target), true 5ms look-ahead brickwall limiter, slow phrase leveler with speech gate, and room-tone gap filling.
@@ -205,7 +205,7 @@ VoxForge is built as a high-performance modular workspace in Rust:
 │              ▼                                                         │
 │  ┌──────────────────────────────────────────────────────────────────┐  │
 │  │                           voxforge-core                           │  │
-│  │      (DataStore: MemoryStore + JSON voice profiles)              │  │
+│  │   (DataStore: MemoryStore + WAL/JSON snapshots + voice profiles)   │  │
 │  └──────────────────────────────────────────────────────────────────┘  │
 └────────────────────────────────────────────────────────────────────────┘
 ```
@@ -275,7 +275,7 @@ Or build from a cloned repository:
 ```bash
 docker compose up -d
 ```
-Current storage uses in-memory `MemoryStore` for pipelines plus JSON voice profiles under the data directory (no external database service required). The neural stack compose file is a source-build path:
+Current storage persists the server pipeline library in `store.json` with an append-only `store.json.wal` journal, plus JSON voice profiles under the data directory (no external database service required); the Workflows UI persists browser-local copies and syncs them to `/v1/pipelines`. The neural stack compose file is a source-build path:
 ```bash
 docker compose -f docker-compose.neural.yml up -d
 ```
@@ -352,7 +352,7 @@ Connect VoxForge to [n8n](https://n8n.io) to automate speech pipelines, customer
 
 - **OpenAI Node (Drop-in)**: Point your n8n OpenAI node's Base URL to `http://localhost:8080/v1` to generate speech without changing your existing workflow logic.
 - **HTTP Request Node**: Invoke `POST http://localhost:8080/v1/audio/speech` with response format set to `File (Binary)` to dispatch audio to Telegram, WhatsApp, Slack, or Discord bots.
-- **Webhook DAG Execution**: Trigger full multi-speaker DAG pipelines with `POST http://localhost:8080/v1/pipeline/execute` passing exported pipeline JSON.
+- **Webhook DAG Execution**: Trigger full multi-speaker DAG pipelines with `POST http://localhost:8080/v1/pipeline/execute`, wrapping the exported definition as `{"pipeline": <exported JSON>}` (optionally with `input_text` or base64 audio).
 - **Automated Voice Cloning**: Conditionally clone caller voices via `POST http://localhost:8080/v1/voices/clone`.
 
 ---
@@ -472,7 +472,7 @@ voxforge/
 
 - Rust 1.80+ (`cargo`, `rustc`)
 - Node.js 20+ & npm (for Web UI development)
-- No external database is required (pipelines are in-memory; voice profiles are JSON files). Python 3.10+ is optional and only needed for neural sidecar runtimes.
+- No external database is required (the server pipeline library persists in `store.json` plus an append-only `store.json.wal` journal; browser workflows are also kept in localStorage; voice profiles are JSON files). Python 3.10+ is optional and only needed for neural sidecar runtimes.
 
 ### Running Rust Workspace Tests
 

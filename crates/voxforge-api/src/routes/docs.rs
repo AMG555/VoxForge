@@ -391,6 +391,39 @@ pub(crate) fn curated_spec() -> serde_json::Value {
                     }
                 }
             },
+            "/v1/pipeline/assets": {
+                "post": {
+                    "tags": ["Pipeline"],
+                    "summary": "Upload temporary background audio asset",
+                    "description": "Stores raw WAV or 16-bit little-endian PCM bytes (20 MB cap) under the active data directory and returns an unguessable UUID usable as `background_audio_asset_id` on `/v1/pipeline/execute`. Assets expire after one hour and are pruned opportunistically.",
+                    "security": [{ "BearerAuth": [] }],
+                    "requestBody": {
+                        "required": true,
+                        "content": {
+                            "application/octet-stream": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            }
+                        }
+                    },
+                    "responses": {
+                        "201": {
+                            "description": "Temporary background audio asset created",
+                            "content": {
+                                "application/json": {
+                                    "schema": { "$ref": "#/components/schemas/PipelineAssetResponse" }
+                                }
+                            }
+                        },
+                        "400": { "$ref": "#/components/responses/BadRequest" },
+                        "401": { "$ref": "#/components/responses/Unauthorized" },
+                        "413": { "description": "Uploaded audio exceeds the 20 MB limit" },
+                        "500": { "$ref": "#/components/responses/ServerError" }
+                    }
+                }
+            },
             "/v1/pipeline/execute": {
                 "post": {
                     "tags": ["Pipeline"],
@@ -419,6 +452,7 @@ pub(crate) fn curated_spec() -> serde_json::Value {
                         },
                         "400": { "$ref": "#/components/responses/BadRequest" },
                         "401": { "$ref": "#/components/responses/Unauthorized" },
+                        "404": { "$ref": "#/components/responses/NotFound" },
                         "500": { "$ref": "#/components/responses/ServerError" }
                     }
                 }
@@ -730,12 +764,23 @@ pub(crate) fn curated_spec() -> serde_json::Value {
                         "mastering_profile": { "type": "string", "enum": ["broadcast", "intimate"], "default": "broadcast" }
                     }
                 },
+                "PipelineAssetResponse": {
+                    "type": "object",
+                    "required": ["id", "size_bytes"],
+                    "properties": {
+                        "id": { "type": "string", "format": "uuid" },
+                        "size_bytes": { "type": "integer", "format": "int64" }
+                    }
+                },
                 "PipelineExecuteRequest": {
                     "type": "object",
                     "required": ["pipeline"],
                     "properties": {
                         "pipeline": { "$ref": "#/components/schemas/PipelineDefinition" },
-                        "input_text": { "type": "string", "nullable": true }
+                        "input_text": { "type": "string", "nullable": true },
+                        "input_audio_base64": { "type": "string", "nullable": true },
+                        "background_audio_base64": { "type": "string", "nullable": true },
+                        "background_audio_asset_id": { "type": "string", "format": "uuid", "nullable": true }
                     }
                 },
                 "PipelineDefinition": {

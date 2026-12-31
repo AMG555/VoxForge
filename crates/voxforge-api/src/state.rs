@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 use voxforge_asr::AsrRegistry;
 use voxforge_benchmark::store::BenchmarkStore;
@@ -43,6 +44,8 @@ pub struct AppState {
     pub sidecar_autodetect: bool,
     /// Pre-built MCP server — shared across all requests to avoid per-request engine re-registration.
     pub mcp_server: Arc<McpServer>,
+    /// Temporary background-audio asset store used by `/v1/pipeline/assets`.
+    pub pipeline_asset_dir: Arc<PathBuf>,
 }
 
 impl AppState {
@@ -71,6 +74,8 @@ impl AppState {
             .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
             .unwrap_or(false);
         let sidecar_autodetect = !cfg!(test);
+        let pipeline_asset_dir =
+            Arc::new(crate::routes::setup::active_data_dir().join("pipeline-assets"));
 
         // Build the MCP server once and share it across all HTTP requests via Arc.
         // Previously, mcp_http.rs constructed a new McpServer on EVERY request, which
@@ -110,6 +115,7 @@ impl AppState {
             trust_proxy,
             sidecar_autodetect,
             mcp_server,
+            pipeline_asset_dir,
         }
     }
 
@@ -128,6 +134,12 @@ impl AppState {
     /// Override the model catalog store (e.g. simulated offline mode in tests).
     pub fn with_model_catalog(mut self, catalog: Arc<ModelCatalogStore>) -> Self {
         self.model_catalog = catalog;
+        self
+    }
+
+    /// Override the temporary pipeline asset directory (e.g. isolated tests).
+    pub fn with_pipeline_asset_dir(mut self, dir: PathBuf) -> Self {
+        self.pipeline_asset_dir = Arc::new(dir);
         self
     }
 }

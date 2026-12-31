@@ -17,11 +17,28 @@ export type NodeType =
 
 export type NodeExecutionStatus = 'idle' | 'waiting' | 'running' | 'success' | 'error' | 'bypassed';
 
+export interface StageOutputSummary {
+  text_chars: number;
+  segments: number;
+  speakers: string[];
+  audio_segments: number;
+  audio_ms: number;
+  background_ms: number;
+  master_ms: number;
+  sample_rate: number;
+}
+
+export interface PipelineStageTiming {
+  node_id: string;
+  latency_ms: number;
+  output?: StageOutputSummary;
+}
+
 export interface NodeExecutionState {
   status: NodeExecutionStatus;
   latencyMs?: number;
   message?: string;
-  outputPreview?: any;
+  output?: StageOutputSummary;
 }
 
 export interface PipelineNode {
@@ -46,6 +63,10 @@ export interface PipelineDefinition {
   id: string;
   name: string;
   description?: string;
+  /** Optional Canvas library metadata, round-tripped by the server library. */
+  category?: string;
+  tags?: string[];
+  sticky_notes?: unknown[];
   nodes: PipelineNode[];
   edges: PipelineEdge[];
   created_at: string;

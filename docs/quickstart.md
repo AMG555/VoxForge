@@ -25,7 +25,7 @@ Download the latest release binary for Windows, macOS, or Linux, or run from sou
 ```bash
 VOXFORGE_API_KEY="$(openssl rand -hex 32)" docker compose up -d
 ```
-Compose binds only to `127.0.0.1:8080` and requires `VOXFORGE_API_KEY`. Storage uses in-memory `MemoryStore` for pipelines plus JSON voice profiles under the data directory.
+Compose binds only to `127.0.0.1:8080` and requires `VOXFORGE_API_KEY`. Storage persists the server pipeline library in `store.json` with an append-only `store.json.wal` journal, plus JSON voice profiles under the data directory.
 
 For full installation options including the optional Python neural sidecar, see [installation.md](./installation.md).
 

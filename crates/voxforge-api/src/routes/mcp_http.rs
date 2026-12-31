@@ -92,6 +92,56 @@ async fn voice_needs_sidecar(state: &AppState, voice: &str) -> bool {
     crate::sidecar_supervisor::voice_name_needs_sidecar(&state.voice_profiles, voice).await
 }
 
+/// True when executing a Canvas DAG will touch the neural sidecar: an ASR
+/// node, a cloned/neural voice, or Punjabi/Odia script in text inputs.
+async fn pipeline_needs_sidecar(
+    state: &AppState,
+    pipeline: &voxforge_core::models::PipelineDefinition,
+    input_text: &str,
+) -> bool {
+    if text_needs_sidecar(input_text) {
+        return true;
+    }
+    for node in &pipeline.nodes {
+        use voxforge_core::models::NodeType;
+        match node.node_type {
+            NodeType::AsrTranscriber => return true,
+            NodeType::Synthesizer | NodeType::CharacterVoice => {
+                for key in ["voice", "voice_id"] {
+                    if let Some(voice) = arg_str(&node.params, key) {
+                        if voice_needs_sidecar(state, voice).await {
+                            return true;
+                        }
+                    }
+                }
+            }
+            NodeType::VoiceAssigner => {
+                if let Some(voice) = arg_str(&node.params, "default_voice") {
+                    if voice_needs_sidecar(state, voice).await {
+                        return true;
+                    }
+                }
+                if let Some(map) = node.params.get("speaker_map").and_then(|v| v.as_object()) {
+                    for voice in map.values().filter_map(|v| v.as_str()) {
+                        if voice_needs_sidecar(state, voice).await {
+                            return true;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        for key in ["text", "input_text", "script"] {
+            if let Some(text) = arg_str(&node.params, key) {
+                if text_needs_sidecar(text) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Return true for `tools/call` requests whose handler will actually invoke
 /// the local neural sidecar (cloning, transcription, neural synthesis, or a
 /// pipeline with ASR/cloned voices) for the supplied arguments.
@@ -193,17 +243,39 @@ async fn mcp_tool_needs_sidecar(state: &AppState, body: &str) -> bool {
             false
         }
         "execute_pipeline" => {
-            // MCP execute_pipeline renders built-in templates. The default
-            // video_dubbing template always includes an ASR node; audiobook is
-            // text-only and needs the sidecar only for cloned voices or
-            // Punjabi/Odia scripts.
+            let input_text = arg_str(args, "input_text").unwrap_or("");
+            if text_needs_sidecar(input_text) {
+                return true;
+            }
+            // Arbitrary Canvas DAG passed as an object (or JSON string).
+            let custom_pipeline = match args.get("pipeline") {
+                Some(serde_json::Value::String(raw)) => {
+                    serde_json::from_str::<voxforge_core::models::PipelineDefinition>(raw).ok()
+                }
+                Some(value) if value.is_object() => {
+                    <voxforge_core::models::PipelineDefinition as serde::Deserialize>::deserialize(
+                        value,
+                    )
+                    .ok()
+                }
+                _ => None,
+            };
+            if let Some(pipeline) = custom_pipeline {
+                // Only warm the sidecar for a graph that can actually execute;
+                // malformed/cyclic DAGs fail fast inside the tool handler.
+                if voxforge_pipeline::GraphValidator::topological_sort(&pipeline).is_err() {
+                    return false;
+                }
+                return pipeline_needs_sidecar(state, &pipeline, input_text).await;
+            }
+            // Built-in template fallback. The default video_dubbing template
+            // always includes an ASR node; audiobook is text-only.
             let template = arg_str(args, "template").unwrap_or("video_dubbing");
             if !template.eq_ignore_ascii_case("audiobook") {
                 return true;
             }
             let voice = arg_str(args, "voice").unwrap_or("mock-en-male");
-            let input_text = arg_str(args, "input_text").unwrap_or("");
-            text_needs_sidecar(input_text) || voice_needs_sidecar(state, voice).await
+            voice_needs_sidecar(state, voice).await
         }
         "run_ab_test" => {
             let scenario = args.get("scenario").unwrap_or(args);

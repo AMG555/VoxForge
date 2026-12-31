@@ -9,6 +9,10 @@ use crate::models::{PipelineDefinition, Voice};
 #[async_trait]
 pub trait DataStore: Send + Sync {
     async fn get_pipeline(&self, id: &Uuid) -> Result<Option<PipelineDefinition>>;
+    /// Lightweight existence check when the definition itself is not needed.
+    async fn has_pipeline(&self, id: &Uuid) -> Result<bool> {
+        Ok(self.get_pipeline(id).await?.is_some())
+    }
     async fn save_pipeline(&self, pipeline: &PipelineDefinition) -> Result<()>;
     async fn list_pipelines(&self) -> Result<Vec<PipelineDefinition>>;
     async fn delete_pipeline(&self, id: &Uuid) -> Result<bool>;

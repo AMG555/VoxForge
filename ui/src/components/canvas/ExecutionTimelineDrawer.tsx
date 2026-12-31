@@ -10,6 +10,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { NodeExecutionState } from '../../types';
+import { formatStageOutput, formatDurationMs } from '../../utils/pipelineTelemetry';
 import { AudioVisualizer } from '../common/AudioVisualizer';
 import { StudioAudioDeck } from '../common/StudioControls';
 
@@ -74,7 +75,7 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
             ) : (
               <span className="flex items-center space-x-1">
                 <Clock className="w-3 h-3 text-content-muted" />
-                <span>{totalTimeMs}ms</span>
+                <span>{formatDurationMs(totalTimeMs)}</span>
               </span>
             )}
             <span>·</span>
@@ -134,18 +135,29 @@ export const ExecutionTimelineDrawer: React.FC<ExecutionTimelineDrawerProps> = (
               const barWidth = measured
                 ? Math.max(8, Math.min(100, (latency! / maxLatency) * 100))
                 : 0;
+              const stageOutputSummary = stage.state?.output
+                ? formatStageOutput(stage.state.output)
+                : null;
 
               return (
                 <div
                   key={stage.id}
                   className="flex items-center gap-3 text-xs py-1.5 px-1 hover:bg-elevated/35 transition-colors"
+                  title={
+                    stageOutputSummary
+                      ? `${stage.name}: ${stageOutputSummary}${
+                          stage.state?.message ? ` (${stage.state.message})` : ''
+                        }`
+                      : stage.state?.message
+                  }
                 >
                   <span className="w-5 text-2xs text-content-muted font-mono vf-tnum">{idx + 1}</span>
 
-                  <div className="w-40 truncate">
-                    <span className="text-content font-medium">{stage.name}</span>
+                  <div className="w-48 min-w-0">
+                    <span className="text-content font-medium block truncate">{stage.name}</span>
                     <span className="text-2xs text-content-muted block truncate">
                       {stage.nodeType.replace(/_/g, ' ')}
+                      {stageOutputSummary ? ` · ${stageOutputSummary}` : ''}
                     </span>
                   </div>
 

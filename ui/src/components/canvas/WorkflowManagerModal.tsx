@@ -25,6 +25,7 @@ interface WorkflowManagerModalProps {
   activeWorkflowId: string;
   onSelectWorkflow: (id: string) => void;
   onWorkflowListChange: () => void;
+  onNotify?: (text: string, type?: 'info' | 'error') => void;
 }
 
 export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
@@ -33,7 +34,12 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
   activeWorkflowId,
   onSelectWorkflow,
   onWorkflowListChange,
+  onNotify,
 }) => {
+  const [workflows, setWorkflows] = useState<StoredWorkflow[]>(() =>
+    isOpen ? WorkflowStorage.getWorkflows() : []
+  );
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'offline'>('idle');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -41,6 +47,39 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
   const [modalNotice, setModalNotice] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const dialogRef = useDialogFocus<HTMLDivElement>(isOpen);
+
+  const refreshWorkflows = () => {
+    setWorkflows(WorkflowStorage.getWorkflows());
+    onWorkflowListChange();
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    // Parse localStorage only when the modal actually opens, not on Canvas mount.
+    setWorkflows(WorkflowStorage.getWorkflows());
+    setSyncStatus('syncing');
+    void WorkflowStorage.syncFromServer().then((result) => {
+      if (cancelled) return;
+      setWorkflows(WorkflowStorage.getWorkflows());
+      onWorkflowListChange();
+      if (result.error) {
+        setSyncStatus('offline');
+        setModalNotice(`Showing local workflows; server library sync failed: ${result.error}`);
+      } else {
+        setSyncStatus('synced');
+        if (result.synced > 0 || result.pushed > 0) {
+          setModalNotice(
+            `Server sync complete: ${result.synced} pulled, ${result.pushed} pushed.`
+          );
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -52,8 +91,6 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
-
-  const workflows = WorkflowStorage.getWorkflows();
 
   const categories = ['All', 'Dialogue', 'Podcast', 'Comms', 'Video Dubbing', 'General'];
 
@@ -75,14 +112,26 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
     onClose();
   };
 
-  const handleDuplicate = (id: string, e: React.MouseEvent) => {
+  const handleDuplicate = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     const duplicated = WorkflowStorage.duplicateWorkflow(id);
-    onWorkflowListChange();
+    // Push before opening the copy so the Canvas loads the server_id and later
+    // saves update the same server record instead of creating a duplicate.
+    const result = await WorkflowStorage.pushWorkflow(duplicated);
+    refreshWorkflows();
+    if (result.synced) {
+      onNotify?.(`Duplicated "${duplicated.name}" and saved to the server library.`, 'info');
+    } else {
+      onNotify?.(
+        `Duplicated locally; server sync failed: ${result.error || 'server unreachable'}.`,
+        'error'
+      );
+    }
     onSelectWorkflow(duplicated.id);
+    onClose();
   };
 
-  const handleDelete = (id: string, name: string, e: React.MouseEvent) => {
+  const handleDelete = async (id: string, name: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (workflows.length <= 1) {
       setModalNotice('Cannot delete the last remaining workflow.');
@@ -93,10 +142,24 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
       setModalNotice(`Click delete again on "${name}" to permanently delete.`);
       return;
     }
-    WorkflowStorage.deleteWorkflow(id);
+    const result = await WorkflowStorage.deleteWorkflowSynced(id);
+    if (!result.deleted) {
+      setModalNotice(`Could not delete "${name}": ${result.error || 'delete failed'}`);
+      return;
+    }
     setConfirmDeleteId(null);
-    setModalNotice(null);
-    onWorkflowListChange();
+    if (result.error) {
+      setModalNotice(
+        `Deleted "${name}" locally; server delete failed: ${result.error}. The server copy will remain.`
+      );
+      onNotify?.(
+        `Deleted "${name}" locally, but the server library copy could not be removed.`,
+        'error'
+      );
+    } else {
+      setModalNotice(null);
+    }
+    refreshWorkflows();
   };
 
   const startEditing = (w: StoredWorkflow, e: React.MouseEvent) => {
@@ -105,11 +168,19 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
     setEditNameInput(w.name);
   };
 
-  const saveEditing = (id: string, e: React.MouseEvent) => {
+  const saveEditing = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (editNameInput.trim()) {
-      WorkflowStorage.renameWorkflow(id, editNameInput.trim());
-      onWorkflowListChange();
+      const updated = WorkflowStorage.renameWorkflow(id, editNameInput.trim());
+      refreshWorkflows();
+      if (updated?.server_id) {
+        const result = await WorkflowStorage.pushWorkflow(updated);
+        if (!result.synced) {
+          setModalNotice(
+            `Renamed locally; server sync failed: ${result.error || 'server unreachable'}`
+          );
+        }
+      }
     }
     setEditingId(null);
   };
@@ -130,7 +201,7 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
     }
 
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       try {
         const text = event.target?.result;
         if (typeof text !== 'string') {
@@ -154,7 +225,16 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
         const list = WorkflowStorage.getWorkflows();
         list.unshift(imported);
         WorkflowStorage.saveWorkflows(list);
-        onWorkflowListChange();
+        const result = await WorkflowStorage.pushWorkflow(imported);
+        refreshWorkflows();
+        if (result.synced) {
+          onNotify?.(`Imported "${imported.name}" and saved to the server library.`, 'info');
+        } else {
+          onNotify?.(
+            `Imported locally; server sync failed: ${result.error || 'server unreachable'}.`,
+            'error'
+          );
+        }
         onSelectWorkflow(imported.id);
         onClose();
       } catch (err: any) {
@@ -475,7 +555,15 @@ export const WorkflowManagerModal: React.FC<WorkflowManagerModalProps> = ({
         <div className="px-6 py-3 border-t border-line bg-app flex items-center justify-between text-xs font-mono text-content-muted">
           <div className="flex items-center space-x-2">
             <Info className="w-3.5 h-3.5 text-content-muted" />
-            <span>Workflows auto-persist in browser localStorage</span>
+            <span>
+              {syncStatus === 'syncing'
+                ? 'Syncing with server library…'
+                : syncStatus === 'synced'
+                ? 'Auto-persisted in browser localStorage and synced to /v1/pipelines'
+                : syncStatus === 'offline'
+                ? 'Working locally; server library unavailable'
+                : 'Auto-persisted in browser localStorage; server sync on open'}
+            </span>
           </div>
           <span>{workflows.length} total projects</span>
         </div>

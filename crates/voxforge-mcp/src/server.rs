@@ -7,14 +7,16 @@ use voxforge_audio::dsp::{AudioWatermark, DEFAULT_SIGNATURE_PAYLOAD};
 use voxforge_audio::{MediaProcessor, WavEncoder};
 use voxforge_benchmark::ProfileStore;
 use voxforge_catalog::ModelCatalogStore;
-use voxforge_core::models::{AudioContainerFormat, CloneVoiceRequest, ClonedSynthesisRequest};
+use voxforge_core::models::{
+    AudioContainerFormat, CloneVoiceRequest, ClonedSynthesisRequest, PipelineDefinition,
+};
 use voxforge_engine::{
     ClonedSynthesisMeta, EdgeTtsEngine, EngineRegistry, KokoroTtsEngine, MockTtsEngine,
     OpenAiRouterEngine, PiperTtsEngine, Qwen3TtsEngine, SynthesisRequest, VoiceIdentityResolver,
     VoiceProfileStore,
 };
 use voxforge_hardware::{HardwareProbe, HardwareProfile};
-use voxforge_pipeline::{PipelineExecutor, PipelineTemplates};
+use voxforge_pipeline::{GraphValidator, PipelineExecutor, PipelineTemplates};
 use voxforge_pronunciation::{
     DictionaryEntry, LexiconFormat, ProcessorConfig, PronunciationProcessor,
 };
@@ -1860,6 +1862,13 @@ impl McpServer {
                     .get("input_text")
                     .and_then(|t| t.as_str())
                     .map(|s| s.to_string());
+                if let Some(text) = input_text.as_deref() {
+                    if text.len() > 50_000 {
+                        return ToolCallResult::error(
+                            "The 'input_text' parameter cannot exceed 50,000 characters",
+                        );
+                    }
+                }
                 let output_file = args.get("output_file").and_then(|f| f.as_str());
                 let output_mode = args.get("output_mode").and_then(|m| m.as_str());
 
@@ -1881,13 +1890,93 @@ impl McpServer {
                     None
                 };
 
-                let pipeline = match template_type {
-                    "audiobook" => PipelineTemplates::audiobook(title, voice),
-                    _ => PipelineTemplates::video_dubbing(title, voice),
+                // Accept an arbitrary Canvas DAG when `pipeline` is supplied;
+                // otherwise fall back to a built-in template.
+                let pipeline = match args.get("pipeline") {
+                    Some(value) if !value.is_null() => {
+                        let parsed = match value {
+                            serde_json::Value::String(raw) => {
+                                serde_json::from_str::<PipelineDefinition>(raw)
+                            }
+                            other => <PipelineDefinition as serde::Deserialize>::deserialize(other),
+                        };
+                        match parsed {
+                            Ok(pipeline) => pipeline,
+                            Err(e) => {
+                                return ToolCallResult::error(format!(
+                                    "Invalid 'pipeline' definition: {e}"
+                                ))
+                            }
+                        }
+                    }
+                    _ => match template_type {
+                        "audiobook" => PipelineTemplates::audiobook(title, voice),
+                        _ => PipelineTemplates::video_dubbing(title, voice),
+                    },
                 };
+                if let Err(e) = GraphValidator::topological_sort(&pipeline) {
+                    return ToolCallResult::error(format!("Invalid pipeline: {e}"));
+                }
 
-                match self.pipeline_executor.execute(&pipeline, input_text).await {
-                    Ok(wav_bytes) => {
+                let decode_audio_arg = |key: &str| -> Result<Option<(Vec<i16>, u32)>, String> {
+                    let Some(raw) = args
+                        .get(key)
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    else {
+                        return Ok(None);
+                    };
+                    let bytes = safe_decode_audio_bytes(raw)?;
+                    decode_wav_or_raw_pcm_mono(&bytes, 24000).map(Some)
+                };
+                let input_audio = match decode_audio_arg("input_audio_base64") {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return ToolCallResult::error(format!("Invalid 'input_audio_base64': {e}"))
+                    }
+                };
+                let background_audio =
+                    if pipeline.nodes.iter().any(|node| {
+                        matches!(node.node_type, voxforge_core::models::NodeType::AudioMux)
+                    }) {
+                        match decode_audio_arg("background_audio_base64") {
+                            Ok(v) => v,
+                            Err(e) => {
+                                return ToolCallResult::error(format!(
+                                    "Invalid 'background_audio_base64': {e}"
+                                ))
+                            }
+                        }
+                    } else {
+                        None
+                    };
+
+                let exec_started = std::time::Instant::now();
+                match self
+                    .pipeline_executor
+                    .execute_detailed_with_audio(
+                        &pipeline,
+                        input_text,
+                        input_audio,
+                        background_audio,
+                    )
+                    .await
+                {
+                    Ok(output) => {
+                        let total_ms = exec_started.elapsed().as_millis() as u64;
+                        let wav_bytes = output.wav_bytes;
+                        let stages: Vec<serde_json::Value> = output
+                            .stages
+                            .iter()
+                            .map(|stage| {
+                                serde_json::json!({
+                                    "node_id": stage.node_id,
+                                    "latency_ms": stage.latency_ms,
+                                    "output": stage.output,
+                                })
+                            })
+                            .collect();
                         if let Some(ref out_path) = safe_out_path {
                             if let Err(e) =
                                 write_file_blocking(out_path.clone(), wav_bytes.clone()).await
@@ -1898,15 +1987,21 @@ impl McpServer {
                                 "status": "success",
                                 "pipeline_id": pipeline.id,
                                 "pipeline_name": pipeline.name,
+                                "node_count": pipeline.nodes.len(),
                                 "output_file": out_path.to_string_lossy(),
-                                "output_size_bytes": wav_bytes.len()
+                                "output_size_bytes": wav_bytes.len(),
+                                "total_ms": total_ms,
+                                "stages": stages
                             }));
                         }
                         ToolCallResult::json(&serde_json::json!({
                             "status": "success",
                             "pipeline_id": pipeline.id,
                             "pipeline_name": pipeline.name,
+                            "node_count": pipeline.nodes.len(),
                             "output_size_bytes": wav_bytes.len(),
+                            "total_ms": total_ms,
+                            "stages": stages,
                             "output_wav_hex": hex::encode(wav_bytes)
                         }))
                     }
@@ -3203,6 +3298,98 @@ mod tests {
             .collect();
         let wav = voxforge_audio::WavEncoder::encode_pcm16_to_wav(&pcm, sample_rate, 1).unwrap();
         hex::encode(&wav)
+    }
+
+    #[tokio::test]
+    async fn test_mcp_execute_pipeline_custom_dag_and_validation() {
+        let server = McpServer::with_defaults();
+        let pipeline = serde_json::json!({
+            "name": "MCP Custom DAG",
+            "nodes": [
+                { "id": "t", "name": "Text", "node_type": "text_input", "params": { "text": "Hello from custom MCP DAG" } },
+                { "id": "s", "name": "Synth", "node_type": "synthesizer", "params": {} },
+                { "id": "w", "name": "Watermark", "node_type": "watermark", "params": { "payload": 1234 } },
+                { "id": "o", "name": "Out", "node_type": "output_sink", "params": {} }
+            ],
+            "edges": [
+                { "id": "e1", "from_node": "t", "to_node": "s" },
+                { "id": "e2", "from_node": "s", "to_node": "w" },
+                { "id": "e3", "from_node": "w", "to_node": "o" }
+            ]
+        });
+
+        // Object form: arbitrary DAG executes without a built-in template.
+        let result = extended_json(
+            &call_extended_tool(
+                &server,
+                "execute_pipeline",
+                serde_json::json!({ "pipeline": pipeline }),
+            )
+            .await,
+        );
+        assert_eq!(result["status"], "success");
+        assert_eq!(result["pipeline_name"], "MCP Custom DAG");
+        assert_eq!(result["node_count"], 4);
+        let stages = result["stages"].as_array().unwrap();
+        assert_eq!(stages.len(), 4);
+        assert_eq!(stages[0]["node_id"], "t");
+        assert_eq!(
+            stages[0]["output"]["text_chars"],
+            "Hello from custom MCP DAG".len()
+        );
+        assert!(stages[1]["output"]["audio_ms"].as_u64().unwrap() > 0);
+        assert!(result["total_ms"].is_u64());
+        assert!(result["output_wav_hex"]
+            .as_str()
+            .unwrap()
+            .starts_with("52494646"));
+
+        // JSON-string form is accepted too.
+        let string_result = extended_json(
+            &call_extended_tool(
+                &server,
+                "execute_pipeline",
+                serde_json::json!({ "pipeline": pipeline.to_string() }),
+            )
+            .await,
+        );
+        assert_eq!(string_result["node_count"], 4);
+
+        // Cyclic DAGs are rejected before execution.
+        let cyclic = serde_json::json!({
+            "name": "Cycle",
+            "nodes": [
+                { "id": "a", "name": "A", "node_type": "text_input", "params": {} },
+                { "id": "b", "name": "B", "node_type": "output_sink", "params": {} }
+            ],
+            "edges": [
+                { "id": "e1", "from_node": "a", "to_node": "b" },
+                { "id": "e2", "from_node": "b", "to_node": "a" }
+            ]
+        });
+        let err = extended_error(
+            &call_extended_tool(
+                &server,
+                "execute_pipeline",
+                serde_json::json!({ "pipeline": cyclic }),
+            )
+            .await,
+        );
+        assert!(err.contains("Invalid pipeline"), "unexpected error: {err}");
+
+        // Malformed definitions surface as tool errors rather than panicking.
+        let err = extended_error(
+            &call_extended_tool(
+                &server,
+                "execute_pipeline",
+                serde_json::json!({ "pipeline": { "name": "Missing nodes" } }),
+            )
+            .await,
+        );
+        assert!(
+            err.contains("Invalid 'pipeline' definition"),
+            "unexpected error: {err}"
+        );
     }
 
     #[tokio::test]

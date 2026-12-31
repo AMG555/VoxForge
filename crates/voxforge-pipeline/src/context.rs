@@ -16,6 +16,9 @@ pub struct ScriptSegment {
 #[derive(Debug, Clone)]
 pub struct ExecutionContext {
     pub raw_text: Option<String>,
+    /// Cached `raw_text.chars().count()` so per-stage summaries do not scan
+    /// the full script text on every node.
+    pub raw_text_chars: usize,
     pub input_audio_pcm: Vec<i16>,
     pub background_audio_pcm: Vec<i16>,
     pub input_video_path: Option<String>,
@@ -33,6 +36,7 @@ impl ExecutionContext {
     pub fn new() -> Self {
         Self {
             raw_text: None,
+            raw_text_chars: 0,
             input_audio_pcm: Vec::new(),
             background_audio_pcm: Vec::new(),
             input_video_path: None,
@@ -45,6 +49,12 @@ impl ExecutionContext {
             output_format: AudioContainerFormat::Wav,
             node_outputs: HashMap::new(),
         }
+    }
+
+    /// Replace the script text and cache its Unicode scalar count for stage summaries.
+    pub fn set_raw_text(&mut self, text: String) {
+        self.raw_text_chars = text.chars().count();
+        self.raw_text = Some(text);
     }
 }
 

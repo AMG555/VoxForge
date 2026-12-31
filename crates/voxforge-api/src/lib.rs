@@ -121,7 +121,11 @@ mod tests {
                     std::path::PathBuf::from("models"),
                 )),
         );
-        AppState::new(registry, store, hardware, api_key).with_model_catalog(catalog)
+        let asset_dir =
+            std::env::temp_dir().join(format!("voxforge-test-pipeline-assets-{}", Uuid::new_v4()));
+        AppState::new(registry, store, hardware, api_key)
+            .with_model_catalog(catalog)
+            .with_pipeline_asset_dir(asset_dir)
     }
 
     async fn setup_test_state(api_key: Option<String>) -> AppState {
@@ -618,6 +622,9 @@ mod tests {
 
         let pipeline = PipelineDefinition {
             id: Uuid::new_v4(),
+            category: None,
+            tags: Vec::new(),
+            sticky_notes: None,
             name: "API Pipeline Test".to_string(),
             description: None,
             nodes: vec![
@@ -679,6 +686,494 @@ mod tests {
         let res = app.oneshot(req).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(res.headers().get("content-type").unwrap(), "audio/wav");
+    }
+
+    #[tokio::test]
+    async fn test_pipeline_execute_rejects_cyclic_graph_before_decoding_audio() {
+        let state = setup_test_state(None).await;
+        let app = create_app(state);
+        let body = serde_json::json!({
+            "pipeline": {
+                "name": "Cyclic execute",
+                "nodes": [
+                    { "id": "a", "name": "A", "node_type": "text_input", "params": { "text": "hi" } },
+                    { "id": "b", "name": "B", "node_type": "output_sink", "params": {} }
+                ],
+                "edges": [
+                    { "id": "e1", "from_node": "a", "to_node": "b" },
+                    { "id": "e2", "from_node": "b", "to_node": "a" }
+                ]
+            },
+            "input_audio_base64": "!!!not-valid-base64!!!",
+            "background_audio_base64": "!!!not-valid-base64!!!"
+        });
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/pipeline/execute")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let problem: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            problem["type"],
+            "https://voxforge.org/errors/pipeline-validation-error"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_pipeline_library_crud_and_validation() {
+        let state = setup_test_state(None).await;
+        let app = create_app(state);
+        let pipeline_id = Uuid::new_v4();
+        let make_payload = |name: &str, nodes: serde_json::Value, edges: serde_json::Value| {
+            serde_json::json!({
+                "id": pipeline_id,
+                "name": name,
+                "description": "  created via canvas  ",
+                "category": " Podcast ",
+                "tags": [" Dialogue ", "dialogue", "Fiction", ""],
+                "sticky_notes": [{
+                    "id": "sticky-1",
+                    "title": "Note",
+                    "content": "Keep me",
+                    "color": "amber",
+                    "position": { "x": 10, "y": 20 }
+                }],
+                "nodes": nodes,
+                "edges": edges,
+                "created_at": "2020-01-01T00:00:00Z",
+                "updated_at": "2020-01-01T00:00:00Z"
+            })
+        };
+        let nodes = serde_json::json!([
+            { "id": "n1", "name": "Text", "node_type": "text_input", "params": { "text": "Hello world" } },
+            { "id": "n2", "name": "Synth", "node_type": "synthesizer", "params": {} },
+            { "id": "n3", "name": "Out", "node_type": "output_sink", "params": {} }
+        ]);
+        let edges = serde_json::json!([
+            { "id": "e1", "from_node": "n1", "to_node": "n2" },
+            { "id": "e2", "from_node": "n2", "to_node": "n3" }
+        ]);
+        let post = |body: serde_json::Value| {
+            Request::builder()
+                .method("POST")
+                .uri("/v1/pipelines")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap()
+        };
+
+        // Create -> 201 with normalized metadata and server-owned timestamps.
+        let res = app
+            .clone()
+            .oneshot(post(make_payload(
+                "  Canvas CRUD Test  ",
+                nodes.clone(),
+                edges.clone(),
+            )))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let created: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(created["name"], "Canvas CRUD Test");
+        assert_eq!(created["description"], "created via canvas");
+        assert_eq!(created["category"], "Podcast");
+        assert_eq!(created["tags"], serde_json::json!(["Dialogue", "Fiction"]));
+        assert_eq!(created["sticky_notes"][0]["content"], "Keep me");
+        assert_ne!(created["created_at"], "2020-01-01T00:00:00Z");
+        assert_ne!(created["updated_at"], "2020-01-01T00:00:00Z");
+        let created_at = created["created_at"].clone();
+
+        // List returns newest-first envelope with count.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/pipelines")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(list["count"], 1);
+        assert_eq!(list["pipelines"][0]["id"], pipeline_id.to_string());
+
+        // Get by id.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/v1/pipelines/{pipeline_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let fetched: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(fetched["name"], "Canvas CRUD Test");
+
+        // Update (upsert of existing UUID) -> 200, preserves created_at.
+        let res = app
+            .clone()
+            .oneshot(post(make_payload(
+                "Updated Name",
+                nodes.clone(),
+                edges.clone(),
+            )))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let updated: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(updated["name"], "Updated Name");
+        assert_eq!(updated["created_at"], created_at);
+
+        // Validation failures.
+        let res = app
+            .clone()
+            .oneshot(post(make_payload("", nodes.clone(), edges.clone())))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+        let duplicate_nodes = serde_json::json!([
+            { "id": "dup", "name": "A", "node_type": "text_input", "params": {} },
+            { "id": "dup", "name": "B", "node_type": "output_sink", "params": {} }
+        ]);
+        let res = app
+            .clone()
+            .oneshot(post(make_payload(
+                "Duplicates",
+                duplicate_nodes,
+                serde_json::json!([]),
+            )))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+        let cyclic_nodes = serde_json::json!([
+            { "id": "a", "name": "A", "node_type": "text_input", "params": {} },
+            { "id": "b", "name": "B", "node_type": "output_sink", "params": {} }
+        ]);
+        let cyclic_edges = serde_json::json!([
+            { "id": "e1", "from_node": "a", "to_node": "b" },
+            { "id": "e2", "from_node": "b", "to_node": "a" }
+        ]);
+        let res = app
+            .clone()
+            .oneshot(post(make_payload("Cyclic", cyclic_nodes, cyclic_edges)))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Malformed UUID in path is rejected as 400, not 404.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/pipelines/not-a-uuid")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+        // Delete -> 204, then missing -> 404 on both get and delete.
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(format!("/v1/pipelines/{pipeline_id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        for method in ["GET", "DELETE"] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(format!("/v1/pipelines/{pipeline_id}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_pipeline_execute_telemetry_background_and_side_effect_save() {
+        let state = setup_test_state(None).await;
+        let app = create_app(state.clone());
+        let pipeline_id = Uuid::new_v4();
+
+        let bg_pcm: Vec<i16> = (0..24_000)
+            .map(|i| (((i % 200) as i16) - 100).saturating_mul(20))
+            .collect();
+        let bg_wav = voxforge_audio::WavEncoder::encode_pcm16_to_wav(&bg_pcm, 24_000, 1).unwrap();
+        let bg_b64 = voxforge_engine::base64::encode(&bg_wav);
+
+        let body = serde_json::json!({
+            "pipeline": {
+                "id": pipeline_id,
+                "name": "Telemetry Pipeline",
+                "nodes": [
+                    { "id": "in", "name": "In", "node_type": "text_input", "params": { "text": "Telemetry check from the canvas." } },
+                    { "id": "synth", "name": "Synth", "node_type": "synthesizer", "params": {} },
+                    { "id": "mux", "name": "Mux", "node_type": "audio_mux", "params": { "background_volume": 0.2, "ducking": true } },
+                    { "id": "out", "name": "Out", "node_type": "output_sink", "params": {} }
+                ],
+                "edges": [
+                    { "id": "e1", "from_node": "in", "to_node": "synth" },
+                    { "id": "e2", "from_node": "synth", "to_node": "mux" },
+                    { "id": "e3", "from_node": "mux", "to_node": "out" }
+                ]
+            },
+            "background_audio_base64": bg_b64
+        });
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/pipeline/execute")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers().get("content-type").unwrap(), "audio/wav");
+        let telemetry_header = res
+            .headers()
+            .get("x-voxforge-pipeline-telemetry")
+            .expect("telemetry header must be present")
+            .to_str()
+            .unwrap()
+            .to_string();
+        let telemetry_bytes = voxforge_engine::base64::decode(&telemetry_header)
+            .expect("telemetry header must decode as base64");
+        let telemetry: serde_json::Value = serde_json::from_slice(&telemetry_bytes).unwrap();
+        assert!(telemetry["total_ms"].is_u64());
+        let stages = telemetry["stages"].as_array().unwrap();
+        assert_eq!(stages.len(), 4);
+        assert_eq!(stages[0]["node_id"], "in");
+        assert_eq!(
+            stages[0]["output"]["text_chars"],
+            "Telemetry check from the canvas.".chars().count()
+        );
+        assert!(stages[1]["output"]["audio_segments"].as_u64().unwrap() > 0);
+        assert!(stages[1]["output"]["audio_ms"].as_u64().unwrap() > 0);
+        assert!(
+            (stages[2]["output"]["background_ms"].as_u64().unwrap() as i64 - 1000).abs() <= 5,
+            "expected ~1000ms background, got {}",
+            stages[2]["output"]["background_ms"]
+        );
+        assert!(stages[2]["output"]["master_ms"].as_u64().unwrap() > 0);
+
+        let wav_body = res.into_body().collect().await.unwrap().to_bytes();
+        assert!(wav_body.starts_with(b"RIFF"));
+
+        // Running a pipeline persists its definition as a convenience side effect.
+        let saved = state
+            .data_store
+            .get_pipeline(&pipeline_id)
+            .await
+            .unwrap()
+            .expect("executed pipeline should be saved");
+        assert_eq!(saved.name, "Telemetry Pipeline");
+
+        // Execution must not overwrite an existing library entry (Canvas runs
+        // only enabled nodes and Save owns definition updates).
+        let mut edited = saved.clone();
+        edited.name = "Saved Workflow Name".to_string();
+        state.data_store.save_pipeline(&edited).await.unwrap();
+        let second_req = Request::builder()
+            .method("POST")
+            .uri("/v1/pipeline/execute")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let second_res = app.oneshot(second_req).await.unwrap();
+        assert_eq!(second_res.status(), StatusCode::OK);
+        let after_second_run = state
+            .data_store
+            .get_pipeline(&pipeline_id)
+            .await
+            .unwrap()
+            .expect("pipeline should still be saved");
+        assert_eq!(
+            after_second_run.name, "Saved Workflow Name",
+            "execution must not overwrite an existing saved pipeline"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_pipeline_asset_upload_execute_and_rejections() {
+        let state = setup_test_state(None).await;
+        let asset_dir = (*state.pipeline_asset_dir).clone();
+        let app = create_app(state);
+
+        let bg_pcm: Vec<i16> = (0..24_000)
+            .map(|i| (((i % 200) as i16) - 100).saturating_mul(20))
+            .collect();
+        let bg_wav = voxforge_audio::WavEncoder::encode_pcm16_to_wav(&bg_pcm, 24_000, 1).unwrap();
+
+        let upload_req = Request::builder()
+            .method("POST")
+            .uri("/v1/pipeline/assets")
+            .header("content-type", "application/octet-stream")
+            .body(Body::from(bg_wav))
+            .unwrap();
+        let upload_res = app.clone().oneshot(upload_req).await.unwrap();
+        assert_eq!(upload_res.status(), StatusCode::CREATED);
+        let upload_bytes = upload_res.into_body().collect().await.unwrap().to_bytes();
+        let upload_json: serde_json::Value = serde_json::from_slice(&upload_bytes).unwrap();
+        let asset_id = upload_json["id"].as_str().expect("asset id").to_string();
+        assert_eq!(upload_json["size_bytes"].as_u64().unwrap(), 48_044);
+
+        let asset_path = asset_dir.join(format!("{asset_id}.bin"));
+        assert!(asset_path.exists(), "uploaded asset should be stored");
+
+        // Invalid bytes must fail early with a clear 400 and leave no asset.
+        let bad_upload = Request::builder()
+            .method("POST")
+            .uri("/v1/pipeline/assets")
+            .header("content-type", "application/octet-stream")
+            .body(Body::from(&b"not-audio"[..]))
+            .unwrap();
+        let bad_res = app.clone().oneshot(bad_upload).await.unwrap();
+        assert_eq!(bad_res.status(), StatusCode::BAD_REQUEST);
+
+        let pipeline_id = Uuid::new_v4();
+        let pipeline = serde_json::json!({
+            "id": pipeline_id,
+            "name": "Asset Background Pipeline",
+            "nodes": [
+                { "id": "in", "name": "In", "node_type": "text_input", "params": { "text": "Asset background check." } },
+                { "id": "synth", "name": "Synth", "node_type": "synthesizer", "params": {} },
+                { "id": "mux", "name": "Mux", "node_type": "audio_mux", "params": { "background_volume": 0.2, "ducking": true } },
+                { "id": "out", "name": "Out", "node_type": "output_sink", "params": {} }
+            ],
+            "edges": [
+                { "id": "e1", "from_node": "in", "to_node": "synth" },
+                { "id": "e2", "from_node": "synth", "to_node": "mux" },
+                { "id": "e3", "from_node": "mux", "to_node": "out" }
+            ]
+        });
+
+        let exec_req = Request::builder()
+            .method("POST")
+            .uri("/v1/pipeline/execute")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "pipeline": pipeline,
+                    "background_audio_asset_id": asset_id
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let exec_res = app.clone().oneshot(exec_req).await.unwrap();
+        assert_eq!(exec_res.status(), StatusCode::OK);
+        assert_eq!(exec_res.headers().get("content-type").unwrap(), "audio/wav");
+        let telemetry_header = exec_res
+            .headers()
+            .get("x-voxforge-pipeline-telemetry")
+            .expect("telemetry header")
+            .to_str()
+            .unwrap()
+            .to_string();
+        let telemetry_bytes = voxforge_engine::base64::decode(&telemetry_header).unwrap();
+        let telemetry: serde_json::Value = serde_json::from_slice(&telemetry_bytes).unwrap();
+        let background_ms = telemetry["stages"][2]["output"]["background_ms"]
+            .as_u64()
+            .expect("background_ms");
+        assert!((background_ms as i64 - 1000).abs() <= 5);
+
+        // Both inline base64 and an asset ID is ambiguous.
+        let conflict_req = Request::builder()
+            .method("POST")
+            .uri("/v1/pipeline/execute")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "pipeline": pipeline,
+                    "background_audio_asset_id": asset_id,
+                    "background_audio_base64": "AAAA"
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let conflict_res = app.clone().oneshot(conflict_req).await.unwrap();
+        assert_eq!(conflict_res.status(), StatusCode::BAD_REQUEST);
+
+        let missing_req = Request::builder()
+            .method("POST")
+            .uri("/v1/pipeline/execute")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "pipeline": pipeline,
+                    "background_audio_asset_id": Uuid::new_v4().to_string()
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let missing_res = app.clone().oneshot(missing_req).await.unwrap();
+        assert_eq!(missing_res.status(), StatusCode::NOT_FOUND);
+
+        let invalid_req = Request::builder()
+            .method("POST")
+            .uri("/v1/pipeline/execute")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "pipeline": pipeline,
+                    "background_audio_asset_id": "../store.json"
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let invalid_res = app.clone().oneshot(invalid_req).await.unwrap();
+        assert_eq!(invalid_res.status(), StatusCode::BAD_REQUEST);
+
+        let oversized = vec![0u8; crate::routes::pipeline::MAX_PIPELINE_ASSET_BYTES + 1];
+        let oversized_req = Request::builder()
+            .method("POST")
+            .uri("/v1/pipeline/assets")
+            .header("content-type", "application/octet-stream")
+            .body(Body::from(oversized))
+            .unwrap();
+        let oversized_res = app.oneshot(oversized_req).await.unwrap();
+        assert_eq!(oversized_res.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+        let _ = std::fs::remove_dir_all(&asset_dir);
+
+        let secured_state = setup_test_state(Some("test-secret".to_string())).await;
+        let secured_asset_dir = (*secured_state.pipeline_asset_dir).clone();
+        let secured_app = create_app(secured_state);
+        let unauthenticated_req = Request::builder()
+            .method("POST")
+            .uri("/v1/pipeline/assets")
+            .header("content-type", "application/octet-stream")
+            .body(Body::from(vec![0u8; 4]))
+            .unwrap();
+        let unauthenticated_res = secured_app.oneshot(unauthenticated_req).await.unwrap();
+        assert_eq!(unauthenticated_res.status(), StatusCode::UNAUTHORIZED);
+        let _ = std::fs::remove_dir_all(&secured_asset_dir);
     }
 
     #[tokio::test]

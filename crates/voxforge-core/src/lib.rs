@@ -19,6 +19,9 @@ mod tests {
 
         let pipeline = PipelineDefinition {
             id: pipeline_id,
+            category: None,
+            tags: Vec::new(),
+            sticky_notes: None,
             name: "Test Pipeline".to_string(),
             description: Some("Audio pipeline test".to_string()),
             nodes: vec![PipelineNode {

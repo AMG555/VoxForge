@@ -102,14 +102,17 @@ Converts a source voice recording into a target voice persona: the source is tra
 - **Output:** Transcribed text, target voice, duration, and output file path or audio hex.
 
 ### 5. `execute_pipeline`
-Executes pre-built production speech DAG pipelines.
+Executes either a pre-built production template or an arbitrary Canvas-compatible pipeline DAG.
 - **Inputs:**
-  - `template` (*string, required, enum: `["video_dubbing", "audiobook"]`*).
+  - `pipeline` (*object or JSON string, optional*): Custom pipeline DAG matching the Pipeline Canvas schema — `{ id?, name, description?, category?, tags?, sticky_notes?, nodes: [{ id, name, node_type, params, position? }], edges: [{ id?, from_node, to_node }] }`. Executed in topological order with the same shared-context node executor as `POST /v1/pipeline/execute`.
+  - `template` (*string, optional, enum: `["video_dubbing", "audiobook"]`*): Pre-built template used when `pipeline` is not provided.
   - `title` (*string, optional*): Pipeline execution title.
   - `voice` (*string, optional*): Primary voice identifier.
-  - `input_text` (*string, optional*): Manuscript or dialogue text.
+  - `input_text` (*string, optional*): Manuscript or dialogue text override.
+  - `input_audio_base64` (*string, optional*): Base64/hex WAV or raw 16-bit PCM used as pipeline input audio for ASR/dubbing.
+  - `background_audio_base64` (*string, optional*): Base64/hex WAV or raw 16-bit PCM background bed for `audio_mux` nodes.
   - `output_file` (*string, optional*): Path to save pipeline master WAV audio.
-- **Output:** Pipeline ID, execution name, output byte size, and output audio file.
+- **Output:** Pipeline ID, execution name, output byte size, `total_ms`, `node_count`, per-stage latency and context output summaries, and output audio file or hex.
 
 ### 6. `manage_pronunciation`
 Runtime management of custom phonetic replacements, brand names, and heteronyms.
@@ -411,7 +414,7 @@ Client configuration (the token is sent as a header, e.g. `Authorization: Bearer
 VoxForge's canonical MCP metadata lives in the repository root:
 
 - **`server.json`** — official MCP Registry manifest (`io.github.amg555/voxforge`)
-  using the npm package `voxforge@0.14.24`, stdio transport, and package
+  using the npm package `voxforge@0.14.25`, stdio transport, and package
   argument `mcp` (so `npx -y voxforge mcp` launches pure JSON-RPC on stdio).
 - **`.mcp.json`** — local Cursor/Claude-style workspace configuration; includes
   the source checkout command (`cargo run -p voxforge-cli -- mcp`).

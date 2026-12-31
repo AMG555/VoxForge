@@ -784,6 +784,28 @@ pub(crate) fn decode_b64_bytes(input: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+pub(crate) fn decode_audio_bytes(bytes: &[u8]) -> Result<(Vec<i16>, u32, u16), String> {
+    if bytes.is_empty() {
+        return Err("Decoded audio payload is empty".to_string());
+    }
+
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+        let (mono, sr) = voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(bytes)
+            .map_err(|e| format!("Invalid WAV container: {e}"))?;
+        return Ok((mono, sr, 1));
+    }
+
+    if !bytes.len().is_multiple_of(2) {
+        return Err("Raw PCM payload byte length must be even (16-bit samples)".to_string());
+    }
+
+    let samples = bytes
+        .chunks_exact(2)
+        .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    Ok((samples, 24000, 1))
+}
+
 pub(crate) fn decode_b64_to_pcm(input: &str) -> Result<(Vec<i16>, u32, u16), String> {
     let clean = if let Some(idx) = input.find(',') {
         input[idx + 1..].trim()
@@ -802,25 +824,7 @@ pub(crate) fn decode_b64_to_pcm(input: &str) -> Result<(Vec<i16>, u32, u16), Str
             .or_else(|_| hex::decode(clean).map_err(|e| format!("Invalid audio encoding: {e}")))?
     };
 
-    if out.is_empty() {
-        return Err("Decoded audio payload is empty".to_string());
-    }
-
-    if out.len() >= 12 && &out[0..4] == b"RIFF" && &out[8..12] == b"WAVE" {
-        let (mono, sr) = voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(&out)
-            .map_err(|e| format!("Invalid WAV container: {e}"))?;
-        return Ok((mono, sr, 1));
-    }
-
-    if out.len() % 2 != 0 {
-        return Err("Raw PCM payload byte length must be even (16-bit samples)".to_string());
-    }
-
-    let samples = out
-        .chunks_exact(2)
-        .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
-        .collect();
-    Ok((samples, 24000, 1))
+    decode_audio_bytes(&out)
 }
 
 const MAX_REMOTE_AUDIO_BYTES: usize = 25 * 1024 * 1024;

@@ -376,10 +376,40 @@ pub(crate) const ROUTE_OPERATIONS: &[RouteOperation] = &[
     ),
     // Pipeline and QA
     op(
+        "/v1/pipeline/assets",
+        POST,
+        "Pipeline",
+        "Upload a temporary background audio asset",
+    ),
+    op(
         "/v1/pipeline/execute",
         POST,
         "Pipeline",
         "Execute an audio graph pipeline",
+    ),
+    op(
+        "/v1/pipelines",
+        GET,
+        "Pipeline",
+        "List saved pipeline definitions",
+    ),
+    op(
+        "/v1/pipelines",
+        POST,
+        "Pipeline",
+        "Create or update a saved pipeline definition",
+    ),
+    op(
+        "/v1/pipelines/{id}",
+        GET,
+        "Pipeline",
+        "Get a saved pipeline definition",
+    ),
+    op(
+        "/v1/pipelines/{id}",
+        DELETE,
+        "Pipeline",
+        "Delete a saved pipeline definition",
     ),
     op(
         "/v1/qa/ab-test",

@@ -21,12 +21,15 @@ import {
   ArrowRightLeft,
 } from 'lucide-react';
 import { PipelineNode, NodeExecutionState } from '../../types';
+import { formatStageOutput } from '../../utils/pipelineTelemetry';
 
 interface NodeCardProps {
   node: PipelineNode;
   isSelected: boolean;
   isConnectingTarget?: boolean;
   executionState?: NodeExecutionState;
+  /** Name of the browser-uploaded AudioMux bed, when one is loaded. */
+  backgroundAudioName?: string | null;
   onSelect: (id: string, isMulti?: boolean) => void;
   onDelete: (id: string) => void;
   onDuplicate?: (id: string) => void;
@@ -70,7 +73,7 @@ const nodeCategoryLabels: Record<string, string> = {
   audio_time_stretch: 'Time & Pitch',
   audio_mux: 'Encoding',
   watermark: 'Provenance',
-  voice_conversion: 'Voice Morph',
+  voice_conversion: 'DSP Morph',
 };
 
 export const NodeCard: React.FC<NodeCardProps> = ({
@@ -78,6 +81,7 @@ export const NodeCard: React.FC<NodeCardProps> = ({
   isSelected,
   isConnectingTarget,
   executionState,
+  backgroundAudioName,
   onSelect,
   onDelete,
   onDuplicate,
@@ -93,6 +97,9 @@ export const NodeCard: React.FC<NodeCardProps> = ({
   const isError = executionState?.status === 'error';
   const isWaiting = executionState?.status === 'waiting';
   const isDisabled = !!node.disabled;
+  const stageOutputSummary = executionState?.output
+    ? formatStageOutput(executionState.output)
+    : null;
 
   let borderStyle = 'border-line hover:border-line-strong';
   let shadowStyle = 'shadow-lg';
@@ -271,12 +278,24 @@ export const NodeCard: React.FC<NodeCardProps> = ({
       )}
 
       {isSuccess && (
-        <div className="bg-elevated border-b border-line px-3 py-1 flex items-center justify-between text-2xs font-mono text-content-secondary">
-          <div className="flex items-center space-x-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-success" />
-            <span className="text-success">Success</span>
+        <div className="bg-elevated border-b border-line px-3 py-1 text-2xs font-mono text-content-secondary space-y-0.5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-success" />
+              <span className="text-success">
+                {executionState?.message === 'Loaded from saved render' ? 'Cached render' : 'Success'}
+              </span>
+            </div>
+            <span>{typeof executionState?.latencyMs === 'number' ? `${executionState.latencyMs}ms` : 'Done'}</span>
           </div>
-          <span>{executionState?.latencyMs ? `${executionState.latencyMs}ms` : 'Done'}</span>
+          {stageOutputSummary && (
+            <div
+              className="text-content-muted truncate"
+              title={`Output left in pipeline context: ${stageOutputSummary}`}
+            >
+              {stageOutputSummary}
+            </div>
+          )}
         </div>
       )}
 
@@ -378,8 +397,12 @@ export const NodeCard: React.FC<NodeCardProps> = ({
                 {(node.params.voice_volume ?? 1.0).toFixed(2)} × / {(node.params.background_volume ?? 0.15).toFixed(2)} ×
               </span>
             </div>
-            <div className="text-content-muted font-mono">
-              {node.params.background_audio_path ? 'Server WAV background' : 'No background file set'}
+            <div className="text-content-muted font-mono truncate">
+              {backgroundAudioName
+                ? `Uploaded: ${backgroundAudioName}`
+                : node.params.background_audio_path
+                ? 'Server WAV background'
+                : 'No background file set'}
             </div>
           </div>
         )}
@@ -406,7 +429,10 @@ export const NodeCard: React.FC<NodeCardProps> = ({
             </div>
             <div className="flex items-center justify-between text-content-muted font-mono">
               <span>Warmth:</span>
-              <span>{((node.params.timbre_warmth || 0.5) * 100).toFixed(0)}%</span>
+              <span>{((node.params.timbre_warmth ?? 0.45) * 100).toFixed(0)}%</span>
+            </div>
+            <div className="text-content-muted font-mono">
+              DSP pitch + warmth · no neural voice conversion
             </div>
           </div>
         )}

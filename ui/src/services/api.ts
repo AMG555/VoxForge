@@ -20,6 +20,7 @@ import {
   MaxSetupInstallResponse,
   MaxSetupPlan,
   PipelineDefinition,
+  PipelineStageTiming,
   RefineVoicePayload,
   RuntimeEndpointStatus,
   RuntimeStatusResponse,
@@ -30,6 +31,9 @@ import {
   Voice,
   VoiceProfile,
 } from '../types';
+import { normalizeStageOutput } from '../utils/pipelineTelemetry';
+
+export type { PipelineStageTiming, StageOutputSummary } from '../types';
 
 export interface ReferenceClipMetrics {
   duration_seconds: number;
@@ -81,11 +85,6 @@ export interface BatchRenderDownload {
 }
 
 let BASE_URL = '';
-
-export interface PipelineStageTiming {
-  node_id: string;
-  latency_ms: number;
-}
 
 export interface PipelineTelemetry {
   total_ms: number;
@@ -428,23 +427,76 @@ export const api = {
     return blob;
   },
 
+  /**
+   * Upload raw background-audio bytes once and return a temporary asset ID.
+   * Callers fall back to `background_audio_base64` when this endpoint is
+   * unavailable (e.g. against an older server).
+   */
+  async uploadPipelineAsset(
+    dataUrl: string,
+    signal?: AbortSignal
+  ): Promise<{ id: string }> {
+    if (!dataUrl.startsWith('data:')) {
+      throw new Error('Background audio payload is not a data URL');
+    }
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    const blob = await (await fetch(dataUrl)).blob();
+    const res = await longRequest(`${BASE_URL}/v1/pipeline/assets`, {
+      method: 'POST',
+      signal,
+      headers: getHeaders({ 'Content-Type': 'application/octet-stream' }),
+      body: blob,
+    });
+    if (!res.ok) {
+      const err = new Error(await apiError(res, 'Background audio upload failed')) as Error & {
+        status?: number;
+      };
+      err.status = res.status;
+      throw err;
+    }
+    const payload = await parseJson<{ id?: unknown }>(res);
+    if (typeof payload.id !== 'string' || !payload.id) {
+      throw new Error('Background audio upload response did not include an asset id');
+    }
+    return { id: payload.id };
+  },
+
   async executePipeline(
-    pipeline: PipelineDefinition,
-    options: { text?: string; inputAudioBase64?: string; signal?: AbortSignal } = {}
+    pipeline: PipelineDefinition & { server_id?: string },
+    options: {
+      text?: string;
+      inputAudioBase64?: string;
+      backgroundAudioBase64?: string;
+      backgroundAudioAssetId?: string;
+      signal?: AbortSignal;
+    } = {}
   ): Promise<{ blob: Blob; telemetry: PipelineTelemetry | null }> {
+    // Synced Canvas workflows keep a stable local id (sometimes a preset slug)
+    // and record their server UUID separately. Send that UUID so the backend's
+    // side-effect persistence targets the existing library entry instead of
+    // minting a duplicate pipeline record.
+    const { server_id: serverId, ...definition } = pipeline;
     const res = await longRequest(`${BASE_URL}/v1/pipeline/execute`, {
       method: 'POST',
       signal: options.signal,
       headers: getHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
-        pipeline,
+        pipeline: { ...definition, id: serverId || definition.id },
         input_text: options.text,
         input_audio_base64: options.inputAudioBase64,
+        background_audio_base64: options.backgroundAudioBase64,
+        background_audio_asset_id: options.backgroundAudioAssetId,
       }),
     });
 
     if (!res.ok) {
-      throw new Error(await apiError(res, 'Pipeline execution failed'));
+      const err = new Error(await apiError(res, 'Pipeline execution failed')) as Error & {
+        status?: number;
+      };
+      err.status = res.status;
+      throw err;
     }
 
     let telemetry: PipelineTelemetry | null = null;
@@ -463,16 +515,22 @@ export const api = {
             total_ms: parsed.total_ms,
             stages: parsed.stages
               .filter(
-                (stage: unknown): stage is { node_id: string; latency_ms: number } =>
+                (stage: unknown): stage is { node_id: string; latency_ms: number; output?: unknown } =>
                   typeof stage === 'object' &&
                   stage !== null &&
                   typeof (stage as { node_id?: unknown }).node_id === 'string' &&
                   typeof (stage as { latency_ms?: unknown }).latency_ms === 'number'
               )
-              .map((stage: { node_id: string; latency_ms: number }) => ({
-                node_id: stage.node_id,
-                latency_ms: stage.latency_ms,
-              })),
+              .map(
+                (stage: { node_id: string; latency_ms: number; output?: unknown }): PipelineStageTiming => {
+                  const output = normalizeStageOutput(stage.output);
+                  return {
+                    node_id: stage.node_id,
+                    latency_ms: stage.latency_ms,
+                    ...(output ? { output } : {}),
+                  };
+                }
+              ),
           };
         }
       } catch (err) {
@@ -482,6 +540,56 @@ export const api = {
 
     const blob = await res.blob();
     return { blob, telemetry };
+  },
+
+  async listPipelines(signal?: AbortSignal): Promise<PipelineDefinition[]> {
+    const res = await request(`${BASE_URL}/v1/pipelines`, {
+      method: 'GET',
+      headers: getHeaders(),
+      signal,
+    });
+    if (!res.ok) {
+      throw new Error(await apiError(res, 'Failed to load saved pipelines'));
+    }
+    const payload = await parseJson<{ count?: number; pipelines?: PipelineDefinition[] }>(res);
+    return Array.isArray(payload.pipelines) ? payload.pipelines : [];
+  },
+
+  async getPipeline(id: string, signal?: AbortSignal): Promise<PipelineDefinition> {
+    const res = await request(`${BASE_URL}/v1/pipelines/${encodeURIComponent(id)}`, {
+      method: 'GET',
+      headers: getHeaders(),
+      signal,
+    });
+    if (!res.ok) {
+      throw new Error(await apiError(res, 'Failed to load saved pipeline'));
+    }
+    return parseJson<PipelineDefinition>(res);
+  },
+
+  async savePipeline(pipeline: PipelineDefinition, signal?: AbortSignal): Promise<PipelineDefinition> {
+    const res = await request(`${BASE_URL}/v1/pipelines`, {
+      method: 'POST',
+      signal,
+      headers: getHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(pipeline),
+    });
+    if (!res.ok) {
+      throw new Error(await apiError(res, 'Failed to save pipeline on server'));
+    }
+    return parseJson<PipelineDefinition>(res);
+  },
+
+  async deletePipeline(id: string, signal?: AbortSignal): Promise<void> {
+    const res = await request(`${BASE_URL}/v1/pipelines/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: getHeaders(),
+      signal,
+    });
+    // A pipeline already removed by another client counts as deleted.
+    if (!res.ok && res.status !== 404) {
+      throw new Error(await apiError(res, 'Failed to delete pipeline on server'));
+    }
   },
 
   async runAbTest(

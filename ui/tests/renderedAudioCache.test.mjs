@@ -7,7 +7,9 @@ import {
   clearRenderedAudioMemoryCache,
   getCachedRenderedAudio,
   loadRenderedAudio,
+  renderedAudioDataFingerprint,
   renderedAudioFingerprint,
+  renderedAudioTextFingerprint,
   saveRenderedAudio,
   stableStringify,
 } from '../src/services/renderedAudioCache.ts';
@@ -29,6 +31,19 @@ test('renderedAudioFingerprint is deterministic and sensitive to input changes',
   });
   assert.equal(a, b);
   assert.notEqual(a, changed);
+});
+
+test('uploaded audio data URLs hash deterministically and change with bytes', async () => {
+  const a = await renderedAudioDataFingerprint('data:audio/wav;base64,UklGRg==');
+  const b = await renderedAudioDataFingerprint('data:audio/wav;base64,UklGRg==');
+  const changed = await renderedAudioDataFingerprint('data:audio/wav;base64,UklGRw==');
+  const payloadA = await renderedAudioTextFingerprint('{"kind":"pipeline"}');
+  const payloadB = await renderedAudioTextFingerprint('{"kind":"pipeline"}');
+  const payloadChanged = await renderedAudioTextFingerprint('{"kind":"pipeline","v":2}');
+  assert.equal(a, b);
+  assert.notEqual(a, changed);
+  assert.equal(payloadA, payloadB);
+  assert.notEqual(payloadA, payloadChanged);
 });
 
 test('rendered audio cache stores blobs with metadata and isolates keys', async () => {

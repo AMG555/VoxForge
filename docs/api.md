@@ -1,6 +1,6 @@
 # VoxForge API Specification
 
-**Version:** 0.14.24  
+**Version:** 0.14.25  
 **OpenAPI Specification:** 3.1.0  
 **Protocol:** HTTPS / WSS  
 **Base URL:** `http://localhost:8080` (Default Local)
@@ -230,7 +230,7 @@ Returns a catalog of registered voices across all engines.
 
 ### `POST /v1/pipeline/execute`
 
-Executes an arbitrary DAG audio pipeline.
+Executes an arbitrary DAG audio pipeline. If the pipeline UUID is not already in the server library, the validated definition is created there as a convenience side effect (a store failure is logged and does not fail the rendered response). Existing library entries are never overwritten by execution; use `POST /v1/pipelines` (or Canvas **Save**) to update a saved workflow.
 
 #### Request Body
 ```json
@@ -291,14 +291,34 @@ Executes an arbitrary DAG audio pipeline.
       { "id": "edge-3", "from_node": "node-3", "to_node": "node-4" },
       { "id": "edge-4", "from_node": "node-4", "to_node": "node-5" }
     ]
-  }
+  },
+  "input_text": "Optional dynamic text replacing the text_input script",
+  "input_audio_base64": "Optional base64/hex WAV or raw 16-bit PCM for ASR/dubbing (32MB cap)",
+  "background_audio_base64": "Optional base64/hex WAV or raw 16-bit PCM bed for AudioMux nodes",
+  "background_audio_asset_id": "Optional temporary asset ID from POST /v1/pipeline/assets (mutually exclusive with background_audio_base64)"
 }
 ```
+
+#### Temporary Background Audio Assets
+
+`POST /v1/pipeline/assets` accepts raw WAV or 16-bit PCM bytes (`Content-Type: application/octet-stream`, 20 MB cap) and returns `201 Created` with `{ "id": "<uuid>", "size_bytes": <n> }`. Pass that ID as `background_audio_asset_id` on `/v1/pipeline/execute` to avoid base64 inflation on large browser uploads. Assets are unguessable UUIDs stored under the active data directory, expire after one hour, and are pruned opportunistically on subsequent uploads. The existing `background_audio_base64` field remains supported; supplying both fields returns `400`.
 
 #### Response
 - **Status:** `200 OK`
 - **Content-Type:** `audio/wav`
-- Streaming binary output of merged pipeline audio.
+- **Body:** binary master WAV of the merged pipeline audio.
+- **Header `x-voxforge-pipeline-telemetry`:** base64-encoded JSON `{ "total_ms": <u64>, "stages": [{ "node_id": "...", "latency_ms": <u64>, "output": { "text_chars", "segments", "speakers", "audio_segments", "audio_ms", "background_ms", "master_ms", "sample_rate" } }] }`.
+
+#### Pipeline Library Endpoints
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/v1/pipelines` | List saved pipelines, newest `updated_at` first: `{ "count", "pipelines": [...] }`. |
+| `POST` | `/v1/pipelines` | Upsert a pipeline definition by UUID. Returns `201 Created` on insert, `200 OK` on update, and the normalized definition with server-owned timestamps. Validates non-empty name/nodes, unique node ids, length/tag/note limits, and DAG acyclicity (`400`/`422`). |
+| `GET` | `/v1/pipelines/{id}` | Fetch one pipeline by UUID (`400` malformed, `404` missing). |
+| `DELETE` | `/v1/pipelines/{id}` | Delete one pipeline (`204`, or `404` missing). |
+
+Canvas metadata fields `category`, `tags`, and `sticky_notes` round-trip through the library.
 
 ---
 
@@ -353,7 +373,7 @@ Returns quick liveness status:
 {
   "status": "healthy",
   "service": "voxforge",
-  "version": "0.14.24",
+  "version": "0.14.25",
   "neural_sidecar": { "running": false }
 }
 ```
@@ -1216,7 +1236,7 @@ VoxForge exposes **34 tools**:
 3. **`refine_voice`**: Improve an existing voice profile with additional reference audio.
 4. **`transcribe_audio`**: Audio speech recognition (ASR) to text or timestamped segments.
 5. **`speech_to_speech`**: Transcribe a source recording (WAV/MP3/OGG/FLAC/M4A) and re-synthesize it in a target voice persona. Pauses and original timing are not preserved.
-6. **`execute_pipeline`**: High-performance multi-node audio DAG execution (e.g. `video_dubbing`, `audiobook`).
+6. **`execute_pipeline`**: Execute a custom Canvas-compatible DAG passed as the `pipeline` argument (object or JSON string), or a pre-built template (`video_dubbing`, `audiobook`). Returns master WAV plus `total_ms`, `node_count`, and per-stage latency/output summaries.
 7. **`manage_pronunciation`**: Add, list, or remove custom pronunciation entries.
 8. **`refine_text`**: Clean up a script — strip filler words and repeated hallucination loops.
 9. **`embed_watermark`**: Embed an invisible provenance watermark into WAV audio.
@@ -1311,18 +1331,33 @@ Authorization: Bearer <api_key>
 | `pipeline.nodes` | `array` | Yes | List of pipeline nodes to execute in topological order. |
 | `pipeline.edges` | `array` | Yes | Directed connections linking `from_node` to `to_node`. |
 | `input_text` | `string` | No | Optional dynamic text override (up to 50,000 characters). |
+| `input_audio_base64` | `string` | No | Optional base64/hex WAV or raw 16-bit PCM used as pipeline input audio for ASR/diarization workflows (32 MB payload cap). |
+| `background_audio_base64` | `string` | No | Optional base64/hex WAV or raw 16-bit PCM background bed used by `audio_mux` nodes (32 MB payload cap). |
+| `background_audio_asset_id` | `string` | No | Optional temporary asset ID returned by `POST /v1/pipeline/assets` (raw bytes, 20 MB cap, one-hour TTL). Mutually exclusive with `background_audio_base64`. |
+
+The response includes the master WAV plus the base64 JSON `x-voxforge-pipeline-telemetry` header containing `total_ms` and per-stage `node_id`, `latency_ms`, and `output` summaries.
 
 #### Supported Node Types & Parameters
 
 | Node Type | Purpose | Parameters |
 |---|---|---|
 | `text_input` | Ingests narrative or dialogue script | `text`: Script content with speaker markers (e.g. `Host: Hello` or `[Dispatch] Falcon-1`) |
+| `character_voice` | Single-character line with dedicated voice | `character_name`, `voice_id`, `text`, `speed`, `pitch` |
 | `speaker_parser` | Splits script into chronological speaker segments | Supports `Speaker: Line`, `[Speaker] Line`, and `(Speaker) Line` formats |
 | `voice_assigner` | Maps speaker identities to specific neural voices | `default_voice`: Fallback voice (e.g. `en-US-JennyNeural`)<br>`speaker_map`: Key-value object mapping speaker names to voice IDs |
 | `synthesizer` | Synthesizes individual speech segments | `voice`: Optional override voice ID<br>`speed`: Rate multiplier (engine-dependent, typically `0.25`–`4.00`)<br>`pitch`: Pitch shift in semitones (engine-dependent, `-50.0` to `+50.0`) |
 | `audio_filter` | Studio mastering DSP processing chain | `enable_eq`: Boolean or `eq` object (`low_gain_db`, `mid_gain_db`, `high_gain_db`)<br>`enable_compressor`: Boolean or `compressor` object (`threshold_dbfs`, `ratio`, `attack_ms`, `release_ms`, `makeup_gain_db`)<br>`enable_limiter`: Boolean or `limiter` object (`ceiling_dbfs`)<br>`normalize`: Peak normalization to 95% (-0.5 dBFS)<br>`silence_trim`: Silence trimmer object (`threshold_dbfs`, `padding_ms`) |
 | `audio_merge` | Merges audio segments with crossfade / pause | `pause_ms`: Inter-speaker pause duration in milliseconds (e.g. 80ms, 150ms, 220ms, 450ms) |
 | `output_sink` | Encodes final master studio broadcast track | Formats to 16-bit linear PCM WAV container |
+| `asr_transcriber` | Transcribes input audio / segments | `model`, `language`, `word_timestamps` |
+| `diarization` | Heuristic round-robin placeholder labels for unlabeled lines (not acoustic diarization) | `max_speakers` (or `num_speakers`), `speaker_prefix` |
+| `document_chunker` | Line-based script splitter recognizing `Speaker:` prefixes | `default_speaker` |
+| `audio_time_stretch` | Pitch-preserving WSOLA time stretch | `stretch_ratio` (or `speed_ratio`) |
+| `audio_mux` | Mixes voice with background bed and optional ducking | `voice_volume`, `background_volume`, `ducking`, `background_audio_path` (server-local fallback; request `background_audio_asset_id` / `background_audio_base64` takes precedence) |
+| `watermark` | Embeds invisible spread-spectrum provenance watermark | `payload` (u16, default `0x5658`), `strength` |
+| `voice_conversion` | Local DSP pitch shift + harmonic warmth; **not** neural speaker conversion | `pitch_shift_semitones`, `timbre_warmth` |
+
+Ports order execution only; nodes exchange data through a shared pipeline context rather than typed per-port payloads.
 
 #### Multi-Voice Podcast Example Request
 ```json
@@ -1441,6 +1476,11 @@ Authorization: Bearer <api_key>
 | GET  | `/v1/voices/profiles/{id}` | Get voice profile by ID |
 | DELETE | `/v1/voices/profiles/{id}` | Delete voice profile |
 | GET  | `/v1/models` | List all registered engines |
+| GET  | `/v1/pipelines` | List saved pipelines from the server library |
+| POST | `/v1/pipelines` | Create or update a saved pipeline definition |
+| GET  | `/v1/pipelines/{id}` | Fetch a saved pipeline by UUID |
+| DELETE | `/v1/pipelines/{id}` | Delete a saved pipeline |
+| POST | `/v1/pipeline/assets` | Upload a temporary raw WAV/PCM background audio asset (20 MB cap) |
 | POST | `/v1/pipeline/execute` | Execute a DAG synthesis pipeline |
 | POST | `/v1/qa/ab-test` | A/B compare two synthesis variants |
 | GET  | `/v1/pronunciation/dictionary` | List pronunciation overrides |

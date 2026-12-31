@@ -71,9 +71,7 @@ function fnv1aPair(input: string): string {
   );
 }
 
-/** Hash an arbitrary render payload into a cache key. */
-export async function renderedAudioFingerprint(payload: unknown): Promise<string> {
-  const text = stableStringify(payload);
+async function digestText(text: string): Promise<string> {
   try {
     const subtle =
       typeof globalThis.crypto !== 'undefined' ? globalThis.crypto.subtle : undefined;
@@ -87,6 +85,25 @@ export async function renderedAudioFingerprint(payload: unknown): Promise<string
     console.warn('Subtle digest unavailable; using fallback fingerprint', err);
   }
   return fnv1aPair(text);
+}
+
+/** Hash pre-serialized render payload text into a cache key. */
+export async function renderedAudioTextFingerprint(payloadText: string): Promise<string> {
+  return digestText(payloadText);
+}
+
+/** Hash an arbitrary render payload into a cache key. */
+export async function renderedAudioFingerprint(payload: unknown): Promise<string> {
+  return digestText(stableStringify(payload));
+}
+
+/**
+ * Hash an uploaded audio data URL once at upload time, so cache keys can include
+ * a compact content digest instead of re-hashing a multi-megabyte base64 string
+ * on every render or pointer move.
+ */
+export async function renderedAudioDataFingerprint(dataUrl: string): Promise<string> {
+  return digestText(dataUrl);
 }
 
 function normalizeEntry(value: unknown): RenderedAudioEntry | null {

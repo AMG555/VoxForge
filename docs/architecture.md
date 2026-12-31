@@ -1,6 +1,6 @@
 # VoxForge Architecture Specification
 
-**Version:** 0.14.24  
+**Version:** 0.14.25  
 **Status:** Stable / Active  
 **Author:** VoxForge Core Engineering  
 
@@ -9,7 +9,7 @@
 ## 1. System Overview
 
 VoxForge is an open-source, modular, hardware-adaptive speech synthesis server and visual workflow orchestration platform. The system operates in three deployment topologies:
-1. **Single Binary Embedded**: Single executable with in-memory pipeline state, JSON voice-profile files under the data directory, and embedded static UI bundle.
+1. **Single Binary Embedded**: Single executable with WAL-backed JSON pipeline/voice persistence, JSON voice-profile files under the data directory, and embedded static UI bundle.
 2. **Containerized Cluster**: Multi-container Docker deployment (the optional Compose Postgres container is standalone and not wired to VoxForge storage yet; Redis task queue is not implemented).
 3. **Native Desktop**: Cross-platform desktop runtime powered by Tauri v2 with OS native file system access and system audio sink.
 
@@ -49,11 +49,11 @@ C4Container
 
     Container_Boundary(core_boundary, "VoxForge Core Daemon (Rust)")
         Container(api_server, "API Gateway", "Axum 0.8, Tower, Hyper", "Handles HTTP REST routes, OpenAI /v1/audio/speech compatibility, CORS, and auth.")
-        Container(pipeline_runner, "Pipeline DAG Runner", "Rayon, Tokio", "Compiles node graph, executes topological sort, schedules parallel node tasks.")
+        Container(pipeline_runner, "Pipeline DAG Runner", "Rayon, Tokio", "Validates the Canvas DAG, executes nodes sequentially in topological order against one shared context, and returns per-stage latency and output summaries.")
         Container(engine_dispatcher, "Engine Scheduler", "Rust async trait", "Routes audio requests to appropriate TTS engine based on hardware tier.")
         Container(audio_processor, "Audio Engine", "Symphonia, Rubato, Hound", "Performs resample, normalization, stereo panning, and format encoding (WAV/MP3/Opus).")
         Container(hardware_probe, "Hardware Probe", "Sysinfo, Windows API / sysfs", "Detects CPU features (AVX2, NEON), RAM, and GPU accelerators (CUDA/MPS).")
-        Container(data_layer, "Persistence Abstraction", "DataStore trait (MemoryStore)", "In-memory pipeline/voice store; voice profiles persist as JSON files under the data directory.")
+        Container(data_layer, "Persistence Abstraction", "DataStore trait (MemoryStore)", "In-memory pipeline/voice map backed by an append-only journal (`store.json.wal`) and atomic JSON snapshots; voice profiles also persist as JSON files.")
     Container_Boundary_End()
 
     ContainerDb(profile_files, "JSON Profile Store", "Data directory files", "Persists cloned voice profiles and desktop configuration as JSON.")
@@ -237,7 +237,7 @@ flowchart LR
 
 ## 5. Storage Abstraction Layer
 
-VoxForge currently implements `MemoryStore` behind the `DataStore` trait; cloned voice profiles are persisted as JSON files under the data directory. SQLite, PostgreSQL, and Supabase backends are not implemented yet.
+VoxForge currently implements `MemoryStore` behind the `DataStore` trait; pipeline and voice-store mutations append to `store.json.wal` (with periodic atomic compaction to `store.json`) and cloned voice profiles persist as JSON files under the data directory. SQLite, PostgreSQL, and Supabase backends are not implemented yet.
 
 ```mermaid
 classDiagram
@@ -400,11 +400,21 @@ flowchart TD
   - Parenthetical syntax: `(Speaker) utterance`
   - Fallback unlabelled lines: Assigned to `Narrator`.
 
-### 9.3 Robust Voice Resolution with Engine Fallback
+### 9.3 Robust Voice Resolution
 - `VoiceAssigner` maps speaker identities to voice identifiers with case-insensitive matching.
-- **Engine Fallback**: If a requested cloud or neural voice is not registered on the current host, the synthesizer dynamically falls back to the first available local engine voice, guaranteeing pipeline completion even in air-gapped or test environments.
+- **Explicit voices fail closed**: If a segment names a voice that is not registered on the host, synthesis returns a `VoiceNotFound` error instead of silently rendering a different speaker.
+- **Bare nodes pick a fallback**: Only when no explicit voice was requested does the synthesizer choose the first registered voice so a minimal graph can still render.
 
-### 9.4 Studio Audio Mastering DSP Chain
+### 9.4 Node Semantics & Honest Limits
+- **Shared context, ordering-only ports**: Edges determine execution order; nodes exchange text/segments/audio through the shared pipeline context rather than typed per-port payloads. Topological order follows declaration order for deterministic roots.
+- **Voice Conversion (`voice_conversion`)**: Local DSP only — WSOLA pitch shift plus harmonic warmth. It is **not** neural speaker-to-speaker conversion and does not require the Python sidecar.
+- **Diarization (`diarization`)**: Heuristic round-robin placeholder labels for unlabeled lines, not acoustic speaker diarization.
+- **Document Chunker (`document_chunker`)**: Line-based splitter that recognizes `Speaker:` prefixes, not an LLM or semantic chunker.
+- **Audio Mux (`audio_mux`)**: Mixes voice with a browser-uploaded background bed — uploaded raw to `POST /v1/pipeline/assets` and passed as `background_audio_asset_id` (with inline `background_audio_base64` fallback for older servers) — or a server-local `background_audio_path`, with optional ducking.
+- **Watermark (`watermark`)**: Embeds a u16 spread-spectrum payload (default `0x5658`).
+- **Pipeline Library**: `GET/POST /v1/pipelines` and `GET/DELETE /v1/pipelines/{id}` upsert and serve definitions persisted by the WAL-backed `DataStore` (survive server restarts; browser localStorage keeps a synced copy).
+
+### 9.5 Studio Audio Mastering DSP Chain
 - **Silence Trimming**: Removes lead-in and lead-out dead air with customizable decay padding.
 - **Robert Bristow-Johnson Biquad EQ**: Low-shelf (250Hz), mid-peaking (1kHz), high-shelf (4kHz).
 - **Dynamic Compression**: Smooths level fluctuations across disparate voices and microphone distances.

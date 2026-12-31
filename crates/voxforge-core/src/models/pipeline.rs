@@ -77,6 +77,14 @@ pub struct PipelineDefinition {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
+    /// Optional Canvas library metadata. Kept on the server definition so a
+    /// synced workflow round-trips without losing its workspace organization.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sticky_notes: Option<serde_json::Value>,
     pub nodes: Vec<PipelineNode>,
     pub edges: Vec<PipelineEdge>,
     #[serde(default = "default_now")]

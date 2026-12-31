@@ -6,7 +6,7 @@ pub mod templates;
 
 pub use checkpoint::{ChapterTask, JobCheckpointManifest, TaskStatus, RESUME_MANIFEST_FILE};
 pub use context::{ExecutionContext, ScriptSegment};
-pub use executor::{PipelineExecutionOutput, PipelineExecutor, StageTiming};
+pub use executor::{PipelineExecutionOutput, PipelineExecutor, StageOutputSummary, StageTiming};
 pub use graph::GraphValidator;
 pub use templates::PipelineTemplates;
 
@@ -27,6 +27,9 @@ mod tests {
 
         let pipeline = PipelineDefinition {
             id: Uuid::new_v4(),
+            category: None,
+            tags: Vec::new(),
+            sticky_notes: None,
             name: "Dialog Test".to_string(),
             description: None,
             nodes: vec![
@@ -153,6 +156,9 @@ mod tests {
     fn test_cycle_detection() {
         let cyclic_pipeline = PipelineDefinition {
             id: Uuid::new_v4(),
+            category: None,
+            tags: Vec::new(),
+            sticky_notes: None,
             name: "Cyclic".to_string(),
             description: None,
             nodes: vec![
@@ -199,6 +205,9 @@ mod tests {
     fn test_invalid_edge_references() {
         let invalid_pipeline = PipelineDefinition {
             id: Uuid::new_v4(),
+            category: None,
+            tags: Vec::new(),
+            sticky_notes: None,
             name: "Invalid Edge".to_string(),
             description: None,
             nodes: vec![PipelineNode {
@@ -227,6 +236,9 @@ mod tests {
     fn test_topological_sort_diamond_graph() {
         let diamond_pipeline = PipelineDefinition {
             id: Uuid::new_v4(),
+            category: None,
+            tags: Vec::new(),
+            sticky_notes: None,
             name: "Diamond".to_string(),
             description: None,
             nodes: vec![
@@ -314,6 +326,9 @@ mod tests {
         }
         let pipeline = PipelineDefinition {
             id: Uuid::new_v4(),
+            category: None,
+            tags: Vec::new(),
+            sticky_notes: None,
             name: "Oversized".to_string(),
             description: None,
             nodes,
@@ -335,6 +350,9 @@ mod tests {
         let executor = PipelineExecutor::new(registry);
         let pipeline = PipelineDefinition {
             id: Uuid::new_v4(),
+            category: None,
+            tags: Vec::new(),
+            sticky_notes: None,
             name: "DSP Pipeline Test".to_string(),
             description: None,
             nodes: vec![
@@ -478,6 +496,9 @@ mod tests {
         let executor = PipelineExecutor::new(registry);
         let pipeline = PipelineDefinition {
             id: Uuid::new_v4(),
+            category: None,
+            tags: Vec::new(),
+            sticky_notes: None,
             name: "Podcast Multi-Speaker".to_string(),
             description: Some("Podcast interview studio".to_string()),
             nodes: vec![
@@ -613,6 +634,9 @@ mod tests {
         let executor = PipelineExecutor::new(registry);
         let pipeline = PipelineDefinition {
             id: Uuid::new_v4(),
+            category: None,
+            tags: Vec::new(),
+            sticky_notes: None,
             name: "Direct Synthesizer Pipeline".to_string(),
             description: None,
             nodes: vec![

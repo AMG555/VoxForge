@@ -48,7 +48,9 @@ import {
   Voice,
   NodeExecutionState,
   NodeType,
+  StageOutputSummary,
 } from '../../types';
+import { normalizeStageOutput } from '../../utils/pipelineTelemetry';
 import { NodeCard } from './NodeCard';
 import { NodeInspector } from './NodeInspector';
 import { CanvasMiniMap } from './CanvasMiniMap';
@@ -65,16 +67,18 @@ import {
 import { api, isAbortError } from '../../services/api';
 import {
   loadRenderedAudio,
-  renderedAudioFingerprint,
+  renderedAudioDataFingerprint,
+  renderedAudioTextFingerprint,
   saveRenderedAudio,
+  stableStringify,
 } from '../../services/renderedAudioCache';
 import {
   assertSupportedNodeTypes,
   buildImportedWorkflow,
-  makeLocalId,
   parsePipelineClipboardJson,
   ParsedPipelineClipboard,
 } from '../../utils/pipelineImport';
+import { makeLocalId } from '../../utils/workflowLimits';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 
 interface PipelineCanvasProps {
@@ -89,6 +93,33 @@ interface PipelineCanvasProps {
 }
 
 const PIPELINE_CACHE_PREFIX = 'pipeline:';
+
+function pipelineUsesAsrAudio(nodes: Array<{ node_type: string }>): boolean {
+  return nodes.some((n) => n.node_type === 'asr_transcriber');
+}
+
+function pipelineUsesBackgroundAudio(nodes: Array<{ node_type: string }>): boolean {
+  return nodes.some((n) => n.node_type === 'audio_mux');
+}
+
+/**
+ * Hash an uploaded audio payload once when it changes; returns null while the
+ * digest is pending or when no audio is loaded.
+ */
+function useAudioDigest(dataUrl: string | null): string | null {
+  const [hashed, setHashed] = useState<{ source: string; digest: string } | null>(null);
+  useEffect(() => {
+    if (!dataUrl) return;
+    let cancelled = false;
+    void renderedAudioDataFingerprint(dataUrl).then((digest) => {
+      if (!cancelled) setHashed({ source: dataUrl, digest });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [dataUrl]);
+  return dataUrl && hashed?.source === dataUrl ? hashed.digest : null;
+}
 
 /** Strip disabled nodes by bridging direct edges across bypassed steps. */
 function buildExecutablePipeline(workflow: StoredWorkflow): {
@@ -124,25 +155,73 @@ function buildExecutablePipeline(workflow: StoredWorkflow): {
   return { activeNodes, activeEdges, disabledNodes };
 }
 
-/** Execution-relevant slice of a workflow: ignores node positions and UI metadata. */
-function pipelineCachePayload(workflow: StoredWorkflow, inputAudioBase64: string | null): unknown {
+/**
+ * Execution-relevant slice of a workflow: ignores node positions and UI
+ * metadata. Uploaded audio is represented by its content digest and only
+ * included when the active graph has a node that consumes it, so cache keys
+ * stay small and drag/edit renders do not re-hash multi-megabyte payloads.
+ */
+function pipelineCachePayload(
+  workflow: StoredWorkflow,
+  inputAudioDigest: string | null,
+  backgroundAudioDigest: string | null
+): unknown {
+  const activeNodes = workflow.nodes.filter((n) => !n.disabled);
+  const usesInputAudio = pipelineUsesAsrAudio(activeNodes);
+  const usesBackgroundAudio = pipelineUsesBackgroundAudio(activeNodes);
   return {
     kind: 'pipeline',
-    nodes: workflow.nodes
-      .filter((n) => !n.disabled)
-      .map((n) => ({
-        id: n.id,
-        name: n.name,
-        node_type: n.node_type,
-        params: n.params ?? {},
-      })),
+    nodes: activeNodes.map((n) => ({
+      id: n.id,
+      name: n.name,
+      node_type: n.node_type,
+      params: n.params ?? {},
+    })),
     edges: workflow.edges
       .map((e) => ({ from_node: e.from_node, to_node: e.to_node }))
       .sort((a, b) =>
         `${a.from_node}->${a.to_node}`.localeCompare(`${b.from_node}->${b.to_node}`)
       ),
-    input_audio_base64: inputAudioBase64 || null,
+    input_audio_sha256: usesInputAudio ? inputAudioDigest : null,
+    background_audio_sha256: usesBackgroundAudio ? backgroundAudioDigest : null,
   };
+}
+
+function serializePipelineCachePayload(
+  workflow: StoredWorkflow,
+  inputAudioDigest: string | null,
+  backgroundAudioDigest: string | null
+): string {
+  return stableStringify(
+    pipelineCachePayload(workflow, inputAudioDigest, backgroundAudioDigest)
+  );
+}
+
+type ParsedCachedStage = {
+  node_id: string;
+  latency_ms: number;
+  output?: StageOutputSummary;
+};
+
+function parseCachedStages(raw: unknown): ParsedCachedStage[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (stage): stage is { node_id: string; latency_ms: number; output?: unknown } =>
+        typeof stage === 'object' &&
+        stage !== null &&
+        typeof (stage as { node_id?: unknown }).node_id === 'string' &&
+        typeof (stage as { latency_ms?: unknown }).latency_ms === 'number' &&
+        Number.isFinite((stage as { latency_ms: number }).latency_ms)
+    )
+    .map((stage) => {
+      const output = normalizeStageOutput(stage.output);
+      return {
+        node_id: stage.node_id,
+        latency_ms: stage.latency_ms,
+        ...(output ? { output } : {}),
+      };
+    });
 }
 
 const NODE_TEMPLATES = [
@@ -234,9 +313,9 @@ const NODE_TEMPLATES = [
   },
   {
     type: 'voice_conversion' as NodeType,
-    name: 'Voice Morph / Pitch',
-    category: 'Voice Morph',
-    description: 'Shift pitch (pitch lock) and dial vocal harmonic warmth',
+    name: 'DSP Voice Morph / Pitch',
+    category: 'DSP Morph',
+    description: 'DSP pitch shift + harmonic warmth (not neural speaker conversion)',
     icon: <ArrowRightLeft className="w-3.5 h-3.5 text-content-muted" />,
     defaultParams: { pitch_shift_semitones: 0, timbre_warmth: 0.45 },
   },
@@ -260,7 +339,7 @@ const NODE_TEMPLATES = [
     type: 'audio_mux' as NodeType,
     name: 'Background Audio Mixer',
     category: 'Video Dubbing',
-    description: 'Mix voice with a server-side WAV background and ducking',
+    description: 'Mix voice with an uploaded or server-local WAV background and ducking',
     icon: <Film className="w-3.5 h-3.5 text-content-muted" />,
     defaultParams: { voice_volume: 1.0, background_volume: 0.15, ducking: true },
   },
@@ -439,7 +518,8 @@ function useAnchoredMenuLayout(
 
 function getPipelinePreflightIssues(
   pipeline: StoredWorkflow,
-  hasInputAudio: boolean
+  hasInputAudio: boolean,
+  hasBackgroundAudio = false
 ): Array<{ nodeId?: string; message: string }> {
   const issues: Array<{ nodeId?: string; message: string }> = [];
   const activeNodes = pipeline.nodes.filter((n) => !n.disabled);
@@ -539,10 +619,10 @@ function getPipelinePreflightIssues(
       const bgPath = typeof n.params?.background_audio_path === 'string'
         ? n.params.background_audio_path.trim()
         : '';
-      if (!bgPath) {
+      if (!bgPath && !hasBackgroundAudio) {
         issues.push({
           nodeId: n.id,
-          message: `${n.name} has no background WAV path (will apply voice volume only)`,
+          message: `${n.name} has no background WAV uploaded or path set (will apply voice volume only)`,
         });
       }
     }
@@ -611,6 +691,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         setShowExecutionDrawer(false);
         setInputAudioBase64(null);
         setInputAudioName(null);
+        setBackgroundAudioBase64(null);
+        setBackgroundAudioName(null);
         setOpenTabs((tabs) => (tabs.includes(initialWorkflowId) ? tabs : [...tabs, initialWorkflowId]));
       }
     }
@@ -731,6 +813,12 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [inputAudioBase64, setInputAudioBase64] = useState<string | null>(null);
   const [inputAudioName, setInputAudioName] = useState<string | null>(null);
+  const [backgroundAudioBase64, setBackgroundAudioBase64] = useState<string | null>(null);
+  const [backgroundAudioName, setBackgroundAudioName] = useState<string | null>(null);
+  const inputAudioDigest = useAudioDigest(inputAudioBase64);
+  const backgroundAudioDigest = useAudioDigest(backgroundAudioBase64);
+  const [isSaving, setIsSaving] = useState<boolean>(false);
+  const saveInFlightRef = useRef<boolean>(false);
 
   // ── UI Dropdowns & Modals ────────────────────────────────────────────────
   const [showAddMenu, setShowAddMenu] = useState(false);
@@ -749,8 +837,14 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
+  const backgroundAudioInputRef = useRef<HTMLInputElement | null>(null);
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const pipelineAbortRef = useRef<AbortController | null>(null);
+  const backgroundAudioAssetRef = useRef<{
+    digest: string;
+    id: string;
+    uploadedAt: number;
+  } | null>(null);
   const addMenuRef = useRef<HTMLDivElement | null>(null);
   const addMenuPanelRef = useRef<HTMLDivElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
@@ -826,43 +920,58 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     };
   }, [audioUrl]);
 
+  // Execution-relevant cache key for restoring a previously rendered master.
+  // Serializing this small payload (no base64 audio, no positions) yields a
+  // primitive dependency so dragging nodes does not re-run the restore hash.
+  const restoreGraph = buildExecutablePipeline(pipeline);
+  const restoreWaitingForAudioDigest =
+    (pipelineUsesAsrAudio(restoreGraph.activeNodes) &&
+      Boolean(inputAudioBase64) &&
+      !inputAudioDigest) ||
+    (pipelineUsesBackgroundAudio(restoreGraph.activeNodes) &&
+      Boolean(backgroundAudioBase64) &&
+      !backgroundAudioDigest);
+  const restoreCachePayload =
+    restoreGraph.activeNodes.length > 0 && !restoreWaitingForAudioDigest
+      ? serializePipelineCachePayload(
+          {
+            ...pipeline,
+            nodes: restoreGraph.activeNodes,
+            edges: restoreGraph.activeEdges,
+          },
+          inputAudioDigest,
+          backgroundAudioDigest
+        )
+      : null;
+
   // Restore a previously rendered master when reopening an unchanged workflow.
   useEffect(() => {
-    if (isRunning || audioUrl) return;
-    const { activeNodes, activeEdges } = buildExecutablePipeline(pipeline);
+    if (isRunning || audioUrl || !restoreCachePayload) return;
+    const { activeNodes } = restoreGraph;
     if (activeNodes.length === 0) return;
     let cancelled = false;
     const restore = async () => {
-      const normalized: StoredWorkflow = {
-        ...pipeline,
-        nodes: activeNodes,
-        edges: activeEdges,
-      };
-      const key = `${PIPELINE_CACHE_PREFIX}${await renderedAudioFingerprint(
-        pipelineCachePayload(normalized, inputAudioBase64)
+      const key = `${PIPELINE_CACHE_PREFIX}${await renderedAudioTextFingerprint(
+        restoreCachePayload
       )}`;
       const cached = await loadRenderedAudio(key);
       if (cancelled || !cached) return;
       const meta = cached.meta || {};
-      const cachedStages = Array.isArray(meta.stages)
-        ? (meta.stages as Array<{ node_id?: string; latency_ms?: number }>)
-        : [];
+      const cachedStages = parseCachedStages(meta.stages);
       const cachedLatency = new Map<string, number>();
+      const cachedOutputs = new Map<string, StageOutputSummary>();
       cachedStages.forEach((stage) => {
-        if (
-          typeof stage?.node_id === 'string' &&
-          typeof stage?.latency_ms === 'number' &&
-          Number.isFinite(stage.latency_ms)
-        ) {
-          cachedLatency.set(stage.node_id, stage.latency_ms);
-        }
+        cachedLatency.set(stage.node_id, stage.latency_ms);
+        if (stage.output) cachedOutputs.set(stage.node_id, stage.output);
       });
       const states: Record<string, NodeExecutionState> = {};
       activeNodes.forEach((node) => {
         const latency = cachedLatency.get(node.id);
+        const output = cachedOutputs.get(node.id);
         states[node.id] = {
           status: 'success',
           ...(typeof latency === 'number' ? { latencyMs: latency } : {}),
+          ...(output ? { output } : {}),
           message: 'Loaded from saved render',
         };
       });
@@ -879,7 +988,10 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [pipeline, inputAudioBase64, isRunning, audioUrl]);
+    // restoreGraph changes only when restoreCachePayload changes (it ignores
+    // positions and UI-only metadata), so it is intentionally not a dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restoreCachePayload, isRunning, audioUrl]);
 
   useEffect(() => {
     return () => {
@@ -908,7 +1020,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         `Save changes to "${pipeline.name}" before leaving the canvas?`
       );
       if (!shouldSave) return false;
-      WorkflowStorage.saveWorkflow(pipeline);
+      const saved = WorkflowStorage.saveWorkflow(pipeline);
+      void WorkflowStorage.pushWorkflow(saved);
       setIsDirty(false);
       return true;
     });
@@ -937,14 +1050,40 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     : [...openTabs, pipeline.id];
 
   // ── Workflow Storage Actions (Save, Switch, New) ─────────────────────────
-  const handleSaveWorkflow = useCallback(() => {
-    const saved = WorkflowStorage.saveWorkflow(pipeline);
-    WorkflowStorage.setActiveWorkflowId(saved.id);
-    setPipeline(saved);
-    resetHistory(saved);
-    setOpenTabs(WorkflowStorage.getOpenTabs());
-    setIsDirty(false);
-    showToast(`Workflow "${saved.name}" saved!`, 'info');
+  const handleSaveWorkflow = useCallback(async () => {
+    if (saveInFlightRef.current) return;
+    saveInFlightRef.current = true;
+    setIsSaving(true);
+    try {
+      const saved = WorkflowStorage.saveWorkflow(pipeline);
+      WorkflowStorage.setActiveWorkflowId(saved.id);
+      setPipeline(saved);
+      resetHistory(saved);
+      setOpenTabs(WorkflowStorage.getOpenTabs());
+      setIsDirty(false);
+      const result = await WorkflowStorage.pushWorkflow(saved);
+      if (result.synced) {
+        setPipeline((prev) =>
+          prev.id === result.workflow.id
+            ? {
+                ...prev,
+                server_id: result.workflow.server_id,
+                created_at: result.workflow.created_at,
+                updated_at: result.workflow.updated_at,
+              }
+            : prev
+        );
+        showToast(`Workflow "${saved.name}" saved & synced to server!`, 'info');
+      } else {
+        showToast(
+          `Saved locally; server sync failed: ${result.error || 'server unreachable'}`,
+          'error'
+        );
+      }
+    } finally {
+      saveInFlightRef.current = false;
+      setIsSaving(false);
+    }
   }, [pipeline, resetHistory, showToast]);
 
   const handleSelectWorkflow = useCallback(
@@ -955,7 +1094,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       if (hadUnsaved) {
         // Save explicitly and tell the user instead of silently discarding or
         // hiding the write.
-        WorkflowStorage.saveWorkflow(pipeline);
+        const saved = WorkflowStorage.saveWorkflow(pipeline);
+        void WorkflowStorage.pushWorkflow(saved);
       }
       pipelineAbortRef.current?.abort();
       pipelineAbortRef.current = null;
@@ -977,6 +1117,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       setShowExecutionDrawer(false);
       setInputAudioBase64(null);
       setInputAudioName(null);
+      setBackgroundAudioBase64(null);
+      setBackgroundAudioName(null);
       setIsDirty(false);
       setQuickAddPos(null);
       setQuickAddQuery('');
@@ -1009,7 +1151,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     if (hadUnsaved) {
       // Mirror workflow switching: persist the active project before creating
       // the next tab so dirty canvas edits are never silently dropped.
-      WorkflowStorage.saveWorkflow(pipeline);
+      const saved = WorkflowStorage.saveWorkflow(pipeline);
+      void WorkflowStorage.pushWorkflow(saved);
     }
     const created = WorkflowStorage.createWorkflow('Untitled Studio Workflow');
     pipelineAbortRef.current?.abort();
@@ -1030,6 +1173,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     setShowExecutionDrawer(false);
     setInputAudioBase64(null);
     setInputAudioName(null);
+    setBackgroundAudioBase64(null);
+    setBackgroundAudioName(null);
     setIsDirty(false);
     scheduleFitToView();
     showToast(
@@ -1061,7 +1206,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         `Save changes to "${pipeline.name}" before leaving the canvas?`
       );
       if (!shouldSave) return;
-      WorkflowStorage.saveWorkflow(pipeline);
+      const saved = WorkflowStorage.saveWorkflow(pipeline);
+      void WorkflowStorage.pushWorkflow(saved);
       setIsDirty(false);
     }
     pipelineAbortRef.current?.abort();
@@ -1328,6 +1474,8 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       setShowExecutionDrawer(false);
       setInputAudioBase64(null);
       setInputAudioName(null);
+      setBackgroundAudioBase64(null);
+      setBackgroundAudioName(null);
       setIsDirty(true);
       scheduleFitToView(80);
       showToast(`Imported workflow "${imported.name}" (${imported.nodes.length} nodes)`);
@@ -2389,8 +2537,19 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         nodes: activeNodes,
         edges: activeEdges,
       };
-      const cacheKey = `${PIPELINE_CACHE_PREFIX}${await renderedAudioFingerprint(
-        pipelineCachePayload(executablePipeline, inputAudioBase64)
+      const usesInputAudio = pipelineUsesAsrAudio(activeNodes);
+      const usesBackgroundAudio = pipelineUsesBackgroundAudio(activeNodes);
+      let runInputDigest = usesInputAudio ? inputAudioDigest : null;
+      if (usesInputAudio && inputAudioBase64 && !runInputDigest) {
+        runInputDigest = await renderedAudioDataFingerprint(inputAudioBase64);
+      }
+      let runBackgroundDigest = usesBackgroundAudio ? backgroundAudioDigest : null;
+      if (usesBackgroundAudio && backgroundAudioBase64 && !runBackgroundDigest) {
+        runBackgroundDigest = await renderedAudioDataFingerprint(backgroundAudioBase64);
+      }
+      if (controller.signal.aborted) return;
+      const cacheKey = `${PIPELINE_CACHE_PREFIX}${await renderedAudioTextFingerprint(
+        serializePipelineCachePayload(executablePipeline, runInputDigest, runBackgroundDigest)
       )}`;
 
       // Reuse the stored master render when the executable graph and input audio
@@ -2405,18 +2564,12 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         const cachedOrder = Array.isArray(cachedMeta.order)
           ? (cachedMeta.order as string[]).filter((id) => activeIds.has(id))
           : sortedActiveNodes.map((n) => n.id);
-        const cachedStages = Array.isArray(cachedMeta.stages)
-          ? (cachedMeta.stages as Array<{ node_id?: string; latency_ms?: number }>)
-          : [];
+        const cachedStages = parseCachedStages(cachedMeta.stages);
         const cachedLatency = new Map<string, number>();
+        const cachedOutputs = new Map<string, StageOutputSummary>();
         cachedStages.forEach((stage) => {
-          if (
-            typeof stage?.node_id === 'string' &&
-            typeof stage?.latency_ms === 'number' &&
-            Number.isFinite(stage.latency_ms)
-          ) {
-            cachedLatency.set(stage.node_id, stage.latency_ms);
-          }
+          cachedLatency.set(stage.node_id, stage.latency_ms);
+          if (stage.output) cachedOutputs.set(stage.node_id, stage.output);
         });
         setExecutionOrder([
           ...cachedOrder,
@@ -2426,9 +2579,11 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         const cachedStates: Record<string, NodeExecutionState> = { ...initStates };
         sortedActiveNodes.forEach((node) => {
           const latency = cachedLatency.get(node.id);
+          const output = cachedOutputs.get(node.id);
           cachedStates[node.id] = {
             status: 'success',
             ...(typeof latency === 'number' ? { latencyMs: latency } : {}),
+            ...(output ? { output } : {}),
             message: 'Loaded from saved render',
           };
         });
@@ -2439,16 +2594,124 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         return;
       }
 
-      const { blob, telemetry } = await api.executePipeline(executablePipeline, {
-        inputAudioBase64: inputAudioBase64 || undefined,
+      // Link brand-new local workflows to a server UUID before executing so
+      // the backend's side-effect persistence records the full definition and
+      // later runs update the same library entry instead of creating copies.
+      let linkedPipeline = executablePipeline;
+      if (!linkedPipeline.server_id) {
+        const pushed = await WorkflowStorage.pushWorkflow(pipeline);
+        const serverId = pushed.workflow.server_id;
+        if (!pushed.synced || !serverId) {
+          throw new Error(
+            `Could not save workflow to the server before running: ${pushed.error || 'server unreachable'}`
+          );
+        }
+        linkedPipeline = {
+          ...executablePipeline,
+          server_id: serverId,
+          created_at: pushed.workflow.created_at,
+          updated_at: pushed.workflow.updated_at,
+        };
+        const linkedId = linkedPipeline.id;
+        const linkedCreatedAt = pushed.workflow.created_at;
+        const linkedUpdatedAt = pushed.workflow.updated_at;
+        setPipeline((prev) =>
+          prev.id === linkedId
+            ? {
+                ...prev,
+                server_id: serverId,
+                created_at: linkedCreatedAt,
+                updated_at: linkedUpdatedAt,
+              }
+            : prev
+        );
+      }
+
+      let backgroundAudioAssetId: string | undefined;
+      let backgroundAudioPayload: string | undefined;
+      if (usesBackgroundAudio && backgroundAudioBase64) {
+        const backgroundDigest =
+          runBackgroundDigest || (await renderedAudioDataFingerprint(backgroundAudioBase64));
+        const cached = backgroundAudioAssetRef.current;
+        // Server assets live for one hour; refresh the cached ID well before
+        // the TTL so repeated runs upload the selected file only once.
+        const assetReusable =
+          cached &&
+          cached.digest === backgroundDigest &&
+          Date.now() - cached.uploadedAt < 50 * 60 * 1000;
+        if (assetReusable) {
+          backgroundAudioAssetId = cached.id;
+        } else {
+          try {
+            const asset = await api.uploadPipelineAsset(
+              backgroundAudioBase64,
+              controller.signal
+            );
+            backgroundAudioAssetId = asset.id;
+            backgroundAudioAssetRef.current = {
+              digest: backgroundDigest,
+              id: asset.id,
+              uploadedAt: Date.now(),
+            };
+          } catch (uploadErr) {
+            if (isAbortError(uploadErr)) throw uploadErr;
+            if (backgroundAudioAssetRef.current?.digest === backgroundDigest) {
+              backgroundAudioAssetRef.current = null;
+            }
+            console.warn(
+              'Background audio asset upload unavailable; falling back to inline base64:',
+              uploadErr
+            );
+            backgroundAudioPayload = backgroundAudioBase64;
+          }
+        }
+      }
+      if (controller.signal.aborted) return;
+
+      const executeOptions = {
+        inputAudioBase64: usesInputAudio ? inputAudioBase64 || undefined : undefined,
         signal: controller.signal,
-      });
+      };
+      let execution: Awaited<ReturnType<typeof api.executePipeline>>;
+      try {
+        execution = await api.executePipeline(linkedPipeline, {
+          ...executeOptions,
+          backgroundAudioBase64: backgroundAudioPayload,
+          backgroundAudioAssetId,
+        });
+      } catch (execErr) {
+        const status =
+          typeof execErr === 'object' && execErr !== null
+            ? (execErr as { status?: number }).status
+            : undefined;
+        if (!backgroundAudioAssetId || !backgroundAudioBase64 || status !== 404) {
+          throw execErr;
+        }
+        // The cached asset may have expired or the server data directory was
+        // reset; retry once with the original base64 payload.
+        if (backgroundAudioAssetRef.current?.id === backgroundAudioAssetId) {
+          backgroundAudioAssetRef.current = null;
+        }
+        console.warn(
+          'Background audio asset missing on server; retrying with inline base64:',
+          execErr
+        );
+        execution = await api.executePipeline(linkedPipeline, {
+          ...executeOptions,
+          backgroundAudioBase64: backgroundAudioBase64,
+        });
+      }
+      const { blob, telemetry } = execution;
 
       const totalElapsed = Math.round(performance.now() - startTime);
       const measuredLatency = new Map<string, number>();
+      const measuredOutputs = new Map<string, StageOutputSummary>();
       telemetry?.stages.forEach((stage) => {
         if (activeIds.has(stage.node_id) && Number.isFinite(stage.latency_ms)) {
           measuredLatency.set(stage.node_id, stage.latency_ms);
+        }
+        if (activeIds.has(stage.node_id) && stage.output) {
+          measuredOutputs.set(stage.node_id, stage.output);
         }
       });
       const measuredOrder = telemetry
@@ -2467,9 +2730,11 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
       const doneStates: Record<string, NodeExecutionState> = { ...initStates };
       sortedActiveNodes.forEach((node) => {
         const latency = measuredLatency.get(node.id);
+        const output = measuredOutputs.get(node.id);
         doneStates[node.id] = {
           status: 'success',
           ...(typeof latency === 'number' ? { latencyMs: latency } : {}),
+          ...(output ? { output } : {}),
         };
       });
       setExecutionStates(doneStates);
@@ -2521,41 +2786,68 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
     setShowExecutionDrawer(false);
   };
 
-  const handleInputAudioFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const loadAudioFileAsDataUrl = (
+    file: File,
+    label: string,
+    onLoaded: (dataUrl: string, name: string) => void
+  ) => {
     const lowerName = file.name.toLowerCase();
     const looksWav = lowerName.endsWith('.wav') || lowerName.endsWith('.wave');
     const looksRawPcm = lowerName.endsWith('.pcm');
     if (!looksWav && !looksRawPcm) {
-      showToast('Input audio must be a .wav (or raw 16-bit .pcm) file.', 'error');
+      showToast(`${label} must be a .wav (or raw 16-bit .pcm) file.`, 'error');
       return;
     }
     if (file.size > 20 * 1024 * 1024) {
-      showToast('Input audio exceeds the 20MB limit.', 'error');
+      showToast(`${label} exceeds the 20MB limit.`, 'error');
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
       const result = typeof reader.result === 'string' ? reader.result : '';
       if (!result || !result.includes(',')) {
-        showToast('Could not encode the selected audio file.', 'error');
+        showToast(`Could not encode the selected ${label.toLowerCase()} file.`, 'error');
         return;
       }
-      setInputAudioBase64(result);
-      setInputAudioName(file.name);
-      showToast(`Loaded input audio "${file.name}"`);
+      onLoaded(result, file.name);
     };
-    reader.onerror = () => showToast('Could not read the selected audio file.', 'error');
-    reader.onabort = () => showToast('Audio file read was cancelled.', 'error');
+    reader.onerror = () => showToast(`Could not read the selected ${label.toLowerCase()} file.`, 'error');
+    reader.onabort = () => showToast(`${label} file read was cancelled.`, 'error');
     reader.readAsDataURL(file);
+  };
+
+  const handleInputAudioFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    loadAudioFileAsDataUrl(file, 'Input audio', (dataUrl, name) => {
+      setInputAudioBase64(dataUrl);
+      setInputAudioName(name);
+      showToast(`Loaded input audio "${name}"`);
+    });
   };
 
   const handleClearInputAudio = () => {
     setInputAudioBase64(null);
     setInputAudioName(null);
     showToast('Cleared pipeline input audio');
+  };
+
+  const handleBackgroundAudioFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    loadAudioFileAsDataUrl(file, 'Background audio', (dataUrl, name) => {
+      setBackgroundAudioBase64(dataUrl);
+      setBackgroundAudioName(name);
+      showToast(`Loaded background audio "${name}"`);
+    });
+  };
+
+  const handleClearBackgroundAudio = () => {
+    setBackgroundAudioBase64(null);
+    setBackgroundAudioName(null);
+    showToast('Cleared pipeline background audio');
   };
 
   // Handle Direct JSON File Import
@@ -2608,6 +2900,13 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
         type="file"
         ref={audioInputRef}
         onChange={handleInputAudioFile}
+        accept=".wav,.wave,.pcm,audio/wav,audio/x-wav"
+        className="hidden"
+      />
+      <input
+        type="file"
+        ref={backgroundAudioInputRef}
+        onChange={handleBackgroundAudioFile}
         accept=".wav,.wave,.pcm,audio/wav,audio/x-wav"
         className="hidden"
       />
@@ -2687,13 +2986,14 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             <button
               type="button"
               onClick={handleSaveWorkflow}
+              disabled={isSaving}
               className={`vf-btn h-7 px-2.5 text-2xs font-mono ${
                 isDirty ? 'vf-tint-brand' : ''
               }`}
-              title="Save workflow (Ctrl+S)"
+              title="Save workflow locally and sync to /v1/pipelines (Ctrl+S)"
             >
               <Save className="w-3 h-3" />
-              <span>{isDirty ? 'Save' : 'Saved'}</span>
+              <span>{isSaving ? 'Saving…' : isDirty ? 'Save' : 'Saved'}</span>
             </button>
           </div>
         </div>
@@ -2762,7 +3062,11 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
             </span>
 
             {(() => {
-              const issues = getPipelinePreflightIssues(pipeline, Boolean(inputAudioBase64));
+              const issues = getPipelinePreflightIssues(
+                pipeline,
+                Boolean(inputAudioBase64),
+                Boolean(backgroundAudioBase64)
+              );
               if (issues.length === 0) {
                 return (
                   <span
@@ -3107,6 +3411,34 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                       <span>Clear Input Audio</span>
                     </button>
                   )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      backgroundAudioInputRef.current?.click();
+                    }}
+                    className="w-full px-3 py-2 text-left hover:bg-elevated flex items-center space-x-2 text-content-secondary hover:text-content"
+                  >
+                    <Film className="w-3.5 h-3.5 text-content-muted" />
+                    <span>
+                      {backgroundAudioBase64 ? 'Replace Background Audio...' : 'Load Background Audio...'}
+                    </span>
+                  </button>
+                  {backgroundAudioBase64 && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        handleClearBackgroundAudio();
+                      }}
+                      className="w-full px-3 py-2 text-left hover:bg-elevated flex items-center space-x-2 text-content-secondary hover:text-danger"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Clear Background Audio</span>
+                    </button>
+                  )}
                   </div>,
                   document.body
                 )}
@@ -3286,6 +3618,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                     isSelected={selectedNodeIds.has(node.id)}
                     isConnectingTarget={connectingFrom !== null && connectingFrom !== node.id}
                     executionState={executionStates[node.id]}
+                    backgroundAudioName={backgroundAudioName}
                     onSelect={handleSelectNode}
                     onDelete={handleDeleteNode}
                     onDuplicate={handleDuplicateNode}
@@ -3516,6 +3849,21 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
                   onClick={handleClearInputAudio}
                   aria-label="Clear pipeline input audio"
                   title="Clear input audio"
+                  className="p-0.5 rounded hover:bg-elevated text-content-muted hover:text-content shrink-0"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            )}
+            {backgroundAudioName && (
+              <span className="inline-flex items-center gap-1 rounded border border-line bg-surface px-1.5 py-0.5 text-content-secondary max-w-[200px] shrink-0">
+                <Film className="w-3 h-3 shrink-0" />
+                <span className="truncate" title={backgroundAudioName}>{backgroundAudioName}</span>
+                <button
+                  type="button"
+                  onClick={handleClearBackgroundAudio}
+                  aria-label="Clear pipeline background audio"
+                  title="Clear background audio"
                   className="p-0.5 rounded hover:bg-elevated text-content-muted hover:text-content shrink-0"
                 >
                   <X className="w-3 h-3" />
@@ -3841,6 +4189,7 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
           onWorkflowListChange={() => {
             setOpenTabs(WorkflowStorage.getOpenTabs());
           }}
+          onNotify={(text, type) => showToast(text, type)}
         />
       </div>
 
@@ -3850,6 +4199,10 @@ export const PipelineCanvas: React.FC<PipelineCanvasProps> = ({
           node={selectedNode}
           allNodes={pipeline.nodes}
           voices={voices}
+          executionState={selectedNode ? executionStates[selectedNode.id] : undefined}
+          backgroundAudioName={backgroundAudioName}
+          onPickBackgroundAudio={() => backgroundAudioInputRef.current?.click()}
+          onClearBackgroundAudio={handleClearBackgroundAudio}
           onClose={() => setSelectedNodeIds(new Set())}
           onUpdateParams={handleUpdateParams}
           onUpdateName={handleUpdateNodeName}

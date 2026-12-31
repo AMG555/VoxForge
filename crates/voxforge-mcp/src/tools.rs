@@ -288,26 +288,48 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
         },
         McpTool {
             name: "execute_pipeline".to_string(),
-            description: "Execute a pre-built production speech DAG pipeline (e.g. video_dubbing, audiobook) or custom script.".to_string(),
+            description: "Execute a custom DAG pipeline (Canvas-compatible nodes + edges) or a pre-built production template (video_dubbing, audiobook). Returns measured per-stage latency and output summaries.".to_string(),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {
                     "template": {
                         "type": "string",
                         "enum": ["video_dubbing", "audiobook"],
-                        "description": "Pre-built template to run"
+                        "description": "Pre-built template to run when 'pipeline' is not provided"
+                    },
+                    "pipeline": {
+                        "type": "object",
+                        "description": "Custom pipeline DAG: {id?, name, description?, nodes:[{id, name, node_type, params, position?}], edges:[{id?, from_node, to_node}]}. Node types and params match the Pipeline Canvas.",
+                        "properties": {
+                            "id": { "type": "string" },
+                            "name": { "type": "string" },
+                            "description": { "type": "string" },
+                            "category": { "type": "string" },
+                            "tags": { "type": "array", "items": { "type": "string" } },
+                            "nodes": { "type": "array", "items": { "type": "object" } },
+                            "edges": { "type": "array", "items": { "type": "object" } }
+                        },
+                        "required": ["name", "nodes", "edges"]
                     },
                     "title": {
                         "type": "string",
-                        "description": "Title / name of the pipeline job"
+                        "description": "Title / name of the pipeline job (template mode)"
                     },
                     "voice": {
                         "type": "string",
-                        "description": "Primary voice identifier to use for the pipeline"
+                        "description": "Primary voice identifier to use for the pipeline (template mode)"
                     },
                     "input_text": {
                         "type": "string",
                         "description": "Input script, manuscript, or dialogue text"
+                    },
+                    "input_audio_base64": {
+                        "type": "string",
+                        "description": "Optional base64/hex WAV (or raw 16-bit PCM) used as pipeline input audio for ASR/diarization/voice-conversion workflows"
+                    },
+                    "background_audio_base64": {
+                        "type": "string",
+                        "description": "Optional base64/hex WAV (or raw 16-bit PCM) used by AudioMux nodes as the background bed"
                     },
                     "output_file": {
                         "type": "string",
@@ -319,7 +341,10 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
                         "description": "Output payload mode ('hex' or 'file'). 'file' mode saves audio to disk and returns the file path, preserving model context tokens."
                     }
                 },
-                "required": ["template"]
+                "anyOf": [
+                    { "required": ["template"] },
+                    { "required": ["pipeline"] }
+                ]
             }),
         },
         McpTool {

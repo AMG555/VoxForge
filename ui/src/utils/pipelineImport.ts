@@ -1,9 +1,13 @@
 import type { NodeType, PipelineEdge, PipelineNode } from '../types';
 import type { StickyNoteData, StoredWorkflow } from '../services/workflowStorage';
+import {
+  MAX_IMPORTED_EDGES,
+  MAX_IMPORTED_NODES,
+  MAX_STICKY_NOTES,
+  makeLocalId,
+} from './workflowLimits.ts';
 
-export const MAX_IMPORTED_NODES = 500;
-export const MAX_IMPORTED_EDGES = 2000;
-export const MAX_STICKY_NOTES = 50;
+export { MAX_IMPORTED_EDGES, MAX_IMPORTED_NODES, MAX_STICKY_NOTES, makeLocalId } from './workflowLimits.ts';
 
 const NODE_TYPES: ReadonlySet<string> = new Set<NodeType>([
   'text_input',
@@ -67,15 +71,6 @@ function assertSupportedNodeType(nodeType: unknown, context: string): asserts no
   if (typeof nodeType !== 'string' || !NODE_TYPES.has(nodeType)) {
     throw new Error(`${context}: unsupported node_type ${JSON.stringify(nodeType ?? null)}.`);
   }
-}
-
-/** Fresh collision-resistant local ID. */
-export function makeLocalId(prefix: string): string {
-  const randomPart =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID().slice(0, 8)
-      : Math.random().toString(36).slice(2, 10);
-  return `${prefix}-${Date.now().toString(36)}-${randomPart}`;
 }
 
 /**

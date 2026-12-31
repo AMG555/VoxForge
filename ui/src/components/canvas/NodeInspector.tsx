@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { X, Sliders, Trash2, ArrowRightLeft, Volume2, Mic, Copy, Clipboard, FileText, Layers, Gauge, Radio, Users, ShieldCheck } from 'lucide-react';
-import { PipelineNode, Voice } from '../../types';
+import { X, Sliders, Trash2, ArrowRightLeft, Volume2, Mic, Copy, Clipboard, FileText, Layers, Gauge, Radio, Users, ShieldCheck, Upload, Activity } from 'lucide-react';
+import { NodeExecutionState, PipelineNode, Voice } from '../../types';
+import { describeStageOutput, formatDurationMs } from '../../utils/pipelineTelemetry';
 import { StudioFader, StudioSelect, StudioSelectOption, StudioSwitch } from '../common/StudioControls';
 import { ALL_646_LANGUAGES } from '../../services/languageDetector';
 import { useAppSelector } from '../../store';
@@ -30,6 +31,12 @@ interface NodeInspectorProps {
   node: PipelineNode | null;
   allNodes?: PipelineNode[];
   voices: Voice[];
+  /** Latest execution state for this node, when a run exists. */
+  executionState?: NodeExecutionState;
+  /** Browser-uploaded background bed info for AudioMux nodes. */
+  backgroundAudioName?: string | null;
+  onPickBackgroundAudio?: () => void;
+  onClearBackgroundAudio?: () => void;
   onClose: () => void;
   onUpdateParams: (nodeId: string, params: Record<string, any>) => void;
   onUpdateName?: (nodeId: string, name: string) => void;
@@ -42,6 +49,10 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   node,
   allNodes,
   voices,
+  executionState,
+  backgroundAudioName,
+  onPickBackgroundAudio,
+  onClearBackgroundAudio,
   onClose,
   onUpdateParams,
   onUpdateName,
@@ -190,6 +201,46 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             className="w-full vf-input px-3 text-content font-mono text-xs h-8"
           />
         </div>
+
+        {executionState && executionState.status !== 'idle' && (
+          <div className="space-y-1.5 bg-well p-3 rounded-md border border-line">
+            <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
+              <span className="flex items-center gap-1.5 text-content font-semibold text-xs">
+                <Activity className="w-3.5 h-3.5 text-content-muted" />
+                <span>Last Run</span>
+              </span>
+              <span
+                className={`text-2xs font-mono ${
+                  executionState.status === 'success'
+                    ? 'text-success'
+                    : executionState.status === 'error'
+                    ? 'text-danger'
+                    : executionState.status === 'bypassed'
+                    ? 'text-content-muted'
+                    : 'text-brand'
+                }`}
+              >
+                {executionState.status === 'waiting' ? 'queued' : executionState.status}
+                {typeof executionState.latencyMs === 'number'
+                  ? ` · ${formatDurationMs(executionState.latencyMs)}`
+                  : ''}
+              </span>
+            </div>
+            {executionState.message && (
+              <p className="text-2xs text-content-secondary leading-relaxed">{executionState.message}</p>
+            )}
+            {executionState.output && (
+              <div className="space-y-1 text-2xs font-mono text-content-secondary">
+                {describeStageOutput(executionState.output).map((line) => (
+                  <div key={line}>{line}</div>
+                ))}
+              </div>
+            )}
+            {!executionState.output && executionState.status === 'success' && (
+              <p className="text-2xs text-content-muted font-mono">No media summary reported for this stage.</p>
+            )}
+          </div>
+        )}
 
         {node.node_type === 'character_voice' && (
           <div className="space-y-3.5 bg-well p-3 rounded-md border border-line">
@@ -987,9 +1038,45 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               onChange={(on) => handleChange('ducking', on)}
               label="Duck background under speech"
             />
+            <div className="space-y-1.5">
+              <label className="block text-2xs font-mono text-content-secondary">
+                Background bed (browser upload)
+              </label>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={onPickBackgroundAudio}
+                  disabled={!onPickBackgroundAudio}
+                  className="vf-btn h-7 px-2.5 text-2xs font-mono"
+                >
+                  <Upload className="w-3 h-3" />
+                  <span>{backgroundAudioName ? 'Replace WAV…' : 'Upload WAV…'}</span>
+                </button>
+                {backgroundAudioName && (
+                  <>
+                    <span className="text-2xs font-mono text-content truncate max-w-[110px]" title={backgroundAudioName}>
+                      {backgroundAudioName}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onClearBackgroundAudio}
+                      disabled={!onClearBackgroundAudio}
+                      className="vf-btn h-7 px-2 text-2xs font-mono hover:text-danger"
+                      title="Clear uploaded background bed"
+                    >
+                      Clear
+                    </button>
+                  </>
+                )}
+              </div>
+              <p className="text-2xs text-content-muted leading-relaxed">
+                Uploaded PCM/WAV is sent with this run and used by every AudioMux node. It never leaves
+                this request as a stored file.
+              </p>
+            </div>
             <div>
               <label className="block text-2xs font-mono text-content-secondary mb-1">
-                Background WAV path (server-local, optional)
+                Background WAV path (server-local fallback)
               </label>
               <input
                 type="text"
@@ -999,8 +1086,8 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 className="vf-input h-8 px-2.5 text-content text-xs font-mono"
               />
               <p className="text-2xs text-content-muted mt-1 leading-relaxed">
-                Mixes a .wav file readable by the VoxForge server. Without one, this node only
-                merges synthesized segments with a 100 ms pause.
+                Used only when no browser upload is loaded. The server must be able to read this path.
+                Without any background, the node merges synthesized segments with a 100 ms pause.
               </p>
             </div>
           </div>
@@ -1023,6 +1110,27 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               onChange={(v) => handleChange('strength', v)}
               valueDisplay={`${((node.params.strength ?? 0.0035) * 1000).toFixed(1)}‰`}
             />
+            <div>
+              <label className="block text-2xs font-mono text-content-secondary mb-1">
+                Payload (u16, shown as hex)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={65535}
+                step={1}
+                value={typeof node.params.payload === 'number' ? node.params.payload : 0x5658}
+                onChange={(e) => {
+                  const parsed = Number.parseInt(e.target.value, 10);
+                  const clamped = Number.isFinite(parsed) ? Math.min(65535, Math.max(0, parsed)) : 0x5658;
+                  handleChange('payload', clamped);
+                }}
+                className="vf-input h-8 px-2.5 text-content text-xs font-mono"
+              />
+              <p className="text-2xs text-content-muted mt-1 leading-relaxed">
+                Default 0x5658 ("VX"). Same payload is required when verifying the watermark.
+              </p>
+            </div>
           </div>
         )}
 
@@ -1030,8 +1138,13 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           <div className="space-y-3.5 bg-well p-3 rounded-md border border-line">
             <div className="flex items-center gap-2 text-content font-semibold text-xs border-b border-line pb-2">
               <ArrowRightLeft className="w-3.5 h-3.5 text-content-muted" />
-              <span>Voice Morph &amp; Warmth</span>
+              <span>DSP Voice Morph &amp; Warmth</span>
             </div>
+            <p className="text-2xs text-content-secondary leading-relaxed">
+              Purely signal-processing on the current audio: WSOLA pitch shift plus harmonic
+              warmth. It does <span className="text-content font-semibold">not</span> perform neural
+              speaker-to-speaker voice conversion.
+            </p>
             <StudioFader
               compact
               label="Pitch shift"

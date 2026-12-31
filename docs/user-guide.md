@@ -155,7 +155,7 @@ voxforge ab-test \
 
 ### 1.8 `voxforge mcp`
 
-Launches an in-process Model Context Protocol (MCP) server adhering to JSON-RPC 2.0 over standard I/O (`stdio`). This exposes 8 core tools (`synthesize_speech`, `clone_voice`, `transcribe_audio`, `execute_pipeline`, `list_voices`, `list_models`, `benchmark_engine`, `get_cluster_status`) directly to LLM agent workstations like Claude Desktop or Cursor.
+Launches an in-process Model Context Protocol (MCP) server adhering to JSON-RPC 2.0 over standard I/O (`stdio`). It exposes 34 tools (`synthesize_speech`, `clone_voice`, `refine_voice`, `transcribe_audio`, `speech_to_speech`, `execute_pipeline`, and more; see the [API reference](api.md#6-model-context-protocol-mcp-integration) for the full list), 4 resource streams, and 2 prompts to LLM agent workstations like Claude Desktop or Cursor. The same tool surface is also available over Streamable HTTP at `POST /mcp`.
 
 ```bash
 voxforge mcp
@@ -198,16 +198,17 @@ The visual workstation interface runs in modern browsers at `http://localhost:80
 
 The Workflows Dashboard serves as the command center for multi-project speech pipelines, providing an n8n-inspired workspace overview:
 
-- **Project Gallery & Grid View**: Browse all configured pipelines with live metadata badges displaying node counts, category tags (`Podcast`, `Tactical`, `Dubbing`, `Radio`), and last updated timestamps.
+- **Project Gallery & Grid View**: Browse all configured pipelines with live metadata badges displaying node counts, category tags (`Dialogue`, `Podcast`, `Comms`, `Video Dubbing`, `General`), and last updated timestamps.
 - **Instant Search & Filtering**: Type in the top search bar to filter pipelines dynamically across name, description, and tag attributes.
+- **Server Library Sync**: Workflows are stored in browser localStorage and synchronized with `GET/POST /v1/pipelines`. The **Sync** button pulls pipelines saved by other clients, pushes newer local edits, and re-creates linked server copies if the server library was reset or its data directory changed; **Save** on the Canvas upserts the workflow and records its server UUID, while **Duplicate**, **Import**, and **Delete** also update the server library best-effort (failures are surfaced as notices; local edits are kept).
 - **Workflow Actions**:
   - **Open**: Enters the visual DAG Canvas editor with clean initial state and real-time execution controls.
-  - **Duplicate**: Clones any active or template workflow into an independent copy for rapid iteration.
+  - **Duplicate**: Clones any active or template workflow into an independent copy and saves it to the server library.
   - **Delete**: Safely removes redundant pipelines with built-in confirmation dialog.
   - **Export JSON**: Downloads the full pipeline graph (nodes, connection edges, parameters, and metadata) as an importable JSON file.
 - **Create & Import Workflows**:
   - **"New Workflow" Button**: Creates a clean slate pipeline with default inputs and master audio sinks ready for composition.
-  - **"Import JSON" Button**: Opens the native file dialog or drag-and-drop zone to import any VoxForge or n8n-exported audio pipeline schema.
+  - **"Import JSON" Button**: Opens the native file dialog to import a VoxForge workflow JSON schema; unsupported node types are rejected.
 - **Breadcrumb Navigation**: Header displays breadcrumb link (`Workflows / <Workflow Name>`), enabling one-click return to the central dashboard at any time without losing edits.
 
 ---
@@ -218,50 +219,64 @@ The Pipeline Canvas is a visual node-based Directed Acyclic Graph (DAG) editor e
 
 #### Infinite 2D Viewport & Navigation
 - **2D Smooth Pan**: Click and drag anywhere on the canvas background to pan infinitely in 2D space without keyboard modifier requirements.
-- **Pointer-Anchored Focal Zoom**: Double-click anywhere on the canvas to zoom in directly focused on your cursor location. Continuous mouse wheel and trackpad zooming scales between `0.25x` and `2.5x`.
+- **Pointer-Anchored Focal Zoom**: Double-click anywhere on the canvas to zoom in directly focused on your cursor location. Continuous mouse wheel and trackpad zooming scales between `0.2x` and `2.5x`.
 - **Floating HUD Toolbar**:
   - `+` / `-`: Incremental zoom controls.
   - `100%`: Reset zoom to native 1:1 scale.
   - `Fit View`: Automatically calculates bounding box of all nodes and frames them into the viewport.
-  - `Auto-Align`: Neatly organizes all nodes into clean left-to-right topological columns.
+  - `Auto-Align`: Organizes nodes into left-to-right topological columns, wrapping wide pipelines into rows of up to 3 columns so cards stay legible.
   - **16px Grid Snapping**: Toggleable magnetic alignment grid for crisp, clean node layout.
 
 #### Selection & Editing Ergonomics
 - **Clean Initial State**: Canvas initializes with zero nodes selected, keeping the viewport uncluttered and preventing accidental edits.
-- **Single Node Selection**: Clicking any node card selects only that node and slides open the right-side Node Inspector drawer with tabs for parameters, configuration, and step outputs. Clicking empty canvas space or pressing `Escape` deselects and closes the inspector.
+- **Single Node Selection**: Clicking any node card selects only that node and slides open the right-side Node Inspector drawer with parameter controls and a **Last Run** panel showing the node's status, latency, and context output summary after execution (or cached render). Clicking empty canvas space or pressing `Escape` deselects and closes the inspector.
 - **Marquee Multi-Selection**: Click and drag on empty canvas space to draw a golden dashed bounding box (`stroke-dasharray="4 4"`). All intersecting nodes are automatically added to the selection set. Hold `Shift` or `Ctrl` to perform union selection additions.
 - **Multi-Node Drag**: Dragging any selected node moves the entire selected group simultaneously, snapped cleanly to 16px grid increments.
 - **Multi-Node Subgraph JSON Copy**: Pressing `Ctrl+C` (or `Cmd+C`) with multiple nodes selected exports the selected subgraph (nodes, configuration, and internal connections) directly to your clipboard as formatted JSON, with on-screen toast confirmation.
-- **Searchable Quick-Add Node Palette (`Tab` / `/`)**:
-  - Pressing `Tab` or `/` anywhere on the canvas opens a floating searchable palette.
+- **Searchable Quick-Add Node Palette (`/`)**:
+  - Pressing `/` anywhere on the canvas opens the searchable Add Node palette (Tab keeps normal keyboard focus navigation).
   - Instant live search filters available nodes by label, category (`Input`, `Parsing`, `Routing`, `Synthesis`, `DSP`, `Assembly`, `Output`), or description.
-  - Use `ArrowUp` / `ArrowDown` and `Enter` (or direct mouse click) to insert the node at the pointer or canvas center.
+  - Use `ArrowUp` / `ArrowDown` and `Enter` (or direct mouse click) to insert the node at the pointer or canvas center. Releasing a wire onto empty canvas opens a quick-add menu pre-connected to the source node.
 - **Dynamic Connection Wires & Beacons**:
   - Dragging from an output port draws an active glowing cubic Bezier wire (`M x1 y1 C ...`).
   - Available downstream target ports illuminate with a pulsating radial beacon ring (`ring-4 ring-amber-400/50 scale-125`), providing immediate visual target feedback.
   - Hovering over any existing wire displays a central disconnect circle with an `×` cut icon, allowing one-click wire severing.
 
 #### Execution Engine & Node Bypass Telemetry
-- **Kahn's Topological Execution Ordering**: When clicking "Run Pipeline" (or `Ctrl+Enter`), the client-side scheduler analyzes graph adjacency lists and in-degrees, executing upstream dependencies before downstream consumers.
-- **Node Bypass Toggle**: Each node header features a bypass button. When toggled, the node enters `bypassed` state, rendering with reduced opacity and a striped amber badge. Upstream audio signals pass cleanly through without breaking pipeline execution.
+- **Backend DAG Execution**: Clicking "Run Pipeline" (or `Ctrl+Enter`) sends the active graph to `POST /v1/pipeline/execute` as one request. The server validates the DAG, executes nodes in topological order, and returns the master WAV plus a base64 `x-voxforge-pipeline-telemetry` header with measured per-stage latency and output summaries. The Canvas orders nodes topologically for display and marks them queued while the request runs.
+- **Per-Node Output Observability**: Each node card and the Execution Telemetry drawer show what the stage left in the shared pipeline context (script character count, parsed segments, detected speakers, rendered clip count/duration, background/master durations, sample rate). The Node Inspector's Last Run panel shows the same details. Rendered results and summaries are cached locally by graph + input/background audio fingerprint.
+- **Node Bypass Toggle**: Each node header features a bypass button. When toggled, the node is removed from the executable graph and its incoming/outgoing wires are bridged so execution continues. It renders with reduced opacity and is reported as `bypassed`.
 - **Real-Time Node State Badges**:
   - `Idle`: Resting state with neutral slate border.
-  - `Waiting`: Node queued for execution pending upstream dependencies.
+  - `Waiting`: Node queued while the backend request is in flight.
   - `Running`: Active glowing aura with spinning progress indicator.
-  - `Success`: Emerald checkmark badge with execution latency in milliseconds (e.g. `142ms`).
-  - `Error`: Crimson badge with expandable diagnostic error message.
-  - `Bypassed`: Amber striped badge indicating processing was skipped.
+  - `Success`: Emerald checkmark badge with measured stage latency and output summary.
+  - `Error`: Crimson badge with diagnostic error message.
+  - `Bypassed`: Muted badge indicating processing was skipped.
+
+#### Node Capabilities & Honest Limits
+- **Audio Watermark**: Embeds the spread-spectrum provenance payload (default `0x5658` / "VX") at the selected strength. The payload is editable in the Node Inspector and must match when verifying.
+- **DSP Voice Morph**: Applies WSOLA pitch shifting and harmonic warmth only. It is **not** neural speaker-to-speaker voice conversion and does not require the Python sidecar.
+- **Background Audio Mixer (`audio_mux`)**: Mixes voice with a browser-uploaded WAV/PCM bed (uploaded once to `POST /v1/pipeline/assets` and referenced by `background_audio_asset_id`, with automatic fallback to inline `background_audio_base64`, up to 20 MB) or a server-local WAV path, with optional speech ducking. Without either source it only merges segments with a 100 ms pause.
+- **Speaker Label Rotation (`diarization`)**: Heuristic round-robin placeholder labeling for unlabeled lines, not acoustic speaker diarization.
+- **Document Chunker**: Line-based splitter recognizing `Speaker:` prefixes; not an LLM or semantic chunker.
+- **Speaker Parser**: Recognizes `Speaker: Line`, `[Speaker] Line`, and `(Speaker) Line` formats.
 
 #### Keyboard Shortcuts Reference
 
 | Shortcut | Action | Scope |
 | :--- | :--- | :--- |
-| `Tab` or `/` | Open Searchable Quick-Add Node Palette | Global Canvas |
+| `Tab` or `/` | `/` opens Searchable Add Node Palette; `Tab` keeps normal focus navigation | Global Canvas |
 | `Delete` or `Backspace` | Delete currently selected node(s) | Active Selection |
 | `Ctrl+C` / `Cmd+C` | Copy selected node(s) / subgraph as JSON | Canvas Selection |
 | `Ctrl+V` / `Cmd+V` | Paste nodes from clipboard | Canvas Center |
 | `Ctrl+A` / `Cmd+A` | Select all nodes on canvas | Global Canvas |
+| `Ctrl+S` / `Cmd+S` | Save workflow locally and sync to `/v1/pipelines` | Global Canvas |
 | `Ctrl+Enter` | Run / Execute full DAG Pipeline | Global Canvas |
+| `Shift+Alt+L` | Auto-align nodes into wrapped topological rows | Global Canvas |
+| `+` / `-` / `0` | Zoom in / zoom out / reset zoom | Viewport Navigation |
+| `1` or `F` | Fit all nodes in view | Viewport Navigation |
+| `?` | Open keyboard shortcuts guide | Global Canvas |
 | `Escape` | Deselect all nodes & close inspector/palette | Global Viewport |
 | `Space` + Drag | Pan canvas viewport | Viewport Navigation |
 | Double Click | Zoom in focused on pointer location | Viewport Navigation |
@@ -387,11 +402,13 @@ VoxForge includes a built-in Model Context Protocol (MCP) server adhering to the
 | `synthesize_speech` | `text`, `voice_id`, `speed`, `pitch`, `engine` | Generates speech audio buffer from input text |
 | `clone_voice` | `name`, `audio_path`, `transcript`, `gender`, `allow_tone_match` | Extracts 512-D handcrafted acoustic feature vector and saves persistent profile (sidecar required unless `allow_tone_match`) |
 | `transcribe_audio` | `audio_path`, `format`, `language` | Transcribes audio to text, SRT, VTT, or timestamped JSON |
-| `execute_pipeline` | `pipeline_json` | Runs full multi-speaker audio graph and returns master WAV |
+| `execute_pipeline` | `template` or `pipeline`, `input_text`, `input_audio_base64`, `background_audio_base64`, `title`, `voice` | Runs a built-in template (`video_dubbing`, `audiobook`) or an arbitrary Canvas-compatible DAG; returns master WAV plus `total_ms`, `node_count`, and per-stage latency/output summaries |
 | `list_voices` | `engine`, `language` | Returns all available built-in and cloned voice profiles |
 | `list_models` | `filter_category`, `installed_only` | Lists open-weights neural models and host hardware compatibility |
 | `benchmark_engine` | `voice_a`, `voice_b`, `iterations` | Runs objective acoustic quality and latency A/B comparison |
 | `get_cluster_status` | *(none)* | Returns CPU SIMD capabilities, GPU accelerators, and memory stats |
+
+> The table above lists key tools; the server registers 34 tools in total. See the [API reference](api.md#6-model-context-protocol-mcp-integration) for the complete inventory.
 
 ### 6.2 Agent Configurations
 
@@ -489,8 +506,8 @@ Execute complex multi-speaker podcasts or audiobooks triggered by webhooks:
 2. In n8n, add an **HTTP Request** node:
    - Method: `POST`
    - URL: `http://localhost:8080/v1/pipeline/execute`
-   - Body Content: Insert the exported pipeline JSON, binding dynamic text fields (e.g. `{{ $json.script }}`).
-3. The response returns the fully mastered multi-speaker WAV file buffer.
+   - Body Content: JSON wrapping the exported definition as `{"pipeline": <exported JSON>}`, optionally adding `input_text`, `input_audio_base64`, or `background_audio_base64` (bindings like `{{ $json.script }}` work here).
+3. The response returns the fully mastered multi-speaker WAV file buffer, with stage telemetry in the base64 `x-voxforge-pipeline-telemetry` response header.
 
 ---
 

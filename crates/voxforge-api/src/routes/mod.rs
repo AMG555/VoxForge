@@ -62,7 +62,20 @@ pub fn build_api_router() -> Router<AppState> {
         // ASR Speech Recognition
         .route("/v1/audio/transcriptions", post(asr::transcribe_audio))
         .route("/v1/asr/engines", get(asr::list_asr_engines))
+        .route(
+            "/v1/pipeline/assets",
+            post(pipeline::upload_pipeline_asset)
+                .layer(DefaultBodyLimit::max(pipeline::MAX_PIPELINE_ASSET_BYTES)),
+        )
         .route("/v1/pipeline/execute", post(pipeline::execute_pipeline))
+        .route(
+            "/v1/pipelines",
+            get(pipeline::list_pipelines).post(pipeline::save_pipeline),
+        )
+        .route(
+            "/v1/pipelines/{id}",
+            get(pipeline::get_pipeline).delete(pipeline::delete_pipeline),
+        )
         .route("/v1/qa/ab-test", post(qa::run_ab_test))
         // Pronunciation dictionary management
         .route(

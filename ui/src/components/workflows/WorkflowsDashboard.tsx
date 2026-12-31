@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Search,
   Plus,
@@ -12,6 +12,7 @@ import {
   FolderOpen,
   Clock,
   X,
+  RefreshCw,
 } from 'lucide-react';
 import { StoredWorkflow, WorkflowStorage } from '../../services/workflowStorage';
 import {
@@ -43,10 +44,41 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
   const importFileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [notice, setNotice] = useState<{ text: string; type: 'info' | 'error' } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'offline'>('idle');
+  const [syncError, setSyncError] = useState<string | null>(null);
 
   const refreshList = () => {
     setWorkflows(WorkflowStorage.getWorkflows());
   };
+
+  const runServerSync = useCallback(async (announce: boolean) => {
+    setSyncStatus('syncing');
+    setSyncError(null);
+    const result = await WorkflowStorage.syncFromServer();
+    setWorkflows(WorkflowStorage.getWorkflows());
+    if (result.error) {
+      setSyncStatus('offline');
+      setSyncError(result.error);
+      if (announce) {
+        setNotice({ text: `Server library sync failed: ${result.error}`, type: 'error' });
+      }
+      return;
+    }
+    setSyncStatus('synced');
+    if (announce || result.synced > 0 || result.pushed > 0) {
+      setNotice({
+        text:
+          result.synced === 0 && result.pushed === 0
+            ? 'Server library is up to date.'
+            : `Server sync complete: ${result.synced} pulled, ${result.pushed} pushed.`,
+        type: 'info',
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    void runServerSync(false);
+  }, [runServerSync]);
 
   const categories = ['All', 'Dialogue', 'Podcast', 'Comms', 'Video Dubbing', 'General'];
 
@@ -61,14 +93,23 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
     return matchesSearch && matchesCategory;
   });
 
-  const handleDuplicate = (id: string, e: React.MouseEvent) => {
+  const handleDuplicate = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     const duplicated = WorkflowStorage.duplicateWorkflow(id);
+    const result = await WorkflowStorage.pushWorkflow(duplicated);
     refreshList();
+    if (result.synced) {
+      setNotice({ text: `Duplicated "${duplicated.name}" and saved to the server library.`, type: 'info' });
+    } else {
+      setNotice({
+        text: `Duplicated locally; server sync failed: ${result.error || 'server unreachable'}.`,
+        type: 'error',
+      });
+    }
     onOpenWorkflow(duplicated.id);
   };
 
-  const handleDelete = (id: string, name: string, e: React.MouseEvent) => {
+  const handleDelete = async (id: string, name: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (workflows.length <= 1) {
       setNotice({ text: 'Cannot delete the last remaining workflow.', type: 'error' });
@@ -79,9 +120,18 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
       setNotice({ text: `Click delete again on "${name}" to confirm removal.`, type: 'info' });
       return;
     }
-    WorkflowStorage.deleteWorkflow(id);
+    const result = await WorkflowStorage.deleteWorkflowSynced(id);
+    if (!result.deleted) {
+      setNotice({ text: `Could not delete "${name}": ${result.error || 'delete failed'}`, type: 'error' });
+      return;
+    }
     setConfirmDeleteId(null);
-    setNotice({ text: `Deleted "${name}".`, type: 'info' });
+    setNotice({
+      text: result.error
+        ? `Deleted "${name}" locally; server delete failed: ${result.error}. The server copy remains.`
+        : `Deleted "${name}".`,
+      type: result.error ? 'error' : 'info',
+    });
     refreshList();
   };
 
@@ -91,11 +141,20 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
     setEditNameInput(w.name);
   };
 
-  const saveEditing = (id: string, e: React.MouseEvent) => {
+  const saveEditing = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (editNameInput.trim()) {
-      WorkflowStorage.renameWorkflow(id, editNameInput.trim());
+      const updated = WorkflowStorage.renameWorkflow(id, editNameInput.trim());
       refreshList();
+      if (updated?.server_id) {
+        const result = await WorkflowStorage.pushWorkflow(updated);
+        if (!result.synced) {
+          setNotice({
+            text: `Renamed locally; server sync failed: ${result.error || 'server unreachable'}.`,
+            type: 'error',
+          });
+        }
+      }
     }
     setEditingId(null);
   };
@@ -105,7 +164,7 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
     WorkflowStorage.exportWorkflowJson(w);
   };
 
-  const handleImportJson = () => {
+  const handleImportJson = async () => {
     setImportError(null);
     if (!importJsonInput.trim()) {
       setImportError('Paste workflow JSON or upload a .json file first.');
@@ -125,10 +184,17 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
       list.unshift(imported);
       WorkflowStorage.saveWorkflows(list);
       WorkflowStorage.setActiveWorkflowId(imported.id);
+      const result = await WorkflowStorage.pushWorkflow(imported);
       refreshList();
       setShowImportModal(false);
       setImportJsonInput('');
       setImportError(null);
+      if (!result.synced) {
+        setNotice({
+          text: `Imported locally; server sync failed: ${result.error || 'server unreachable'}.`,
+          type: 'error',
+        });
+      }
       onOpenWorkflow(imported.id);
     } catch (e: any) {
       setImportError(`Failed to import workflow: ${e?.message || 'invalid JSON'}`);
@@ -204,6 +270,17 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void runServerSync(true)}
+              disabled={syncStatus === 'syncing'}
+              className="vf-btn h-8"
+              title="Pull workflows saved in /v1/pipelines and push newer local edits"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
+              <span>{syncStatus === 'syncing' ? 'Syncing…' : 'Sync'}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -475,7 +552,13 @@ export const WorkflowsDashboard: React.FC<WorkflowsDashboardProps> = ({
             </div>
           </div>
           <p className="text-2xs text-content-muted">
-            Workflows are stored locally in this browser profile. Export JSON to move a graph to another machine.
+            {syncStatus === 'offline'
+              ? `Server library unavailable${syncError ? ` (${syncError})` : ''}; changes stay in localStorage.`
+              : syncStatus === 'synced'
+              ? 'Workflows are stored in this browser profile and synced with the server library (/v1/pipelines).'
+              : syncStatus === 'syncing'
+              ? 'Syncing workflows with the server library…'
+              : 'Workflows are stored locally in this browser profile. Export JSON to move a graph to another machine.'}
           </p>
         </section>
       </div>

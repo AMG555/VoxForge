@@ -251,7 +251,7 @@ Launch VoxForge as a self-contained non-root container (binds only to `127.0.0.1
 VOXFORGE_API_KEY="$(openssl rand -hex 32)" docker compose up -d
 ```
 
-Current storage uses in-memory `MemoryStore` for pipelines plus JSON voice profiles under the data directory.
+Current storage uses `MemoryStore` with an append-only `store.json.wal` journal and atomic `store.json` snapshots for the server pipeline library, plus JSON voice profiles under the data directory.
 
 ---
 

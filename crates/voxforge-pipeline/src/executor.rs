@@ -27,11 +27,51 @@ fn resample_to_pipeline_rate(pcm: Vec<i16>, src_rate: u32, pipeline_rate: u32) -
     }
 }
 
+/// Approximate state of the shared execution context immediately after a node
+/// finishes. Lets clients show what each stage actually produced (parsed
+/// speakers, rendered audio duration, master duration) without exposing raw PCM.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StageOutputSummary {
+    pub text_chars: usize,
+    pub segments: usize,
+    pub speakers: Vec<String>,
+    pub audio_segments: usize,
+    pub audio_ms: u64,
+    pub background_ms: u64,
+    pub master_ms: u64,
+    pub sample_rate: u32,
+}
+
+fn summarize_context(ctx: &ExecutionContext) -> StageOutputSummary {
+    let sr = ctx.sample_rate.max(8000) as u64;
+    let audio_samples: u64 = ctx.audio_segments.iter().map(|s| s.len() as u64).sum();
+    let mut speakers: Vec<String> = Vec::new();
+    for seg in &ctx.segments {
+        if !seg.speaker.trim().is_empty() && !speakers.iter().any(|s| s == &seg.speaker) {
+            speakers.push(seg.speaker.clone());
+            if speakers.len() >= 8 {
+                break;
+            }
+        }
+    }
+    StageOutputSummary {
+        text_chars: ctx.raw_text_chars,
+        segments: ctx.segments.len(),
+        speakers,
+        audio_segments: ctx.audio_segments.len(),
+        audio_ms: (audio_samples * 1000) / sr,
+        background_ms: ((ctx.background_audio_pcm.len() as u64) * 1000) / sr,
+        master_ms: ((ctx.master_audio_pcm.len() as u64) * 1000) / sr,
+        sample_rate: ctx.sample_rate,
+    }
+}
+
 /// Measured wall-clock execution time for a single pipeline node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StageTiming {
     pub node_id: String,
     pub latency_ms: u64,
+    pub output: StageOutputSummary,
 }
 
 /// Result of a pipeline run, including per-stage timings measured by the executor.
@@ -78,15 +118,43 @@ impl PipelineExecutor {
         initial_text: Option<String>,
         input_audio: Option<(Vec<i16>, u32)>,
     ) -> Result<PipelineExecutionOutput> {
+        self.execute_detailed_with_audio(pipeline, initial_text, input_audio, None)
+            .await
+    }
+
+    /// Execute a pipeline with optional decoded input audio and background audio
+    /// (both mono PCM plus sample rate). Background audio is resampled to the
+    /// pipeline mix rate and consumed by `AudioMux` nodes; it lets browser uploads
+    /// work without a server-local file path.
+    pub async fn execute_detailed_with_audio(
+        &self,
+        pipeline: &PipelineDefinition,
+        initial_text: Option<String>,
+        input_audio: Option<(Vec<i16>, u32)>,
+        background_audio: Option<(Vec<i16>, u32)>,
+    ) -> Result<PipelineExecutionOutput> {
         let mut ctx = ExecutionContext::new();
         if let Some(text) = initial_text {
-            ctx.raw_text = Some(text);
+            ctx.set_raw_text(text);
         }
         if let Some((pcm, sample_rate)) = input_audio {
             if !pcm.is_empty() {
                 ctx.input_audio_pcm = pcm;
                 ctx.sample_rate = sample_rate.max(8_000);
                 ctx.channels = 1;
+            }
+        }
+        // Only resample the background bed when an AudioMux node can consume it;
+        // callers that attach audio to a graph without a mixer should not pay
+        // for an unused resample (or retain the PCM in context).
+        let has_mixer = pipeline
+            .nodes
+            .iter()
+            .any(|node| matches!(node.node_type, NodeType::AudioMux));
+        if let Some((pcm, sample_rate)) = background_audio {
+            if has_mixer && !pcm.is_empty() {
+                ctx.background_audio_pcm =
+                    resample_to_pipeline_rate(pcm, sample_rate, ctx.sample_rate);
             }
         }
         self.execute_with_context_detailed(pipeline, ctx).await
@@ -161,6 +229,7 @@ impl PipelineExecutor {
             stages.push(StageTiming {
                 node_id: node.id.clone(),
                 latency_ms: node_started.elapsed().as_millis() as u64,
+                output: summarize_context(&ctx),
             });
         }
 
@@ -250,7 +319,7 @@ impl PipelineExecutor {
                     // dialogue clobbered the caller's text and the run "succeeded"
                     // while speaking the wrong script.
                     if ctx.raw_text.is_none() {
-                        ctx.raw_text = Some(text_val.to_string());
+                        ctx.set_raw_text(text_val.to_string());
                     }
                 }
                 Ok(())
@@ -980,7 +1049,7 @@ impl PipelineExecutor {
                     });
                 }
                 if ctx.raw_text.is_none() && !res.text.trim().is_empty() {
-                    ctx.raw_text = Some(res.text.clone());
+                    ctx.set_raw_text(res.text.clone());
                 }
 
                 let mut segments = Vec::new();
@@ -1210,8 +1279,16 @@ impl PipelineExecutor {
                         if is_safe {
                             match std::fs::read(bg_path) {
                                 Ok(bytes) if bytes.starts_with(b"RIFF") => {
-                                    match voxforge_audio::WavEncoder::decode_wav_to_pcm16(&bytes) {
-                                        Ok((pcm, _sr, _ch)) => ctx.background_audio_pcm = pcm,
+                                    // Downmix interleaved stereo/multichannel WAVs to mono;
+                                    // treating interleaved frames as mono doubled duration and
+                                    // garbled the bed.
+                                    match voxforge_audio::WavEncoder::decode_wav_to_mono_pcm16(
+                                        &bytes,
+                                    ) {
+                                        Ok((pcm, sr)) => {
+                                            ctx.background_audio_pcm =
+                                                resample_to_pipeline_rate(pcm, sr, ctx.sample_rate);
+                                        }
                                         Err(e) => tracing::warn!(
                                             path = %bg_path,
                                             error = %e,
@@ -1575,5 +1652,49 @@ mod tests {
             zc_after > (zc_before * 3) / 2,
             "expected pitch shift up (~2x zero crossings), before={zc_before}, after={zc_after}"
         );
+    }
+
+    #[tokio::test]
+    async fn test_audio_mux_file_path_downmixes_stereo_wav_to_mono() {
+        let sr = 24_000u32;
+        // 1 second of interleaved stereo (48k samples -> 24k mono frames).
+        let stereo: Vec<i16> = (0..(sr as usize * 2))
+            .map(|i| if i % 2 == 0 { 1000 } else { 3000 })
+            .collect();
+        let wav = WavEncoder::encode_pcm16_to_wav(&stereo, sr, 2).unwrap();
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!("vf-mux-stereo-{unique}.wav"));
+        std::fs::write(&path, &wav).unwrap();
+
+        let mut ctx = ExecutionContext::new();
+        ctx.sample_rate = sr;
+        ctx.master_audio_pcm = vec![0i16; sr as usize];
+        let exec = PipelineExecutor::new(Arc::new(EngineRegistry::new()));
+        let node = voxforge_core::models::PipelineNode {
+            id: "mux".to_string(),
+            name: "Mux".to_string(),
+            node_type: NodeType::AudioMux,
+            params: serde_json::json!({
+                "background_audio_path": path.to_string_lossy(),
+                "voice_volume": 0.0,
+                "background_volume": 1.0,
+                "ducking": false
+            }),
+            position: None,
+        };
+        let result = exec.execute_node(&node, &mut ctx).await;
+        let _ = std::fs::remove_file(&path);
+        result.unwrap();
+
+        assert_eq!(
+            ctx.background_audio_pcm.len(),
+            sr as usize,
+            "stereo background should be downmixed to 1 second of mono"
+        );
+        assert_eq!(ctx.master_audio_pcm.len(), sr as usize);
+        assert!(ctx.background_audio_pcm.iter().all(|&s| s == 2000));
     }
 }

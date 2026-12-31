@@ -6,6 +6,33 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.25] — 2026-12-31
+
+### Added
+- **Pipeline Canvas workflow library sync**:
+  - Added persistent server pipeline library endpoints `GET/POST /v1/pipelines`, `GET/DELETE /v1/pipelines/{id}` with upsert semantics, DAG/limit validation, and round-tripping for Canvas metadata (`category`, `tags`, `sticky_notes`).
+  - Workflows Dashboard **Sync** now pulls newer server edits, pushes local changes with a bounded concurrency-4 worker pool and deterministic error reporting, and re-creates linked server copies missing from the library while keeping local state on failure; Save, Duplicate, Import, and Delete sync best-effort.
+  - Added workflow import validation limits, unsupported-node rejection, and server-link helpers in `WorkflowStorage`.
+- **Pipeline execution telemetry and honest stage semantics**:
+  - Pipeline executor now reports measured per-stage latency plus output summaries (text chars, segments, speakers, rendered/background/master audio duration) through the `x-voxforge-pipeline-telemetry` header and the Canvas execution timeline/node inspector.
+  - MCP `execute_pipeline` accepts custom Canvas-compatible DAGs (object or JSON string) and base64 audio inputs, and returns `total_ms`, `node_count`, and per-stage output summaries.
+  - Added browser-uploaded background beds for `AudioMux`, editable watermark payloads, and clearer DSP-only `voice_conversion` and heuristic `diarization` labeling.
+- **Raw pipeline background audio transport**:
+  - Added authenticated `POST /v1/pipeline/assets` for raw WAV/16-bit PCM bytes (20 MB cap) returning UUID asset IDs with one-hour TTL cleanup; `POST /v1/pipeline/execute` accepts optional `background_audio_asset_id` alongside existing `background_audio_base64` (mutually exclusive).
+  - Canvas uploads the selected background once, reuses the asset ID on reruns, and falls back to inline base64 on upload failure or expired-asset `404`.
+  - Added content-addressed rendered-audio caching (IndexedDB with memory fallback) so unchanged pipeline outputs restore without re-rendering.
+
+### Changed
+- **Pipeline store persistence**: `MemoryStore` persists pipeline/voice mutations to an append-only `store.json.wal` journal with generation-tagged atomic `store.json` snapshots, periodic compaction every 128 records, truncated-tail recovery, explicit eviction records, a 1000-pipeline cap, and legacy snapshot compatibility.
+- Version `0.14.25` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+### Fixed
+- Explicit pipeline voices now fail closed with `VoiceNotFound` instead of silently substituting another speaker; only bare nodes choose a default fallback voice.
+- Stereo/multichannel background WAVs loaded from `background_audio_path` are downmixed to mono and resampled to the pipeline rate instead of doubling duration or garbling audio.
+- Executing an unsaved pipeline no longer overwrites existing library entries; validated definitions are added only when missing.
+
+---
+
 ## [0.14.24] — 2026-12-31
 
 ### Fixed
