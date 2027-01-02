@@ -887,6 +887,9 @@ pub async fn synthesize_speech(
                 .filter(|s| !s.trim().is_empty() && !s.eq_ignore_ascii_case("AUTO"))
                 .or(Some(voice.language.as_str()));
             for chunk_text in chunks {
+                if !has_speakable_text(&chunk_text) {
+                    continue;
+                }
                 let synth_lang = effective_pronunciation_language(&chunk_text, eff_lang);
                 let synth_req = SynthesisRequest {
                     text: state
@@ -1091,6 +1094,14 @@ fn flush_speech_group(
 
 fn split_text_into_chunks(text: &str, max_chunk_chars: usize) -> Vec<String> {
     voxforge_pronunciation::chunk_text(text, max_chunk_chars)
+}
+
+/// Returns true when a segment contains at least one Unicode letter or digit.
+/// Skipping punctuation-only chunks trailing after cue tags (e.g. `"."` after
+/// `[sigh]` or `"\""` after `[/whisper]`) stops cloud TTS relays from failing
+/// with an empty audio stream.
+fn has_speakable_text(text: &str) -> bool {
+    text.chars().any(char::is_alphanumeric)
 }
 
 /// Scale a generic-engine speed request by the instruct `rate_scale` so
@@ -1588,6 +1599,9 @@ async fn stream_tagged_segments(
         let seg_instruct = combined_segment_instruct(payload.instruct.as_deref(), whispered);
         let generic_speed = effective_generic_speed(payload.speed, payload.instruct.as_deref());
         for chunk_text in split_text_into_chunks(&text, 800) {
+            if !has_speakable_text(&chunk_text) {
+                continue;
+            }
             let synth_lang = effective_pronunciation_language(&chunk_text, eff_lang);
             let synth_req = SynthesisRequest {
                 text: state
@@ -2191,5 +2205,16 @@ mod tests {
         assert!(!whisper_state_after("closing [/whisper]", true));
         // Already-open span stays open when next chunk has no tags.
         assert!(whisper_state_after("no tags here", true));
+    }
+
+    #[test]
+    fn test_has_speakable_text_skips_punctuation_only_segments() {
+        for punct in ["", "   ", ".", "...", "\".", "\"", "!", "?", "…"] {
+            assert!(!has_speakable_text(punct), "expected skip for {punct:?}");
+        }
+        for spoken in ["Hello", "123", "മലയാളം", "नमस्ते", "مرحبا", "你好", "a."]
+        {
+            assert!(has_speakable_text(spoken), "expected keep for {spoken:?}");
+        }
     }
 }
