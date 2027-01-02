@@ -525,7 +525,7 @@ pub(crate) const ROUTE_OPERATIONS: &[RouteOperation] = &[
         "/mcp",
         GET,
         "Model Context Protocol",
-        "MCP Server-Sent Events stream",
+        "Streamable HTTP endpoint (returns 405; use POST /mcp)",
     ),
     // System
     op(

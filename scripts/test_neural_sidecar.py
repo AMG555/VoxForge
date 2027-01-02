@@ -3225,6 +3225,16 @@ def test_voxpack_reference_normalization_matches_contract(tmp_path):
         sidecar.normalize_voxpack_reference_audio(base64.b64encode(b"not audio").decode("ascii"))
 
 
+def test_voxpack_normalization_removes_dc_offset():
+    sr = 48000
+    tone = _make_tone(220.0, 0.3, sr, amp=0.25) + 0.15
+    wav_bytes = _wav_bytes_from_f32(tone, sr=sr)
+    normalized = sidecar.normalize_voxpack_reference_audio(base64.b64encode(wav_bytes).decode("ascii"))
+    with wave.open(io.BytesIO(normalized), "rb") as wf:
+        pcm = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+    assert abs(float(np.mean(pcm))) < 0.02
+
+
 def test_bake_endpoint_encodes_state_and_rewrites_config(monkeypatch, tmp_path):
     state_payload = b"fake-pocket-state-bytes"
     calls = {}

@@ -5265,26 +5265,75 @@ def _voxpack_wrap_legacy_pcm16_as_wav(raw_pcm: bytes) -> bytes:
 
 
 def _voxpack_normalize_audio_bytes_to_wav(raw_audio: bytes) -> bytes:
-    """Trim silence, peak-normalize, resample to 24 kHz mono, and encode WAV."""
+    """Remove DC/rumble, trim silence, anti-alias resample to 24 kHz mono, and peak-normalize."""
     samples, src_rate = _voxpack_pcm_to_mono_float(raw_audio)
     if samples.size == 0 or src_rate <= 0:
         raise ValueError("Reference audio contains no audio samples")
 
-    non_silent = np.where(np.abs(samples) > 0.004)[0]
-    if non_silent.size > 0:
-        pad = min(int(0.05 * src_rate), int(non_silent[0]))
-        start = max(0, int(non_silent[0]) - pad)
-        end = min(samples.size, int(non_silent[-1]) + int(0.08 * src_rate))
-        samples = samples[start:end]
+    # 1. Remove DC offset so silence trimming and encoder features stay centered.
+    samples = samples - float(np.mean(samples))
 
-    if src_rate != _VOXPACK_TARGET_SAMPLE_RATE and samples.size > 1:
+    # 2. High-pass rumble removal (80 Hz) and anti-aliased resampling when torchaudio is available.
+    used_torchaudio = False
+    try:
+        import torch
+        import torchaudio
+
+        t = torch.from_numpy(np.ascontiguousarray(samples, dtype=np.float32)).unsqueeze(0)
+        if src_rate >= 400:
+            t = torchaudio.functional.highpass_biquad(t, src_rate, 80.0)
+        if src_rate != _VOXPACK_TARGET_SAMPLE_RATE and t.shape[-1] > 1:
+            t = torchaudio.functional.resample(t, src_rate, _VOXPACK_TARGET_SAMPLE_RATE)
+        samples = t.squeeze(0).numpy().astype(np.float32)
+        src_rate = _VOXPACK_TARGET_SAMPLE_RATE
+        used_torchaudio = True
+    except Exception:
+        used_torchaudio = False
+
+    if not used_torchaudio and src_rate != _VOXPACK_TARGET_SAMPLE_RATE and samples.size > 1:
         new_len = max(
             1, int(round(samples.size * _VOXPACK_TARGET_SAMPLE_RATE / src_rate))
         )
         old_idx = np.linspace(0.0, 1.0, samples.size, dtype=np.float64)
         new_idx = np.linspace(0.0, 1.0, new_len, dtype=np.float64)
         samples = np.interp(new_idx, old_idx, samples).astype(np.float32)
+        src_rate = _VOXPACK_TARGET_SAMPLE_RATE
 
+    # 3. RMS-frame silence trim (falls back to sample-amplitude threshold on short clips).
+    win = max(1, int(0.02 * src_rate))
+    n_frames = samples.size // win
+    trimmed = False
+    if n_frames > 4:
+        frames = samples[: n_frames * win].reshape(n_frames, win)
+        rms_f = np.sqrt(np.mean(frames ** 2, axis=1))
+        thr = max(0.006, float(np.max(rms_f)) * 0.04)
+        active = np.where(rms_f > thr)[0]
+        if active.size > 0:
+            first_slice_start = int(active[0]) * win
+            first_slice = np.abs(samples[first_slice_start : min(samples.size, first_slice_start + win)])
+            lead_hits = np.where(first_slice > 0.004)[0]
+            first_sample = first_slice_start + (int(lead_hits[0]) if lead_hits.size > 0 else 0)
+
+            last_slice_start = int(active[-1]) * win
+            last_slice = np.abs(samples[last_slice_start : min(samples.size, last_slice_start + win)])
+            trail_hits = np.where(last_slice > 0.004)[0]
+            last_sample = last_slice_start + (
+                int(trail_hits[-1]) if trail_hits.size > 0 else max(0, last_slice.size - 1)
+            )
+
+            start = max(0, first_sample - int(0.05 * src_rate))
+            end = min(samples.size, last_sample + int(0.08 * src_rate))
+            samples = samples[start:end]
+            trimmed = True
+    if not trimmed:
+        non_silent = np.where(np.abs(samples) > 0.004)[0]
+        if non_silent.size > 0:
+            pad = min(int(0.05 * src_rate), int(non_silent[0]))
+            start = max(0, int(non_silent[0]) - pad)
+            end = min(samples.size, int(non_silent[-1]) + int(0.08 * src_rate))
+            samples = samples[start:end]
+
+    # 4. Peak-normalize to 0.92 (matches portable .voxpack receiver contract).
     peak = float(np.max(np.abs(samples)))
     if peak > 1e-6:
         samples = (samples / peak) * 0.92

@@ -674,7 +674,7 @@ pub(crate) fn curated_spec() -> serde_json::Value {
                 },
                 "get": {
                     "tags": ["Model Context Protocol"],
-                    "summary": "Model Context Protocol (MCP) Server-Sent Events (SSE) stream",
+                    "summary": "Model Context Protocol (MCP) HTTP probe (returns 405; use POST /mcp)",
                     "description": "SSE subscription endpoint for real-time MCP agent connectivity.",
                     "security": [{ "BearerAuth": [] }, { "ApiKeyAuth": [] }],
                     "responses": {
