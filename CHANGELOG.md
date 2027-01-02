@@ -6,6 +6,25 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.32] — 2027-01-03
+
+### Removed
+- **Experimental `.voxpack` baking & `pocket-tts-multilingual` catalog entry** (`voxpack.rs`, `voxpack_bake.rs`, `POST /v1/voices/profiles/{id}/voxpack`, MCP `bake_voice_pack`, sidecar `/bake`, `Bake .voxpack` UI action): removed after live benchmarks showed lower clone fidelity than OmniVoice and export-only limits. Keeps **`.voxpersona`** as the single portable voice-transfer format and keeps regular Kyutai **`pocket-tts`** intact.
+- Removed unused download-filename helpers in `crates/voxforge-api/src/routes/cloning.rs` and unused `sha2`/`hex` dependencies from `crates/voxforge-core/Cargo.toml`.
+- Synced MCP tool counts from **35 → 34** across server, UI, manifests, README, and docs.
+
+### Fixed
+- **13× faster offline `/health` probe** (`crates/voxforge-api/src/routes/health.rs`): probe sidecar ports concurrently (`join_all`, `250 ms` timeout) and report `Ok(false)` as `unavailable` (offline latency `3,638 ms → 279 ms`).
+- **GPU detection retry** (`crates/voxforge-hardware/src/probe.rs`): retry `nvidia-smi` once (`150 ms`) on transient miss when binary exists.
+- **Migrated 273 error URIs** from `https://voxforge.org/errors/` to `https://www.voxforge.run.place/errors/` across crates and docs.
+- **Filler comma cleanup & inline cue tokenization** (`refine.rs`, `voiceHelpers.ts`): strip dangling commas left around removed English fillers; split attached cue tags and fold orphaned punctuation chips.
+- **Honest UI/OpenAPI status copy**: `Navigation.tsx` (`5 voice engines registered`), `ModelCatalog.tsx` (`Installed · starts on demand`), `AgentBeacon.tsx` (`Streamable HTTP Endpoint` / `HTTP POST`), `docs.rs` + `openapi.rs` (`GET /mcp` returns `405`).
+
+### Changed
+- Version `0.14.32` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.31] — 2027-01-02
 
 ### Added
