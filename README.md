@@ -8,18 +8,18 @@ VoxForge turns text into natural speech on your own computer — free, private, 
 Clone a voice from a short clip, build multi-speaker stories or video voice-overs, and export studio audio.
 Built for creators, podcasters, indie developers, and AI agent builders who want control without cloud fees.
 
-[![Download VoxForge](https://img.shields.io/badge/⬇️_Download-VoxForge_v0.14.27-20bf6b?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyem0tMiAxNWwtNS01IDEuNDEtMS40MUwxMCAxNC4xN2w3LjU5LTcuNTlMMTkgOGwtOSA5eiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/AMG555/VoxForge/releases/latest)
-[![Release](https://img.shields.io/badge/Release-v0.14.27-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
+[![Download VoxForge](https://img.shields.io/badge/⬇️_Download-VoxForge_v0.14.28-20bf6b?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyem0tMiAxNWwtNS01IDEuNDEtMS40MUwxMCAxNC4xN2w3LjU5LTcuNTlMMTkgOGwtOSA5eiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/AMG555/VoxForge/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v0.14.28-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
 
 <br />
 
-<img src="assets/demo.gif" alt="VoxForge v0.14.27 motion graphics demo: Essentials to Studio morph, zero-shot GPU voice cloning pipeline, Story Timeline with music ducking, 23 scripts, 34-tool MCP, and VX watermarking" width="760" />
+<img src="assets/demo.gif" alt="VoxForge v0.14.28 motion graphics demo: Essentials to Studio morph, zero-shot GPU voice cloning pipeline, Story Timeline with music ducking, 23 scripts, 34-tool MCP, and VX watermarking" width="760" />
 
 <sub>[▶ Watch / download 26.5s HD motion demo with offline Piper narration (MP4 · 2.9 MB)](assets/demo.mp4)</sub>
 
 <br />
 
-[![Status](https://img.shields.io/badge/Status-Public_Beta_v0.14.27-orange.svg)](docs/architecture.md)
+[![Status](https://img.shields.io/badge/Status-Public_Beta_v0.14.28-orange.svg)](docs/architecture.md)
 [![License](https://img.shields.io/badge/License-AGPL_3.0-blue.svg)](#license)
 [![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange.svg)](https://www.rust-lang.org)
 [![Desktop](https://img.shields.io/badge/Desktop-Tauri_v2_%2B_React_19-61dafb.svg)](https://v2.tauri.app)
@@ -33,7 +33,7 @@ Built for creators, podcasters, indie developers, and AI agent builders who want
 ---
 
 <details>
-<summary><strong>Public Beta v0.14.27 — Local vs cloud engines, licensing &amp; privacy details</strong></summary>
+<summary><strong>Public Beta v0.14.28 — Local vs cloud engines, licensing &amp; privacy details</strong></summary>
 
 <br />
 

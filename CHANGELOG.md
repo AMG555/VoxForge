@@ -6,6 +6,21 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.28] — 2027-01-02
+
+### Changed
+- **68.9% smaller cold-start UI transfer (`1,283.1 KB` → `398.7 KB`)**: added `.vf-roster-name` so sidebar voice roster rows render native scripts with OS system fonts while keeping self-hosted Noto variable subsets active in the voice header, editor, and teleprompter (`notoCount: 8 → 0`, `-836.4 KB`).
+- **Removed duplicate `favicon.ico` embedding & cold fetch (`-49.2 KB` binary, `-48.3 KB` transfer)**: removed `<link rel="alternate icon" href="/favicon.ico" />` in `ui/index.html` (modern browsers load the `2.2 KB` `favicon.svg`) and stripped the unreachable `crates/voxforge-api/ui_dist/favicon.ico` copy during `npm run ui:build`. `/favicon.ico` remains served via `docs::favicon_handler`.
+- **Dropped unused `tower-http` `fs` feature** from workspace `Cargo.toml` (removing `http-range-header` and unused `tower-http` transitive deps).
+- Version `0.14.28` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+### Fixed
+- **Deduplicated redundant boot/tab API requests**: added in-flight promise deduplication for `checkSystemUpdate(false)`, `getRuntimeStatus()`, and `prewarmSidecar()` (with 15 s cooldown), and prevented `VoiceLab`'s 5 s retry timer from stacking concurrent `/v1/system/runtimes` probes.
+- **Voice roster RTL bidi isolation**: wrapped native-script suffixes in `<bdi dir="auto">` so mixed-direction names such as `Gul (Neural - اردو)` preserve closing parenthesis placement.
+- **UX polish**: replaced Command Palette jargon (`sidecar-gated cloning`) with plain wording, changed unconfigured `OpenRouter & OpenAI Cloud Gateway` status from green `Router ready` to muted `Key not set`, and made `Generate Audio` full-width on narrow mobile viewports (`375px`).
+
+---
+
 ## [0.14.27] — 2027-01-01
 
 ### Fixed
