@@ -6,6 +6,22 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.29] — 2027-01-02
+
+### Added
+- **Portable `.voxpack` baking & 35th MCP tool (`bake_voice_pack`)**: added `crates/voxforge-core/src/voxpack.rs`, `crates/voxforge-engine/src/voxpack_bake.rs`, `POST /v1/voices/profiles/{id}/voxpack`, Pocket TTS Multilingual (`pocket-tts==4.0.1`) sidecar baking support, UI actions in `VoiceLab` / `VoiceLabToolsMenu`, and the `bake_voice_pack` MCP tool (bringing the registry from 34 to **35 tools**).
+- **Native macOS `.dmg` & Linux `.deb` installers**: `release.yml` now builds `VoxForge-macOS-universal.dmg` (drag-to-Applications `.app` bundle via `hdiutil`) and `voxforge-linux-x86_64.deb` (desktop entry, 256×256 icon, runtime deps via `dpkg-deb`), included in unified `checksums.txt`.
+- **MCP directory manifests**: added `glama.json` and `smithery.yaml` alongside `server.json` (now 35 tools).
+
+### Changed
+- Updated `README.md` with `VoxForge.org` disambiguation, `Simple to Pro mode morph` alt text, verified footprint badge (`13.2 MiB Win · 17.4 MB RSS`), and `35 Tools` MCP badge.
+- Version `0.14.29` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+### Fixed
+- Moved `PocketMultilingualAssets` helpers above `mod tests` in `crates/voxforge-catalog/src/installed.rs` (`clippy::items_after_test_module`) and installed `pyyaml` in the CI Python sidecar pytest job.
+
+---
+
 ## [0.14.28] — 2027-01-02
 
 ### Changed
