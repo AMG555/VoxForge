@@ -635,11 +635,11 @@ export function assessEngineSystemFit(
         };
       }
       return {
-        tier: 'optimal',
-        score: 94,
-        label: runtimeStatus ? 'GPU Accelerated' : 'GPU Capable · Runtime Pending',
+        tier: runtimeStatus ? 'good' : 'optimal',
+        score: runtimeStatus ? 88 : 94,
+        label: runtimeStatus ? 'GPU Ready · Sidecar Offline' : 'GPU Capable · Runtime Pending',
         reason: runtimeStatus
-          ? `${gpuName} (${(maxAccelVram / 1024).toFixed(1)} GB VRAM) with CUDA-enabled PyTorch accelerates neural sidecars smoothly.`
+          ? `${gpuName} (${(maxAccelVram / 1024).toFixed(1)} GB VRAM) with CUDA-enabled PyTorch is installed; start the neural sidecar to enable GPU cloning.`
           : `${gpuName} (${(maxAccelVram / 1024).toFixed(1)} GB VRAM) detected; Runtime Setup confirms CUDA acceleration.`,
       };
     }
