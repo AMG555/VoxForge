@@ -84,18 +84,6 @@ export interface BatchRenderDownload {
   lineCount: number;
 }
 
-export interface VoxPackDownload {
-  blob: Blob;
-  filename: string;
-  packSha256: string;
-  referenceSha256: string;
-  stateSha256: string;
-  stateSizeBytes: number;
-  tensorCount: number;
-  sequenceLength: number;
-  normalizedReferenceBytes: number;
-}
-
 let BASE_URL = '';
 
 export interface PipelineTelemetry {
@@ -1066,37 +1054,6 @@ export const api = {
       throw new Error(await apiError(res, 'Failed to export persona bundle'));
     }
     return parseJson(res);
-  },
-
-  async bakeVoxPack(profileId: string): Promise<VoxPackDownload> {
-    const res = await longRequest(
-      `${BASE_URL}/v1/voices/profiles/${encodeURIComponent(profileId)}/voxpack`,
-      {
-        method: 'POST',
-        headers: getHeaders(),
-      }
-    );
-    if (!res.ok) {
-      throw new Error(await apiError(res, 'Failed to bake .voxpack voice pack'));
-    }
-    const blob = await res.blob();
-    const disposition = res.headers.get('content-disposition') || '';
-    return {
-      blob,
-      filename: parseContentDispositionFilename(
-        disposition,
-        'voxforge-voice.voxpack'
-      ),
-      packSha256: res.headers.get('x-voxforge-voxpack-sha256') || '',
-      referenceSha256: res.headers.get('x-voxforge-reference-sha256') || '',
-      stateSha256: res.headers.get('x-voxforge-state-sha256') || '',
-      stateSizeBytes: Number(res.headers.get('x-voxforge-state-size-bytes') || '0'),
-      tensorCount: Number(res.headers.get('x-voxforge-tensor-count') || '0'),
-      sequenceLength: Number(res.headers.get('x-voxforge-sequence-length') || '0'),
-      normalizedReferenceBytes: Number(
-        res.headers.get('x-voxforge-normalized-reference-bytes') || '0'
-      ),
-    };
   },
 
   async importPersona(bundle: Record<string, unknown>): Promise<Voice> {

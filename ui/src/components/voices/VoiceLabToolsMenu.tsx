@@ -29,8 +29,6 @@ export interface VoiceLabToolsMenuProps {
   onOpenBatch: () => void;
   onUploadPreset: () => void;
   onExportPersona: (voiceId: string, voiceName?: string) => void;
-  onBakeVoxPack: (voiceId: string, voiceName?: string) => void;
-  isBakingVoxPack: boolean;
   onRefineVoice: () => void;
   onOpenTips: () => void;
   onStartSidecar: () => void;
@@ -94,8 +92,6 @@ export const VoiceLabToolsMenu: React.FC<VoiceLabToolsMenuProps> = ({
   onOpenBatch,
   onUploadPreset,
   onExportPersona,
-  onBakeVoxPack,
-  isBakingVoxPack,
   onRefineVoice,
   onOpenTips,
   onStartSidecar,
@@ -233,22 +229,6 @@ export const VoiceLabToolsMenu: React.FC<VoiceLabToolsMenuProps> = ({
               >
                 <Download className="w-3.5 h-3.5 text-content-muted" />
                 <span>Export .voxpersona</span>
-              </button>
-            )}
-            {selectedVoice && isCustomVoice(selectedVoice) && (
-              <button
-                type="button"
-                role="menuitem"
-                disabled={isBakingVoxPack}
-                title="Bakes a Pocket TTS Multilingual .voxpack for CPU reuse (one bake per voice). Pocket clone quality only, not OmniVoice parity; Malayalam is weaker. GPU baking and cross-host reuse are not yet measured."
-                onClick={() => {
-                  onBakeVoxPack(selectedVoice.id, selectedVoice.name);
-                  onClose();
-                }}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-content-secondary hover:text-content hover:bg-elevated text-left disabled:opacity-50 disabled:cursor-wait"
-              >
-                <FileArchive className="w-3.5 h-3.5 text-content-muted" />
-                <span>{isBakingVoxPack ? 'Baking .voxpack…' : 'Bake .voxpack (Pocket CPU)'}</span>
               </button>
             )}
             {selectedVoice && isCustomVoice(selectedVoice) && (

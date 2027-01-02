@@ -351,7 +351,7 @@ async fn test_all_machine_archetypes_and_tiers_end_to_end() {
         let wav = speech.into_body().collect().await.unwrap().to_bytes();
         assert!(wav.starts_with(b"RIFF"), "{} expected RIFF WAV", case.label);
 
-        // 6. MCP HTTP JSON-RPC exposes all 35 tools & 4 resources on every machine tier.
+        // 6. MCP HTTP JSON-RPC exposes all 34 tools & 4 resources on every machine tier.
         let mcp_tools = app
             .oneshot(
                 Request::builder()
@@ -376,6 +376,6 @@ async fn test_all_machine_archetypes_and_tiers_end_to_end() {
         let tools = mcp_json["result"]["tools"]
             .as_array()
             .expect("mcp tools array");
-        assert_eq!(tools.len(), 35, "{}", case.label);
+        assert_eq!(tools.len(), 34, "{}", case.label);
     }
 }

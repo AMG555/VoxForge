@@ -15,7 +15,7 @@ Built for creators, podcasters, indie developers, and AI agent builders who want
 
 <br />
 
-<img src="assets/demo.gif" alt="VoxForge v0.14.31 motion graphics demo: Simple to Pro mode morph, zero-shot GPU voice cloning pipeline, Story Timeline with music ducking, 23 scripts, 35-tool MCP, and VX watermarking" width="760" />
+<img src="assets/demo.gif" alt="VoxForge v0.14.31 motion graphics demo: Simple to Pro mode morph, zero-shot GPU voice cloning pipeline, Story Timeline with music ducking, 23 scripts, 34-tool MCP, and VX watermarking" width="760" />
 
 <sub>[▶ Watch / download 26.5s HD motion demo with offline Piper narration (MP4 · 2.9 MB)](assets/demo.mp4)</sub>
 
@@ -28,7 +28,7 @@ Built for creators, podcasters, indie developers, and AI agent builders who want
 [![API](https://img.shields.io/badge/API-OpenAI_TTS_Compatible-green.svg)](docs/api.md)
 [![Platform](https://img.shields.io/badge/Platform-Linux_%7C_macOS_%7C_Windows-lightgrey.svg)](docs/architecture.md)
 [![Desktop Size](https://img.shields.io/badge/Desktop-13.2_MiB_Win_%C2%B7_17.4_MB_RSS-f5a524.svg)](https://github.com/AMG555/VoxForge/releases/latest)
-[![MCP](https://img.shields.io/badge/MCP-35_Tools_%C2%B7_stdio_%2B_HTTP-6c5ce7.svg)](docs/mcp.md)
+[![MCP](https://img.shields.io/badge/MCP-34_Tools_%C2%B7_stdio_%2B_HTTP-6c5ce7.svg)](docs/mcp.md)
 
 [Quick Start](#-quick-start--run-in-1-step) • [Downloads](#-direct-downloads--instant-setup) • [Proof & Audio](#-proof-what-actually-runs) • [Benchmarks](docs/benchmarks.md) • [Docs Hub](docs/README.md) • [TTS Engines](docs/tts-engines.md) • [API Spec](docs/api.md) • [MCP](docs/mcp.md)
 
@@ -132,7 +132,7 @@ Factual comparison against common cloud and self-hosted TTS workflows:
 | **Offline Local Synthesis** | Yes — native Piper C++ ONNX (zero Python) | No (cloud only) | Yes (Python + PyTorch) | Yes |
 | **Desktop App + Studio UI** | Native Tauri v2 + embedded React 19 UI | Web app only | CLI / community UIs | CLI / separate wrappers |
 | **OpenAI-Compatible TTS API** | Built-in (`/v1/audio/speech`, stream, WS) | Own API schema | Requires wrapper | Requires wrapper |
-| **AI Agent / MCP Server** | Built-in 35-tool MCP (`stdio` + HTTP) | Separate MCP packages | No | No |
+| **AI Agent / MCP Server** | Built-in 34-tool MCP (`stdio` + HTTP) | Separate MCP packages | No | No |
 | **Voice Cloning** | Optional neural sidecar (fail-closed) | Built-in (cloud) | Built-in (unmaintained) | No (preset voices) |
 | **Multilingual Coverage** | Local weights + 23-script routing (130+ optional cloud Edge-TTS) | 30+ languages | 17 languages | Limited per voicepack |
 | **DSP Mastering & Timeline** | LUFS norm, limiter, multi-track & DAG canvas | Basic editor | No | No |
@@ -147,7 +147,7 @@ Factual comparison against common cloud and self-hosted TTS workflows:
 - **🌐 Multi-Language & Cross-Lingual Synthesis**: Native script detection for 23 writing systems (Devanagari, Arabic, CJK, Malayalam, Cyrillic, Latin) routes text to the best available voice. Edge-TTS exposes 130+ BCP-47 locales; Piper/Kokoro/sidecar coverage depends on the installed weights (see [TTS Engines & Models](docs/tts-engines.md)).
 - **🔀 Voice Blend Studio & Biometric Verification**: Interpolate continuous acoustic feature vectors between two voice profiles with spherical linear interpolation (`POST /v1/voices/profiles/blend`), and verify speaker identity similarity across 5 acoustic dimensions (`POST /v1/voices/verify`).
 - **🎛️ Visual DAG Pipeline Studio**: Infinite node canvas with focal zoom (`0.2x` to `2.5x`), server-synced workflow library (`/v1/pipelines`), backend topological execution with measured per-stage latency + output summaries, magnetic snapping, multi-node clipboard copying (`Ctrl+C`), browser-uploaded background beds for video dubbing, WSOLA time-stretching, and honest node semantics (DSP-only pitch/warmth morph, heuristic speaker labels). Audiobook/longform resumption checkpoints (`resume.json`) are available through the jobs API and `manage_jobs` MCP tool.
-- **🤖 Model Context Protocol (MCP) Server**: Built-in JSON-RPC 2.0 server over `stdio` and Streamable HTTP (`POST /mcp`) providing 35 speech tools, 4 resource streams, and 2 prompts with 1-click config export in the Studio navbar (`MCP Bridge`) for Claude Desktop, Cursor, Google Antigravity, and Windsurf.
+- **🤖 Model Context Protocol (MCP) Server**: Built-in JSON-RPC 2.0 server over `stdio` and Streamable HTTP (`POST /mcp`) providing 34 speech tools, 4 resource streams, and 2 prompts with 1-click config export in the Studio navbar (`MCP Bridge`) for Claude Desktop, Cursor, Google Antigravity, and Windsurf.
 - **🔄 Release & Auto-Update Manager**: Built-in GitHub Releases checker (`GET /v1/system/update`) and SHA-256 verified atomic binary self-updater (`voxforge update --yes` and in-app Release Manager modal).
 - **🎧 Studio Broadcast DSP Mastering**: Two-pass EBU R128 LUFS loudness normalization (-16 LUFS voice target), true 5ms look-ahead brickwall limiter, slow phrase leveler with speech gate, and room-tone gap filling.
 - **🛡️ Hardware Profiler**: Automated hardware detection for AVX2/AVX-512, NVIDIA CUDA, and Apple MPS; SLA policy routing; real-time Acoustic Echo Cancellation (NLMS); and spread-spectrum acoustic watermarking (`0x5658`).
@@ -258,7 +258,7 @@ Connect Claude Desktop, Cursor, Google Antigravity, Windsurf, or Roo Code direct
   }
 }
 ```
-*Equips AI agents with 35 speech tools (`synthesize_speech`, `clone_voice`, `refine_voice`, `transcribe_audio`, `speech_to_speech`, `execute_pipeline`, `manage_pronunciation`, `refine_text`, `embed_watermark`, `verify_watermark`, `list_voices`, `list_models`, `install_model`, `benchmark_engine`, `get_cluster_status`, `check_audio`, `parse_manuscript`, `export_voice_profile`, `import_voice_profile`, `assess_reference_audio`, `clean_reference_audio`, `verify_voice`, `compare_voice_profiles`, `blend_voice_profiles`, `design_voice`, `compose_in_character`, `dub_script`, `batch_render`, `manage_jobs`, `manage_workers`, `voice_ci`, `run_ab_test`, `manage_voice_identities`, `list_asr_engines`, `bake_voice_pack`), 4 resource streams, 2 prompts, and Streamable HTTP on `http://localhost:8080/mcp`.* See the [MCP Integration Guide](docs/mcp.md).
+*Equips AI agents with 34 speech tools (`synthesize_speech`, `clone_voice`, `refine_voice`, `transcribe_audio`, `speech_to_speech`, `execute_pipeline`, `manage_pronunciation`, `refine_text`, `embed_watermark`, `verify_watermark`, `list_voices`, `list_models`, `install_model`, `benchmark_engine`, `get_cluster_status`, `check_audio`, `parse_manuscript`, `export_voice_profile`, `import_voice_profile`, `assess_reference_audio`, `clean_reference_audio`, `verify_voice`, `compare_voice_profiles`, `blend_voice_profiles`, `design_voice`, `compose_in_character`, `dub_script`, `batch_render`, `manage_jobs`, `manage_workers`, `voice_ci`, `run_ab_test`, `manage_voice_identities`, `list_asr_engines`), 4 resource streams, 2 prompts, and Streamable HTTP on `http://localhost:8080/mcp`.* See the [MCP Integration Guide](docs/mcp.md).
 
 ---
 

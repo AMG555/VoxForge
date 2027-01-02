@@ -1230,147 +1230,6 @@ impl McpServer {
                 ToolCallResult::json(&summary)
             }
 
-            "bake_voice_pack" => {
-                let profile_id = args
-                    .get("profile_id")
-                    .and_then(|p| p.as_str())
-                    .unwrap_or("");
-                if profile_id.trim().is_empty() {
-                    return ToolCallResult::error("Parameter 'profile_id' is required");
-                }
-                let profile = match self.voice_profiles.get(profile_id).await {
-                    Some(p) => p,
-                    None => {
-                        return ToolCallResult::error(format!(
-                            "Voice profile '{profile_id}' not found"
-                        ))
-                    }
-                };
-                let bundle = match voxforge_engine::PersonaBundle::from_profile_embedded(profile) {
-                    Ok(b) => b,
-                    Err(e) => {
-                        return ToolCallResult::error(format!(
-                            "Cannot bake profile '{profile_id}': {e}"
-                        ))
-                    }
-                };
-                let reference_audio = match bundle
-                    .profile
-                    .reference_audio_base64
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty())
-                {
-                    Some(audio) => audio.to_string(),
-                    None => {
-                        return ToolCallResult::error(format!(
-                            "Voice profile '{profile_id}' has no reference audio to bake"
-                        ))
-                    }
-                };
-                let assets = match self.model_catalog.pocket_multilingual_assets() {
-                    Some(found) => voxforge_engine::PocketBakeAssets::new(
-                        found.config_path,
-                        found.weights_path,
-                        found.tokenizer_path,
-                    ),
-                    None => {
-                        return ToolCallResult::error(format!(
-                            "Install the pinned '{}' model (config.yaml, model.safetensors, tokenizer.model) before baking a .voxpack",
-                            voxforge_core::voxpack::POCKET_MULTILINGUAL_ENGINE_ID
-                        ))
-                    }
-                };
-                let created_by = Some("voxforge");
-                let created_at = Some(chrono::Utc::now().to_rfc3339());
-                let baked = match voxforge_engine::bake_pocket_voice_state(
-                    &reference_audio,
-                    &assets,
-                    created_by,
-                    created_at.as_deref(),
-                    !cfg!(test),
-                )
-                .await
-                {
-                    Ok(baked) => baked,
-                    Err(e) => return ToolCallResult::error(format!("Voice pack bake failed: {e}")),
-                };
-                let output_file = args
-                    .get("output_file")
-                    .and_then(|f| f.as_str())
-                    .map(|s| s.trim())
-                    .filter(|s| !s.is_empty());
-                if let Some(out_str) = output_file {
-                    let out_path = match validate_safe_output_path(out_str) {
-                        Ok(p) => p,
-                        Err(e) => return ToolCallResult::error(e),
-                    };
-                    let state_bytes = baked.state_bytes.clone();
-                    let reference_sha = baked.reference_sha256.clone();
-                    let created_by_owned = created_by.map(ToString::to_string);
-                    let created_at_owned = created_at.clone();
-                    let write_path = out_path.clone();
-                    let (manifest, pack) = match run_blocking(move || {
-                        voxforge_core::voxpack::write_voice_pack_atomic(
-                            &write_path,
-                            &state_bytes,
-                            &reference_sha,
-                            created_by_owned.as_deref(),
-                            created_at_owned.as_deref(),
-                        )
-                        .map_err(|e| format!("Failed writing .voxpack to {write_path:?}: {e}"))
-                    })
-                    .await
-                    {
-                        Ok(result) => result,
-                        Err(e) => return ToolCallResult::error(e),
-                    };
-                    let manifest_value = serde_json::to_value(&manifest).unwrap_or_default();
-                    ToolCallResult::json(&serde_json::json!({
-                        "status": "baked",
-                        "profile_id": profile_id,
-                        "pack_sha256": voxforge_core::voxpack::sha256_hex(&pack),
-                        "pack_bytes": pack.len(),
-                        "reference_sha256": manifest.reference_sha256,
-                        "state_sha256": manifest.state.sha256,
-                        "state_size_bytes": manifest.state.size_bytes,
-                        "tensor_count": manifest.state.tensor_count,
-                        "sequence_length": baked.state_info.sequence_length,
-                        "normalized_reference_bytes": baked.normalized_reference_wav.len(),
-                        "manifest": manifest_value,
-                        "output_file": out_path.to_string_lossy(),
-                    }))
-                } else {
-                    let (manifest, pack) = match voxforge_core::voxpack::build_voice_pack(
-                        &baked.state_bytes,
-                        &baked.reference_sha256,
-                        created_by,
-                        created_at.as_deref(),
-                    ) {
-                        Ok(result) => result,
-                        Err(e) => {
-                            return ToolCallResult::error(format!(
-                                "Voice pack validation failed: {e}"
-                            ))
-                        }
-                    };
-                    let manifest_value = serde_json::to_value(&manifest).unwrap_or_default();
-                    ToolCallResult::json(&serde_json::json!({
-                        "status": "baked",
-                        "profile_id": profile_id,
-                        "pack_sha256": voxforge_core::voxpack::sha256_hex(&pack),
-                        "pack_bytes": pack.len(),
-                        "reference_sha256": manifest.reference_sha256,
-                        "state_sha256": manifest.state.sha256,
-                        "state_size_bytes": manifest.state.size_bytes,
-                        "tensor_count": manifest.state.tensor_count,
-                        "sequence_length": baked.state_info.sequence_length,
-                        "normalized_reference_bytes": baked.normalized_reference_wav.len(),
-                        "manifest": manifest_value,
-                        "pack_base64": voxforge_engine::base64::encode(&pack),
-                    }))
-                }
-            }
-
             "transcribe_audio" => {
                 let audio_raw = args.get("audio_base64").and_then(|a| a.as_str());
                 let audio_path = args.get("audio_path").and_then(|p| p.as_str());
@@ -2906,11 +2765,10 @@ mod tests {
         let resp_str = server.handle_message(tools_req).await.unwrap();
         let resp: serde_json::Value = serde_json::from_str(&resp_str).unwrap();
         let tools = resp["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 35);
+        assert_eq!(tools.len(), 34);
         let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
         assert!(names.contains(&"export_voice_profile"));
         assert!(names.contains(&"import_voice_profile"));
-        assert!(names.contains(&"bake_voice_pack"));
         for extended in [
             "assess_reference_audio",
             "clean_reference_audio",

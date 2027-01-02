@@ -111,7 +111,6 @@ are the labels the upstream model cards declare; they are not a legal review.
 | `omnivoice-base` | `k2-fsa/OmniVoice` | CC-BY-NC (weights) / Apache-2.0 (code) | **Non-commercial weights.** |
 | `indicf5-indic` | `Aditya02/IndicF5` | **Unknown** (unverified community mirror) | Upstream `AI4Bharat/IndicF5` is MIT and gated. Sidecar-owned inline F5/Vocos runtime loads pinned data files only (never mirror Python code); opt-in via `VOXFORGE_ALLOW_INDICF5_REMOTE_CODE=1`; default repo pinned to commit `2e5d2a01831de19cad0255fb4ce89e0fcd2c377e` and Vocos to `charactr/vocos-mel-24khz@0feb3fdd929bcd6649e0e7c5a688cf7dd012ef21`. |
 | `pocket-tts` | `kyutai/pocket-tts-without-voice-cloning` | CC-BY-4.0 (weights) / MIT (code) | Non-gated English weights; preset voices only. Reference cloning needs gated `kyutai/pocket-tts` weights + Hugging Face auth. |
-| `pocket-tts-multilingual` | `Thanushttk/pocket-tts-multilingual@80c7f2835138c62750d76a93d4333c5c5bb6a754` | CC-BY-4.0 (weights); package license varies | Pinned three-file release (`config.yaml`, `model.safetensors`, `tokenizer.model`) with `pocket-tts==4.0.1`; en-US, hi-IN, mr-IN, kn-IN, ta-IN, te-IN, ml-IN. Used for `.voxpack` baking; CPU-verified only, Pocket clone quality only (not OmniVoice parity), Malayalam weaker. |
 | `voxcpm2` | `openbmb/VoxCPM2` | Apache-2.0 | Optional isolated Python 3.10–3.12 + CUDA 12+ backend; main `model.safetensors` pinned here, upstream runtime also fetches `audiovae.pth` and tokenizer files. |
 | `qwen3-tts-0_6b-base` | `Qwen/Qwen3-TTS-12Hz-0.6B-Base` | Apache-2.0 | Optional isolated Python env (`qwen-tts==0.1.1`, `transformers==4.57.3`); fits ~4 GB VRAM across 10 core languages (no native Malayalam/Indic). |
 | `qwen3-tts-1_7b-base` | `Qwen/Qwen3-TTS-12Hz-1.7B-Base` | Apache-2.0 | Optional isolated Python env (`qwen-tts==0.1.1`, `transformers==4.57.3`); higher-fidelity 6–8 GB+ VRAM cloning across 10 core languages (no native Malayalam/Indic). |
@@ -145,9 +144,6 @@ indicf5-vocab           d3a5ff6aac12ea4fb50628a66a97b20c1e83b9e5ca356e5afae17b51
 vocos-mel-24khz-config  da9033922f969a47f0c160010226919e59f27761fd5066f3828d46de6650b0fc
 vocos-mel-24khz-weights 97ec976ad1fd67a33ab2682d29c0ac7df85234fae875aefcc5fb215681a91b2a
 pocket-tts              4c56cbd171c63e8a26ea61f5d48b8a0cd8f3c51f4652c0ab9a19bfcced8c931d
-pocket-tts-multilingual-config     80788a8610630185fc4d83769bdfac52c4c5ec39d46134726ee1f3599a48973b
-pocket-tts-multilingual-weights    0b30651a2efc229386076c85e241ded3059d9257652b86572a1a16e7550be09f
-pocket-tts-multilingual-tokenizer  7cdecfa73a9476e4ef7c009ceacfa1d461bbcbc23b185113879855cde23be9cf
 voxcpm2                 f7f964cfa9da23653baec6e6f7750719977ad944ed9f95fe52fe3a620506891d
 supertonic-3            b861580c56a0cba2a2b82aa697ecb3c5a163c3240c60a0ddfac369d21d054092
 indextts-2_5            baaaeb8b56328da81731dc540a85a7dee32eca9da28f174b05757cb651c602a4
