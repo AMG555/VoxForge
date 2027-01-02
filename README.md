@@ -8,12 +8,14 @@ VoxForge turns text into natural speech on your own computer — free, private, 
 Clone a voice from a short clip, build multi-speaker stories or video voice-overs, and export studio audio.
 Built for creators, podcasters, indie developers, and AI agent builders who want control without cloud fees.
 
+<sub>Not affiliated with the VoxForge.org speech dataset corpus.</sub>
+
 [![Download VoxForge](https://img.shields.io/badge/⬇️_Download-VoxForge_v0.14.28-20bf6b?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0xMiAyQzYuNDggMiAyIDYuNDggMiAxMnM0LjQ4IDEwIDEwIDEwIDEwLTQuNDggMTAtMTBTMTcuNTIgMiAxMiAyem0tMiAxNWwtNS01IDEuNDEtMS40MUwxMCAxNC4xN2w3LjU5LTcuNTlMMTkgOGwtOSA5eiIvPjwvc3ZnPg==&logoColor=white)](https://github.com/AMG555/VoxForge/releases/latest)
 [![Release](https://img.shields.io/badge/Release-v0.14.28-brightgreen.svg?style=for-the-badge)](https://github.com/AMG555/VoxForge/releases)
 
 <br />
 
-<img src="assets/demo.gif" alt="VoxForge v0.14.28 motion graphics demo: Essentials to Studio morph, zero-shot GPU voice cloning pipeline, Story Timeline with music ducking, 23 scripts, 34-tool MCP, and VX watermarking" width="760" />
+<img src="assets/demo.gif" alt="VoxForge v0.14.28 motion graphics demo: Simple to Pro mode morph, zero-shot GPU voice cloning pipeline, Story Timeline with music ducking, 23 scripts, 34-tool MCP, and VX watermarking" width="760" />
 
 <sub>[▶ Watch / download 26.5s HD motion demo with offline Piper narration (MP4 · 2.9 MB)](assets/demo.mp4)</sub>
 
@@ -25,6 +27,8 @@ Built for creators, podcasters, indie developers, and AI agent builders who want
 [![Desktop](https://img.shields.io/badge/Desktop-Tauri_v2_%2B_React_19-61dafb.svg)](https://v2.tauri.app)
 [![API](https://img.shields.io/badge/API-OpenAI_TTS_Compatible-green.svg)](docs/api.md)
 [![Platform](https://img.shields.io/badge/Platform-Linux_%7C_macOS_%7C_Windows-lightgrey.svg)](docs/architecture.md)
+[![Desktop Size](https://img.shields.io/badge/Desktop-13.2_MiB_Win_%C2%B7_17.4_MB_RSS-f5a524.svg)](https://github.com/AMG555/VoxForge/releases/latest)
+[![MCP](https://img.shields.io/badge/MCP-34_Tools_%C2%B7_stdio_%2B_HTTP-6c5ce7.svg)](docs/mcp.md)
 
 [Quick Start](#-quick-start--run-in-1-step) • [Downloads](#-direct-downloads--instant-setup) • [Proof & Audio](#-proof-what-actually-runs) • [Benchmarks](docs/benchmarks.md) • [Docs Hub](docs/README.md) • [TTS Engines](docs/tts-engines.md) • [API Spec](docs/api.md) • [MCP](docs/mcp.md)
 
