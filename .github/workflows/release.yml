@@ -210,6 +210,48 @@ jobs:
           cp scripts/neural_sidecar.py dist/scripts/neural_sidecar.py
           tar -czvf dist/voxforge-macos-universal.tar.gz -C dist voxforge-macos-universal voxforge-desktop-macos-universal LICENSE THIRD_PARTY_LICENSES.md scripts/neural_sidecar.py
 
+      - name: Build macOS Installer (.dmg)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          CLEAN_VER="${GITHUB_REF_NAME#v}"
+          if [[ ! "$CLEAN_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            CLEAN_VER="$(grep -m1 '^version = "' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+          fi
+          rm -rf dist/dmg-root dist/VoxForge-macOS-universal.dmg
+          APP="dist/dmg-root/VoxForge.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/scripts"
+          cp dist/voxforge-desktop-macos-universal "$APP/Contents/MacOS/voxforge-desktop"
+          cp dist/voxforge-macos-universal "$APP/Contents/MacOS/voxforge"
+          chmod 0755 "$APP/Contents/MacOS/voxforge-desktop" "$APP/Contents/MacOS/voxforge"
+          cp crates/voxforge-desktop/icons/icon.icns "$APP/Contents/Resources/AppIcon.icns"
+          cp LICENSE "$APP/Contents/Resources/LICENSE"
+          cp THIRD_PARTY_LICENSES.md "$APP/Contents/Resources/THIRD_PARTY_LICENSES.md"
+          cp scripts/neural_sidecar.py "$APP/Contents/Resources/scripts/neural_sidecar.py"
+          cat > "$APP/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>VoxForge</string>
+            <key>CFBundleDisplayName</key><string>VoxForge</string>
+            <key>CFBundleIdentifier</key><string>com.voxforge.studio</string>
+            <key>CFBundleExecutable</key><string>voxforge-desktop</string>
+            <key>CFBundleIconFile</key><string>AppIcon</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${CLEAN_VER}</string>
+            <key>CFBundleVersion</key><string>${CLEAN_VER}</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          EOF
+          plutil -lint "$APP/Contents/Info.plist"
+          ln -s /Applications dist/dmg-root/Applications
+          hdiutil create -volname "VoxForge" -srcfolder dist/dmg-root -ov -format UDZO dist/VoxForge-macOS-universal.dmg
+          ls -lh dist/VoxForge-macOS-universal.dmg
+
       - name: Package Linux Release (.tar.gz and Standalone)
         if: runner.os == 'Linux'
         shell: bash
@@ -223,6 +265,56 @@ jobs:
           mkdir -p dist/scripts
           cp scripts/neural_sidecar.py dist/scripts/neural_sidecar.py
           tar -czvf dist/voxforge-linux-x86_64.tar.gz -C dist voxforge-linux-x86_64 voxforge-desktop-linux-x86_64 LICENSE THIRD_PARTY_LICENSES.md scripts/neural_sidecar.py
+
+      - name: Build Linux Package (.deb)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          CLEAN_VER="${GITHUB_REF_NAME#v}"
+          if [[ ! "$CLEAN_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            CLEAN_VER="$(grep -m1 '^version = "' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+          fi
+          DEB_ROOT="dist/deb-root"
+          rm -rf "$DEB_ROOT" dist/voxforge-linux-x86_64.deb
+          mkdir -p "$DEB_ROOT/DEBIAN" \
+            "$DEB_ROOT/usr/bin" \
+            "$DEB_ROOT/usr/share/applications" \
+            "$DEB_ROOT/usr/share/icons/hicolor/256x256/apps" \
+            "$DEB_ROOT/usr/share/voxforge/scripts" \
+            "$DEB_ROOT/usr/share/doc/voxforge"
+          install -m 0755 dist/voxforge-linux-x86_64 "$DEB_ROOT/usr/bin/voxforge"
+          install -m 0755 dist/voxforge-desktop-linux-x86_64 "$DEB_ROOT/usr/bin/voxforge-desktop"
+          install -m 0644 crates/voxforge-desktop/icons/128x128@2x.png "$DEB_ROOT/usr/share/icons/hicolor/256x256/apps/voxforge.png"
+          install -m 0644 scripts/neural_sidecar.py "$DEB_ROOT/usr/share/voxforge/scripts/neural_sidecar.py"
+          install -m 0644 LICENSE "$DEB_ROOT/usr/share/doc/voxforge/LICENSE"
+          install -m 0644 THIRD_PARTY_LICENSES.md "$DEB_ROOT/usr/share/doc/voxforge/THIRD_PARTY_LICENSES.md"
+          cat > "$DEB_ROOT/usr/share/applications/voxforge.desktop" <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=VoxForge
+          Comment=Local AI Voice Studio & TTS Workstation
+          Exec=voxforge-desktop
+          Icon=voxforge
+          Terminal=false
+          Categories=AudioVideo;Audio;
+          EOF
+          chmod 0644 "$DEB_ROOT/usr/share/applications/voxforge.desktop"
+          cat > "$DEB_ROOT/DEBIAN/control" <<EOF
+          Package: voxforge
+          Version: ${CLEAN_VER}
+          Section: sound
+          Priority: optional
+          Architecture: amd64
+          Depends: libwebkit2gtk-4.1-0, libayatana-appindicator3-1 | libappindicator3-1, librsvg2-2, libgtk-3-0
+          Maintainer: VoxForge Core Contributors <https://github.com/AMG555/VoxForge>
+          Homepage: https://www.voxforge.run.place/
+          Description: Lightweight local AI voice studio, TTS server, and 34-tool MCP server
+          EOF
+          chmod 0755 "$DEB_ROOT/DEBIAN"
+          chmod 0644 "$DEB_ROOT/DEBIAN/control"
+          dpkg-deb --build --root-owner-group "$DEB_ROOT" dist/voxforge-linux-x86_64.deb
+          dpkg-deb --info dist/voxforge-linux-x86_64.deb
 
       - name: Upload Windows Release Assets
         uses: softprops/action-gh-release@v3
@@ -248,6 +340,7 @@ jobs:
             dist/voxforge-linux-x86_64
             dist/voxforge-desktop-linux-x86_64
             dist/voxforge-linux-x86_64.tar.gz
+            dist/voxforge-linux-x86_64.deb
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -259,6 +352,7 @@ jobs:
             dist/voxforge-macos-universal
             dist/voxforge-desktop-macos-universal
             dist/voxforge-macos-universal.tar.gz
+            dist/VoxForge-macOS-universal.dmg
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -361,12 +455,14 @@ jobs:
             --pattern 'voxforge-linux-x86_64' \
             --pattern 'voxforge-desktop-linux-x86_64' \
             --pattern 'voxforge-linux-x86_64.tar.gz' \
+            --pattern 'voxforge-linux-x86_64.deb' \
             --pattern 'voxforge-macos-universal' \
             --pattern 'voxforge-desktop-macos-universal' \
             --pattern 'voxforge-macos-universal.tar.gz' \
+            --pattern 'VoxForge-macOS-universal.dmg' \
             --pattern 'LICENSE' \
             --pattern 'THIRD_PARTY_LICENSES.md'
-          expected="VoxForge_Setup_x64.exe VoxForge-Windows-x64.zip voxforge.exe voxforge-windows-x86_64.exe voxforge-desktop-windows-x86_64.exe voxforge.ico voxforge-linux-x86_64 voxforge-desktop-linux-x86_64 voxforge-linux-x86_64.tar.gz voxforge-macos-universal voxforge-desktop-macos-universal voxforge-macos-universal.tar.gz LICENSE THIRD_PARTY_LICENSES.md"
+          expected="VoxForge_Setup_x64.exe VoxForge-Windows-x64.zip voxforge.exe voxforge-windows-x86_64.exe voxforge-desktop-windows-x86_64.exe voxforge.ico voxforge-linux-x86_64 voxforge-desktop-linux-x86_64 voxforge-linux-x86_64.tar.gz voxforge-linux-x86_64.deb voxforge-macos-universal voxforge-desktop-macos-universal voxforge-macos-universal.tar.gz VoxForge-macOS-universal.dmg LICENSE THIRD_PARTY_LICENSES.md"
           missing=0
           for asset in $expected; do
             if [ ! -f "release-assets/$asset" ]; then
