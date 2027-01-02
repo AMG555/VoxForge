@@ -145,6 +145,11 @@ import {
   TimelineCueChipRow,
   TimelineTagSuggestions,
 } from './TimelineCueControls';
+import { DeliveryStyleSelect } from '../common/ExpressionToolbar';
+import {
+  cleanInstructValue,
+  suggestExpressionCues,
+} from '../../utils/expressionPresets';
 import { VoiceOverPanel } from './VoiceOverPanel';
 import { BgmTimelineTrack } from './BgmTimelineTrack';
 import { VideoFilmstripTrack } from './VideoFilmstripTrack';
@@ -565,6 +570,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
     text: string;
     startSec: string;
     speed: string;
+    instruct: string;
     gainDb: string;
     fadeInSec: string;
     fadeOutSec: string;
@@ -1240,11 +1246,13 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       const selectedVoice = voiceById.get(clip.voiceId || track.voiceId);
       const token = beginClipSynth(clip.id);
       try {
+        const clipInstruct = cleanInstructValue(clip.instruct);
         const { blob, metadata } = await api.synthesizeDirectWithMeta({
           input: clip.text,
           voice: clip.voiceId || track.voiceId,
           model: selectedVoice?.engine_id,
           speed: clip.speed ?? 1.0,
+          ...(clipInstruct ? { instruct: clipInstruct } : {}),
           signal,
         });
 
@@ -2756,6 +2764,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
       text: clip.text,
       startSec: String(clip.startSec),
       speed: String(clip.speed ?? 1.0),
+      instruct: clip.instruct ?? '',
       gainDb: String(clampClipGainDb(clip.gainDb)),
       fadeInSec: String(clampClipFadeSec(clip.fadeInSec, clip.durationSec)),
       fadeOutSec: String(clampClipFadeSec(clip.fadeOutSec, clip.durationSec)),
@@ -2783,10 +2792,12 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
 
     const fromTrack = tracks.find((t) => t.id === editingClip.fromTrackId);
     const origClip = fromTrack?.clips.find((c) => c.id === editingClip.clipId);
+    const nextInstruct = editingClip.instruct.trim();
     const willInvalidate = Boolean(
       origClip &&
         (origClip.text !== trimmed ||
           Math.abs((origClip.speed ?? 1.0) - nextSpeed) > 1e-3 ||
+          (origClip.instruct ?? '').trim() !== nextInstruct ||
           editingClip.toTrackId !== editingClip.fromTrackId)
     );
     if (willInvalidate) {
@@ -2815,6 +2826,7 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
         text: trimmed,
         startSec: nextStart,
         speed: nextSpeed,
+        instruct: nextInstruct,
       })
     );
     const parsedGain = parseFloat(editingClip.gainDb);
@@ -4383,6 +4395,33 @@ export const MultiTrackTimeline: React.FC<MultiTrackTimelineProps> = ({ voices }
                 />
                 <span>x</span>
               </label>
+              <label className="flex items-center gap-1.5 text-2xs font-mono text-content-muted whitespace-nowrap shrink-0">
+                <span>Style</span>
+                <DeliveryStyleSelect
+                  value={editingClip.instruct}
+                  onChange={(instruct) => setEditingClip({ ...editingClip, instruct })}
+                  ariaLabel="Clip delivery style"
+                  compact
+                  testId="timeline-edit-delivery-select"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  const res = suggestExpressionCues(editingClip.text);
+                  setEditingClip({
+                    ...editingClip,
+                    text: res.suggestedText,
+                    instruct: editingClip.instruct || res.suggestedPreset,
+                  });
+                }}
+                data-testid="timeline-edit-suggest-cues"
+                className="vf-btn h-7 px-2 text-2xs shrink-0"
+                title="Detect secret/whisper quotes, ellipsis pauses, and vocal beats (click Save to keep)"
+              >
+                <Sparkles className="w-3 h-3 text-brand" />
+                <span>Suggest cues</span>
+              </button>
               <label className="flex items-center gap-1.5 text-2xs font-mono text-content-muted whitespace-nowrap shrink-0">
                 <span>Gain</span>
                 <input

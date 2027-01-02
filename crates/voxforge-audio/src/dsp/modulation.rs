@@ -59,6 +59,9 @@ impl InstructModulation {
             || lower.contains("soft")
             || lower.contains("close-mic")
             || lower.contains("close mic")
+            || lower.contains("secret")
+            || lower.contains("hushed")
+            || lower.contains("conspiratorial")
         {
             cfg.pitch_range_scale *= 0.72;
             cfg.rate_scale *= 0.90;
@@ -101,13 +104,40 @@ impl InstructModulation {
             cfg.spectral_tilt_delta_db += 2.4;
             cfg.pause_scale *= 1.12;
         }
-        if lower.contains("calm") || lower.contains("sad") || lower.contains("somber") {
+        if lower.contains("calm")
+            || lower.contains("sad")
+            || lower.contains("somber")
+            || lower.contains("melancholy")
+            || lower.contains("sorrow")
+            || lower.contains("grief")
+        {
             cfg.pitch_offset_st -= 0.7;
             cfg.pitch_range_scale *= 0.76;
             cfg.rate_scale *= 0.88;
             cfg.energy_contrast *= 0.84;
             cfg.spectral_tilt_delta_db += 1.6;
             cfg.pause_scale *= 1.28;
+        }
+        if lower.contains("angry")
+            || lower.contains("furious")
+            || lower.contains("fierce")
+            || lower.contains("tense")
+        {
+            cfg.pitch_offset_st += 0.3;
+            cfg.pitch_range_scale *= 1.24;
+            cfg.rate_scale *= 1.08;
+            cfg.energy_contrast *= 1.32;
+            cfg.spectral_tilt_delta_db -= 2.4;
+            cfg.pause_scale *= 0.82;
+            cfg.target_lufs = -14.5;
+        }
+        if lower.contains("soothing") || lower.contains("comforting") || lower.contains("tender") {
+            cfg.pitch_range_scale *= 0.86;
+            cfg.rate_scale *= 0.92;
+            cfg.energy_contrast *= 0.86;
+            cfg.spectral_tilt_delta_db += 1.6;
+            cfg.breathiness_mix += 0.04;
+            cfg.pause_scale *= 1.15;
         }
         // Pitch / age / broadcast vocabulary shared with OmniVoice voice-design tokens.
         // Keep these bounded and modest so cloned-DSP and sidecar delivery stay aligned.
@@ -630,6 +660,15 @@ mod tests {
             "casual",
             "expressive",
             "monotone",
+            "secret",
+            "hushed",
+            "conspiratorial",
+            "melancholy",
+            "sorrow",
+            "angry",
+            "tense",
+            "soothing",
+            "tender",
         ] {
             let cfg = InstructModulation::from_str_opt(Some(text));
             assert!(cfg.rate_scale.is_finite() && cfg.rate_scale > 0.0, "{text}");
@@ -678,5 +717,33 @@ mod tests {
             expr_out_feat.f0_std_semitones,
             calm_out_feat.f0_std_semitones
         );
+    }
+
+    #[test]
+    fn test_storytelling_mood_aliases_stay_additive_and_bounded() {
+        assert_eq!(
+            InstructModulation::from_str_opt(None),
+            InstructModulation::default()
+        );
+        assert_eq!(
+            InstructModulation::from_str_opt(Some("   ")),
+            InstructModulation::default()
+        );
+        assert_eq!(
+            InstructModulation::from_str_opt(Some("secret")),
+            InstructModulation::from_str_opt(Some("whisper"))
+        );
+        assert_eq!(
+            InstructModulation::from_str_opt(Some("hushed")),
+            InstructModulation::from_str_opt(Some("whisper"))
+        );
+        assert_eq!(
+            InstructModulation::from_str_opt(Some("melancholy")),
+            InstructModulation::from_str_opt(Some("calm"))
+        );
+        let tense = InstructModulation::from_str_opt(Some("tense"));
+        assert!(tense.energy_contrast > 1.2 && tense.rate_scale > 1.0);
+        let soothing = InstructModulation::from_str_opt(Some("soothing"));
+        assert!(soothing.rate_scale < 1.0 && soothing.breathiness_mix > 0.0);
     }
 }
