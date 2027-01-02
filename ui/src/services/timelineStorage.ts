@@ -14,6 +14,8 @@ export interface TimelineClipData {
   text: string;
   voiceId: string;
   speed?: number;
+  /** Optional delivery-style directive (`"whisper"`, `"storyteller"`, etc.); omitted when empty. */
+  instruct?: string;
   isSynthesized: boolean;
   /** Non-zero revision incremented whenever rendered audio is saved in IndexedDB. */
   audioRev?: number;
@@ -399,12 +401,15 @@ export function slicePeakEnvelope(
  * reused without re-synthesis.
  */
 export function clipAudioFingerprint(
-  clip: Pick<TimelineClipData, 'text' | 'voiceId' | 'speed'>
+  clip: Pick<TimelineClipData, 'text' | 'voiceId' | 'speed' | 'instruct'>
 ): string {
   const speed = Number.isFinite(clip.speed) && (clip.speed ?? 0) > 0 ? Number(clip.speed) : 1;
-  return hashString(
-    JSON.stringify([clip.voiceId.trim(), speed.toFixed(3), clip.text])
-  );
+  const instruct = (clip.instruct ?? '').trim();
+  // Omit empty instruct so existing cached clip fingerprints remain byte-identical.
+  const fields = instruct
+    ? [clip.voiceId.trim(), speed.toFixed(3), clip.text, instruct]
+    : [clip.voiceId.trim(), speed.toFixed(3), clip.text];
+  return hashString(JSON.stringify(fields));
 }
 
 /**
@@ -430,6 +435,7 @@ export function computeTimelineRenderFingerprint(tracks: TimelineTrackData[]): s
       text: clip.text,
       voiceId: clip.voiceId,
       speed: Math.round((clip.speed ?? 1) * 1000) / 1000,
+      ...(clip.instruct?.trim() ? { instruct: clip.instruct.trim() } : {}),
       fitStretch: Math.round((clip.fitStretch ?? 1) * 100) / 100,
       gainDb: clampClipGainDb(clip.gainDb),
       fadeInSec: clampClipFadeSec(clip.fadeInSec, clip.durationSec),
@@ -768,6 +774,7 @@ export function serializeTimelineProject(snapshot: TimelineProjectSnapshot): str
           text: c.text,
           voiceId: c.voiceId,
           speed: c.speed ?? 1.0,
+          ...(c.instruct?.trim() ? { instruct: c.instruct.trim() } : {}),
           isSynthesized: c.isSynthesized,
           audioRev: c.audioRev ?? 0,
           backend: c.backend,
@@ -835,6 +842,9 @@ export function deserializeTimelineProject(raw: string): TimelineProjectSnapshot
                 Number.isFinite(c.speed) && Number(c.speed) > 0
                   ? Math.max(0.5, Math.min(2.0, Number(c.speed)))
                   : 1.0,
+              ...(typeof c.instruct === 'string' && c.instruct.trim()
+                ? { instruct: c.instruct.trim() }
+                : {}),
               isSynthesized: Boolean(c.isSynthesized),
               audioRev: typeof c.audioRev === 'number' ? c.audioRev : 0,
               ...(typeof c.backend === 'string' ? { backend: c.backend } : {}),

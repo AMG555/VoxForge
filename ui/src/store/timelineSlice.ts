@@ -374,10 +374,12 @@ const timelineSlice = createSlice({
         text?: string;
         startSec?: number;
         speed?: number;
+        instruct?: string;
         pinStart?: boolean;
       }>
     ) {
-      const { fromTrackId, toTrackId, clipId, text, startSec, speed, pinStart } = action.payload;
+      const { fromTrackId, toTrackId, clipId, text, startSec, speed, instruct, pinStart } =
+        action.payload;
       const fromTrack = state.tracks.find((t) => t.id === fromTrackId);
       if (!fromTrack) return;
       const clipIdx = fromTrack.clips.findIndex((c) => c.id === clipId);
@@ -392,12 +394,16 @@ const timelineSlice = createSlice({
 
       const textChanged = text !== undefined && text !== clip.text;
       const speedChanged = speed !== undefined && Math.abs(speed - (clip.speed ?? 1.0)) > 1e-3;
+      const nextInstruct = instruct !== undefined ? instruct.trim() : undefined;
+      const prevInstruct = (clip.instruct ?? '').trim();
+      const instructChanged = nextInstruct !== undefined && nextInstruct !== prevInstruct;
       const voiceChanged = targetTrack.id !== fromTrack.id && targetTrack.voiceId !== clip.voiceId;
       const startChanged =
         startSec !== undefined && Math.abs(Math.round(startSec * 10) / 10 - clip.startSec) > 1e-4;
       const willChange =
         textChanged ||
         speedChanged ||
+        instructChanged ||
         startChanged ||
         movedTrack ||
         Boolean(pinStart);
@@ -411,8 +417,12 @@ const timelineSlice = createSlice({
       }
       if (startChanged || pinStart) clip.pinnedStart = true;
       if (speed !== undefined) clip.speed = Math.max(0.5, Math.min(2.0, speed));
+      if (nextInstruct !== undefined) {
+        if (nextInstruct) clip.instruct = nextInstruct;
+        else delete clip.instruct;
+      }
 
-      if (textChanged || speedChanged || voiceChanged) {
+      if (textChanged || speedChanged || instructChanged || voiceChanged) {
         clip.isSynthesized = false;
         clip.audioRev = 0;
         clip.backend = undefined;

@@ -871,7 +871,7 @@ async fn synthesize_via_registry(
     let rate_scale = instruct
         .map(|ins| voxforge_audio::InstructModulation::from_str_opt(Some(ins)).rate_scale)
         .unwrap_or(1.0);
-    let mut chunk = if spoken_text.is_empty() {
+    let mut chunk = if spoken_text.is_empty() || !spoken_text.chars().any(char::is_alphanumeric) {
         voxforge_core::models::AudioChunk {
             pcm_data: Vec::new(),
             sample_rate: voice.sample_rate_hz.max(8_000),

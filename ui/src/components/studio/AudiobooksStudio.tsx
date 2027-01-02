@@ -13,6 +13,7 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  Sparkles,
   Square,
   Upload,
 } from 'lucide-react';
@@ -34,6 +35,17 @@ import { ScreenHeader } from '../common/ScreenHeader';
 import { ConsentModal } from '../common/ConsentModal';
 import { GenerationProgress } from '../common/GenerationProgress';
 import { StudioSelect } from '../common/StudioControls';
+import {
+  CueSuggestionBanner,
+  DeliveryStyleSelect,
+  insertCueIntoTextarea,
+} from '../common/ExpressionToolbar';
+import { TimelineCueChipRow } from '../timeline/TimelineCueControls';
+import {
+  cleanInstructValue,
+  suggestExpressionCues,
+  type CueSuggestionResult,
+} from '../../utils/expressionPresets';
 import { isCustomVoice } from '../../utils/voiceHelpers';
 import { sortVoicesFavoritesFirst } from '../../utils/voiceFavorites';
 import {
@@ -138,6 +150,9 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
   const [title, setTitle] = useState<string>('');
   const [defaultVoiceId, setDefaultVoiceId] = useState<string>('');
   const [defaultSpeed, setDefaultSpeed] = useState<number>(1);
+  const [defaultInstruct, setDefaultInstruct] = useState<string>('');
+  const [chapterInstructByIndex, setChapterInstructByIndex] = useState<Record<number, string>>({});
+  const [cueSuggestion, setCueSuggestion] = useState<CueSuggestionResult | null>(null);
   const [parsing, setParsing] = useState<boolean>(false);
   const [parseError, setParseError] = useState<string>('');
   const [book, setBook] = useState<ParsedBook | null>(null);
@@ -163,6 +178,7 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
   const pendingRenderRef = useRef<(() => void) | null>(null);
   const audioUrlsRef = useRef<Record<number, string>>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const manuscriptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const audioByIndexRef = useRef<Record<number, RenderedChapterAudio>>({});
   const hydrateTokenRef = useRef<number>(0);
   const bookRef = useRef<ParsedBook | null>(null);
@@ -206,6 +222,26 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
     audioUrlsRef.current = {};
     audioByIndexRef.current = {};
     setAudioByIndex({});
+  }, []);
+
+  const clearChapterAudio = useCallback((indices: number[]) => {
+    if (indices.length === 0) return;
+    let changed = false;
+    const next = { ...audioByIndexRef.current };
+    for (const index of indices) {
+      if (audioUrlsRef.current[index]) {
+        URL.revokeObjectURL(audioUrlsRef.current[index]);
+        delete audioUrlsRef.current[index];
+      }
+      if (index in next) {
+        delete next[index];
+        changed = true;
+      }
+    }
+    if (changed) {
+      audioByIndexRef.current = next;
+      setAudioByIndex(next);
+    }
   }, []);
 
   useEffect(
@@ -328,6 +364,7 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
       };
       setBook(parsedBook);
       setManifest(result.manifest ?? null);
+      setChapterInstructByIndex({});
       void hydrateBookAudioFromCache(parsedBook);
       setNotice(
         `Parsed ${parsedBook.totalChapters} chapter${parsedBook.totalChapters === 1 ? '' : 's'} · ${parsedBook.totalWords.toLocaleString()} words.${isSimpleMode ? '' : ` Checkpoint registered as ${jobId}.`}`
@@ -367,13 +404,22 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
   );
 
   const chapterCacheKey = useCallback(
-    async (params: { text: string; voiceId: string; speed: number; model?: string }) => {
+    async (params: {
+      text: string;
+      voiceId: string;
+      speed: number;
+      model?: string;
+      instruct?: string;
+    }) => {
+      const instruct = cleanInstructValue(params.instruct);
+      // Omit instruct when empty so existing cached chapter hashes stay byte-identical.
       const fingerprint = await renderedAudioFingerprint({
         kind: 'audiobook-chapter',
         text: params.text,
         voice: params.voiceId,
         model: params.model ?? null,
         speed: params.speed,
+        ...(instruct ? { instruct } : {}),
       });
       return `audiobook:${fingerprint}`;
     },
@@ -389,11 +435,15 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
         const voiceId = chapter.voice_id || defaultVoiceId;
         if (!voiceId || !chapter.text.trim()) continue;
         const speed = chapter.speed ?? defaultSpeed;
+        const instruct = cleanInstructValue(
+          chapterInstructByIndex[chapter.index] ?? defaultInstruct
+        );
         const key = await chapterCacheKey({
           text: chapter.text,
           voiceId,
           speed,
           model: resolveModelForVoice(voiceId),
+          instruct,
         });
         const cached = await loadRenderedAudio(key);
         if (!cached) continue;
@@ -435,7 +485,7 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
       setAudioByIndex(next);
       return restored.length;
     },
-    [chapterCacheKey, defaultSpeed, defaultVoiceId, resolveModelForVoice]
+    [chapterCacheKey, chapterInstructByIndex, defaultInstruct, defaultSpeed, defaultVoiceId, resolveModelForVoice]
   );
 
   const renderOneChapter = async (
@@ -450,12 +500,16 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
     if (!chapter.text.trim()) throw new Error(`Chapter ${chapter.index + 1} has no text to render.`);
 
     const speed = chapter.speed ?? defaultSpeed;
+    const instruct = cleanInstructValue(
+      chapterInstructByIndex[chapter.index] ?? defaultInstruct
+    );
     const model = resolveModelForVoice(voiceId);
     const cacheKey = await chapterCacheKey({
       text: chapter.text,
       voiceId,
       speed,
       model,
+      instruct,
     });
     if (controller.signal.aborted) return;
 
@@ -481,6 +535,7 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
         voice: voiceId,
         model,
         speed,
+        ...(instruct ? { instruct } : {}),
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
@@ -872,7 +927,7 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
                   </span>
                 </div>
                 <div className="p-3.5 space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_180px] gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_160px_190px] gap-3">
                     <div>
                       <label htmlFor="audiobook-title" className="vf-label block mb-1">
                         Book title
@@ -900,6 +955,28 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
                         value={defaultSpeed}
                         onChange={(e) => setDefaultSpeed(Number(e.target.value))}
                         className="w-full h-8 accent-[var(--vf-amber)]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="audiobook-delivery" className="vf-label block mb-1">
+                        Delivery style
+                      </label>
+                      <DeliveryStyleSelect
+                        id="audiobook-delivery"
+                        value={defaultInstruct}
+                        onChange={(next) => {
+                          if (next === defaultInstruct) return;
+                          setDefaultInstruct(next);
+                          const currentBook = bookRef.current;
+                          if (currentBook) {
+                            const inherited = currentBook.chapters
+                              .filter((ch) => !(ch.index in chapterInstructByIndex))
+                              .map((ch) => ch.index);
+                            clearChapterAudio(inherited);
+                          }
+                        }}
+                        ariaLabel="Default audiobook delivery style"
+                        testId="audiobook-delivery-select"
                       />
                     </div>
                   </div>
@@ -970,17 +1047,73 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
                       </button>
                     </div>
                     <textarea
+                      ref={manuscriptTextareaRef}
                       id="audiobook-manuscript"
                       value={manuscriptText}
                       onChange={(e) => {
                         setManuscriptText(e.target.value);
                         setParseError('');
+                        if (cueSuggestion) setCueSuggestion(null);
                       }}
                       rows={9}
                       placeholder={'# Chapter 1\nThe fog rolled over the pier before dawn…'}
                       className="vf-input w-full p-3 text-xs font-mono resize-y leading-relaxed select-text"
                       data-testid="audiobook-manuscript-input"
                     />
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                      <TimelineCueChipRow
+                        onInsert={(tag) =>
+                          insertCueIntoTextarea(
+                            manuscriptTextareaRef.current,
+                            manuscriptText,
+                            tag,
+                            (next) => {
+                              setManuscriptText(next);
+                              setParseError('');
+                            }
+                          )
+                        }
+                        label="Cues"
+                        ariaLabel="Insert emotion or delivery cue at cursor in manuscript"
+                        testIdPrefix="audiobook-chip"
+                      />
+                      <button
+                        type="button"
+                        disabled={!manuscriptText.trim()}
+                        onClick={() => setCueSuggestion(suggestExpressionCues(manuscriptText))}
+                        data-testid="audiobook-suggest-cues-button"
+                        className="vf-btn h-7 px-2.5 text-2xs shrink-0 disabled:opacity-40"
+                        title="Preview suggested [whisper], [pause], and vocal cues (nothing changes until you click Apply)"
+                      >
+                        <Sparkles className="w-3 h-3 text-brand" />
+                        <span>Suggest cues</span>
+                      </button>
+                    </div>
+                    {cueSuggestion && (
+                      <div className="mt-2">
+                        <CueSuggestionBanner
+                          suggestion={cueSuggestion}
+                          testId="audiobook-cue-suggestion"
+                          onApply={() => {
+                            if (cueSuggestion.changes.length > 0) {
+                              setManuscriptText(cueSuggestion.suggestedText);
+                            }
+                            if (cueSuggestion.suggestedPreset && !defaultInstruct) {
+                              setDefaultInstruct(cueSuggestion.suggestedPreset);
+                              const currentBook = bookRef.current;
+                              if (currentBook) {
+                                const inherited = currentBook.chapters
+                                  .filter((ch) => !(ch.index in chapterInstructByIndex))
+                                  .map((ch) => ch.index);
+                                clearChapterAudio(inherited);
+                              }
+                            }
+                            setCueSuggestion(null);
+                          }}
+                          onDismiss={() => setCueSuggestion(null)}
+                        />
+                      </div>
+                    )}
                   </div>
 
                   {parseError && (
@@ -1131,6 +1264,23 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
                                 )}
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
+                                <DeliveryStyleSelect
+                                  value={chapterInstructByIndex[chapter.index] ?? defaultInstruct}
+                                  onChange={(next) => {
+                                    const prevEffective =
+                                      chapterInstructByIndex[chapter.index] ?? defaultInstruct;
+                                    setChapterInstructByIndex((prev) => ({
+                                      ...prev,
+                                      [chapter.index]: next,
+                                    }));
+                                    if (next !== prevEffective) {
+                                      clearChapterAudio([chapter.index]);
+                                    }
+                                  }}
+                                  ariaLabel={`Delivery style for ${chapter.title}`}
+                                  compact
+                                  testId={`audiobook-chapter-delivery-${chapter.index}`}
+                                />
                                 {audio && (
                                   <button
                                     type="button"

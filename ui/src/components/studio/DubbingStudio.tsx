@@ -10,6 +10,7 @@ import {
   Layers,
   Loader2,
   Play,
+  Sparkles,
   Square,
   Captions,
   Users,
@@ -28,6 +29,17 @@ import { ScreenHeader } from '../common/ScreenHeader';
 import { ConsentModal } from '../common/ConsentModal';
 import { GenerationProgress } from '../common/GenerationProgress';
 import { StudioSelect, StudioSwitch } from '../common/StudioControls';
+import {
+  CueSuggestionBanner,
+  DeliveryStyleSelect,
+  insertCueIntoTextarea,
+} from '../common/ExpressionToolbar';
+import { TimelineCueChipRow } from '../timeline/TimelineCueControls';
+import {
+  cleanInstructValue,
+  suggestExpressionCues,
+  type CueSuggestionResult,
+} from '../../utils/expressionPresets';
 import { sortVoicesFavoritesFirst } from '../../utils/voiceFavorites';
 import {
   acknowledgeEdgeCloud,
@@ -62,6 +74,7 @@ interface DubbingDraft {
   speed: number;
   pitch: number;
   allowToneMatch: boolean;
+  instruct?: string;
 }
 
 function loadDraft(): Partial<DubbingDraft> {
@@ -179,6 +192,10 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
   const [allowToneMatch, setAllowToneMatch] = useState<boolean>(
     initialDraft.allowToneMatch === true
   );
+  const [instruct, setInstruct] = useState<string>(
+    typeof initialDraft.instruct === 'string' ? initialDraft.instruct : ''
+  );
+  const [cueSuggestion, setCueSuggestion] = useState<CueSuggestionResult | null>(null);
   const [isRendering, setIsRendering] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
   const [notice, setNotice] = useState<string>('');
@@ -187,6 +204,7 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
   const [showEdgeConsent, setShowEdgeConsent] = useState<boolean>(false);
   const [elapsedSecs, setElapsedSecs] = useState<number>(0);
   const abortRef = useRef<AbortController | null>(null);
+  const scriptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const resultUrlRef = useRef<string | null>(null);
   const resultRef = useRef<DubResultState | null>(null);
 
@@ -226,13 +244,22 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
   }, [speakers, voices]);
 
   useEffect(() => {
-    const draft: DubbingDraft = { rawScript, voiceMap, gapMs, mastering, speed, pitch, allowToneMatch };
+    const draft: DubbingDraft = {
+      rawScript,
+      voiceMap,
+      gapMs,
+      mastering,
+      speed,
+      pitch,
+      allowToneMatch,
+      ...(cleanInstructValue(instruct) ? { instruct: cleanInstructValue(instruct) } : {}),
+    };
     try {
       window.localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
     } catch {
       // Draft persistence is best-effort; never block synthesis on storage quota.
     }
-  }, [rawScript, voiceMap, gapMs, mastering, speed, pitch, allowToneMatch]);
+  }, [rawScript, voiceMap, gapMs, mastering, speed, pitch, allowToneMatch, instruct]);
 
   useEffect(() => {
     if (!isRendering) return;
@@ -283,11 +310,13 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
   const buildDubRequest = useCallback(() => {
     const speakerIndex = new Map<string, number>();
     speakers.forEach((speaker, idx) => speakerIndex.set(speaker, idx));
+    const activeInstruct = cleanInstructValue(instruct);
     return {
       script: parsedLines.map((line, idx) => ({
         speaker: resolvedVoiceId(line.speaker, speakerIndex.get(line.speaker) ?? idx),
         text: line.text,
         ...(line.startSeconds !== undefined ? { start_seconds: line.startSeconds } : {}),
+        ...(activeInstruct ? { instruct: activeInstruct } : {}),
         speed,
         pitch,
       })),
@@ -296,7 +325,7 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
       mastering,
       allow_tone_match: allowToneMatch,
     };
-  }, [parsedLines, speakers, resolvedVoiceId, gapMs, mastering, speed, pitch, allowToneMatch]);
+  }, [parsedLines, speakers, resolvedVoiceId, gapMs, mastering, speed, pitch, allowToneMatch, instruct]);
 
   const restoreCachedDub = useCallback(
     async (key: string): Promise<DubResultState | null> => {
@@ -596,10 +625,12 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
                 </div>
                 <div className="p-3.5 space-y-2.5">
                   <textarea
+                    ref={scriptTextareaRef}
                     value={rawScript}
                     onChange={(e) => {
                       setRawScript(e.target.value);
                       setError('');
+                      if (cueSuggestion) setCueSuggestion(null);
                     }}
                     rows={12}
                     aria-label="Dubbing script"
@@ -607,6 +638,50 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
                     placeholder={'Maya: Good evening.\nElias: The fog is rolling in early tonight.'}
                     className="vf-input w-full p-3 text-xs font-mono resize-y leading-relaxed select-text"
                   />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <TimelineCueChipRow
+                      onInsert={(tag) =>
+                        insertCueIntoTextarea(
+                          scriptTextareaRef.current,
+                          rawScript,
+                          tag,
+                          (next) => {
+                            setRawScript(next);
+                            setError('');
+                          }
+                        )
+                      }
+                      label="Cues"
+                      ariaLabel="Insert emotion or delivery cue at cursor in dubbing script"
+                      testIdPrefix="dubbing-chip"
+                    />
+                    <button
+                      type="button"
+                      disabled={!rawScript.trim()}
+                      onClick={() => setCueSuggestion(suggestExpressionCues(rawScript))}
+                      data-testid="dubbing-suggest-cues-button"
+                      className="vf-btn h-7 px-2.5 text-2xs shrink-0 disabled:opacity-40"
+                    >
+                      <Sparkles className="w-3 h-3 text-brand" />
+                      <span>Suggest cues</span>
+                    </button>
+                  </div>
+                  {cueSuggestion && (
+                    <CueSuggestionBanner
+                      suggestion={cueSuggestion}
+                      testId="dubbing-cue-suggestion"
+                      onApply={() => {
+                        if (cueSuggestion.changes.length > 0) {
+                          setRawScript(cueSuggestion.suggestedText);
+                        }
+                        if (cueSuggestion.suggestedPreset && !instruct) {
+                          setInstruct(cueSuggestion.suggestedPreset);
+                        }
+                        setCueSuggestion(null);
+                      }}
+                      onDismiss={() => setCueSuggestion(null)}
+                    />
+                  )}
                   <div className="flex flex-wrap items-center justify-between gap-2 text-2xs font-mono text-content-muted">
                     <span>
                       One line per cue: <span className="text-content-secondary">Speaker: text</span>. Optional
@@ -723,6 +798,18 @@ export const DubbingStudio: React.FC<DubbingStudioProps> = ({ voices, onNavigate
                         value={speed}
                         onChange={(e) => setSpeed(Number(e.target.value))}
                         className="w-full h-8 accent-[var(--vf-amber)]"
+                      />
+                    </div>
+                    <div className="col-span-2">
+                      <label htmlFor="dub-delivery" className="vf-label block mb-1">
+                        Delivery style
+                      </label>
+                      <DeliveryStyleSelect
+                        id="dub-delivery"
+                        value={instruct}
+                        onChange={setInstruct}
+                        ariaLabel="Dubbing delivery style"
+                        testId="dubbing-delivery-select"
                       />
                     </div>
                     {!isSimpleMode && (
