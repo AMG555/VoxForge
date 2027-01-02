@@ -674,7 +674,7 @@ pub(crate) fn curated_spec() -> serde_json::Value {
                 },
                 "get": {
                     "tags": ["Model Context Protocol"],
-                    "summary": "Model Context Protocol (MCP) Server-Sent Events (SSE) stream",
+                    "summary": "Model Context Protocol (MCP) HTTP probe (returns 405; use POST /mcp)",
                     "description": "SSE subscription endpoint for real-time MCP agent connectivity.",
                     "security": [{ "BearerAuth": [] }, { "ApiKeyAuth": [] }],
                     "responses": {
@@ -937,7 +937,7 @@ pub(crate) fn curated_spec() -> serde_json::Value {
                     "type": "object",
                     "required": ["type", "title", "status", "detail", "instance"],
                     "properties": {
-                        "type": { "type": "string", "example": "https://voxforge.org/errors/invalid-parameter" },
+                        "type": { "type": "string", "example": "https://www.voxforge.run.place/errors/invalid-parameter" },
                         "title": { "type": "string", "example": "Invalid Speed Parameter" },
                         "status": { "type": "integer", "example": 400 },
                         "detail": { "type": "string", "example": "The 'speed' parameter must be a finite number between 0.25 and 4.0" },

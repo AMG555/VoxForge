@@ -66,7 +66,7 @@ impl VoxForgeError {
 
         ProblemDetails {
             problem_type: format!(
-                "https://voxforge.org/errors/{}",
+                "https://www.voxforge.run.place/errors/{}",
                 title.to_lowercase().replace(' ', "-")
             ),
             title: title.to_string(),

@@ -142,7 +142,7 @@ pub async fn create_checkpoint_handler(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/too-many-chapters".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/too-many-chapters".to_string(),
                 title: "Too Many Chapters".to_string(),
                 status: 400,
                 detail: "Exceeded maximum allowed chapters per job (5,000)".to_string(),
@@ -158,7 +158,7 @@ pub async fn create_checkpoint_handler(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/missing-job-id".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/missing-job-id".to_string(),
                 title: "Missing Job ID".to_string(),
                 status: 400,
                 detail: "The 'job_id' field must not be empty".to_string(),
@@ -170,7 +170,7 @@ pub async fn create_checkpoint_handler(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/missing-job-type".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/missing-job-type".to_string(),
                 title: "Missing Job Type".to_string(),
                 status: 400,
                 detail: "The 'job_type' field must not be empty".to_string(),
@@ -182,7 +182,7 @@ pub async fn create_checkpoint_handler(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/missing-title".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/missing-title".to_string(),
                 title: "Missing Title".to_string(),
                 status: 400,
                 detail: "The 'title' field must not be empty".to_string(),
@@ -199,7 +199,8 @@ pub async fn create_checkpoint_handler(
             return Err((
                 StatusCode::PAYLOAD_TOO_LARGE,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/chapter-too-large".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/chapter-too-large"
+                        .to_string(),
                     title: "Chapter Text Too Large".to_string(),
                     status: 413,
                     detail: format!("Chapter {i} exceeds the 5MB text limit"),
@@ -211,7 +212,8 @@ pub async fn create_checkpoint_handler(
             return Err((
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/missing-chapter-title".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/missing-chapter-title"
+                        .to_string(),
                     title: "Missing Chapter Title".to_string(),
                     status: 400,
                     detail: format!("Chapter {i} has an empty 'title'"),
@@ -223,7 +225,8 @@ pub async fn create_checkpoint_handler(
             return Err((
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/missing-chapter-voice".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/missing-chapter-voice"
+                        .to_string(),
                     title: "Missing Chapter Voice".to_string(),
                     status: 400,
                     detail: format!("Chapter {i} has an empty 'voice_id'"),
@@ -254,7 +257,7 @@ pub async fn create_checkpoint_handler(
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/io-error".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/io-error".to_string(),
                 title: "Failed to Save Checkpoint".to_string(),
                 status: 500,
                 detail: e.to_string(),
@@ -278,7 +281,7 @@ pub async fn resume_job_handler(
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/io-error".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/io-error".to_string(),
                     title: "Failed to Read Checkpoint".to_string(),
                     status: 500,
                     detail: e.to_string(),
@@ -290,7 +293,7 @@ pub async fn resume_job_handler(
             (
                 StatusCode::NOT_FOUND,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/not-found".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/not-found".to_string(),
                     title: "Job Checkpoint Not Found".to_string(),
                     status: 404,
                     detail: format!("No resume manifest found for job ID '{job_id}'"),
@@ -324,7 +327,8 @@ pub async fn complete_chapter_handler(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-output-path".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-output-path"
+                    .to_string(),
                 title: "Invalid Output Path".to_string(),
                 status: 400,
                 detail: "The 'output_path' field must be 1-512 characters".to_string(),
@@ -337,7 +341,7 @@ pub async fn complete_chapter_handler(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-sha256".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-sha256".to_string(),
                 title: "Invalid Chapter Checksum".to_string(),
                 status: 400,
                 detail: "The 'sha256' field must be 1-128 characters".to_string(),
@@ -352,7 +356,7 @@ pub async fn complete_chapter_handler(
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/io-error".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/io-error".to_string(),
                     title: "Failed to Read Checkpoint".to_string(),
                     status: 500,
                     detail: e.to_string(),
@@ -364,7 +368,7 @@ pub async fn complete_chapter_handler(
             (
                 StatusCode::NOT_FOUND,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/not-found".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/not-found".to_string(),
                     title: "Job Checkpoint Not Found".to_string(),
                     status: 404,
                     detail: format!("No resume manifest found for job ID '{job_id}'"),
@@ -377,7 +381,8 @@ pub async fn complete_chapter_handler(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-chapter-index".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-chapter-index"
+                    .to_string(),
                 title: "Invalid Chapter Index".to_string(),
                 status: 400,
                 detail: format!(
@@ -400,7 +405,7 @@ pub async fn complete_chapter_handler(
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/io-error".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/io-error".to_string(),
                 title: "Failed to Save Checkpoint".to_string(),
                 status: 500,
                 detail: e.to_string(),
@@ -421,7 +426,7 @@ pub async fn parse_manuscript_handler(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/empty-payload".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/empty-payload".to_string(),
                 title: "Missing Manuscript Text".to_string(),
                 status: 400,
                 detail: "The 'manuscript_text' field cannot be empty".to_string(),
@@ -434,7 +439,7 @@ pub async fn parse_manuscript_handler(
         return Err((
             StatusCode::PAYLOAD_TOO_LARGE,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/payload-too-large".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/payload-too-large".to_string(),
                 title: "Manuscript Payload Too Large".to_string(),
                 status: 413,
                 detail:
@@ -500,7 +505,7 @@ pub async fn parse_manuscript_handler(
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/io-error".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/io-error".to_string(),
                     title: "Failed to Save Checkpoint".to_string(),
                     status: 500,
                     detail: e.to_string(),

@@ -44,7 +44,7 @@ pub async fn register_worker(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Empty Worker Address".to_string(),
                 status: 400,
                 detail: "The worker 'address' field cannot be empty".to_string(),
@@ -57,7 +57,7 @@ pub async fn register_worker(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Invalid Worker Address".to_string(),
                 status: 400,
                 detail: format!("Worker address is invalid: {e}"),
@@ -70,7 +70,7 @@ pub async fn register_worker(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Invalid Capacity".to_string(),
                 status: 400,
                 detail: "Worker 'capacity' must be at least 1".to_string(),
@@ -101,7 +101,7 @@ pub async fn get_worker(
         None => Err((
             StatusCode::NOT_FOUND,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/worker-not-found".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/worker-not-found".to_string(),
                 title: "Worker Not Found".to_string(),
                 status: 404,
                 detail: format!("Worker '{id}' not found in cluster pool"),
@@ -121,7 +121,7 @@ pub async fn delete_worker(
         None => Err((
             StatusCode::NOT_FOUND,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/worker-not-found".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/worker-not-found".to_string(),
                 title: "Worker Not Found".to_string(),
                 status: 404,
                 detail: format!("Worker '{id}' not found in cluster pool"),
@@ -143,7 +143,7 @@ pub async fn worker_heartbeat(
         Err(VoxForgeError::Storage(_)) => Err((
             StatusCode::NOT_FOUND,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/worker-not-found".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/worker-not-found".to_string(),
                 title: "Worker Not Found".to_string(),
                 status: 404,
                 detail: format!("Worker '{id}' not found in cluster pool"),
@@ -153,7 +153,7 @@ pub async fn worker_heartbeat(
         Err(e) => Err((
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/internal-error".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/internal-error".to_string(),
                 title: "Heartbeat Failed".to_string(),
                 status: 500,
                 detail: e.to_string(),

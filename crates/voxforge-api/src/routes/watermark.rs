@@ -42,7 +42,7 @@ pub async fn embed_watermark_handler(
         return Err((
             StatusCode::PAYLOAD_TOO_LARGE,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/payload-too-large".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/payload-too-large".to_string(),
                 title: "Audio Payload Too Large".to_string(),
                 status: StatusCode::PAYLOAD_TOO_LARGE.as_u16(),
                 detail: format!(
@@ -60,7 +60,8 @@ pub async fn embed_watermark_handler(
             return Err((
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/invalid-payload".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/invalid-payload"
+                        .to_string(),
                     title: "Invalid Base64 Audio".to_string(),
                     status: 400,
                     detail: e,
@@ -75,7 +76,8 @@ pub async fn embed_watermark_handler(
             (
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/wav-decode-failed".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/wav-decode-failed"
+                        .to_string(),
                     title: "WAV Decode Error".to_string(),
                     status: 400,
                     detail: e.to_string(),
@@ -101,7 +103,7 @@ pub async fn embed_watermark_handler(
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/wav-encode-failed".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/wav-encode-failed".to_string(),
                 title: "WAV Encode Error".to_string(),
                 status: 500,
                 detail: e.to_string(),
@@ -129,7 +131,7 @@ pub async fn verify_watermark_handler(
         return Err((
             StatusCode::PAYLOAD_TOO_LARGE,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/payload-too-large".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/payload-too-large".to_string(),
                 title: "Audio Payload Too Large".to_string(),
                 status: StatusCode::PAYLOAD_TOO_LARGE.as_u16(),
                 detail: format!(
@@ -147,7 +149,8 @@ pub async fn verify_watermark_handler(
             return Err((
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/invalid-payload".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/invalid-payload"
+                        .to_string(),
                     title: "Invalid Base64 Audio".to_string(),
                     status: 400,
                     detail: e,
@@ -162,7 +165,8 @@ pub async fn verify_watermark_handler(
             (
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/wav-decode-failed".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/wav-decode-failed"
+                        .to_string(),
                     title: "WAV Decode Error".to_string(),
                     status: 400,
                     detail: e.to_string(),

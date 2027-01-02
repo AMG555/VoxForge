@@ -33,7 +33,7 @@ pub async fn run_ab_test(
 ) -> Result<Json<AbTestResponse>, (StatusCode, Json<ProblemDetails>)> {
     if scenario.text.trim().is_empty() {
         let err = ProblemDetails {
-            problem_type: "https://voxforge.org/errors/empty-scenario-text".to_string(),
+            problem_type: "https://www.voxforge.run.place/errors/empty-scenario-text".to_string(),
             title: "Empty Scenario Text".to_string(),
             status: StatusCode::BAD_REQUEST.as_u16(),
             detail: "A/B test scenario requires non-empty test text".to_string(),
@@ -44,7 +44,7 @@ pub async fn run_ab_test(
 
     if scenario.text.len() > 50_000 {
         let err = ProblemDetails {
-            problem_type: "https://voxforge.org/errors/input-too-large".to_string(),
+            problem_type: "https://www.voxforge.run.place/errors/input-too-large".to_string(),
             title: "Scenario Text Exceeds Limit".to_string(),
             status: StatusCode::BAD_REQUEST.as_u16(),
             detail: "The 'text' parameter cannot exceed 50,000 characters per scenario".to_string(),

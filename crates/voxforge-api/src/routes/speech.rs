@@ -142,7 +142,7 @@ fn validate_speech_request(
 ) -> Result<(), (StatusCode, Json<ProblemDetails>)> {
     if payload.input.trim().is_empty() {
         let err = ProblemDetails {
-            problem_type: "https://voxforge.org/errors/empty-input".to_string(),
+            problem_type: "https://www.voxforge.run.place/errors/empty-input".to_string(),
             title: "Empty Input Text".to_string(),
             status: StatusCode::BAD_REQUEST.as_u16(),
             detail: "The 'input' parameter must contain at least 1 non-whitespace character"
@@ -154,7 +154,7 @@ fn validate_speech_request(
 
     if payload.input.len() > 50_000 {
         let err = ProblemDetails {
-            problem_type: "https://voxforge.org/errors/input-too-large".to_string(),
+            problem_type: "https://www.voxforge.run.place/errors/input-too-large".to_string(),
             title: "Input Text Exceeds Limit".to_string(),
             status: StatusCode::UNPROCESSABLE_ENTITY.as_u16(),
             detail: "The 'input' parameter cannot exceed 50,000 characters per request".to_string(),
@@ -181,7 +181,7 @@ fn validate_speech_request(
             });
         if !has_audible_content {
             let err = ProblemDetails {
-                problem_type: "https://voxforge.org/errors/empty-input".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/empty-input".to_string(),
                 title: "Empty Input Text".to_string(),
                 status: StatusCode::BAD_REQUEST.as_u16(),
                 detail: "The 'input' parameter contains only cue tags with no speakable text or audible cue"
@@ -194,7 +194,7 @@ fn validate_speech_request(
 
     if !payload.speed.is_finite() || !(0.25..=4.0).contains(&payload.speed) {
         let err = ProblemDetails {
-            problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+            problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
             title: "Invalid Speed Parameter".to_string(),
             status: StatusCode::BAD_REQUEST.as_u16(),
             detail: "The 'speed' parameter must be a finite number between 0.25 and 4.0"
@@ -207,7 +207,7 @@ fn validate_speech_request(
     if let Some(p) = payload.pitch {
         if !p.is_finite() || !(-50.0..=50.0).contains(&p) {
             let err = ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Invalid Pitch Parameter".to_string(),
                 status: StatusCode::BAD_REQUEST.as_u16(),
                 detail:
@@ -222,7 +222,7 @@ fn validate_speech_request(
     if let Some(steps) = payload.num_step {
         if !(4..=64).contains(&steps) {
             let err = ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Invalid num_step Parameter".to_string(),
                 status: StatusCode::BAD_REQUEST.as_u16(),
                 detail: "The 'num_step' parameter must be between 4 and 64".to_string(),
@@ -235,7 +235,7 @@ fn validate_speech_request(
     if let Some(prec) = payload.precision {
         if prec != 16 && prec != 24 && prec != 32 {
             let err = ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Invalid precision Parameter".to_string(),
                 status: StatusCode::BAD_REQUEST.as_u16(),
                 detail: "The 'precision' parameter must be 16, 24, or 32".to_string(),
@@ -248,7 +248,7 @@ fn validate_speech_request(
     if let Some(pause_ms) = payload.sentence_pause_ms {
         if pause_ms > 5000 {
             let err = ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Invalid sentence_pause_ms Parameter".to_string(),
                 status: StatusCode::BAD_REQUEST.as_u16(),
                 detail: "The 'sentence_pause_ms' parameter must be between 0 and 5000".to_string(),
@@ -262,7 +262,7 @@ fn validate_speech_request(
         let normalized = profile.trim().to_ascii_lowercase();
         if !normalized.is_empty() && !matches!(normalized.as_str(), "broadcast" | "intimate") {
             let err = ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Invalid mastering_profile Parameter".to_string(),
                 status: StatusCode::BAD_REQUEST.as_u16(),
                 detail: "The 'mastering_profile' parameter must be 'broadcast' or 'intimate'"
@@ -276,7 +276,7 @@ fn validate_speech_request(
     if let Some(ref language) = payload.language {
         if !voxforge_engine::qwen3::is_valid_language_code(language) {
             let err = ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Invalid language Parameter".to_string(),
                 status: StatusCode::BAD_REQUEST.as_u16(),
                 detail: format!(
@@ -292,7 +292,7 @@ fn validate_speech_request(
     if let Some(policy_lang) = payload.policy.as_ref().and_then(|p| p.language.as_ref()) {
         if !voxforge_engine::qwen3::is_valid_language_code(policy_lang) {
             let err = ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Invalid Policy language Parameter".to_string(),
                 status: StatusCode::BAD_REQUEST.as_u16(),
                 detail: format!(
@@ -343,7 +343,7 @@ async fn ensure_engine_runtime_ready(
         let probe = voxforge_engine::kokoro::KokoroTtsEngine::new();
         if !probe.has_live_sidecar().await {
             let err = ProblemDetails {
-                problem_type: "https://voxforge.org/errors/runtime-not-installed".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/runtime-not-installed".to_string(),
                 title: "Kokoro Neural Runtime Not Active".to_string(),
                 status: StatusCode::FAILED_DEPENDENCY.as_u16(),
                 detail: format!(
@@ -393,7 +393,8 @@ async fn resolve_engine_and_voice(
             }
             Err(e) => {
                 let err = ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/no-engine-for-policy".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/no-engine-for-policy"
+                        .to_string(),
                     title: "No Engine Satisfies Policy".to_string(),
                     status: StatusCode::UNPROCESSABLE_ENTITY.as_u16(),
                     detail: e.to_string(),
@@ -428,7 +429,7 @@ async fn resolve_engine_and_voice(
                     || requested.eq_ignore_ascii_case(engine.id());
                 if !wants_engine_default {
                     let err = ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/voice-not-found".to_string(),
+                        problem_type: "https://www.voxforge.run.place/errors/voice-not-found".to_string(),
                         title: "Voice Not Found".to_string(),
                         status: StatusCode::NOT_FOUND.as_u16(),
                         detail: format!(
@@ -444,7 +445,8 @@ async fn resolve_engine_and_voice(
                     (
                         StatusCode::INTERNAL_SERVER_ERROR,
                         Json(ProblemDetails {
-                            problem_type: "https://voxforge.org/errors/engine-error".to_string(),
+                            problem_type: "https://www.voxforge.run.place/errors/engine-error"
+                                .to_string(),
                             title: "Voice Enumeration Failed".to_string(),
                             status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
                             detail: format!(
@@ -468,7 +470,8 @@ async fn resolve_engine_and_voice(
                 Ok((engine, chosen_voice))
             } else {
                 let err = ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/voice-not-found".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/voice-not-found"
+                        .to_string(),
                     title: "Voice or Engine Not Found".to_string(),
                     status: StatusCode::NOT_FOUND.as_u16(),
                     detail: format!(
@@ -603,7 +606,7 @@ async fn encode_chunk_to_response(
             .await
             .map_err(|e| {
                 internal_error(
-                    "https://voxforge.org/errors/encoding-failure",
+                    "https://www.voxforge.run.place/errors/encoding-failure",
                     "Audio Encoding Error",
                     e.to_string(),
                 )
@@ -626,14 +629,14 @@ async fn encode_chunk_to_response(
             .await
             .map_err(|e| {
                 internal_error(
-                    "https://voxforge.org/errors/encoding-failure",
+                    "https://www.voxforge.run.place/errors/encoding-failure",
                     "Audio Encoding Error",
                     e.to_string(),
                 )
             })?
             .map_err(|e| {
                 internal_error(
-                    "https://voxforge.org/errors/encoding-failure",
+                    "https://www.voxforge.run.place/errors/encoding-failure",
                     "Audio Encoding Error",
                     e,
                 )
@@ -645,7 +648,8 @@ async fn encode_chunk_to_response(
         // WAV bytes under the wrong MIME type (which breaks every decoder).
         other => {
             let err = ProblemDetails {
-                problem_type: "https://voxforge.org/errors/format-not-supported".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/format-not-supported"
+                    .to_string(),
                 title: "Output Format Not Supported".to_string(),
                 status: StatusCode::NOT_ACCEPTABLE.as_u16(),
                 detail: format!(
@@ -667,7 +671,7 @@ async fn encode_chunk_to_response(
         .body(Body::from(audio_bytes))
         .map_err(|e| {
             internal_error(
-                "https://voxforge.org/errors/internal",
+                "https://www.voxforge.run.place/errors/internal",
                 "Internal Error",
                 e.to_string(),
             )
@@ -700,7 +704,7 @@ pub async fn synthesize_speech(
         if let Some(worker) = state.worker_pool.select_worker(worker_target).await {
             if let Err(e) = state.worker_pool.acquire_lease(&worker.worker_id).await {
                 let err = ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/worker-busy".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/worker-busy".to_string(),
                     title: "Worker Node Busy".to_string(),
                     status: StatusCode::TOO_MANY_REQUESTS.as_u16(),
                     detail: format!("Worker '{}' at capacity: {}", worker.worker_id, e),
@@ -718,7 +722,7 @@ pub async fn synthesize_speech(
                 Ok(val) => val,
                 Err(e) => {
                     let err = ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/internal".to_string(),
+                        problem_type: "https://www.voxforge.run.place/errors/internal".to_string(),
                         title: "Payload Serialization Error".to_string(),
                         status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
                         detail: e.to_string(),
@@ -750,7 +754,8 @@ pub async fn synthesize_speech(
                         .body(Body::from(audio_bytes))
                         .map_err(|e| {
                             let err = ProblemDetails {
-                                problem_type: "https://voxforge.org/errors/internal".to_string(),
+                                problem_type: "https://www.voxforge.run.place/errors/internal"
+                                    .to_string(),
                                 title: "Response Build Failed".to_string(),
                                 status: 500,
                                 detail: e.to_string(),
@@ -762,8 +767,9 @@ pub async fn synthesize_speech(
                 }
                 Err(e) => {
                     let err = ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/worker-dispatch-failed"
-                            .to_string(),
+                        problem_type:
+                            "https://www.voxforge.run.place/errors/worker-dispatch-failed"
+                                .to_string(),
                         title: "Worker Dispatch Failed".to_string(),
                         status: StatusCode::BAD_GATEWAY.as_u16(),
                         detail: e.to_string(),
@@ -774,7 +780,8 @@ pub async fn synthesize_speech(
             };
         } else if is_explicit_worker {
             let err = ProblemDetails {
-                problem_type: "https://voxforge.org/errors/no-worker-available".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/no-worker-available"
+                    .to_string(),
                 title: "No Worker Available".to_string(),
                 status: StatusCode::NOT_FOUND.as_u16(),
                 detail: format!(
@@ -810,7 +817,8 @@ pub async fn synthesize_speech(
                 )
                 .map_err(|e| {
                     let err = ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/encoding-failure".to_string(),
+                        problem_type: "https://www.voxforge.run.place/errors/encoding-failure"
+                            .to_string(),
                         title: "Encoding Error".to_string(),
                         status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
                         detail: e.to_string(),
@@ -913,7 +921,7 @@ pub async fn synthesize_speech(
                             e.classify_synthesis_error()
                         };
                         let err = ProblemDetails {
-                            problem_type: "https://voxforge.org/errors/synthesis-failure"
+                            problem_type: "https://www.voxforge.run.place/errors/synthesis-failure"
                                 .to_string(),
                             title: "Synthesis Error".to_string(),
                             status: status_code,
@@ -984,7 +992,8 @@ pub async fn synthesize_speech(
                         e.classify_synthesis_error()
                     };
                     let err = ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
+                        problem_type: "https://www.voxforge.run.place/errors/synthesis-failure"
+                            .to_string(),
                         title: "Synthesis Error".to_string(),
                         status: status_code,
                         detail,
@@ -1162,7 +1171,7 @@ fn validate_stream_format(
         other => Err((
             StatusCode::NOT_ACCEPTABLE,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/format-not-supported".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/format-not-supported".to_string(),
                 title: "Output Format Not Supported".to_string(),
                 status: StatusCode::NOT_ACCEPTABLE.as_u16(),
                 detail: format!(
@@ -1192,7 +1201,8 @@ async fn synthesize_cloned_profile_chunks(
             (
                 StatusCode::SERVICE_UNAVAILABLE,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/cloning-failed".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/cloning-failed"
+                        .to_string(),
                     title: "Cloning Engine Unavailable".to_string(),
                     status: StatusCode::SERVICE_UNAVAILABLE.as_u16(),
                     detail: format!(
@@ -1273,9 +1283,9 @@ async fn synthesize_cloned_profile_chunks(
                 let err = ProblemDetails {
                     problem_type: match status {
                         StatusCode::SERVICE_UNAVAILABLE => {
-                            "https://voxforge.org/errors/cloning-failed"
+                            "https://www.voxforge.run.place/errors/cloning-failed"
                         }
-                        _ => "https://voxforge.org/errors/cloned-synthesis-failure",
+                        _ => "https://www.voxforge.run.place/errors/cloned-synthesis-failure",
                     }
                     .to_string(),
                     title: match status {
@@ -1422,7 +1432,8 @@ pub async fn synthesize_speech_stream(
                     e.classify_synthesis_error()
                 };
                 let err = ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/synthesis-failure"
+                        .to_string(),
                     title: "Streaming Synthesis Error".to_string(),
                     status: status_code,
                     detail,
@@ -1454,7 +1465,8 @@ pub async fn synthesize_speech_stream(
             return Err((
                 StatusCode::from_u16(status_code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/synthesis-failure"
+                        .to_string(),
                     title: "Streaming Synthesis Error".to_string(),
                     status: status_code,
                     detail,
@@ -1466,7 +1478,8 @@ pub async fn synthesize_speech_stream(
             return Err((
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/synthesis-failure"
+                        .to_string(),
                     title: "Empty Stream Output".to_string(),
                     status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
                     detail: "Synthesis stream completed with no audio samples".to_string(),
@@ -1542,7 +1555,7 @@ pub async fn synthesize_speech_stream(
         .body(Body::from_stream(stream))
         .map_err(|e| {
             let err = ProblemDetails {
-                problem_type: "https://voxforge.org/errors/internal".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/internal".to_string(),
                 title: "Internal Error".to_string(),
                 status: StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
                 detail: e.to_string(),
@@ -1710,7 +1723,7 @@ pub async fn speech_websocket(
         return (
             StatusCode::FORBIDDEN,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/forbidden-origin".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/forbidden-origin".to_string(),
                 title: "Cross-Origin WebSocket Blocked".to_string(),
                 status: StatusCode::FORBIDDEN.as_u16(),
                 detail: "Cross-origin WebSocket connections are not permitted.".to_string(),
@@ -2022,7 +2035,7 @@ mod tests {
             assert_eq!(status, StatusCode::BAD_REQUEST);
             assert_eq!(
                 body.0.problem_type,
-                "https://voxforge.org/errors/empty-input"
+                "https://www.voxforge.run.place/errors/empty-input"
             );
         }
         for ok_input in [

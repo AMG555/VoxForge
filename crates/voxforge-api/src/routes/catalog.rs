@@ -104,7 +104,7 @@ fn license_acknowledgment_problem(
     (
         StatusCode::CONFLICT,
         Json(ProblemDetails {
-            problem_type: "https://voxforge.org/errors/license-acknowledgment-required".to_string(),
+            problem_type: "https://www.voxforge.run.place/errors/license-acknowledgment-required".to_string(),
             title: "License Acknowledgment Required".to_string(),
             status: 409,
             detail: format!(
@@ -301,7 +301,7 @@ pub async fn get_catalog_model(
         None => Err((
             StatusCode::NOT_FOUND,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/model-not-found".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/model-not-found".to_string(),
                 title: "Model Not Found".to_string(),
                 status: 404,
                 detail: format!("Model '{id}' not found in catalogue"),
@@ -366,7 +366,7 @@ pub async fn install_catalog_model(
         return Err((
             StatusCode::CONFLICT,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/install-in-progress".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/install-in-progress".to_string(),
                 title: "Model Installation Already In Progress".to_string(),
                 status: 409,
                 detail: format!(
@@ -410,7 +410,8 @@ async fn install_and_respond(
             Err((
                 status,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/install-failed".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/install-failed"
+                        .to_string(),
                     title: "Model Installation Failed".to_string(),
                     status: status.as_u16(),
                     detail: e.to_string(),
@@ -450,7 +451,8 @@ pub async fn uninstall_catalog_model(
             Err((
                 status,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/uninstall-failed".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/uninstall-failed"
+                        .to_string(),
                     title: "Model Uninstallation Failed".to_string(),
                     status: status.as_u16(),
                     detail: e.to_string(),
@@ -480,7 +482,8 @@ pub async fn get_catalog_install(
         None => Err((
             StatusCode::NOT_FOUND,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/install-not-tracked".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/install-not-tracked"
+                    .to_string(),
                 title: "Install Not Tracked".to_string(),
                 status: 404,
                 detail: format!("No install progress is being tracked for model '{id}'"),

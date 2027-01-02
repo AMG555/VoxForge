@@ -19,17 +19,17 @@ fn voice_ci_error(err: VoiceCiError, instance: &str) -> (StatusCode, Json<Proble
     let (status, problem_type, title) = match &err {
         VoiceCiError::EngineNotFound { .. } => (
             StatusCode::NOT_FOUND,
-            "https://voxforge.org/errors/engine-not-found",
+            "https://www.voxforge.run.place/errors/engine-not-found",
             "Engine Not Found",
         ),
         VoiceCiError::ProfileNotFound { .. } => (
             StatusCode::NOT_FOUND,
-            "https://voxforge.org/errors/profile-not-found",
+            "https://www.voxforge.run.place/errors/profile-not-found",
             "Profile Not Found",
         ),
         VoiceCiError::ReferencedEngineMissing { .. } => (
             StatusCode::UNPROCESSABLE_ENTITY,
-            "https://voxforge.org/errors/engine-not-found",
+            "https://www.voxforge.run.place/errors/engine-not-found",
             "Engine Not Registered",
         ),
     };

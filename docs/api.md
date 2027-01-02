@@ -454,7 +454,7 @@ All non-2xx responses conform to RFC 7807 Problem Details:
 
 ```json
 {
-  "type": "https://voxforge.org/errors/input-too-large",
+  "type": "https://www.voxforge.run.place/errors/input-too-large",
   "title": "Input Text Exceeds Limit",
   "status": 422,
   "detail": "The 'input' parameter cannot exceed 50,000 characters per request",
@@ -809,7 +809,7 @@ Returns all stored persistent voice profiles, including built-in defaults.
 
 ### `POST /v1/voices/clone`
 
-Clones a voice from a reference audio clip (3–10 seconds of 16kHz audio recommended). Requires a ready, cloning-capable neural sidecar, or explicit `"allow_tone_match": true` opt-in for non-neural Edge-TTS + DSP Tone Match; otherwise returns `503` with `https://voxforge.org/errors/cloning-failed`.
+Clones a voice from a reference audio clip (3–10 seconds of 16kHz audio recommended). Requires a ready, cloning-capable neural sidecar, or explicit `"allow_tone_match": true` opt-in for non-neural Edge-TTS + DSP Tone Match; otherwise returns `503` with `https://www.voxforge.run.place/errors/cloning-failed`.
 
 #### Request Body
 ```json
@@ -1160,7 +1160,7 @@ Downloads, verifies, and installs model weights. Validates that host memory and 
 
 #### Query Parameters
 - `background`: Boolean (`true` / `false`). When true, detaches the download and returns `202 Accepted` with install progress.
-- `acknowledge_license`: Boolean (`true` / `false`), alias `acknowledgeLicense`. Required before installing any model whose `license_risk` is `restricted` or `unknown`. Without it, the endpoint returns `409 Conflict` ProblemDetails with `type: "https://voxforge.org/errors/license-acknowledgment-required"` before any download or background job starts.
+- `acknowledge_license`: Boolean (`true` / `false`), alias `acknowledgeLicense`. Required before installing any model whose `license_risk` is `restricted` or `unknown`. Without it, the endpoint returns `409 Conflict` ProblemDetails with `type: "https://www.voxforge.run.place/errors/license-acknowledgment-required"` before any download or background job starts.
 
 #### Response (`200 OK`)
 Returns the updated `CatalogItem` with `status: "installed"`, `local_path`, and `license_risk`.

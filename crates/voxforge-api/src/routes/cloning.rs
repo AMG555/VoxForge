@@ -52,7 +52,7 @@ pub async fn get_profile(
         None => Err((
             StatusCode::NOT_FOUND,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/profile-not-found".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/profile-not-found".to_string(),
                 title: "Voice Profile Not Found".to_string(),
                 status: 404,
                 detail: format!("Voice profile '{id}' not found"),
@@ -71,7 +71,7 @@ pub async fn clone_voice(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Invalid Voice Name".to_string(),
                 status: 400,
                 detail: "The 'name' field cannot be empty".to_string(),
@@ -84,7 +84,7 @@ pub async fn clone_voice(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Voice Name Too Long".to_string(),
                 status: 400,
                 detail: "The 'name' field cannot exceed 128 characters".to_string(),
@@ -98,7 +98,7 @@ pub async fn clone_voice(
             return Err((
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/empty-payload".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/empty-payload".to_string(),
                     title: "Empty Reference Audio".to_string(),
                     status: 400,
                     detail: "'reference_audio_base64' was provided but is empty".to_string(),
@@ -110,7 +110,8 @@ pub async fn clone_voice(
             return Err((
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/payload-too-large".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/payload-too-large"
+                        .to_string(),
                     title: "Audio Payload Too Large".to_string(),
                     status: 400,
                     detail: "Reference audio payload exceeds maximum permitted size (35MB)"
@@ -162,7 +163,7 @@ pub async fn clone_voice(
             return Err((
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/invalid-path".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/invalid-path".to_string(),
                     title: "Invalid Reference Audio Path".to_string(),
                     status: 400,
                     detail: "Path traversal, UNC network paths, system directories, and non-audio extensions are strictly prohibited".to_string(),
@@ -178,7 +179,7 @@ pub async fn clone_voice(
             (
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/invalid-path".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/invalid-path".to_string(),
                     title: "Reference Audio Not Found".to_string(),
                     status: 400,
                     detail: format!("Reference audio path '{trimmed}' could not be resolved: {e}"),
@@ -202,7 +203,7 @@ pub async fn clone_voice(
             return Err((
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/invalid-path".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/invalid-path".to_string(),
                     title: "Invalid Reference Audio Path".to_string(),
                     status: 400,
                     detail: "Resolved path points at a system directory, a directory, or a non-audio file".to_string(),
@@ -220,7 +221,7 @@ pub async fn clone_voice(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/missing-audio".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/missing-audio".to_string(),
                 title: "Missing Reference Audio".to_string(),
                 status: 400,
                 detail: "Either 'reference_audio_base64', 'reference_audio_path', or 'reference_audio_url' is required"
@@ -238,7 +239,7 @@ pub async fn clone_voice(
                     (
                         status,
                         Json(ProblemDetails {
-                            problem_type: "https://voxforge.org/errors/url-fetch-failed"
+                            problem_type: "https://www.voxforge.run.place/errors/url-fetch-failed"
                                 .to_string(),
                             title: "Remote Audio Fetch Failed".to_string(),
                             status: status.as_u16(),
@@ -266,7 +267,8 @@ pub async fn clone_voice(
                 (
                     StatusCode::BAD_REQUEST,
                     Json(ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/invalid-path".to_string(),
+                        problem_type: "https://www.voxforge.run.place/errors/invalid-path"
+                            .to_string(),
                         title: "Reference Audio Unreadable".to_string(),
                         status: 400,
                         detail: format!(
@@ -281,7 +283,8 @@ pub async fn clone_voice(
                 (
                     StatusCode::BAD_REQUEST,
                     Json(ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/invalid-path".to_string(),
+                        problem_type: "https://www.voxforge.run.place/errors/invalid-path"
+                            .to_string(),
                         title: "Reference Audio Unreadable".to_string(),
                         status: 400,
                         detail: format!(
@@ -296,7 +299,7 @@ pub async fn clone_voice(
                 return Err((
                     StatusCode::BAD_REQUEST,
                     Json(ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/payload-too-large".to_string(),
+                        problem_type: "https://www.voxforge.run.place/errors/payload-too-large".to_string(),
                         title: "Audio Payload Too Large".to_string(),
                         status: 400,
                         detail: format!(
@@ -317,7 +320,8 @@ pub async fn clone_voice(
                     (
                         StatusCode::BAD_REQUEST,
                         Json(ProblemDetails {
-                            problem_type: "https://voxforge.org/errors/invalid-path".to_string(),
+                            problem_type: "https://www.voxforge.run.place/errors/invalid-path"
+                                .to_string(),
                             title: "Reference Audio Unreadable".to_string(),
                             status: 400,
                             detail: format!(
@@ -332,7 +336,8 @@ pub async fn clone_voice(
                 return Err((
                     StatusCode::BAD_REQUEST,
                     Json(ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/payload-too-large".to_string(),
+                        problem_type: "https://www.voxforge.run.place/errors/payload-too-large"
+                            .to_string(),
                         title: "Audio Payload Too Large".to_string(),
                         status: 400,
                         detail: "Reference audio file exceeds the 25MB limit".to_string(),
@@ -353,7 +358,8 @@ pub async fn clone_voice(
             (
                 StatusCode::NOT_FOUND,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/engine-not-found".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/engine-not-found"
+                        .to_string(),
                     title: "Engine Not Found".to_string(),
                     status: 404,
                     detail: format!("Engine '{}' not found in registry", body.engine_id),
@@ -366,7 +372,8 @@ pub async fn clone_voice(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/cloning-unsupported".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/cloning-unsupported"
+                    .to_string(),
                 title: "Cloning Unsupported".to_string(),
                 status: 400,
                 detail: format!(
@@ -383,7 +390,7 @@ pub async fn clone_voice(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Invalid Language Code".to_string(),
                 status: StatusCode::BAD_REQUEST.as_u16(),
                 detail: format!(
@@ -482,7 +489,7 @@ pub async fn clone_voice(
         (
             status,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/cloning-failed".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/cloning-failed".to_string(),
                 title: match status {
                     StatusCode::UNPROCESSABLE_ENTITY => "Voice Cloning Rejected",
                     StatusCode::SERVICE_UNAVAILABLE => "Neural Sidecar Unavailable",
@@ -520,7 +527,7 @@ pub async fn refine_voice_profile(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/empty-payload".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/empty-payload".to_string(),
                 title: "Missing Audio Payload".to_string(),
                 status: 400,
                 detail: "The 'audio_base64' field must not be empty".to_string(),
@@ -533,7 +540,7 @@ pub async fn refine_voice_profile(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/payload-too-large".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/payload-too-large".to_string(),
                 title: "Audio Payload Too Large".to_string(),
                 status: 400,
                 detail: "Refinement audio payload exceeds maximum permitted size (35MB)"
@@ -547,7 +554,7 @@ pub async fn refine_voice_profile(
         (
             StatusCode::NOT_FOUND,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/profile-not-found".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/profile-not-found".to_string(),
                 title: "Voice Profile Not Found".to_string(),
                 status: 404,
                 detail: format!("Voice profile '{id}' not found"),
@@ -564,7 +571,8 @@ pub async fn refine_voice_profile(
             (
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/engine-not-found".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/engine-not-found"
+                        .to_string(),
                     title: "Engine Not Found".to_string(),
                     status: 400,
                     detail: format!("Engine '{}' not registered", profile.engine_id),
@@ -591,7 +599,8 @@ pub async fn refine_voice_profile(
             (
                 status,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/refinement-failed".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/refinement-failed"
+                        .to_string(),
                     title: match status {
                         StatusCode::UNPROCESSABLE_ENTITY => "Voice Refinement Rejected",
                         StatusCode::SERVICE_UNAVAILABLE => "Neural Sidecar Unavailable",
@@ -655,7 +664,7 @@ pub async fn delete_profile(
         None => Err((
             StatusCode::NOT_FOUND,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/profile-not-found".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/profile-not-found".to_string(),
                 title: "Voice Profile Not Found".to_string(),
                 status: 404,
                 detail: format!("Voice profile '{id}' not found"),
@@ -1399,7 +1408,8 @@ pub async fn fetch_reference_url(
             (
                 status,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/url-fetch-failed".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/url-fetch-failed"
+                        .to_string(),
                     title: "Remote Audio Fetch Failed".to_string(),
                     status: status.as_u16(),
                     detail,
@@ -1418,7 +1428,7 @@ pub async fn assess_reference_audio(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/empty-payload".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/empty-payload".to_string(),
                 title: "Missing Audio Payload".to_string(),
                 status: 400,
                 detail: "The 'audio_base64' field must not be empty".to_string(),
@@ -1431,7 +1441,7 @@ pub async fn assess_reference_audio(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/payload-too-large".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/payload-too-large".to_string(),
                 title: "Audio Payload Too Large".to_string(),
                 status: 400,
                 detail: "Reference audio payload exceeds maximum permitted size (35MB)".to_string(),
@@ -1445,7 +1455,7 @@ pub async fn assess_reference_audio(
             (
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/invalid-audio".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/invalid-audio".to_string(),
                     title: "Invalid Audio Input".to_string(),
                     status: 400,
                     detail,
@@ -1640,7 +1650,7 @@ pub async fn clean_reference_audio(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/empty-payload".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/empty-payload".to_string(),
                 title: "Missing Audio Payload".to_string(),
                 status: 400,
                 detail: "The 'audio_base64' field must not be empty".to_string(),
@@ -1652,7 +1662,7 @@ pub async fn clean_reference_audio(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/payload-too-large".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/payload-too-large".to_string(),
                 title: "Audio Payload Too Large".to_string(),
                 status: 400,
                 detail: "Reference audio payload exceeds maximum permitted size (35MB)".to_string(),
@@ -1666,7 +1676,7 @@ pub async fn clean_reference_audio(
             (
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/invalid-audio".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/invalid-audio".to_string(),
                     title: "Invalid Audio Input".to_string(),
                     status: 400,
                     detail,
@@ -1679,7 +1689,7 @@ pub async fn clean_reference_audio(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-audio".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-audio".to_string(),
                 title: "Invalid Audio Input".to_string(),
                 status: 400,
                 detail: "Audio sample rate cannot be zero".to_string(),
@@ -1693,7 +1703,7 @@ pub async fn clean_reference_audio(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/silent-audio".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/silent-audio".to_string(),
                 title: "Silent Reference Clip".to_string(),
                 status: 400,
                 detail: "The clip is silent or muted — there is no speech to clean.".to_string(),
@@ -1707,7 +1717,7 @@ pub async fn clean_reference_audio(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Invalid High-Pass Cutoff".to_string(),
                 status: 400,
                 detail: "'high_pass_hz' must be between 0 and 200 Hz".to_string(),
@@ -1720,7 +1730,7 @@ pub async fn clean_reference_audio(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Invalid Trim Threshold".to_string(),
                 status: 400,
                 detail: "'trim_threshold_dbfs' must be between -70 and -20 dBFS".to_string(),
@@ -1734,7 +1744,7 @@ pub async fn clean_reference_audio(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Invalid Target Peak".to_string(),
                 status: 400,
                 detail: "'target_peak_dbfs' must be between -12.0 and -0.1 dBFS".to_string(),
@@ -1791,7 +1801,8 @@ pub async fn clean_reference_audio(
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/encoding-failure".to_string(),
+                        problem_type: "https://www.voxforge.run.place/errors/encoding-failure"
+                            .to_string(),
                         title: "Audio Encoding Error".to_string(),
                         status: 500,
                         detail: e.to_string(),
@@ -1886,7 +1897,7 @@ pub async fn verify_voice(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/missing-audio".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/missing-audio".to_string(),
                 title: "Missing Test Audio".to_string(),
                 status: 400,
                 detail: "'test_audio_base64' is required for voice verification".to_string(),
@@ -1900,7 +1911,7 @@ pub async fn verify_voice(
             (
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/invalid-audio".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/invalid-audio".to_string(),
                     title: "Invalid Test Audio".to_string(),
                     status: 400,
                     detail,
@@ -1936,7 +1947,8 @@ pub async fn verify_voice(
             return Err((
                 StatusCode::NOT_FOUND,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/profile-not-found".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/profile-not-found"
+                        .to_string(),
                     title: "Voice Profile Not Found".to_string(),
                     status: 404,
                     detail: format!("Voice profile '{profile_id}' not found"),
@@ -1976,7 +1988,7 @@ pub async fn verify_voice(
             return Err((
                 StatusCode::UNPROCESSABLE_ENTITY,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/profile-has-no-embedding".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/profile-has-no-embedding".to_string(),
                     title: "Profile Has No Speaker Embedding".to_string(),
                     status: 422,
                     detail: format!(
@@ -2012,7 +2024,7 @@ pub async fn verify_voice(
             (
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/invalid-audio".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/invalid-audio".to_string(),
                     title: "Invalid Reference Audio".to_string(),
                     status: 400,
                     detail,
@@ -2033,7 +2045,7 @@ pub async fn verify_voice(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/missing-reference".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/missing-reference".to_string(),
                 title: "Missing Reference Audio or Profile".to_string(),
                 status: 400,
                 detail: "Provide either 'reference_audio_base64' or 'voice_profile_id'".to_string(),
@@ -2141,7 +2153,7 @@ pub async fn export_profile_as_bundle(
         (
             StatusCode::NOT_FOUND,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/profile-not-found".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/profile-not-found".to_string(),
                 title: "Voice Profile Not Found".to_string(),
                 status: 404,
                 detail: format!("Voice profile '{id}' not found"),
@@ -2156,7 +2168,8 @@ pub async fn export_profile_as_bundle(
         (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/persona-export-failed".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/persona-export-failed"
+                    .to_string(),
                 title: "Persona Export Failed".to_string(),
                 status: 422,
                 detail: format!("Cannot export profile '{id}' as a portable bundle: {e}"),
@@ -2205,7 +2218,8 @@ pub async fn compare_profiles(
             (
                 StatusCode::NOT_FOUND,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/profile-not-found".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/profile-not-found"
+                        .to_string(),
                     title: "Profile A Not Found".to_string(),
                     status: 404,
                     detail: format!("Voice profile '{}' not found", body.profile_id_a),
@@ -2222,7 +2236,8 @@ pub async fn compare_profiles(
             (
                 StatusCode::NOT_FOUND,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/profile-not-found".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/profile-not-found"
+                        .to_string(),
                     title: "Profile B Not Found".to_string(),
                     status: 404,
                     detail: format!("Voice profile '{}' not found", body.profile_id_b),
@@ -2238,7 +2253,7 @@ pub async fn compare_profiles(
         return Err((
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/missing-embedding".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/missing-embedding".to_string(),
                 title: "Missing Speaker Embedding".to_string(),
                 status: 422,
                 detail: "One or both profiles lack an acoustic feature vector".to_string(),
@@ -2342,7 +2357,7 @@ pub async fn blend_profiles(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Missing Voice Name".to_string(),
                 status: 400,
                 detail: "The 'name' field cannot be empty".to_string(),
@@ -2355,7 +2370,7 @@ pub async fn blend_profiles(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Voice Name Too Long".to_string(),
                 status: 400,
                 detail: "The 'name' field cannot exceed 128 characters".to_string(),
@@ -2379,7 +2394,8 @@ pub async fn blend_profiles(
             (
                 StatusCode::NOT_FOUND,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/profile-not-found".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/profile-not-found"
+                        .to_string(),
                     title: "Profile A Not Found".to_string(),
                     status: 404,
                     detail: format!("Voice profile '{}' not found", body.profile_id_a),
@@ -2396,7 +2412,8 @@ pub async fn blend_profiles(
             (
                 StatusCode::NOT_FOUND,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/profile-not-found".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/profile-not-found"
+                        .to_string(),
                     title: "Profile B Not Found".to_string(),
                     status: 404,
                     detail: format!("Voice profile '{}' not found", body.profile_id_b),
@@ -2412,7 +2429,7 @@ pub async fn blend_profiles(
         return Err((
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/missing-embedding".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/missing-embedding".to_string(),
                 title: "Incompatible Speaker Embeddings".to_string(),
                 status: 422,
                 detail:
@@ -2567,7 +2584,7 @@ pub async fn check_audio_signal(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/empty-payload".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/empty-payload".to_string(),
                 title: "Missing Audio Payload".to_string(),
                 status: 400,
                 detail: "The 'audio_base64' field must not be empty".to_string(),
@@ -2580,7 +2597,7 @@ pub async fn check_audio_signal(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/payload-too-large".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/payload-too-large".to_string(),
                 title: "Audio Payload Too Large".to_string(),
                 status: 400,
                 detail: "Audio payload exceeds maximum permitted size (35MB)".to_string(),
@@ -2594,7 +2611,7 @@ pub async fn check_audio_signal(
             (
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/invalid-audio".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/invalid-audio".to_string(),
                     title: "Invalid Audio Input".to_string(),
                     status: 400,
                     detail,

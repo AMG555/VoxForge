@@ -1139,7 +1139,7 @@ fn validate_install_paths(
 ) -> Result<(), (String, String, String)> {
     if runtime_dir_has_traversal(runtime_dir) {
         return Err((
-            "https://voxforge.org/errors/invalid-runtime-dir".to_string(),
+            "https://www.voxforge.run.place/errors/invalid-runtime-dir".to_string(),
             "Invalid Runtime Directory".to_string(),
             "The runtime directory must not contain '..' segments.".to_string(),
         ));
@@ -1147,7 +1147,7 @@ fn validate_install_paths(
     if let Some(py) = custom_python {
         if runtime_dir_has_traversal(py) || !looks_like_python_interpreter(Path::new(py)) {
             return Err((
-                "https://voxforge.org/errors/invalid-python-path".to_string(),
+                "https://www.voxforge.run.place/errors/invalid-python-path".to_string(),
                 "Invalid Python Interpreter".to_string(),
                 format!(
                     "'{py}' does not look like a Python interpreter \
@@ -1293,8 +1293,9 @@ pub async fn save_setup_config_handler(
                 (
                     StatusCode::BAD_REQUEST,
                     Json(ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/invalid-runtime-profile"
-                            .to_string(),
+                        problem_type:
+                            "https://www.voxforge.run.place/errors/invalid-runtime-profile"
+                                .to_string(),
                         title: "Invalid Runtime Profile".to_string(),
                         status: 400,
                         detail,
@@ -1316,7 +1317,8 @@ pub async fn save_setup_config_handler(
                 return Err((
                     StatusCode::BAD_REQUEST,
                     Json(ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/invalid-runtime-dir".to_string(),
+                        problem_type: "https://www.voxforge.run.place/errors/invalid-runtime-dir"
+                            .to_string(),
                         title: "Invalid Runtime Directory".to_string(),
                         status: 400,
                         detail: "The runtime directory must not contain '..' segments.".to_string(),
@@ -1340,7 +1342,8 @@ pub async fn save_setup_config_handler(
                 return Err((
                     StatusCode::BAD_REQUEST,
                     Json(ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/invalid-python-path".to_string(),
+                        problem_type: "https://www.voxforge.run.place/errors/invalid-python-path"
+                            .to_string(),
                         title: "Invalid Python Interpreter".to_string(),
                         status: 400,
                         detail: format!(
@@ -1370,7 +1373,8 @@ pub async fn save_setup_config_handler(
                 return Err((
                     StatusCode::BAD_REQUEST,
                     Json(ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/invalid-url".to_string(),
+                        problem_type: "https://www.voxforge.run.place/errors/invalid-url"
+                            .to_string(),
                         title: "Invalid Remote Server URL".to_string(),
                         status: 400,
                         detail: "Enter a valid http:// or https:// VoxForge server URL."
@@ -1395,7 +1399,8 @@ pub async fn save_setup_config_handler(
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/config-save-failed".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/config-save-failed"
+                    .to_string(),
                 title: "Failed Saving Config".to_string(),
                 status: 500,
                 detail,
@@ -1488,7 +1493,7 @@ pub async fn test_remote_handler(
         (
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-url".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-url".to_string(),
                 title: "Invalid Remote Server URL".to_string(),
                 status: 400,
                 detail: "Enter a valid http:// or https:// VoxForge server URL.".to_string(),
@@ -1501,7 +1506,7 @@ pub async fn test_remote_handler(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-url".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-url".to_string(),
                 title: "Unsupported URL Scheme".to_string(),
                 status: 400,
                 detail: "Only http:// and https:// URLs are supported.".to_string(),
@@ -1520,7 +1525,8 @@ pub async fn test_remote_handler(
             return Err((
                 StatusCode::FORBIDDEN,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/blocked-target".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/blocked-target"
+                        .to_string(),
                     title: "Blocked Remote Target".to_string(),
                     status: 403,
                     detail,
@@ -1551,7 +1557,7 @@ pub async fn test_remote_handler(
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/http-client".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/http-client".to_string(),
                     title: "HTTP Client Error".to_string(),
                     status: 500,
                     detail: e.to_string(),
@@ -2156,7 +2162,8 @@ pub async fn start_setup_install_handler(
         (
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-runtime-profile".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-runtime-profile"
+                    .to_string(),
                 title: "Invalid Runtime Profile".to_string(),
                 status: 400,
                 detail,
@@ -2211,7 +2218,8 @@ pub async fn start_setup_install_handler(
             return Err((
                 StatusCode::CONFLICT,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/install-in-progress".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/install-in-progress"
+                        .to_string(),
                     title: "Runtime Install Already Running".to_string(),
                     status: 409,
                     detail: "Wait for or cancel the active runtime setup job first.".to_string(),
