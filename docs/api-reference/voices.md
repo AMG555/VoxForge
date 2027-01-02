@@ -22,6 +22,7 @@
 | `DELETE` | `/v1/voices/profiles/{id}` | Delete a cloned profile by ID. |
 | `POST` | `/v1/voices/profiles/{id}/refine` | Refine a profile with an additional sample. |
 | `GET` | `/v1/voices/profiles/{id}/export` | Export a cloned profile as a `.voxpersona` bundle. |
+| `POST` | `/v1/voices/profiles/{id}/voxpack` | Bake and export a portable `.voxpack` (Pocket TTS Multilingual state + manifest). Requires the pinned model and neural sidecar; CPU-verified only. |
 | `POST` | `/v1/voices/profiles/compare` | Compare two voice profiles. |
 | `POST` | `/v1/voices/profiles/blend` | Blend multiple voice profiles. |
 

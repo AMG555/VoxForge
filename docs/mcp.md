@@ -49,9 +49,9 @@ VoxForge supports two distinct MCP communication transports:
 
 ---
 
-## 2. Complete MCP Tool Registry (34 Tools)
+## 2. Complete MCP Tool Registry (35 Tools)
 
-VoxForge exposes 34 tools covering the full spectrum of speech engineering:
+VoxForge exposes 35 tools covering the full spectrum of speech engineering:
 
 ### 1. `synthesize_speech`
 Synthesizes speech using local TTS engines (Edge-TTS cloud relay, Kokoro, Piper, VoxForge Studio Engine, Pocket TTS, optional VoxCPM2 sidecar), upstream routers, or cloned voices. Cloning requires a ready cloning-capable neural sidecar or explicit `allow_tone_match: true` opt-in.
@@ -286,6 +286,14 @@ Manages portable voice identities and engine mappings. Mirrors `/v1/voice-identi
 Lists registered speech-recognition engines with metadata. Mirrors `GET /v1/asr/engines`.
 - **Inputs:** None.
 - **Output:** `{count, engines}`.
+
+### 35. `bake_voice_pack`
+Bakes a portable `.voxpack` (manifest + Pocket TTS Multilingual streaming state) from a stored voice profile. Requires the pinned `pocket-tts-multilingual` model and a neural sidecar running `pocket-tts==4.0.1`. Mirrors `POST /v1/voices/profiles/{id}/voxpack`.
+- **Inputs:**
+  - `profile_id` (*string, required*): ID of the stored profile to bake.
+  - `output_file` (*string, optional*): Local path to write the `.voxpack` archive. When omitted the archive is returned Base64-encoded inline.
+- **Output:** Status, pack SHA-256/size, reference/state hashes, tensor count (18), sequence length, manifest object, and either `output_file` or inline `pack_base64`.
+- **Limits:** One bake gives a state reusable on CPU without re-encoding the reference. Pocket clone quality only (not OmniVoice parity); Malayalam is weaker; GPU baking and cross-host reuse are unverified until measured.
 
 ---
 

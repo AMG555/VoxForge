@@ -309,7 +309,7 @@ jobs:
           Depends: libwebkit2gtk-4.1-0, libayatana-appindicator3-1 | libappindicator3-1, librsvg2-2, libgtk-3-0
           Maintainer: VoxForge Core Contributors <https://github.com/AMG555/VoxForge>
           Homepage: https://www.voxforge.run.place/
-          Description: Lightweight local AI voice studio, TTS server, and 34-tool MCP server
+          Description: Lightweight local AI voice studio, TTS server, and 35-tool MCP server
           EOF
           chmod 0755 "$DEB_ROOT/DEBIAN"
           chmod 0644 "$DEB_ROOT/DEBIAN/control"

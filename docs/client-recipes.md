@@ -208,7 +208,7 @@ require acknowledging the cloud-relay disclosure first. The Timeline
 
 ## MCP (for agents)
 
-The same server exposes the 34-tool MCP surface. stdio for a local agent:
+The same server exposes the 35-tool MCP surface. stdio for a local agent:
 
 ```json
 {
