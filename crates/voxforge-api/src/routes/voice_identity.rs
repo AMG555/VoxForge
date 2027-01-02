@@ -43,7 +43,8 @@ pub async fn get_identity(
         None => Err((
             StatusCode::NOT_FOUND,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/identity-not-found".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/identity-not-found"
+                    .to_string(),
                 title: "Voice Identity Not Found".to_string(),
                 status: 404,
                 detail: format!("Voice identity '{id}' not found"),
@@ -62,7 +63,7 @@ pub async fn register_identity(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Empty Identity ID".to_string(),
                 status: 400,
                 detail: "The 'id' field cannot be empty".to_string(),
@@ -75,7 +76,7 @@ pub async fn register_identity(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Empty Display Name".to_string(),
                 status: 400,
                 detail: "The 'display_name' field cannot be empty".to_string(),
@@ -106,7 +107,8 @@ pub async fn delete_identity(
         None => Err((
             StatusCode::NOT_FOUND,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/identity-not-found".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/identity-not-found"
+                    .to_string(),
                 title: "Voice Identity Not Found".to_string(),
                 status: 404,
                 detail: format!("Voice identity '{id}' not found"),

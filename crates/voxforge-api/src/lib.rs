@@ -719,7 +719,7 @@ mod tests {
         let problem: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(
             problem["type"],
-            "https://voxforge.org/errors/pipeline-validation-error"
+            "https://www.voxforge.run.place/errors/pipeline-validation-error"
         );
     }
 
@@ -1850,7 +1850,7 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(
             json["type"].as_str().unwrap_or("<none>"),
-            "https://voxforge.org/errors/transcription-failed"
+            "https://www.voxforge.run.place/errors/transcription-failed"
         );
     }
 
@@ -2024,7 +2024,7 @@ mod tests {
             let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(
                 problem["type"],
-                "https://voxforge.org/errors/license-acknowledgment-required"
+                "https://www.voxforge.run.place/errors/license-acknowledgment-required"
             );
             assert!(problem["detail"]
                 .as_str()
@@ -2910,7 +2910,10 @@ mod tests {
         assert_eq!(bad_res.status(), StatusCode::BAD_REQUEST);
         let bad_body = bad_res.into_body().collect().await.unwrap().to_bytes();
         let bad_json: serde_json::Value = serde_json::from_slice(&bad_body).unwrap();
-        assert_eq!(bad_json["type"], "https://voxforge.org/errors/empty-script");
+        assert_eq!(
+            bad_json["type"],
+            "https://www.voxforge.run.place/errors/empty-script"
+        );
     }
 
     /// Integration test: POST /v1/voices/assess payload size guard.

@@ -1390,7 +1390,8 @@ pub async fn apply_update_handler(
             (
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/malformed-body".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/malformed-body"
+                        .to_string(),
                     title: "Malformed Request Body".to_string(),
                     status: 400,
                     detail: format!("Request body is not valid JSON: {e}"),
@@ -1406,7 +1407,7 @@ pub async fn apply_update_handler(
             (
                 status,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/update-failed".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/update-failed".to_string(),
                     title: "Self-Update Failed".to_string(),
                     status: status.as_u16(),
                     detail,
@@ -1447,7 +1448,7 @@ pub async fn restart_server_handler() -> Result<Json<Value>, (StatusCode, Json<P
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/restart-failed".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/restart-failed".to_string(),
                 title: "Restart Failed".to_string(),
                 status: 500,
                 detail: format!("Cannot resolve current executable: {e}"),
@@ -1461,7 +1462,8 @@ pub async fn restart_server_handler() -> Result<Json<Value>, (StatusCode, Json<P
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/restart-unsupported".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/restart-unsupported"
+                    .to_string(),
                 title: "Restart Skipped in Cargo Dev Mode".to_string(),
                 status: 400,
                 detail: "Self-restart is disabled while running inside a Cargo build directory."
@@ -1482,7 +1484,7 @@ pub async fn restart_server_handler() -> Result<Json<Value>, (StatusCode, Json<P
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/restart-failed".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/restart-failed".to_string(),
                 title: "Restart Failed".to_string(),
                 status: 500,
                 detail: e,

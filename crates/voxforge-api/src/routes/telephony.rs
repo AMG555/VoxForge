@@ -68,7 +68,7 @@ pub async fn twilio_media_stream_handler() -> (StatusCode, Json<ProblemDetails>)
     (
         StatusCode::NOT_IMPLEMENTED,
         Json(ProblemDetails {
-            problem_type: "https://voxforge.org/errors/not-implemented".to_string(),
+            problem_type: "https://www.voxforge.run.place/errors/not-implemented".to_string(),
             title: "Twilio Media Streams Not Implemented".to_string(),
             status: StatusCode::NOT_IMPLEMENTED.as_u16(),
             detail: "The Twilio Media Streams gateway does not yet route caller audio through \

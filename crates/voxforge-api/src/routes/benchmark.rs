@@ -22,7 +22,7 @@ use crate::state::AppState;
 /// endpoint previously returned a bare status with no body a client could read).
 fn problem(status: StatusCode, title: &str, detail: String) -> Response {
     let body = ProblemDetails {
-        problem_type: format!("https://voxforge.org/errors/{}", slugify(title)),
+        problem_type: format!("https://www.voxforge.run.place/errors/{}", slugify(title)),
         title: title.to_string(),
         status: status.as_u16(),
         detail,

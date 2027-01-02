@@ -9,10 +9,16 @@ use voxforge_core::error::ProblemDetails;
 
 static FILLER_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\b(um|uh|er|ah|like|you know|sort of|kind of|i mean|basically|actually)\b[,.]?",
+        r"(?i)(?:,\s*)?\b(um|uh|er|ah|like|you know|sort of|kind of|i mean|basically|actually)\b[,.]?",
     )
     .expect("Valid filler regex")
 });
+
+static DANGLING_PUNCT_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\s+([,.!?;:])").expect("Valid punctuation regex"));
+
+static DUP_COMMA_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r",\s*,+").expect("Valid comma regex"));
 
 static SPACE_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\s+").expect("Valid space regex"));
@@ -60,7 +66,7 @@ pub async fn refine_text(
         return Err((
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/text-too-long".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/text-too-long".to_string(),
                 title: "Text Too Long".to_string(),
                 status: StatusCode::UNPROCESSABLE_ENTITY.as_u16(),
                 detail: format!(
@@ -115,7 +121,12 @@ pub async fn refine_text(
 
     // 3. Fix punctuation and whitespace cleanup
     if payload.fix_punctuation {
+        refined = DUP_COMMA_REGEX.replace_all(&refined, ",").to_string();
+        refined = DANGLING_PUNCT_REGEX.replace_all(&refined, "$1").to_string();
         refined = SPACE_REGEX.replace_all(&refined, " ").trim().to_string();
+        refined = refined
+            .trim_start_matches(|c: char| c == ',' || c == ';' || c.is_whitespace())
+            .to_string();
 
         let mut chars = refined.chars();
         if let Some(first) = chars.next() {
@@ -238,5 +249,20 @@ mod tests {
         };
         let Json(en_res) = refine_text(State(state), Json(en_req)).await.unwrap();
         assert!(en_res.fillers_removed >= 2);
+    }
+
+    #[tokio::test]
+    async fn test_refine_text_cleans_dangling_commas_around_fillers() {
+        let state = test_state();
+        let req = RefineTextRequest {
+            text: "Um, well, like, this is, uh, clean text.".to_string(),
+            strip_fillers: true,
+            fix_punctuation: true,
+            strip_hallucinations: true,
+            persona_prompt: None,
+            language: None,
+        };
+        let Json(res) = refine_text(State(state), Json(req)).await.unwrap();
+        assert_eq!(res.refined_text, "Well this is clean text.");
     }
 }

@@ -172,7 +172,7 @@ pub async fn rate_limit_middleware(
 
     if !allowed {
         let err = ProblemDetails {
-            problem_type: "https://voxforge.org/errors/rate-limited".to_string(),
+            problem_type: "https://www.voxforge.run.place/errors/rate-limited".to_string(),
             title: "Too Many Requests".to_string(),
             status: StatusCode::TOO_MANY_REQUESTS.as_u16(),
             detail: format!(
@@ -329,7 +329,7 @@ pub async fn auth_middleware(
         Ok(next.run(req).await)
     } else {
         let err = ProblemDetails {
-            problem_type: "https://voxforge.org/errors/unauthorized".to_string(),
+            problem_type: "https://www.voxforge.run.place/errors/unauthorized".to_string(),
             title: "Unauthorized".to_string(),
             status: StatusCode::UNAUTHORIZED.as_u16(),
             detail: "Invalid or missing Bearer API token or x-api-key".to_string(),
@@ -460,7 +460,7 @@ fn forbidden_origin(path: &str) -> (StatusCode, Json<ProblemDetails>) {
     (
         StatusCode::FORBIDDEN,
         Json(ProblemDetails {
-            problem_type: "https://voxforge.org/errors/forbidden-origin".to_string(),
+            problem_type: "https://www.voxforge.run.place/errors/forbidden-origin".to_string(),
             title: "Cross-Origin Request Blocked".to_string(),
             status: StatusCode::FORBIDDEN.as_u16(),
             detail: "Cross-origin state-changing requests are not permitted.".to_string(),
@@ -509,7 +509,7 @@ pub async fn host_validation(
 
         if !is_local && !is_allowed_by_env {
             let err = ProblemDetails {
-                problem_type: "https://voxforge.org/errors/forbidden-host".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/forbidden-host".to_string(),
                 title: "Invalid Host Header".to_string(),
                 status: StatusCode::FORBIDDEN.as_u16(),
                 detail: format!(
@@ -570,7 +570,7 @@ pub async fn problem_details_for_rejections(req: Request, next: Next) -> Respons
 
     let problem = ProblemDetails {
         problem_type: format!(
-            "https://voxforge.org/errors/{}",
+            "https://www.voxforge.run.place/errors/{}",
             match status {
                 StatusCode::PAYLOAD_TOO_LARGE => "payload-too-large",
                 StatusCode::UNSUPPORTED_MEDIA_TYPE => "unsupported-media-type",

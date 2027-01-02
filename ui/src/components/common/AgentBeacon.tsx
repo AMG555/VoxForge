@@ -283,10 +283,10 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
 
           <div className="mt-3 space-y-3 text-xs">
             <div className="bg-well p-2.5 rounded-md border border-line">
-              <div className="vf-label mb-1">Streamable HTTP / SSE Endpoint</div>
+              <div className="vf-label mb-1">Streamable HTTP Endpoint</div>
               <div className="font-mono text-content text-2xs select-all flex items-center justify-between gap-2">
                 <span className="truncate">{`${origin}/mcp`}</span>
-                <span className="vf-chip shrink-0">HTTP + SSE</span>
+                <span className="vf-chip shrink-0">HTTP POST</span>
               </div>
             </div>
 

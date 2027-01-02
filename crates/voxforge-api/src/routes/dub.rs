@@ -183,7 +183,7 @@ fn cancelled_problem() -> DubHttpError {
     (
         StatusCode::BAD_REQUEST,
         Json(ProblemDetails {
-            problem_type: "https://voxforge.org/errors/render-cancelled".to_string(),
+            problem_type: "https://www.voxforge.run.place/errors/render-cancelled".to_string(),
             title: "Render Cancelled".to_string(),
             status: 400,
             detail: "The client disconnected before dubbing completed.".to_string(),
@@ -200,7 +200,7 @@ fn validate_dub_request(body: &DubRequest) -> Result<(), DubHttpError> {
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/empty-script".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/empty-script".to_string(),
                 title: "Empty Dubbing Script".to_string(),
                 status: 400,
                 detail: "The 'script' array must contain at least one line".to_string(),
@@ -213,7 +213,7 @@ fn validate_dub_request(body: &DubRequest) -> Result<(), DubHttpError> {
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/script-too-long".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/script-too-long".to_string(),
                 title: "Script Too Long".to_string(),
                 status: 400,
                 detail: "The 'script' array cannot exceed 500 lines per request".to_string(),
@@ -227,7 +227,7 @@ fn validate_dub_request(body: &DubRequest) -> Result<(), DubHttpError> {
             return Err((
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/empty-line".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/empty-line".to_string(),
                     title: "Empty Script Line".to_string(),
                     status: 400,
                     detail: format!("Script line {} has empty 'text'", i),
@@ -239,7 +239,7 @@ fn validate_dub_request(body: &DubRequest) -> Result<(), DubHttpError> {
             return Err((
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/line-too-long".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/line-too-long".to_string(),
                     title: "Script Line Too Long".to_string(),
                     status: 400,
                     detail: format!("Script line {} exceeds 10,000 character limit", i),
@@ -251,7 +251,8 @@ fn validate_dub_request(body: &DubRequest) -> Result<(), DubHttpError> {
             return Err((
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/missing-speaker".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/missing-speaker"
+                        .to_string(),
                     title: "Missing Speaker".to_string(),
                     status: 400,
                     detail: format!("Script line {} has empty 'speaker'", i),
@@ -264,7 +265,7 @@ fn validate_dub_request(body: &DubRequest) -> Result<(), DubHttpError> {
                 return Err((
                     StatusCode::BAD_REQUEST,
                     Json(ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                        problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                         title: "Invalid Language Code".to_string(),
                         status: 400,
                         detail: format!(
@@ -285,7 +286,7 @@ fn validate_dub_request(body: &DubRequest) -> Result<(), DubHttpError> {
                 return Err((
                     StatusCode::BAD_REQUEST,
                     Json(ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/invalid-start-seconds"
+                        problem_type: "https://www.voxforge.run.place/errors/invalid-start-seconds"
                             .to_string(),
                         title: "Invalid Start Time".to_string(),
                         status: 400,
@@ -308,7 +309,8 @@ fn validate_dub_request(body: &DubRequest) -> Result<(), DubHttpError> {
             return Err((
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/invalid-precision".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/invalid-precision"
+                        .to_string(),
                     title: "Invalid Audio Precision".to_string(),
                     status: 400,
                     detail: format!("'precision' must be 16, 24, or 32 (got {p})"),
@@ -331,11 +333,13 @@ pub async fn dub_script(
         .await
         .map(Json)
         .map_err(|problem| {
-            if problem.1 .0.problem_type == "https://voxforge.org/errors/render-cancelled" {
+            if problem.1 .0.problem_type == "https://www.voxforge.run.place/errors/render-cancelled"
+            {
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
+                        problem_type: "https://www.voxforge.run.place/errors/synthesis-failure"
+                            .to_string(),
                         title: "Synthesis Failed".to_string(),
                         status: 500,
                         detail: "Dubbing render was cancelled unexpectedly".to_string(),
@@ -375,7 +379,8 @@ pub async fn dub_script_stream(
                 }
             }
             Err((status, Json(details))) => {
-                if details.problem_type != "https://voxforge.org/errors/render-cancelled" {
+                if details.problem_type != "https://www.voxforge.run.place/errors/render-cancelled"
+                {
                     let payload = json!({
                         "type": "error",
                         "status": status.as_u16(),
@@ -414,7 +419,8 @@ pub async fn dub_script_stream(
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/stream-failure".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/stream-failure"
+                        .to_string(),
                     title: "Streaming Error".to_string(),
                     status: 500,
                     detail: format!("Could not start dubbing progress stream: {e}"),
@@ -523,7 +529,7 @@ async fn render_dub_validated(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/dub-too-long".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/dub-too-long".to_string(),
                 title: "Dubbing Script Too Long".to_string(),
                 status: 400,
                 detail: format!(
@@ -618,7 +624,8 @@ async fn render_dub_validated(
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/encoding-failure".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/encoding-failure"
+                        .to_string(),
                     title: "Audio Encoding Error".to_string(),
                     status: 500,
                     detail: format!("Audio encoder task failed: {e}"),
@@ -630,7 +637,8 @@ async fn render_dub_validated(
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/encoding-failure".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/encoding-failure"
+                        .to_string(),
                     title: "Audio Encoding Error".to_string(),
                     status: 500,
                     detail: e.to_string(),
@@ -645,7 +653,8 @@ async fn render_dub_validated(
             return Err((
                 StatusCode::NOT_ACCEPTABLE,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/format-not-supported".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/format-not-supported"
+                        .to_string(),
                     title: "Output Format Not Supported".to_string(),
                     status: StatusCode::NOT_ACCEPTABLE.as_u16(),
                     detail: format!(
@@ -762,7 +771,7 @@ pub(crate) async fn synthesize_script_line(
                     (
                         status,
                         Json(ProblemDetails {
-                            problem_type: "https://voxforge.org/errors/synthesis-failure"
+                            problem_type: "https://www.voxforge.run.place/errors/synthesis-failure"
                                 .to_string(),
                             title: match status {
                                 StatusCode::UNPROCESSABLE_ENTITY => "Dubbing Rejected",
@@ -833,7 +842,8 @@ async fn synthesize_via_registry(
             (
                 StatusCode::NOT_FOUND,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/speaker-not-found".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/speaker-not-found"
+                        .to_string(),
                     title: "Speaker Not Found".to_string(),
                     status: 404,
                     detail: format!(
@@ -897,7 +907,8 @@ async fn synthesize_via_registry(
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/synthesis-failure".to_string(),
+                        problem_type: "https://www.voxforge.run.place/errors/synthesis-failure"
+                            .to_string(),
                         title: "Synthesis Error".to_string(),
                         status: 500,
                         detail: e.to_string(),

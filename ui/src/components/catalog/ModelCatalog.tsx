@@ -800,7 +800,9 @@ export const ModelCatalog: React.FC = () => {
 
   if (isSimpleMode) {
     const offlineReady = Boolean(runtimes?.piper_cli_available || runtimes?.kokoro_sidecar?.running);
-    const cloningReady = Boolean(runtimes?.neural_sidecar?.running || runtimes?.python_packages?.omnivoice);
+    const cloningRunning = Boolean(runtimes?.neural_sidecar?.running);
+    const cloningInstalled = Boolean(runtimes?.python_packages?.omnivoice);
+    const cloningReady = cloningRunning || cloningInstalled;
     return (
       <div className="flex-1 flex flex-col h-full bg-app overflow-y-auto vf-scroll">
         <ScreenHeader
@@ -865,7 +867,7 @@ export const ModelCatalog: React.FC = () => {
               {cloningReady ? (
                 <div className="flex items-center gap-1.5 text-xs text-success font-medium">
                   <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>Installed</span>
+                  <span>{cloningRunning ? 'Active' : 'Installed · starts on demand'}</span>
                 </div>
               ) : (
                 <button
