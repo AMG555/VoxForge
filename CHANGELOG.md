@@ -6,6 +6,21 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.31] — 2027-01-02
+
+### Added
+- **Opt-in expressive delivery controls across Audiobooks, Dubbing, and Story Timeline** (`ui/src/utils/expressionPresets.ts`, `ui/src/components/common/ExpressionToolbar.tsx`): shared `Delivery style` preset dropdown (`Default`, `Whisper / Secret`, `Storyteller / Dramatic`, `Urgent / Excited`, `Cheerful / Warm`, `Calm / Melancholic`, `Tense / Angry`, `Authoritative / Deep`, `Soothing / Tender`), cue chips, and idempotent `Suggest cues` preview (`Apply` / `Dismiss`) — zero silent rewrites, empty `instruct` omitted from payloads and cache fingerprints.
+- **Storytelling mood aliases in pure-Rust DSP** (`crates/voxforge-audio/src/dsp/modulation.rs`): `secret`, `hushed`, `conspiratorial`, `melancholy`, `sorrow`, `grief`, `angry`, `furious`, `fierce`, `tense`, `soothing`, `comforting`, and `tender`.
+
+### Fixed
+- **`.voxpack` lazy sidecar start & recovery UX** (`crates/voxforge-api/src/routes/cloning.rs`, `crates/voxforge-engine/src/voxpack_bake.rs`, `ui/src/components/voices/VoiceLab.tsx`): `POST /v1/voices/profiles/{id}/voxpack` now calls `begin_request_lease()` + `ensure_ready_for_request()`, surfaces actionable offline errors with a toast recovery button (`Start OmniVoice (:9000)` / `Start IndicF5 (:9000)` / `Runtime Setup`), and refreshes live sidecar status immediately after a bake succeeds.
+- **Honest live sidecar status badges** (`ui/src/store/uiSlice.ts`, `ui/src/components/desktop/TitleBar.tsx`, `ui/src/services/engineMetadata.ts`, `ui/src/components/voices/VoiceLab.tsx`): `TitleBar` reflects live sidecar state (`Offline` / `Starting` / `Error` instead of a false green dot), offline CUDA hosts report `GPU Ready · Sidecar Offline` (`tier: good`), and Voice Lab header badge uses merged `neuralSidecar` state colored by `fit.tier`.
+- **Edge-TTS empty audio stream crash after inline cues** (`crates/voxforge-api/src/routes/speech.rs`, `crates/voxforge-api/src/routes/dub.rs`): skip punctuation-only segments (such as `.` after `[sigh]` or `".` after `[/whisper]`) via `has_speakable_text()` across REST, `/stream`, `/ws`, and `/v1/audio/dub`.
+- **Audiobooks re-render after delivery style change** (`ui/src/components/studio/AudiobooksStudio.tsx`): clear stale in-session chapter audio when changing default or per-chapter `Delivery style` so `Render` immediately re-enables (original WAV stays cached under its old fingerprint).
+- Synced remaining `34-tool` → `35-tool MCP server` metadata in `ui/index.html` and embedded `ui_dist/`.
+
+---
+
 ## [0.14.30] — 2027-01-02
 
 ### Fixed
