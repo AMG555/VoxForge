@@ -596,6 +596,59 @@ fn find_complete_faster_whisper_snapshot(
     None
 }
 
+/// Resolved local files for the pinned `pocket-tts-multilingual` model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PocketMultilingualAssets {
+    pub directory: PathBuf,
+    pub config_path: PathBuf,
+    pub weights_path: PathBuf,
+    pub tokenizer_path: PathBuf,
+}
+
+/// Local directory layout used by the catalog for `pocket-tts-multilingual`.
+pub fn pocket_multilingual_install_dir(managed_models_dir: &Path) -> PathBuf {
+    managed_models_dir.join(voxforge_core::voxpack::POCKET_MULTILINGUAL_DIR_NAME)
+}
+
+fn pocket_assets_in_directory(dir: &Path) -> Option<PocketMultilingualAssets> {
+    let assets = voxforge_core::voxpack::POCKET_MULTILINGUAL_ASSETS;
+    if !assets
+        .iter()
+        .all(|asset| file_metadata(&dir.join(asset.filename), 1).is_some())
+    {
+        return None;
+    }
+    Some(PocketMultilingualAssets {
+        directory: dir.to_path_buf(),
+        config_path: dir.join(assets[0].filename),
+        weights_path: dir.join(assets[1].filename),
+        tokenizer_path: dir.join(assets[2].filename),
+    })
+}
+
+/// Locate the pinned Pocket TTS Multilingual asset triplet under explicit roots.
+pub fn find_pocket_multilingual_assets(roots: &InstallRoots) -> Option<PocketMultilingualAssets> {
+    for dir in &roots.scan_model_dirs {
+        if let Some(found) = pocket_assets_in_directory(
+            &dir.join(voxforge_core::voxpack::POCKET_MULTILINGUAL_DIR_NAME),
+        ) {
+            return Some(found);
+        }
+        if let Some(found) = pocket_assets_in_directory(dir) {
+            return Some(found);
+        }
+    }
+    let repo_folder = "models--Thanushttk--pocket-tts-multilingual";
+    for hub in &roots.hf_hub_dirs {
+        for snapshot in snapshot_dirs(hub, repo_folder) {
+            if let Some(found) = pocket_assets_in_directory(&snapshot) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -810,57 +863,4 @@ mod tests {
         let found = detect_install(&item, &roots).expect("system model detected");
         assert_eq!(found.source, SOURCE_SYSTEM_MODELS);
     }
-}
-
-/// Resolved local files for the pinned `pocket-tts-multilingual` model.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PocketMultilingualAssets {
-    pub directory: PathBuf,
-    pub config_path: PathBuf,
-    pub weights_path: PathBuf,
-    pub tokenizer_path: PathBuf,
-}
-
-/// Local directory layout used by the catalog for `pocket-tts-multilingual`.
-pub fn pocket_multilingual_install_dir(managed_models_dir: &Path) -> PathBuf {
-    managed_models_dir.join(voxforge_core::voxpack::POCKET_MULTILINGUAL_DIR_NAME)
-}
-
-fn pocket_assets_in_directory(dir: &Path) -> Option<PocketMultilingualAssets> {
-    let assets = voxforge_core::voxpack::POCKET_MULTILINGUAL_ASSETS;
-    if !assets
-        .iter()
-        .all(|asset| file_metadata(&dir.join(asset.filename), 1).is_some())
-    {
-        return None;
-    }
-    Some(PocketMultilingualAssets {
-        directory: dir.to_path_buf(),
-        config_path: dir.join(assets[0].filename),
-        weights_path: dir.join(assets[1].filename),
-        tokenizer_path: dir.join(assets[2].filename),
-    })
-}
-
-/// Locate the pinned Pocket TTS Multilingual asset triplet under explicit roots.
-pub fn find_pocket_multilingual_assets(roots: &InstallRoots) -> Option<PocketMultilingualAssets> {
-    for dir in &roots.scan_model_dirs {
-        if let Some(found) = pocket_assets_in_directory(
-            &dir.join(voxforge_core::voxpack::POCKET_MULTILINGUAL_DIR_NAME),
-        ) {
-            return Some(found);
-        }
-        if let Some(found) = pocket_assets_in_directory(dir) {
-            return Some(found);
-        }
-    }
-    let repo_folder = "models--Thanushttk--pocket-tts-multilingual";
-    for hub in &roots.hf_hub_dirs {
-        for snapshot in snapshot_dirs(hub, repo_folder) {
-            if let Some(found) = pocket_assets_in_directory(&snapshot) {
-                return Some(found);
-            }
-        }
-    }
-    None
 }
