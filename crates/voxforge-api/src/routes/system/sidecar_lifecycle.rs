@@ -409,7 +409,8 @@ pub(super) fn managed_python_unusable_problem(
     (
         StatusCode::FAILED_DEPENDENCY,
         Json(ProblemDetails {
-            problem_type: "https://voxforge.org/errors/managed-python-unusable".to_string(),
+            problem_type: "https://www.voxforge.run.place/errors/managed-python-unusable"
+                .to_string(),
             title: "Managed Python Runtime Unusable".to_string(),
             status: StatusCode::FAILED_DEPENDENCY.as_u16(),
             detail,
@@ -567,7 +568,7 @@ pub async fn start_sidecar_handler(
             (
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/invalid-json".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/invalid-json".to_string(),
                     title: "Invalid Request Body".to_string(),
                     status: 400,
                     detail: format!(
@@ -584,7 +585,8 @@ pub async fn start_sidecar_handler(
             (
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/invalid-sidecar-config".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/invalid-sidecar-config"
+                        .to_string(),
                     title: "Invalid Sidecar Launch Config".to_string(),
                     status: 400,
                     detail,
@@ -618,7 +620,7 @@ pub async fn start_sidecar_handler(
             return Err((
                 StatusCode::CONFLICT,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/sidecar-start-in-progress"
+                    problem_type: "https://www.voxforge.run.place/errors/sidecar-start-in-progress"
                         .to_string(),
                     title: "Sidecar Start Already In Progress".to_string(),
                     status: 409,
@@ -720,7 +722,7 @@ pub async fn start_sidecar_handler(
         (
             StatusCode::FAILED_DEPENDENCY,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/python-not-found".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/python-not-found".to_string(),
                 title: "Python Runtime Missing".to_string(),
                 status: StatusCode::FAILED_DEPENDENCY.as_u16(),
                 detail,
@@ -733,7 +735,8 @@ pub async fn start_sidecar_handler(
         (
             StatusCode::NOT_FOUND,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/sidecar-script-missing".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/sidecar-script-missing"
+                    .to_string(),
                 title: "Sidecar Script Not Found".to_string(),
                 status: 404,
                 detail: "Could not locate or materialize scripts/neural_sidecar.py.".to_string(),
@@ -747,7 +750,8 @@ pub async fn start_sidecar_handler(
         return Err((
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/sidecar-log-failed".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/sidecar-log-failed"
+                    .to_string(),
                 title: "Sidecar Launch Error".to_string(),
                 status: 500,
                 detail: format!(
@@ -763,7 +767,8 @@ pub async fn start_sidecar_handler(
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/sidecar-log-failed".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/sidecar-log-failed"
+                    .to_string(),
                 title: "Sidecar Launch Error".to_string(),
                 status: 500,
                 detail: format!(
@@ -778,7 +783,8 @@ pub async fn start_sidecar_handler(
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/sidecar-log-failed".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/sidecar-log-failed"
+                    .to_string(),
                 title: "Sidecar Launch Error".to_string(),
                 status: 500,
                 detail: format!("Failed cloning sidecar log handle: {e}"),
@@ -813,7 +819,8 @@ pub async fn start_sidecar_handler(
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/sidecar-spawn-failed".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/sidecar-spawn-failed"
+                    .to_string(),
                 title: "Sidecar Spawn Failed".to_string(),
                 status: 500,
                 detail: format!("Failed spawning neural sidecar: {e}"),
@@ -864,7 +871,7 @@ pub async fn start_sidecar_handler(
             return Err((
                 StatusCode::FAILED_DEPENDENCY,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/sidecar-exited-early".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/sidecar-exited-early".to_string(),
                     title: "Neural Sidecar Exited Immediately".to_string(),
                     status: StatusCode::FAILED_DEPENDENCY.as_u16(),
                     detail: format!(

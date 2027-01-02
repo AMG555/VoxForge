@@ -54,7 +54,7 @@ pub async fn upsert_entry(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Empty Term".to_string(),
                 status: 400,
                 detail: "The 'term' field must not be empty".to_string(),
@@ -66,7 +66,7 @@ pub async fn upsert_entry(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Term Too Long".to_string(),
                 status: 400,
                 detail: "The 'term' field cannot exceed 250 characters".to_string(),
@@ -78,7 +78,7 @@ pub async fn upsert_entry(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Empty Replacement".to_string(),
                 status: 400,
                 detail: "The 'replacement' field must not be empty".to_string(),
@@ -90,7 +90,7 @@ pub async fn upsert_entry(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                 title: "Replacement Too Long".to_string(),
                 status: 400,
                 detail: "The 'replacement' field cannot exceed 1000 characters".to_string(),
@@ -103,7 +103,8 @@ pub async fn upsert_entry(
             return Err((
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/invalid-parameter"
+                        .to_string(),
                     title: "Note Too Long".to_string(),
                     status: 400,
                     detail: "The 'note' field cannot exceed 1000 characters".to_string(),
@@ -139,7 +140,7 @@ pub async fn delete_entry(
         None => Err((
             StatusCode::NOT_FOUND,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/term-not-found".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/term-not-found".to_string(),
                 title: "Term Not Found".to_string(),
                 status: 404,
                 detail: format!("Term '{term}' not found in pronunciation dictionary"),
@@ -231,7 +232,7 @@ fn lexicon_problem(status: StatusCode, title: &str, detail: String, instance: &s
     (
         status,
         Json(ProblemDetails {
-            problem_type: "https://voxforge.org/errors/invalid-lexicon".to_string(),
+            problem_type: "https://www.voxforge.run.place/errors/invalid-lexicon".to_string(),
             title: title.to_string(),
             status: status.as_u16(),
             detail,
@@ -253,7 +254,7 @@ pub async fn import_lexicon(
         return (
             StatusCode::PAYLOAD_TOO_LARGE,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/payload-too-large".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/payload-too-large".to_string(),
                 title: "Lexicon Too Large".to_string(),
                 status: StatusCode::PAYLOAD_TOO_LARGE.as_u16(),
                 detail: format!(

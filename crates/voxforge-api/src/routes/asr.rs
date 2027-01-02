@@ -282,7 +282,7 @@ pub async fn transcribe_audio(
             return Err((
                 StatusCode::BAD_REQUEST,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/invalid-parameter".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/invalid-parameter".to_string(),
                     title: "Invalid language Parameter".to_string(),
                     status: StatusCode::BAD_REQUEST.as_u16(),
                     detail: format!(
@@ -362,8 +362,9 @@ pub async fn transcribe_audio(
                     return Err((
                         status,
                         Json(ProblemDetails {
-                            problem_type: "https://voxforge.org/errors/neural-transcription-failed"
-                                .to_string(),
+                            problem_type:
+                                "https://www.voxforge.run.place/errors/neural-transcription-failed"
+                                    .to_string(),
                             title: "Neural Transcription Failed".to_string(),
                             status: status.as_u16(),
                             detail: format!(
@@ -383,7 +384,8 @@ pub async fn transcribe_audio(
         (
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-audio-input".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-audio-input"
+                    .to_string(),
                 title: "Invalid Audio Input".to_string(),
                 status: 400,
                 detail,
@@ -398,7 +400,8 @@ pub async fn transcribe_audio(
             (
                 StatusCode::NOT_FOUND,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/asr-engine-not-found".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/asr-engine-not-found"
+                        .to_string(),
                     title: "ASR Engine Not Found".to_string(),
                     status: 404,
                     detail: format!("ASR engine '{model_id}' not found in registry"),
@@ -411,7 +414,7 @@ pub async fn transcribe_audio(
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/no-asr-engine".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/no-asr-engine".to_string(),
                     title: "No Default ASR Engine".to_string(),
                     status: 500,
                     detail: "No default ASR engine registered".to_string(),
@@ -444,7 +447,8 @@ pub async fn transcribe_audio(
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/transcription-failed".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/transcription-failed"
+                        .to_string(),
                     title: "Transcription Failed".to_string(),
                     status: 500,
                     detail: e.to_string(),

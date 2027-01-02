@@ -27,7 +27,8 @@ pub async fn install_runtime_package_handler(
         (
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-runtime-package".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-runtime-package"
+                    .to_string(),
                 title: "Invalid Runtime Package".to_string(),
                 status: 400,
                 detail,
@@ -59,7 +60,7 @@ pub async fn install_runtime_package_handler(
         (
             StatusCode::FAILED_DEPENDENCY,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/python-not-found".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/python-not-found".to_string(),
                 title: "Python Runtime Missing".to_string(),
                 status: StatusCode::FAILED_DEPENDENCY.as_u16(),
                 detail:
@@ -75,8 +76,9 @@ pub async fn install_runtime_package_handler(
             return Err((
                 StatusCode::UNPROCESSABLE_ENTITY,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/python-version-incompatible"
-                        .to_string(),
+                    problem_type:
+                        "https://www.voxforge.run.place/errors/python-version-incompatible"
+                            .to_string(),
                     title: "Incompatible Python Version".to_string(),
                     status: StatusCode::UNPROCESSABLE_ENTITY.as_u16(),
                     detail,
@@ -95,7 +97,7 @@ pub async fn install_runtime_package_handler(
             return Err((
                 StatusCode::CONFLICT,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/runtime-install-in-progress"
+                    problem_type: "https://www.voxforge.run.place/errors/runtime-install-in-progress"
                         .to_string(),
                     title: "Runtime Installation Already Running".to_string(),
                     status: 409,
@@ -123,7 +125,8 @@ pub async fn install_runtime_package_handler(
             (
                 StatusCode::GATEWAY_TIMEOUT,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/runtime-install-timeout".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/runtime-install-timeout"
+                        .to_string(),
                     title: "Runtime Installation Timed Out".to_string(),
                     status: StatusCode::GATEWAY_TIMEOUT.as_u16(),
                     detail: format!(
@@ -138,7 +141,8 @@ pub async fn install_runtime_package_handler(
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/runtime-install-error".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/runtime-install-error"
+                        .to_string(),
                     title: "Runtime Installation Error".to_string(),
                     status: 500,
                     detail: format!("Failed invoking pip install: {e}"),
@@ -152,7 +156,8 @@ pub async fn install_runtime_package_handler(
         return Err((
             StatusCode::BAD_GATEWAY,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/runtime-install-failed".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/runtime-install-failed"
+                    .to_string(),
                 title: "Runtime Package Install Failed".to_string(),
                 status: StatusCode::BAD_GATEWAY.as_u16(),
                 detail: format_runtime_install_error(
@@ -184,7 +189,8 @@ pub async fn install_native_runtime_handler(
         return Err((
             StatusCode::BAD_REQUEST,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/invalid-native-runtime".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/invalid-native-runtime"
+                    .to_string(),
                 title: "Unsupported Native Runtime".to_string(),
                 status: 400,
                 detail: format!(
@@ -205,8 +211,9 @@ pub async fn install_native_runtime_handler(
             return Err((
                 StatusCode::CONFLICT,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/native-install-in-progress"
-                        .to_string(),
+                    problem_type:
+                        "https://www.voxforge.run.place/errors/native-install-in-progress"
+                            .to_string(),
                     title: "Native Runtime Install Already Running".to_string(),
                     status: 409,
                     detail: "A native Piper runtime install is already in progress.".to_string(),
@@ -226,28 +233,29 @@ pub async fn install_native_runtime_handler(
         })));
     }
 
-    let archive_url = resolve_native_piper_archive_url(
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-    )
-    .map_err(|detail| {
-        (
-            StatusCode::BAD_REQUEST,
-            Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/unsupported-platform".to_string(),
-                title: "Unsupported Platform".to_string(),
-                status: 400,
-                detail,
-                instance: "/v1/system/runtimes/install-native".to_string(),
-            }),
-        )
-    })?;
+    let archive_url =
+        resolve_native_piper_archive_url(std::env::consts::OS, std::env::consts::ARCH).map_err(
+            |detail| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(ProblemDetails {
+                        problem_type: "https://www.voxforge.run.place/errors/unsupported-platform"
+                            .to_string(),
+                        title: "Unsupported Platform".to_string(),
+                        status: 400,
+                        detail,
+                        instance: "/v1/system/runtimes/install-native".to_string(),
+                    }),
+                )
+            },
+        )?;
 
     if !is_trusted_piper_download_url(archive_url) {
         return Err((
             StatusCode::BAD_GATEWAY,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/untrusted-download".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/untrusted-download"
+                    .to_string(),
                 title: "Untrusted Download Origin".to_string(),
                 status: StatusCode::BAD_GATEWAY.as_u16(),
                 detail: format!(
@@ -263,7 +271,8 @@ pub async fn install_native_runtime_handler(
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/native-install-dir".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/native-install-dir"
+                    .to_string(),
                 title: "Failed Creating Bin Directory".to_string(),
                 status: 500,
                 detail: format!("Failed creating {}: {e}", bin_root.display()),
@@ -297,7 +306,7 @@ pub async fn install_native_runtime_handler(
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/http-client".to_string(),
+                    problem_type: "https://www.voxforge.run.place/errors/http-client".to_string(),
                     title: "HTTP Client Error".to_string(),
                     status: 500,
                     detail: e.to_string(),
@@ -310,7 +319,8 @@ pub async fn install_native_runtime_handler(
         (
             StatusCode::BAD_GATEWAY,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/native-download-failed".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/native-download-failed"
+                    .to_string(),
                 title: "Native Binary Download Failed".to_string(),
                 status: StatusCode::BAD_GATEWAY.as_u16(),
                 detail: format!("Failed downloading Piper archive from {archive_url}: {e}"),
@@ -323,7 +333,8 @@ pub async fn install_native_runtime_handler(
         return Err((
             StatusCode::BAD_GATEWAY,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/native-download-failed".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/native-download-failed"
+                    .to_string(),
                 title: "Native Binary Download Failed".to_string(),
                 status: StatusCode::BAD_GATEWAY.as_u16(),
                 detail: format!("Piper release download returned HTTP {}", resp.status()),
@@ -337,7 +348,7 @@ pub async fn install_native_runtime_handler(
             return Err((
                 StatusCode::PAYLOAD_TOO_LARGE,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/native-download-too-large"
+                    problem_type: "https://www.voxforge.run.place/errors/native-download-too-large"
                         .to_string(),
                     title: "Piper Archive Too Large".to_string(),
                     status: StatusCode::PAYLOAD_TOO_LARGE.as_u16(),
@@ -356,7 +367,8 @@ pub async fn install_native_runtime_handler(
         (
             StatusCode::BAD_GATEWAY,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/native-download-failed".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/native-download-failed"
+                    .to_string(),
                 title: "Native Binary Read Failed".to_string(),
                 status: StatusCode::BAD_GATEWAY.as_u16(),
                 detail: format!("Failed reading Piper archive payload: {e}"),
@@ -368,7 +380,7 @@ pub async fn install_native_runtime_handler(
             return Err((
                 StatusCode::PAYLOAD_TOO_LARGE,
                 Json(ProblemDetails {
-                    problem_type: "https://voxforge.org/errors/native-download-too-large"
+                    problem_type: "https://www.voxforge.run.place/errors/native-download-too-large"
                         .to_string(),
                     title: "Piper Archive Too Large".to_string(),
                     status: StatusCode::PAYLOAD_TOO_LARGE.as_u16(),
@@ -393,7 +405,7 @@ pub async fn install_native_runtime_handler(
                 return Err((
                     StatusCode::BAD_GATEWAY,
                     Json(ProblemDetails {
-                        problem_type: "https://voxforge.org/errors/native-checksum-failed".to_string(),
+                        problem_type: "https://www.voxforge.run.place/errors/native-checksum-failed".to_string(),
                         title: "Piper Archive Checksum Failed".to_string(),
                         status: StatusCode::BAD_GATEWAY.as_u16(),
                         detail: format!(
@@ -427,7 +439,8 @@ pub async fn install_native_runtime_handler(
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/native-extract-failed".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/native-extract-failed"
+                    .to_string(),
                 title: "Archive Write Failed".to_string(),
                 status: 500,
                 detail: format!("Failed writing {}: {e}", archive_path.display()),
@@ -470,7 +483,8 @@ pub async fn install_native_runtime_handler(
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/native-extract-failed".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/native-extract-failed"
+                    .to_string(),
                 title: "Archive Extract Failed".to_string(),
                 status: 500,
                 detail: format!("Failed extracting Piper archive: {e}"),
@@ -484,7 +498,8 @@ pub async fn install_native_runtime_handler(
         return Err((
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/native-extract-failed".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/native-extract-failed"
+                    .to_string(),
                 title: "Archive Extract Failed".to_string(),
                 status: 500,
                 detail: format!("Extractor failed ({}): {stderr}", out.status),
@@ -497,7 +512,8 @@ pub async fn install_native_runtime_handler(
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/native-binary-missing".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/native-binary-missing"
+                    .to_string(),
                 title: "Binary Missing After Extract".to_string(),
                 status: 500,
                 detail: format!(
@@ -537,7 +553,7 @@ pub async fn install_native_runtime_handler(
         return Err((
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ProblemDetails {
-                problem_type: "https://voxforge.org/errors/native-binary-unhealthy".to_string(),
+                problem_type: "https://www.voxforge.run.place/errors/native-binary-unhealthy".to_string(),
                 title: "Installed Piper Binary Failed Health Check".to_string(),
                 status: 500,
                 detail: format!(

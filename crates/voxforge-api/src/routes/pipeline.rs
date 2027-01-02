@@ -71,7 +71,7 @@ fn problem(
     (
         status,
         Json(ProblemDetails {
-            problem_type: format!("https://voxforge.org/errors/{slug}"),
+            problem_type: format!("https://www.voxforge.run.place/errors/{slug}"),
             title: title.to_string(),
             status: status.as_u16(),
             detail: detail.into(),

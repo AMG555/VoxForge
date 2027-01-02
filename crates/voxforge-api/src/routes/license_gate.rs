@@ -97,7 +97,8 @@ pub fn license_acknowledgment_problem(
     (
         StatusCode::CONFLICT,
         Json(ProblemDetails {
-            problem_type: "https://voxforge.org/errors/license-acknowledgment-required".to_string(),
+            problem_type: "https://www.voxforge.run.place/errors/license-acknowledgment-required"
+                .to_string(),
             title: "License Acknowledgment Required".to_string(),
             status: 409,
             detail: format!(
@@ -152,7 +153,7 @@ mod tests {
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(
             problem.problem_type,
-            "https://voxforge.org/errors/license-acknowledgment-required"
+            "https://www.voxforge.run.place/errors/license-acknowledgment-required"
         );
         assert_eq!(problem.status, 409);
         assert!(problem.detail.contains("acknowledge_license=true"));

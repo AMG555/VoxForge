@@ -633,7 +633,7 @@ export const TopContextBar: React.FC<TopContextBarProps> = ({
             {hardware
               ? uiMode === 'simple'
                 ? 'Ready'
-                : `Ready · ${engineCount} voice engines`
+                : `${engineCount} voice engines registered`
               : 'Offline'}
           </span>
         </button>

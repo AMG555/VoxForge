@@ -358,6 +358,22 @@ test('tokenizeTeleprompterPrompt keeps multi-word cue tags atomic', () => {
   assert.equal(isParalinguisticTagToken('[clear throat]'), true);
   assert.equal(isParalinguisticTagToken('[laughter]'), true);
   assert.equal(isParalinguisticTagToken('world'), false);
+
+  const attached = tokenizeTeleprompterPrompt(
+    'Hello from VoxForge. [whisper]Testing inline whisper delivery.[/whisper]. [sigh].'
+  );
+  assert.deepEqual(attached, [
+    'Hello',
+    'from',
+    'VoxForge.',
+    '[whisper]',
+    'Testing',
+    'inline',
+    'whisper',
+    'delivery.',
+    '[/whisper]',
+    '[sigh]',
+  ]);
 });
 
 test('catalog progress helpers label active phases honestly and never invent stalls', () => {

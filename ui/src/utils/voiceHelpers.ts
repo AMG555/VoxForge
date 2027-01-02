@@ -184,7 +184,32 @@ export function insertTagAtSelection(
 export function tokenizeTeleprompterPrompt(prompt: string): string[] {
   const trimmed = prompt.trim();
   if (!trimmed) return [];
-  return trimmed.match(/\[[^[\]]+\]|\S+/g) ?? [];
+  const raw = trimmed.match(/\[[^[\]]+\]|[^[\s]+/g) ?? [];
+  const out: string[] = [];
+  for (const tok of raw) {
+    // Attach trailing standalone punctuation (e.g. `[/whisper].` or `[sigh].`) to the
+    // previous spoken word without producing orphaned punctuation chips.
+    if (!isParalinguisticTagToken(tok) && /^[.,!?;:…—–"')\]}]+$/.test(tok)) {
+      let prevWordIdx = -1;
+      for (let i = out.length - 1; i >= 0; i--) {
+        if (!isParalinguisticTagToken(out[i])) {
+          prevWordIdx = i;
+          break;
+        }
+      }
+      if (prevWordIdx >= 0) {
+        const prev = out[prevWordIdx];
+        if (!prev.endsWith(tok) && !(tok === '.' && /[.!?]$/.test(prev))) {
+          out[prevWordIdx] = prev + tok;
+        }
+      } else if (out.length === 0) {
+        out.push(tok);
+      }
+      continue;
+    }
+    out.push(tok);
+  }
+  return out;
 }
 
 /** Returns true when a teleprompter token is a bracketed cue/emotion tag. */

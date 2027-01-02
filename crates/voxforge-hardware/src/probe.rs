@@ -139,23 +139,37 @@ impl HardwareProbe {
         }
 
         for exe in candidates {
-            let mut cmd = std::process::Command::new(exe);
-            cmd.args([
-                "--query-gpu=name,memory.total",
-                "--format=csv,noheader,nounits",
-            ]);
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-            }
-            if let Ok(output) = cmd.output() {
-                if output.status.success() {
-                    let stdout = String::from_utf8_lossy(&output.stdout);
-                    let parsed = Self::parse_nvidia_smi_csv(&stdout);
-                    if !parsed.is_empty() {
-                        return parsed;
+            // Retry once on transient failure/empty output (e.g. hybrid laptop GPU waking from D3cold),
+            // without delaying non-NVIDIA hosts where the binary does not exist.
+            for attempt in 0..2 {
+                let mut cmd = std::process::Command::new(exe);
+                cmd.args([
+                    "--query-gpu=name,memory.total",
+                    "--format=csv,noheader,nounits",
+                ]);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+                }
+                match cmd.output() {
+                    Ok(output) => {
+                        if output.status.success() {
+                            let stdout = String::from_utf8_lossy(&output.stdout);
+                            let parsed = Self::parse_nvidia_smi_csv(&stdout);
+                            if !parsed.is_empty() {
+                                return parsed;
+                            }
+                        }
+                        if attempt == 0 {
+                            std::thread::sleep(std::time::Duration::from_millis(150));
+                        }
                     }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                    Err(_) if attempt == 0 => {
+                        std::thread::sleep(std::time::Duration::from_millis(150));
+                    }
+                    Err(_) => break,
                 }
             }
         }

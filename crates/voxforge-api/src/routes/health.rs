@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use crate::state::AppState;
 
 pub async fn health_check() -> Json<Value> {
-    // Probe neural sidecar backend if running (non-blocking, 200ms timeout)
+    // Probe candidate neural sidecar ports concurrently (250ms per-port timeout)
     let sidecar_info = probe_sidecar_backend().await;
     Json(json!({
         "status": "healthy",
@@ -66,9 +66,16 @@ async fn probe_sidecar_backend() -> Value {
         }
         v
     };
-    let timeout = Duration::from_millis(600);
-    for url in candidates {
-        let status = crate::routes::system::probe_http_health_timeout(&url, timeout).await;
+    let timeout = Duration::from_millis(250);
+    let statuses = futures::future::join_all(candidates.iter().map(|url| {
+        let url = url.clone();
+        async move {
+            let status = crate::routes::system::probe_http_health_timeout(&url, timeout).await;
+            (url, status)
+        }
+    }))
+    .await;
+    for (url, status) in statuses {
         // Ignore unrelated services on shared local ports (e.g. FastAPI on :8000)
         // that return HTTP 200 /health without VoxForge sidecar metadata.
         let identifies_as_sidecar = status.backend.is_some()
@@ -117,7 +124,7 @@ pub async fn readiness_check(State(state): State<AppState>) -> Response {
             if let Some(engine) = registry.get(&id).await {
                 let status = match engine.health_check().await {
                     Ok(true) => "healthy",
-                    Ok(false) => "circuit_open",
+                    Ok(false) => "unavailable",
                     Err(_) => "unreachable",
                 };
                 (id, Some(status))
@@ -176,12 +183,19 @@ mod tests {
 
     #[tokio::test]
     async fn test_health_check_payload() {
+        let start = std::time::Instant::now();
         let res = health_check().await;
+        let elapsed = start.elapsed();
         assert_eq!(res.0["status"], "healthy");
         assert_eq!(res.0["service"], "voxforge");
         assert!(!res.0["version"].as_str().unwrap().is_empty());
         // neural_sidecar field must be present (running: true or false)
         assert!(res.0.get("neural_sidecar").is_some());
+        // Concurrent probing must stay well under the old 6x600ms sequential bound.
+        assert!(
+            elapsed < Duration::from_millis(1500),
+            "expected concurrent /health probe < 1.5s, got {elapsed:?}"
+        );
     }
 
     #[test]

@@ -40,7 +40,7 @@ fn problem(
     (
         status,
         Json(ProblemDetails {
-            problem_type: format!("https://voxforge.org/errors/{error_slug}"),
+            problem_type: format!("https://www.voxforge.run.place/errors/{error_slug}"),
             title: title.to_string(),
             status: status.as_u16(),
             detail,

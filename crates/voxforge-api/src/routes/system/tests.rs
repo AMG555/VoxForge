@@ -899,7 +899,7 @@ fn test_managed_python_unusable_problem_is_actionable_424() {
     assert_eq!(body.status, 424);
     assert_eq!(
         body.problem_type,
-        "https://voxforge.org/errors/managed-python-unusable"
+        "https://www.voxforge.run.place/errors/managed-python-unusable"
     );
     assert_eq!(body.detail, "Managed venv repair failed");
     assert_eq!(body.instance, "/v1/system/runtimes/install");
