@@ -306,6 +306,32 @@ async function apiError(res: Response, fallback: string): Promise<string> {
   }
 }
 
+/**
+ * Read a download filename from Content-Disposition, preferring the RFC 5987
+ * `filename*` form so Unicode voice names survive, then the quoted/plain ASCII
+ * `filename` parameter, and finally the caller's fallback.
+ */
+export function parseContentDispositionFilename(
+  disposition: string,
+  fallback: string
+): string {
+  const extended = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(disposition);
+  if (extended?.[1]) {
+    const raw = extended[1].trim().replace(/^"|"$/g, '');
+    try {
+      const decoded = decodeURIComponent(raw);
+      if (decoded) return decoded;
+    } catch {
+      // Malformed percent-encoding: fall through to the ASCII parameter.
+    }
+  }
+  const quoted = /filename="([^"]+)"/i.exec(disposition);
+  if (quoted?.[1]) return quoted[1];
+  const plain = /filename=([^;]+)/i.exec(disposition);
+  const value = plain?.[1]?.trim().replace(/^"|"$/g, '');
+  return value || fallback;
+}
+
 /** Narrows an untrusted value to an array, so UI code never iterates undefined. */
 export function asArray<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : [];
@@ -1000,10 +1026,9 @@ export const api = {
     }
     const blob = await res.blob();
     const disposition = res.headers.get('content-disposition') || '';
-    const nameMatch = /filename="([^"]+)"/i.exec(disposition);
     return {
       blob,
-      filename: nameMatch?.[1] || 'voxforge-batch.zip',
+      filename: parseContentDispositionFilename(disposition, 'voxforge-batch.zip'),
       sha256: res.headers.get('x-voxforge-zip-sha256') || '',
       lineCount: Number(res.headers.get('x-voxforge-batch-lines') || '0'),
     };
@@ -1056,10 +1081,12 @@ export const api = {
     }
     const blob = await res.blob();
     const disposition = res.headers.get('content-disposition') || '';
-    const nameMatch = /filename="([^"]+)"/i.exec(disposition);
     return {
       blob,
-      filename: nameMatch?.[1] || 'voxforge-voice.voxpack',
+      filename: parseContentDispositionFilename(
+        disposition,
+        'voxforge-voice.voxpack'
+      ),
       packSha256: res.headers.get('x-voxforge-voxpack-sha256') || '',
       referenceSha256: res.headers.get('x-voxforge-reference-sha256') || '',
       stateSha256: res.headers.get('x-voxforge-state-sha256') || '',

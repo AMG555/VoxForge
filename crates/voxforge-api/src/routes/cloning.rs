@@ -2168,6 +2168,101 @@ pub async fn export_profile_as_bundle(
     Ok(Json(bundle))
 }
 
+const DOWNLOAD_BASENAME_MAX_CHARS: usize = 100;
+
+fn sanitize_download_basename(raw: &str) -> Option<String> {
+    let mut cleaned = String::new();
+    let mut last_was_space = false;
+    for ch in raw.chars() {
+        let safe = if ch.is_control()
+            || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        {
+            ' '
+        } else {
+            ch
+        };
+        if safe.is_whitespace() {
+            if !cleaned.is_empty() && !last_was_space {
+                cleaned.push(' ');
+                last_was_space = true;
+            }
+        } else {
+            cleaned.push(safe);
+            last_was_space = false;
+        }
+    }
+    let trimmed = cleaned.trim_matches(|c: char| c.is_whitespace() || c == '.');
+    let bounded: String = trimmed.chars().take(DOWNLOAD_BASENAME_MAX_CHARS).collect();
+    let bounded = bounded.trim_matches(|c: char| c.is_whitespace() || c == '.');
+    if bounded.is_empty() {
+        return None;
+    }
+    const WINDOWS_RESERVED: &[&str] = &[
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    if WINDOWS_RESERVED
+        .iter()
+        .any(|reserved| bounded.eq_ignore_ascii_case(reserved))
+    {
+        return Some(format!("{bounded}-voice"));
+    }
+    Some(bounded.to_string())
+}
+
+fn ascii_download_fallback(base: &str) -> Option<String> {
+    let mut fallback = String::new();
+    for ch in base.chars() {
+        if ch.is_ascii() && !ch.is_ascii_control() && !matches!(ch, '"' | '\\' | ';') {
+            fallback.push(ch);
+        } else if !fallback.ends_with('_') {
+            fallback.push('_');
+        }
+    }
+    let trimmed = fallback.trim_matches(|c: char| c == '_' || c == ' ' || c == '.');
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn percent_encode_rfc5987(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.as_bytes() {
+        let attr_char = byte.is_ascii_alphanumeric()
+            || matches!(
+                *byte,
+                b'!' | b'#' | b'$' | b'&' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+            );
+        if attr_char {
+            encoded.push(*byte as char);
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded
+}
+
+fn voxpack_content_disposition(display_name: &str, fallback_id: &str) -> String {
+    let suffix = voxforge_core::voxpack::VOICE_PACK_SUFFIX;
+    let display_base =
+        sanitize_download_basename(display_name).unwrap_or_else(|| fallback_id.to_string());
+    let ascii_base = ascii_download_fallback(&display_base)
+        .or_else(|| ascii_download_fallback(fallback_id))
+        .unwrap_or_else(|| "voxforge-voice".to_string());
+    let mut value = format!("attachment; filename=\"{ascii_base}{suffix}\"");
+    if display_base != ascii_base {
+        value.push_str(&format!(
+            "; filename*=UTF-8''{}{}",
+            percent_encode_rfc5987(&display_base),
+            suffix
+        ));
+    }
+    value
+}
+
 /// `POST /v1/voices/profiles/{id}/voxpack` — bake and export a portable
 /// `.voxpack` (Pocket TTS Multilingual streaming state + manifest) for a stored
 /// voice profile. The reference audio is passed exactly as it is embedded in a
@@ -2212,6 +2307,7 @@ pub async fn bake_profile_voxpack(
             format!("Voice profile id '{id}' cannot be used for a portable export"),
         )
     })?;
+    let content_disposition = voxpack_content_disposition(&profile.name, &safe_id);
 
     let bundle = voxforge_engine::PersonaBundle::from_profile_embedded(profile).map_err(|e| {
         problem(
@@ -2342,10 +2438,7 @@ pub async fn bake_profile_voxpack(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/octet-stream"),
     );
-    if let Ok(value) = HeaderValue::from_str(&format!(
-        "attachment; filename=\"{safe_id}{}\"",
-        voxforge_core::voxpack::VOICE_PACK_SUFFIX
-    )) {
+    if let Ok(value) = HeaderValue::from_str(&content_disposition) {
         headers.insert(header::CONTENT_DISPOSITION, value);
     }
     for (name, value) in [
@@ -2860,6 +2953,31 @@ mod tests {
         let store = std::sync::Arc::new(voxforge_core::store::memory::MemoryStore::new());
         let hardware = voxforge_hardware::HardwareProbe::probe();
         AppState::new(registry, store, hardware, None)
+    }
+
+    #[test]
+    fn test_voxpack_content_disposition_uses_display_name() {
+        assert_eq!(
+            voxpack_content_disposition("tstclone222", "qwen3-cloned-bde25465"),
+            "attachment; filename=\"tstclone222.voxpack\""
+        );
+        assert_eq!(
+            voxpack_content_disposition("  My: Voice / Clone?  ", "qwen3-cloned-bde25465"),
+            "attachment; filename=\"My Voice Clone.voxpack\""
+        );
+        assert_eq!(
+            voxpack_content_disposition("CON", "fallback"),
+            "attachment; filename=\"CON-voice.voxpack\""
+        );
+        assert_eq!(
+            voxpack_content_disposition("", "qwen3-cloned-bde25465"),
+            "attachment; filename=\"qwen3-cloned-bde25465.voxpack\""
+        );
+        let unicode = voxpack_content_disposition("പുതിയ ശബ്ദം", "fallback");
+        assert_eq!(
+            unicode,
+            "attachment; filename=\"fallback.voxpack\"; filename*=UTF-8''%E0%B4%AA%E0%B5%81%E0%B4%A4%E0%B4%BF%E0%B4%AF%20%E0%B4%B6%E0%B4%AC%E0%B5%8D%E0%B4%A6%E0%B4%82.voxpack"
+        );
     }
 
     #[tokio::test]

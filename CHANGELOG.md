@@ -6,6 +6,16 @@ Versioning: [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.14.30] — 2027-01-02
+
+### Fixed
+- **`.voxpack` downloads now use the voice profile display name**: `POST /v1/voices/profiles/{id}/voxpack` emits a sanitized display-name `Content-Disposition` (for example `tstclone222.voxpack`) with profile-ID fallback, Windows reserved-name guards, and RFC 5987 `filename*` encoding for Unicode names. The Studio UI now prefers `filename*` when saving `.voxpack` and batch ZIP downloads, while the server-side cache path remains keyed by profile ID for stable collision-free storage.
+
+### Changed
+- Version `0.14.30` synchronized across workspace, desktop app, npm package, MCP server manifest, installers, documentation, Winget manifest, and embedded Studio UI.
+
+---
+
 ## [0.14.29] — 2027-01-02
 
 ### Added
