@@ -96,7 +96,13 @@
     'Noto Sans Kannada Variable', 'Noto Sans Bengali Variable', 'Noto Sans Gujarati Variable',
     'Noto Sans Gurmukhi Variable', 'Noto Sans Arabic Variable', -apple-system,
     BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --vf-font-roster:
+    'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   --vf-font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+.vf-roster-name {
+  font-family: var(--vf-font-roster);
 }
 
 @layer base {

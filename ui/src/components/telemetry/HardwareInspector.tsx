@@ -101,7 +101,7 @@ const ENGINE_DESCRIPTORS: Record<string, EngineDescriptor> = {
     category: 'Upstream Model Router',
     description: 'Dynamic load-balancer and fall-through proxy for OpenRouter and OpenAI neural voices.',
     statusBadge: {
-      label: 'Router ready',
+      label: 'Key not set',
       dot: 'bg-content-muted',
     },
     action: {
@@ -548,7 +548,7 @@ export const HardwareInspector: React.FC<HardwareInspectorProps> = ({
 
               const liveState = getEngineReadiness(engineId);
               const statusBadge = liveState?.badge ?? baseDesc.statusBadge;
-              const isReady = liveState?.isReady ?? true;
+              const isReady = liveState?.isReady ?? engineId !== 'openai-router';
 
               const ref = ENGINE_REFERENCE_MAP[engineId];
               const fit = assessEngineSystemFit(engineId, hardware, runtimes);

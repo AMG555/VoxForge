@@ -10,7 +10,7 @@
     "start": "node ./packages/voxforge/bin/voxforge.js serve --open",
     "voxforge": "node ./packages/voxforge/bin/voxforge.js",
     "ui:dev": "npm --prefix ui run dev",
-    "ui:build": "npm --prefix ui run build && node -e \"fs.rmSync('crates/voxforge-api/ui_dist', {recursive: true, force: true}); fs.cpSync('ui/dist', 'crates/voxforge-api/ui_dist', {recursive: true, force: true})\"",
+    "ui:build": "npm --prefix ui run build && node -e \"fs.rmSync('crates/voxforge-api/ui_dist', {recursive: true, force: true}); fs.cpSync('ui/dist', 'crates/voxforge-api/ui_dist', {recursive: true, force: true}); fs.rmSync('crates/voxforge-api/ui_dist/favicon.ico', {force: true})\"",
     "build:all": "npm run ui:build && cargo build --release --bin voxforge"
   },
   "keywords": [

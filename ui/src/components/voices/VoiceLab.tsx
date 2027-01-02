@@ -265,8 +265,10 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [runtimeActionBusy, setRuntimeActionBusy] = useState<string | null>(null);
   const [runtimeActionInfo, setRuntimeActionInfo] = useState<string | null>(null);
   const [sidecarLicensePrompt, setSidecarLicensePrompt] = useState<SidecarLicensePrompt | null>(null);
+  const runtimeRefreshInFlightRef = useRef(false);
 
   const refreshRuntimeStatus = async () => {
+    runtimeRefreshInFlightRef.current = true;
     // Health is fast (lightweight sidecar probe) while host runtime inspection
     // can spend several seconds spawning Python. Update the sidecar banner as
     // soon as /health answers instead of blocking it behind /v1/system/runtimes.
@@ -291,7 +293,11 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
         console.warn('[VoiceLab] runtime status refresh failed:', message);
         setRuntimeStatusError(message);
       });
-    await Promise.all([healthTask, runtimeTask]);
+    try {
+      await Promise.all([healthTask, runtimeTask]);
+    } finally {
+      runtimeRefreshInFlightRef.current = false;
+    }
   };
 
   const runtimeNeural = runtimeStatus?.neural_sidecar ?? null;
@@ -340,6 +346,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   useEffect(() => {
     if (runtimeStatus) return;
     const id = window.setInterval(() => {
+      if (runtimeRefreshInFlightRef.current) return;
       refreshRuntimeStatus();
     }, 5000);
     return () => window.clearInterval(id);
@@ -2838,12 +2845,12 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
                 {studioPlaygroundMode === 'tts' &&
                   (canGenerate ? (
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 w-full sm:w-auto">
                       {isGenerating && (
                         <button
                           type="button"
                           onClick={handleCancelGenerate}
-                          className="vf-btn vf-tint-danger h-8 text-2xs"
+                          className="vf-btn vf-tint-danger h-8 text-2xs shrink-0"
                         >
                           <Square className="w-3 h-3 fill-current" />
                           <span>Cancel</span>
@@ -2853,7 +2860,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                         type="button"
                         onClick={() => void handleGenerate()}
                         disabled={isGenerating || !text.trim()}
-                        className="vf-btn vf-btn-primary h-8 px-4"
+                        className="vf-btn vf-btn-primary h-8 px-4 flex-1 sm:flex-initial justify-center"
                       >
                         {isGenerating ? (
                           <>

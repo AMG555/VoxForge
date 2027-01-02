@@ -91,7 +91,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: 'nav-voices',
         group: 'Navigate',
         label: 'Voice Lab',
-        subtitle: 'Speech synthesis, sidecar-gated cloning & voice blending',
+        subtitle: 'Speech synthesis, voice cloning & blending',
         icon: Mic,
         onSelect: () => onNavigate('voices'),
       },
