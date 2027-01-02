@@ -55,18 +55,6 @@ export function personaFilename(
   return `${base}.voxpersona`;
 }
 
-/** Build a .voxpack filename from the clone's display name, falling back to its id. */
-export function voxpackFilename(
-  voiceName: string | null | undefined,
-  fallbackId?: string | null
-): string {
-  const base =
-    sanitizeDownloadName(voiceName) ||
-    sanitizeDownloadName(fallbackId) ||
-    'voxforge-voice';
-  return `${base}.voxpack`;
-}
-
 /** Build a readable WAV filename for a generated take using its voice display name. */
 export function takeDownloadFilename(
   takeNumber: number,

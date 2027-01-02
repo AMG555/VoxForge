@@ -29,7 +29,6 @@ import { HardwareInfo, RuntimeEndpointStatus, RuntimeStatusResponse, Voice } fro
 import { api, isAbortError } from '../../services/api';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { removeFavoriteVoice, setSidecarPhase, setUiMode, toggleFavoriteVoice } from '../../store/uiSlice';
-import { setWizardOpen } from '../../store/setupSlice';
 import {
   assessEngineSystemFit,
   ENGINE_REFERENCE_MAP,
@@ -70,7 +69,6 @@ import {
 import { downloadBlob } from '../../utils/studioHelpers';
 import {
   personaFilename,
-  voxpackFilename,
   takeDownloadFilename,
 } from '../../utils/voiceToolHelpers';
 import {
@@ -1123,7 +1121,6 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
 
   // Refine voice state
   const [isRefining, setIsRefining] = useState<boolean>(false);
-  const [isBakingVoxPack, setIsBakingVoxPack] = useState<boolean>(false);
   const [refineStatus, setRefineStatus] = useState<string | null>(null);
   const refineFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -1919,47 +1916,6 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
     }
   };
 
-  const handleBakeVoxPack = async (voiceId: string, voiceName?: string) => {
-    if (isBakingVoxPack) return;
-    setIsBakingVoxPack(true);
-    try {
-      const result = await api.bakeVoxPack(voiceId);
-      const filename =
-        result.filename && result.filename.endsWith('.voxpack')
-          ? result.filename
-          : voxpackFilename(voiceName, voiceId);
-      downloadBlob(result.blob, filename);
-      flashToast(
-        `Baked ${filename} (${result.tensorCount} tensors, CPU-reusable). Pocket clone quality only; Malayalam is weaker.`
-      );
-      if (!neuralReady) {
-        void refreshRuntimeStatus();
-      }
-    } catch (err: any) {
-      const msg = String(err?.message || err);
-      const sidecarOfflineErr = /neural sidecar|sidecar is running|sidecar offline/i.test(msg);
-      const recoveryAction = sidecarOfflineErr
-        ? runtimeStatus?.python_packages?.omnivoice
-          ? {
-              label: 'Start OmniVoice (:9000)',
-              onClick: () => handleStartSidecarQuick('omnivoice', 9000),
-            }
-          : runtimeStatus?.python_packages?.indicf5
-            ? {
-                label: 'Start IndicF5 (:9000)',
-                onClick: () => handleStartSidecarQuick('indicf5', 9000),
-              }
-            : {
-                label: 'Runtime Setup',
-                onClick: () => dispatch(setWizardOpen(true)),
-              }
-        : undefined;
-      flashToast(`Voice pack bake failed: ${msg}`, true, recoveryAction);
-    } finally {
-      setIsBakingVoxPack(false);
-    }
-  };
-
   const handleImportPersonaFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -2236,8 +2192,6 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                 onOpenBatch={() => setShowBatchModal(true)}
                 onUploadPreset={() => presetFileInputRef.current?.click()}
                 onExportPersona={handleExportPersona}
-                onBakeVoxPack={handleBakeVoxPack}
-                isBakingVoxPack={isBakingVoxPack}
                 onRefineVoice={() => refineFileInputRef.current?.click()}
                 onOpenTips={() => setShowTipsModal(true)}
                 onStartSidecar={() => handleStartSidecarQuick('omnivoice', 9000)}

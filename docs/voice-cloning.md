@@ -364,42 +364,6 @@ curl -X POST http://localhost:8080/v1/voices/import \
 curl http://localhost:8080/v1/voices/<id>/export
 ```
 
-### Bake a portable `.voxpack` for Pocket TTS Multilingual (CPU reuse)
-
-```bash
-curl -X POST http://localhost:8080/v1/voices/profiles/<id>/voxpack \
-  -o my_voice.voxpack
-```
-
-`.voxpack` is a ZIP archive containing exactly `manifest.json` and
-`state.safetensors`. Baking normalizes the profile's reference audio to a 24 kHz
-mono 16-bit WAV and encodes it once into pinned Pocket TTS Multilingual streaming
-state (18 tensors). `manifest.reference_sha256` is the SHA-256 of the normalized
-`ref.wav` bytes, not the original upload; export the matching `.voxpersona`
-bundle alongside the pack so a compatible receiver can validate the reference
-hash after importing the profile.
-
-Pinned contract: model `Thanushttk/pocket-tts-multilingual` at revision
-`80c7f2835138c62750d76a93d4333c5c5bb6a754`, runtime `pocket-tts==4.0.1`,
-schema `pocket-tts-multilingual-state-v1`, pack format `voxpilot-voice-pack`
-(version 1). Caps: 64 KB manifest, 32 MB state, 32 MB pack; only stored (uncompressed)
-entries are accepted. The catalog installs the three pinned assets
-(`config.yaml`, `model.safetensors`, `tokenizer.model`) and verifies their hashes.
-
-Honest limits:
-
-- One bake produces a state that a receiver can reuse on CPU without re-encoding
-  the reference audio. VoxForge itself synthesizes through its existing engine
-  path; the pack is the portable artifact.
-- This is Pocket clone quality only, not OmniVoice parity.
-- Malayalam (`ml-IN`) is supported but weaker than the other six languages.
-- Baking has been verified on CPU only. GPU baking and cross-host reuse remain
-  unverified until measured; do not promise GPU-only baking or cross-host
-  behavior.
-
-The matching UI action is **Tools → Bake .voxpack (Pocket CPU)** in Voice Lab
-for a cloned voice profile, and the MCP tool is `bake_voice_pack`.
-
 ---
 
 ## Speaker Verification & Comparison

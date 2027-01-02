@@ -155,7 +155,7 @@ voxforge ab-test \
 
 ### 1.8 `voxforge mcp`
 
-Launches an in-process Model Context Protocol (MCP) server adhering to JSON-RPC 2.0 over standard I/O (`stdio`). It exposes 35 tools (`synthesize_speech`, `clone_voice`, `refine_voice`, `transcribe_audio`, `speech_to_speech`, `execute_pipeline`, and more; see the [API reference](api.md#6-model-context-protocol-mcp-integration) for the full list), 4 resource streams, and 2 prompts to LLM agent workstations like Claude Desktop or Cursor. The same tool surface is also available over Streamable HTTP at `POST /mcp`.
+Launches an in-process Model Context Protocol (MCP) server adhering to JSON-RPC 2.0 over standard I/O (`stdio`). It exposes 34 tools (`synthesize_speech`, `clone_voice`, `refine_voice`, `transcribe_audio`, `speech_to_speech`, `execute_pipeline`, and more; see the [API reference](api.md#6-model-context-protocol-mcp-integration) for the full list), 4 resource streams, and 2 prompts to LLM agent workstations like Claude Desktop or Cursor. The same tool surface is also available over Streamable HTTP at `POST /mcp`.
 
 ```bash
 voxforge mcp
@@ -408,7 +408,7 @@ VoxForge includes a built-in Model Context Protocol (MCP) server adhering to the
 | `benchmark_engine` | `voice_a`, `voice_b`, `iterations` | Runs objective acoustic quality and latency A/B comparison |
 | `get_cluster_status` | *(none)* | Returns CPU SIMD capabilities, GPU accelerators, and memory stats |
 
-> The table above lists key tools; the server registers 35 tools in total. See the [API reference](api.md#6-model-context-protocol-mcp-integration) for the complete inventory.
+> The table above lists key tools; the server registers 34 tools in total. See the [API reference](api.md#6-model-context-protocol-mcp-integration) for the complete inventory.
 
 ### 6.2 Agent Configurations
 

@@ -219,12 +219,6 @@ pub(crate) const ROUTE_OPERATIONS: &[RouteOperation] = &[
         "Export a cloning profile bundle",
     ),
     op(
-        "/v1/voices/profiles/{id}/voxpack",
-        POST,
-        "Voice Cloning",
-        "Bake and export a portable .voxpack voice pack",
-    ),
-    op(
         "/v1/voices/profiles/compare",
         POST,
         "Voice Cloning",

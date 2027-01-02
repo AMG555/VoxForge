@@ -5174,10 +5174,8 @@ version = "0.14.31"
 dependencies = [
  "async-trait",
  "chrono",
- "hex",
  "serde",
  "serde_json",
- "sha2",
  "thiserror 2.0.27",
  "tokio",
  "uuid",

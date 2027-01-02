@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Bot, Radio, CheckCircle, ExternalLink, X, Copy, Check } from 'lucide-react';
 import { getApiBaseUrl, getHeaders } from '../../services/api';
@@ -212,7 +212,7 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
           ? 'vf-tint-brand'
           : 'bg-elevated border-line text-content-secondary hover:text-content hover:border-line-strong'
         }`}
-        title="MCP agent bridge (35 tools)"
+        title="MCP agent bridge (34 tools)"
       >
         <span className="relative flex h-2 w-2 shrink-0">
           <span
@@ -267,7 +267,7 @@ export const AgentBeacon: React.FC<AgentBeaconProps> = ({ serverUrl = '' }) => {
               <div>
                 <span className="text-xs font-semibold block">MCP Agent Bridge</span>
                 <span className="text-2xs font-mono text-content-muted">
-                  35 Tools · 4 Resources · 2 Prompts
+                  34 Tools · 4 Resources · 2 Prompts
                 </span>
               </div>
             </div>

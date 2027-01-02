@@ -2,7 +2,6 @@ pub mod error;
 pub mod models;
 pub mod sidecar_auth;
 pub mod store;
-pub mod voxpack;
 
 pub use error::{ProblemDetails, Result, VoxForgeError};
 pub use models::*;

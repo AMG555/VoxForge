@@ -202,24 +202,6 @@ pub fn get_mcp_tools() -> Vec<McpTool> {
             }),
         },
         McpTool {
-            name: "bake_voice_pack".to_string(),
-            description: "Bake a portable .voxpack voice pack (manifest + Pocket TTS Multilingual streaming state) from a stored voice profile. Requires the pinned pocket-tts-multilingual model and a neural sidecar running pocket-tts 4.0.1; the baked state is reusable on CPU without re-encoding the reference. Pocket clone quality only (not OmniVoice parity), Malayalam is weaker, and GPU baking/cross-host behavior is unverified until measured.".to_string(),
-            input_schema: serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "profile_id": {
-                        "type": "string",
-                        "description": "ID of the voice profile to bake (see list_voices)"
-                    },
-                    "output_file": {
-                        "type": "string",
-                        "description": "Optional local path to write the .voxpack archive. When omitted the archive is returned Base64-encoded inline."
-                    }
-                },
-                "required": ["profile_id"]
-            }),
-        },
-        McpTool {
             name: "transcribe_audio".to_string(),
             description: "Transcribe audio speech into text or timed subtitles using neural Whisper ASR engines. Accepts file path or base64 data.".to_string(),
             input_schema: serde_json::json!({
@@ -1085,11 +1067,11 @@ mod tests {
     }
 
     /// Every REST-parity extended tool must be advertised with a unique name
-    /// and an object input schema; the total registry is 20 core + 15 extra.
+    /// and an object input schema; the total registry is 20 core + 14 extra.
     #[test]
     fn tool_registry_covers_extended_surface() {
         let tools = get_mcp_tools();
-        assert_eq!(tools.len(), 35);
+        assert_eq!(tools.len(), 34);
         let mut names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
         names.sort_unstable();
         let before = names.len();

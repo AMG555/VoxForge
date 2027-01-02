@@ -40,14 +40,12 @@ use sidecar_client::{
     sidecar_cache_generation,
 };
 pub use sidecar_client::{
-    bake_pocket_state_via_sidecar, bake_pocket_state_via_sidecar_with_autodetect,
-    invalidate_sidecar_detection_cache, parse_sidecar_bake_payload,
-    parse_sidecar_transcription_payload, transcribe_via_sidecar, transcribe_via_sidecar_detailed,
+    invalidate_sidecar_detection_cache, parse_sidecar_transcription_payload,
+    transcribe_via_sidecar, transcribe_via_sidecar_detailed,
     transcribe_via_sidecar_detailed_with_autodetect, transcribe_via_sidecar_detailed_with_options,
     transcribe_via_sidecar_outcome, transcribe_via_sidecar_outcome_with_autodetect,
-    transcribe_via_sidecar_outcome_with_options, SidecarBakeFailure, SidecarBakeOutcome,
-    SidecarBakeResponse, SidecarSegment, SidecarTranscription, SidecarTranscriptionFailure,
-    SidecarTranscriptionOutcome,
+    transcribe_via_sidecar_outcome_with_options, SidecarSegment, SidecarTranscription,
+    SidecarTranscriptionFailure, SidecarTranscriptionOutcome,
 };
 
 const TONE_MATCH_MODE_WARNING: &str = "Rendered with non-neural Tone Match (Edge-TTS + DSP). This matches timbre/prosody heuristics; it is not neural voice cloning.";
