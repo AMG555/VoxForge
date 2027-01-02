@@ -67,10 +67,16 @@ impl ModelCatalogStore {
         installed_count
     }
 
-    fn models_dir() -> std::path::PathBuf {
+    pub fn models_dir() -> std::path::PathBuf {
         std::env::var("VOXFORGE_MODELS_DIR")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|_| std::path::PathBuf::from("models"))
+    }
+
+    /// Resolve the pinned `pocket-tts-multilingual` asset triplet from the
+    /// configured install roots (managed dir, system model dirs, HF cache).
+    pub fn pocket_multilingual_assets(&self) -> Option<installed::PocketMultilingualAssets> {
+        installed::find_pocket_multilingual_assets(&self.install_roots)
     }
 
     fn target_filename_for_model(id: &str, format: ModelFormat) -> String {
@@ -452,6 +458,54 @@ impl ModelCatalogStore {
                 ],
                 quality_tier: QualityTier::StudioFlagship,
                 quality_rank: 95,
+                status: ModelStatus::Available,
+                installed_at: None,
+                local_path: None,
+                system_fit: None,
+                installed_source: None,
+            },
+            CatalogItem {
+                id: voxforge_core::voxpack::POCKET_MULTILINGUAL_ENGINE_ID.to_string(),
+                name: "Pocket TTS Multilingual".to_string(),
+                description: "Pinned Thanushttk/pocket-tts-multilingual release with streaming CPU synthesis and reference-conditioned voice cloning; exports portable .voxpack voice states for one-bake CPU reuse.".to_string(),
+                model_type: ModelType::Tts,
+                format: ModelFormat::Safetensors,
+                size_bytes: 438_344_763,
+                sha256: voxforge_core::voxpack::POCKET_MULTILINGUAL_WEIGHTS_SHA256.to_string(),
+                download_url: voxforge_core::voxpack::POCKET_MULTILINGUAL_ASSETS[1].url.to_string(),
+                docs_url: "https://huggingface.co/Thanushttk/pocket-tts-multilingual".to_string(),
+                license: "CC-BY-4.0 (weights); package license varies".to_string(),
+                license_risk: LicenseRisk::Permissive,
+                license_url: "https://huggingface.co/Thanushttk/pocket-tts-multilingual".to_string(),
+                pros: vec![
+                    "CPU-first multilingual Pocket TTS (en-US, hi-IN, mr-IN, kn-IN, ta-IN, te-IN, ml-IN)".to_string(),
+                    "One baked .voxpack can be reused on CPU without re-encoding the reference".to_string(),
+                    "Streaming synthesis on CPU with pinned model hashes".to_string(),
+                ],
+                cons: vec![
+                    "Pocket clone quality only; not OmniVoice parity".to_string(),
+                    "Malayalam pronunciation is weaker than the other supported languages".to_string(),
+                    "GPU baking and cross-host behavior are not verified until measured".to_string(),
+                ],
+                best_for: vec![
+                    "Portable voice cloning packages reused on CPU hosts".to_string(),
+                    "Offline multilingual narration with baked voice states".to_string(),
+                ],
+                min_ram_mb: 2048,
+                min_vram_mb: 0,
+                requires_gpu: false,
+                runtime_requirement: "python_sidecar".to_string(),
+                supported_languages: vec![
+                    "en-US".to_string(),
+                    "hi-IN".to_string(),
+                    "mr-IN".to_string(),
+                    "kn-IN".to_string(),
+                    "ta-IN".to_string(),
+                    "te-IN".to_string(),
+                    "ml-IN".to_string(),
+                ],
+                quality_tier: QualityTier::Standard,
+                quality_rank: 74,
                 status: ModelStatus::Available,
                 installed_at: None,
                 local_path: None,
@@ -1160,13 +1214,31 @@ impl ModelCatalogStore {
         }
 
         let models_dir = Self::models_dir();
+        let is_pocket_multilingual =
+            canonical == voxforge_core::voxpack::POCKET_MULTILINGUAL_ENGINE_ID;
         let filename = Self::target_filename_for_model(canonical, snapshot.format);
-        let target_path = models_dir.join(&filename);
+        let target_path = if is_pocket_multilingual {
+            installed::pocket_multilingual_install_dir(&models_dir)
+        } else {
+            models_dir.join(&filename)
+        };
 
         // Attempt live download if URL is HTTP/HTTPS unless explicitly disabled (or test simulated mode)
         let skip_download = self.allow_simulated_fallback || skip_download_env();
 
-        if !skip_download
+        if !skip_download && is_pocket_multilingual {
+            for asset in voxforge_core::voxpack::POCKET_MULTILINGUAL_ASSETS {
+                let dest = target_path.join(asset.filename);
+                Self::download_file_with_progress(asset.url, &dest, asset.sha256, Some(canonical))
+                    .await
+                    .map_err(|e| {
+                        VoxForgeError::Engine(format!(
+                        "Failed to download pinned Pocket TTS Multilingual asset '{}' from {}: {}",
+                        asset.filename, asset.url, e
+                    ))
+                    })?;
+            }
+        } else if !skip_download
             && (snapshot.download_url.starts_with("http://")
                 || snapshot.download_url.starts_with("https://"))
         {
@@ -1214,7 +1286,14 @@ impl ModelCatalogStore {
         // Never report Installed for a model whose weights are not actually on
         // disk. Simulated/test installs are exempt (they intentionally skip the
         // download), but a real install that produced no file must fail.
-        if !skip_download && !target_path.exists() {
+        let installed_on_disk = if is_pocket_multilingual {
+            voxforge_core::voxpack::POCKET_MULTILINGUAL_ASSETS
+                .iter()
+                .all(|asset| target_path.join(asset.filename).is_file())
+        } else {
+            target_path.exists()
+        };
+        if !skip_download && !installed_on_disk {
             return Err(VoxForgeError::Engine(format!(
                 "Model '{}' has no downloadable weights (url: '{}') and no local file at {}",
                 id,
@@ -1969,12 +2048,21 @@ impl ModelCatalogStore {
         if let Some(ref path_str) = item.local_path {
             let path = std::path::Path::new(path_str);
             if path.exists() {
-                tokio::fs::remove_file(path).await.map_err(|e| {
-                    VoxForgeError::AudioProcessing(format!(
-                        "Failed to remove model weights at '{}': {e}",
-                        path.display()
-                    ))
-                })?;
+                if path.is_dir() {
+                    tokio::fs::remove_dir_all(path).await.map_err(|e| {
+                        VoxForgeError::AudioProcessing(format!(
+                            "Failed to remove model directory at '{}': {e}",
+                            path.display()
+                        ))
+                    })?;
+                } else {
+                    tokio::fs::remove_file(path).await.map_err(|e| {
+                        VoxForgeError::AudioProcessing(format!(
+                            "Failed to remove model weights at '{}': {e}",
+                            path.display()
+                        ))
+                    })?;
+                }
             }
             let json_sidecar = std::path::PathBuf::from(format!("{path_str}.json"));
             if json_sidecar.exists() {

@@ -154,6 +154,10 @@ pub fn build_api_router() -> Router<AppState> {
             get(cloning::export_profile_as_bundle),
         )
         .route(
+            "/v1/voices/profiles/{id}/voxpack",
+            post(cloning::bake_profile_voxpack),
+        )
+        .route(
             "/v1/voices/profiles/compare",
             post(cloning::compare_profiles),
         )

@@ -1229,7 +1229,7 @@ voxforge mcp
 
 ### Available MCP Tools
 
-VoxForge exposes **34 tools**:
+VoxForge exposes **35 tools**:
 
 1. **`synthesize_speech`**: Generate speech audio directly using any registered voice or cloned identity.
 2. **`clone_voice`**: Reference-conditioned voice cloning from reference audio samples (requires ready cloning-capable neural sidecar, or explicit `allow_tone_match: true` for non-neural Tone Match).
@@ -1265,6 +1265,7 @@ VoxForge exposes **34 tools**:
 32. **`run_ab_test`**: Run A/B voice or engine comparisons with optional audio output.
 33. **`manage_voice_identities`**: List, get, register and delete portable voice identities.
 34. **`list_asr_engines`**: List registered speech-recognition engines.
+35. **`bake_voice_pack`**: Bake a portable `.voxpack` (Pocket TTS Multilingual state + manifest) from a stored profile for CPU reuse. Pocket clone quality only (not OmniVoice parity), weaker Malayalam, CPU-verified only; GPU baking/cross-host reuse unmeasured.
 
 ### Example MCP Configuration (`claude_desktop_config.json`)
 
@@ -1475,6 +1476,8 @@ Ports order execution only; nodes exchange data through a shared pipeline contex
 | POST | `/v1/voices/verify` | Verify speaker acoustic identity & compute cosine similarity against profile |
 | GET  | `/v1/voices/profiles/{id}` | Get voice profile by ID |
 | DELETE | `/v1/voices/profiles/{id}` | Delete voice profile |
+| GET  | `/v1/voices/profiles/{id}/export` | Export cloned profile as a `.voxpersona` bundle |
+| POST | `/v1/voices/profiles/{id}/voxpack` | Bake/export a portable `.voxpack` (Pocket TTS Multilingual state + manifest; CPU-verified, Pocket quality only, weaker Malayalam) |
 | GET  | `/v1/models` | List all registered engines |
 | GET  | `/v1/pipelines` | List saved pipelines from the server library |
 | POST | `/v1/pipelines` | Create or update a saved pipeline definition |

@@ -251,6 +251,9 @@ fn file_metadata(path: &Path, min_bytes: u64) -> Option<DateTime<Utc>> {
 
 /// Detect a model installed anywhere on the machine using explicit scan roots.
 pub fn detect_install(item: &CatalogItem, roots: &InstallRoots) -> Option<DetectedInstall> {
+    if item.id == voxforge_core::voxpack::POCKET_MULTILINGUAL_ENGINE_ID {
+        return detect_pocket_multilingual(item, roots);
+    }
     if let Some(found) = detect_in_model_dirs(item, roots) {
         return Some(found);
     }
@@ -259,6 +262,42 @@ pub fn detect_install(item: &CatalogItem, roots: &InstallRoots) -> Option<Detect
     }
     if let Some(found) = detect_in_hf_cache(item, roots) {
         return Some(found);
+    }
+    None
+}
+
+fn detect_pocket_multilingual(item: &CatalogItem, roots: &InstallRoots) -> Option<DetectedInstall> {
+    let _ = item;
+    let dir_name = voxforge_core::voxpack::POCKET_MULTILINGUAL_DIR_NAME;
+    for dir in &roots.scan_model_dirs {
+        for candidate in [dir.join(dir_name), dir.clone()] {
+            if let Some(found) = pocket_assets_in_directory(&candidate) {
+                let installed_at = file_metadata(&found.weights_path, 1);
+                let source = if same_dir(dir, &roots.managed_models_dir) {
+                    SOURCE_CATALOG
+                } else {
+                    SOURCE_SYSTEM_MODELS
+                };
+                return Some(DetectedInstall {
+                    path: found.directory,
+                    source,
+                    installed_at,
+                });
+            }
+        }
+    }
+    let repo_folder = "models--Thanushttk--pocket-tts-multilingual";
+    for hub in &roots.hf_hub_dirs {
+        for snapshot in snapshot_dirs(hub, repo_folder) {
+            if let Some(found) = pocket_assets_in_directory(&snapshot) {
+                let installed_at = file_metadata(&found.weights_path, 1);
+                return Some(DetectedInstall {
+                    path: found.directory,
+                    source: SOURCE_HF_CACHE,
+                    installed_at,
+                });
+            }
+        }
     }
     None
 }
@@ -553,6 +592,59 @@ fn find_complete_faster_whisper_snapshot(
             continue;
         }
         return Some((model_bin, Some(model_modified)));
+    }
+    None
+}
+
+/// Resolved local files for the pinned `pocket-tts-multilingual` model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PocketMultilingualAssets {
+    pub directory: PathBuf,
+    pub config_path: PathBuf,
+    pub weights_path: PathBuf,
+    pub tokenizer_path: PathBuf,
+}
+
+/// Local directory layout used by the catalog for `pocket-tts-multilingual`.
+pub fn pocket_multilingual_install_dir(managed_models_dir: &Path) -> PathBuf {
+    managed_models_dir.join(voxforge_core::voxpack::POCKET_MULTILINGUAL_DIR_NAME)
+}
+
+fn pocket_assets_in_directory(dir: &Path) -> Option<PocketMultilingualAssets> {
+    let assets = voxforge_core::voxpack::POCKET_MULTILINGUAL_ASSETS;
+    if !assets
+        .iter()
+        .all(|asset| file_metadata(&dir.join(asset.filename), 1).is_some())
+    {
+        return None;
+    }
+    Some(PocketMultilingualAssets {
+        directory: dir.to_path_buf(),
+        config_path: dir.join(assets[0].filename),
+        weights_path: dir.join(assets[1].filename),
+        tokenizer_path: dir.join(assets[2].filename),
+    })
+}
+
+/// Locate the pinned Pocket TTS Multilingual asset triplet under explicit roots.
+pub fn find_pocket_multilingual_assets(roots: &InstallRoots) -> Option<PocketMultilingualAssets> {
+    for dir in &roots.scan_model_dirs {
+        if let Some(found) = pocket_assets_in_directory(
+            &dir.join(voxforge_core::voxpack::POCKET_MULTILINGUAL_DIR_NAME),
+        ) {
+            return Some(found);
+        }
+        if let Some(found) = pocket_assets_in_directory(dir) {
+            return Some(found);
+        }
+    }
+    let repo_folder = "models--Thanushttk--pocket-tts-multilingual";
+    for hub in &roots.hf_hub_dirs {
+        for snapshot in snapshot_dirs(hub, repo_folder) {
+            if let Some(found) = pocket_assets_in_directory(&snapshot) {
+                return Some(found);
+            }
+        }
     }
     None
 }

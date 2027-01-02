@@ -74,7 +74,7 @@ Add VoxForge to Cursor, Claude Code, or Codex using the HTTP MCP endpoint (`http
 }
 ```
 
-See [MCP Reference](./mcp.md) for all 34 tools, 4 resources, and 2 prompts.
+See [MCP Reference](./mcp.md) for all 35 tools, 4 resources, and 2 prompts.
 
 ---
 

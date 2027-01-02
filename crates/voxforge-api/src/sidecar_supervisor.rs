@@ -830,6 +830,10 @@ impl SidecarSupervisor {
             voxforge_core::sidecar_auth::SIDECAR_TOKEN_ENV,
             voxforge_core::sidecar_auth::token(),
         );
+        let models_dir = voxforge_catalog::ModelCatalogStore::models_dir();
+        if !models_dir.as_os_str().is_empty() {
+            cmd.env("VOXFORGE_MODELS_DIR", models_dir);
+        }
         cmd.stdout(std::process::Stdio::from(log_out))
             .stderr(std::process::Stdio::from(log_err));
         #[cfg(windows)]

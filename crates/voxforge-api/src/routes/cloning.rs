@@ -2168,6 +2168,213 @@ pub async fn export_profile_as_bundle(
     Ok(Json(bundle))
 }
 
+/// `POST /v1/voices/profiles/{id}/voxpack` — bake and export a portable
+/// `.voxpack` (Pocket TTS Multilingual streaming state + manifest) for a stored
+/// voice profile. The reference audio is passed exactly as it is embedded in a
+/// `.voxpersona` export so the pack's `reference_sha256` stays bound to the
+/// same normalized reference WAV bytes.
+pub async fn bake_profile_voxpack(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<axum::response::Response, (StatusCode, Json<ProblemDetails>)> {
+    use axum::http::{header, HeaderValue};
+    use axum::response::IntoResponse;
+
+    let instance = format!("/v1/voices/profiles/{id}/voxpack");
+    let problem = |status: StatusCode, title: &str, detail: String| {
+        (
+            status,
+            Json(ProblemDetails {
+                problem_type: format!(
+                    "https://voxforge.org/errors/{}",
+                    title.to_lowercase().replace(' ', "-")
+                ),
+                title: title.to_string(),
+                status: status.as_u16(),
+                detail,
+                instance: instance.clone(),
+            }),
+        )
+    };
+
+    let profile = state.voice_profiles.get(&id).await.ok_or_else(|| {
+        problem(
+            StatusCode::NOT_FOUND,
+            "Voice Profile Not Found",
+            format!("Voice profile '{id}' not found"),
+        )
+    })?;
+
+    let safe_id = voxforge_engine::VoiceProfileStore::sanitize_id(&id).ok_or_else(|| {
+        problem(
+            StatusCode::BAD_REQUEST,
+            "Invalid Voice Profile Id",
+            format!("Voice profile id '{id}' cannot be used for a portable export"),
+        )
+    })?;
+
+    let bundle = voxforge_engine::PersonaBundle::from_profile_embedded(profile).map_err(|e| {
+        problem(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Voice Pack Bake Failed",
+            format!("Cannot bake profile '{id}' into a .voxpack: {e}"),
+        )
+    })?;
+    let reference_audio = bundle
+        .profile
+        .reference_audio_base64
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| {
+            problem(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Voice Pack Bake Failed",
+                format!("Voice profile '{id}' has no reference audio to bake"),
+            )
+        })?
+        .to_string();
+
+    let asset_paths = state
+        .model_catalog
+        .pocket_multilingual_assets()
+        .ok_or_else(|| {
+            problem(
+                StatusCode::CONFLICT,
+                "Pocket TTS Multilingual Not Installed",
+                format!(
+                    "Install the pinned '{}' model (config.yaml, model.safetensors, tokenizer.model) before baking a .voxpack",
+                    voxforge_core::voxpack::POCKET_MULTILINGUAL_ENGINE_ID
+                ),
+            )
+        })?;
+    let assets = voxforge_engine::PocketBakeAssets::new(
+        asset_paths.config_path,
+        asset_paths.weights_path,
+        asset_paths.tokenizer_path,
+    );
+    let created_by = Some("voxforge");
+    let created_at = Some(chrono::Utc::now().to_rfc3339());
+
+    let baked = voxforge_engine::bake_pocket_voice_state(
+        &reference_audio,
+        &assets,
+        created_by,
+        created_at.as_deref(),
+        state.sidecar_autodetect,
+    )
+    .await
+    .map_err(|e| match e {
+        voxforge_engine::PocketBakeError::SidecarOffline => problem(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Neural Sidecar Offline",
+            e.to_string(),
+        ),
+        voxforge_engine::PocketBakeError::SidecarFailed {
+            message,
+            timed_out,
+            status,
+        } => {
+            if timed_out {
+                problem(
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "Voice Pack Bake Timed Out",
+                    message,
+                )
+            } else if status == Some(400) {
+                problem(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "Voice Pack Bake Rejected",
+                    message,
+                )
+            } else {
+                problem(StatusCode::BAD_GATEWAY, "Voice Pack Bake Failed", message)
+            }
+        }
+        voxforge_engine::PocketBakeError::InvalidAssets(message) => problem(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Voice Pack Bake Rejected",
+            message,
+        ),
+        voxforge_engine::PocketBakeError::InvalidPack(err) => problem(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Voice Pack Bake Rejected",
+            err.to_string(),
+        ),
+    })?;
+
+    let output_dir = crate::routes::setup::active_data_dir().join("voice_packs");
+    let output_path = output_dir.join(format!("{safe_id}.voxpack"));
+    let state_bytes = baked.state_bytes.clone();
+    let reference_sha = baked.reference_sha256.clone();
+    let created_by_owned = created_by.map(ToString::to_string);
+    let created_at_owned = created_at.clone();
+    let write_path = output_path.clone();
+    let (manifest, pack) = tokio::task::spawn_blocking(move || {
+        voxforge_core::voxpack::write_voice_pack_atomic(
+            &write_path,
+            &state_bytes,
+            &reference_sha,
+            created_by_owned.as_deref(),
+            created_at_owned.as_deref(),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| {
+        problem(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Voice Pack Write Failed",
+            format!("Voice pack write task failed: {e}"),
+        )
+    })?
+    .map_err(|e| {
+        problem(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Voice Pack Write Failed",
+            e,
+        )
+    })?;
+
+    let pack_sha = voxforge_core::voxpack::sha256_hex(&pack);
+    let mut response = pack.into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    if let Ok(value) = HeaderValue::from_str(&format!(
+        "attachment; filename=\"{safe_id}{}\"",
+        voxforge_core::voxpack::VOICE_PACK_SUFFIX
+    )) {
+        headers.insert(header::CONTENT_DISPOSITION, value);
+    }
+    for (name, value) in [
+        ("x-voxforge-voxpack-sha256", pack_sha.as_str()),
+        (
+            "x-voxforge-reference-sha256",
+            manifest.reference_sha256.as_str(),
+        ),
+        ("x-voxforge-state-sha256", manifest.state.sha256.as_str()),
+    ] {
+        if let Ok(value) = HeaderValue::from_str(value) {
+            headers.insert(name, value);
+        }
+    }
+    if let Ok(value) = HeaderValue::from_str(&manifest.state.size_bytes.to_string()) {
+        headers.insert("x-voxforge-state-size-bytes", value);
+    }
+    if let Ok(value) = HeaderValue::from_str(&manifest.state.tensor_count.to_string()) {
+        headers.insert("x-voxforge-tensor-count", value);
+    }
+    if let Ok(value) = HeaderValue::from_str(&baked.state_info.sequence_length.to_string()) {
+        headers.insert("x-voxforge-sequence-length", value);
+    }
+    if let Ok(value) = HeaderValue::from_str(&baked.normalized_reference_wav.len().to_string()) {
+        headers.insert("x-voxforge-normalized-reference-bytes", value);
+    }
+    Ok(response)
+}
+
 /// `POST /v1/voices/profiles/compare` — compute embedding cosine similarity between two profiles.
 #[derive(Debug, Deserialize)]
 pub struct CompareProfilesRequest {

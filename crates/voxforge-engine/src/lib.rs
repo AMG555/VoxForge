@@ -20,6 +20,7 @@ pub mod router;
 pub mod studio_engine;
 pub mod traits;
 pub mod voice_design;
+pub mod voxpack_bake;
 pub mod vram_budget;
 
 /// Backward-compatibility module alias for [`studio_engine`].
@@ -41,6 +42,9 @@ pub use router::OpenAiRouterEngine;
 pub use studio_engine::{Qwen3TtsEngine, StudioVoiceEngine};
 pub use traits::{ClonedSynthesisMeta, EngineCapabilities, SynthesisRequest, TtsEngine};
 pub use voice_design::{ArchetypeBank, VoiceDesignRequest};
+pub use voxpack_bake::{
+    bake_pocket_voice_pack, bake_pocket_voice_state, PocketBakeAssets, PocketBakeError,
+};
 pub use vram_budget::{ModelMemoryFootprint, VramBudgetConfig, VramBudgetManager};
 
 #[cfg(test)]
