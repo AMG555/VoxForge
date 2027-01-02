@@ -165,6 +165,12 @@ export const isAbortError = (err: unknown): boolean =>
     (err as { name?: string }).name === 'AbortError');
 
 const DEFAULT_TIMEOUT_MS = 20000;
+const PREWARM_COOLDOWN_MS = 15000;
+
+let inFlightUpdateCheck: Promise<SystemUpdateInfo> | null = null;
+let inFlightRuntimeStatus: Promise<RuntimeStatusResponse> | null = null;
+let inFlightPrewarm: Promise<{ status: string; accepted: boolean }> | null = null;
+let lastPrewarmAt = 0;
 
 /**
  * Downloads, model/runtime installs and heavy synthesis/transcription can
@@ -1371,14 +1377,26 @@ export const api = {
   },
 
   async checkSystemUpdate(force = false): Promise<SystemUpdateInfo> {
-    const query = force ? '?force=true' : '';
-    const res = await request(`${BASE_URL}/v1/system/update${query}`, {
-      headers: getHeaders(),
-    });
-    if (!res.ok) {
-      throw new Error(await apiError(res, 'Failed checking for updates'));
+    if (!force && inFlightUpdateCheck) {
+      return inFlightUpdateCheck;
     }
-    return parseJson(res);
+    const query = force ? '?force=true' : '';
+    const task = (async () => {
+      const res = await request(`${BASE_URL}/v1/system/update${query}`, {
+        headers: getHeaders(),
+      });
+      if (!res.ok) {
+        throw new Error(await apiError(res, 'Failed checking for updates'));
+      }
+      return parseJson<SystemUpdateInfo>(res);
+    })();
+    if (!force) {
+      inFlightUpdateCheck = task.finally(() => {
+        if (inFlightUpdateCheck === task) inFlightUpdateCheck = null;
+      });
+      return inFlightUpdateCheck;
+    }
+    return task;
   },
 
   async getSystemUpdateProgress(): Promise<SystemUpdateProgress> {
@@ -1417,12 +1435,21 @@ export const api = {
   },
 
   async getRuntimeStatus(): Promise<RuntimeStatusResponse> {
-    // Host inspection may spawn Python (`import torch`) on a cold cache.
-    const res = await request(`${BASE_URL}/v1/system/runtimes`, { headers: getHeaders() }, 30000);
-    if (!res.ok) {
-      throw new Error(await apiError(res, 'Failed querying host runtimes'));
+    if (inFlightRuntimeStatus) {
+      return inFlightRuntimeStatus;
     }
-    return parseJson(res);
+    // Host inspection may spawn Python (`import torch`) on a cold cache.
+    const task = (async () => {
+      const res = await request(`${BASE_URL}/v1/system/runtimes`, { headers: getHeaders() }, 30000);
+      if (!res.ok) {
+        throw new Error(await apiError(res, 'Failed querying host runtimes'));
+      }
+      return parseJson<RuntimeStatusResponse>(res);
+    })();
+    inFlightRuntimeStatus = task.finally(() => {
+      if (inFlightRuntimeStatus === task) inFlightRuntimeStatus = null;
+    });
+    return inFlightRuntimeStatus;
   },
 
   async startSidecar(
@@ -1455,18 +1482,32 @@ export const api = {
   },
 
   async prewarmSidecar(): Promise<{ status: string; accepted: boolean }> {
+    if (inFlightPrewarm) {
+      return inFlightPrewarm;
+    }
+    if (Date.now() - lastPrewarmAt < PREWARM_COOLDOWN_MS) {
+      return { status: 'cooldown', accepted: false };
+    }
+    lastPrewarmAt = Date.now();
     // Fire-and-forget warm-up for an idle-stopped sidecar. Callers swallow
     // network errors because the actual synthesis request still lazily starts
     // the sidecar if this background hint did not reach the server.
-    const res = await request(`${BASE_URL}/v1/system/sidecar/prewarm`, {
-      method: 'POST',
-      headers: getHeaders({ 'Content-Type': 'application/json' }),
-      body: '{}',
+    const task = (async () => {
+      const res = await request(`${BASE_URL}/v1/system/sidecar/prewarm`, {
+        method: 'POST',
+        headers: getHeaders({ 'Content-Type': 'application/json' }),
+        body: '{}',
+      });
+      if (!res.ok) {
+        lastPrewarmAt = 0;
+        throw new Error(await apiError(res, 'Failed prewarming neural sidecar'));
+      }
+      return parseJson<{ status: string; accepted: boolean }>(res);
+    })();
+    inFlightPrewarm = task.finally(() => {
+      if (inFlightPrewarm === task) inFlightPrewarm = null;
     });
-    if (!res.ok) {
-      throw new Error(await apiError(res, 'Failed prewarming neural sidecar'));
-    }
-    return parseJson(res);
+    return inFlightPrewarm;
   },
 
   async installNativeRuntime(

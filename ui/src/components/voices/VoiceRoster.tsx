@@ -51,6 +51,18 @@ const SORT_OPTIONS: StudioSelectOption<VoiceSortMode>[] = [
   { value: 'language', label: 'Language' },
 ];
 
+function formatBidiSafeVoiceName(name: string): React.ReactNode {
+  const match = name.match(/^(.*?\s-\s)([^)]+)(\))$/);
+  if (!match) return name;
+  return (
+    <>
+      {match[1]}
+      <bdi dir="auto">{match[2]}</bdi>
+      {match[3]}
+    </>
+  );
+}
+
 export const VoiceRoster: React.FC<VoiceRosterProps> = ({
   showMobileDrawer,
   onCloseMobileDrawer,
@@ -385,13 +397,13 @@ export const VoiceRoster: React.FC<VoiceRosterProps> = ({
                     <div className="flex items-center justify-between gap-1.5">
                       <span
                         title={voice.name}
-                        className={`text-xs truncate ${
+                        className={`vf-roster-name text-xs truncate ${
                           selected
                             ? 'text-content font-semibold'
                             : 'text-content-secondary group-hover:text-content'
                         }`}
                       >
-                        {voice.name}
+                        {formatBidiSafeVoiceName(voice.name)}
                       </span>
                       <span className="text-2xs font-mono text-content-muted vf-tnum shrink-0">
                         {!voice.language || voice.language.toUpperCase() === 'AUTO'
