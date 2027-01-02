@@ -28,7 +28,8 @@ import {
 import { HardwareInfo, RuntimeEndpointStatus, RuntimeStatusResponse, Voice } from '../../types';
 import { api, isAbortError } from '../../services/api';
 import { useAppDispatch, useAppSelector } from '../../store';
-import { removeFavoriteVoice, setUiMode, toggleFavoriteVoice } from '../../store/uiSlice';
+import { removeFavoriteVoice, setSidecarPhase, setUiMode, toggleFavoriteVoice } from '../../store/uiSlice';
+import { setWizardOpen } from '../../store/setupSlice';
 import {
   assessEngineSystemFit,
   ENGINE_REFERENCE_MAP,
@@ -324,6 +325,18 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       neuralSidecar?.starting ||
       (neuralRunning && !neuralReady && !neuralSidecar?.error)
   );
+  const liveSidecarPhase = !neuralSidecar
+    ? 'unknown'
+    : neuralStarting
+      ? 'starting'
+      : neuralRunning && neuralReady
+        ? 'ready'
+        : neuralRunning && !neuralReady && neuralSidecar.error
+          ? 'error'
+          : 'offline';
+  useEffect(() => {
+    dispatch(setSidecarPhase(liveSidecarPhase));
+  }, [dispatch, liveSidecarPhase]);
   const neuralBackendLabel = neuralSidecar?.backend
     ? `${getEngineBackendDisplayName(neuralSidecar.backend)}${neuralSidecar.device ? ` · ${String(neuralSidecar.device).toUpperCase()}` : ''}`
     : '';
@@ -682,11 +695,36 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
   const [transliterateToast, setTransliterateToast] = useState<string | null>(null);
 
   // Lightweight in-app toast used in place of blocking `window.alert`.
-  const [labToast, setLabToast] = useState<{ text: string; isError: boolean } | null>(null);
-  const flashToast = (text: string, isError = false) => {
-    setLabToast({ text, isError });
-    setTimeout(() => setLabToast(null), isError ? 5000 : 3200);
+  const toastTimerRef = useRef<number | null>(null);
+  const [labToast, setLabToast] = useState<{
+    text: string;
+    isError: boolean;
+    action?: { label: string; onClick: () => void };
+  } | null>(null);
+  const flashToast = (
+    text: string,
+    isError = false,
+    action?: { label: string; onClick: () => void }
+  ) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setLabToast({ text, isError, action });
+    const timeoutMs = action ? 12000 : isError ? 5000 : 3200;
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setLabToast(null);
+    }, timeoutMs);
   };
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    },
+    []
+  );
 
   const detectedLang: DetectedLanguage = React.useMemo(() => {
     if (selectedLanguageCode !== 'AUTO') {
@@ -1894,8 +1932,29 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
       flashToast(
         `Baked ${filename} (${result.tensorCount} tensors, CPU-reusable). Pocket clone quality only; Malayalam is weaker.`
       );
+      if (!neuralReady) {
+        void refreshRuntimeStatus();
+      }
     } catch (err: any) {
-      flashToast(`Voice pack bake failed: ${err.message || err}`, true);
+      const msg = String(err?.message || err);
+      const sidecarOfflineErr = /neural sidecar|sidecar is running|sidecar offline/i.test(msg);
+      const recoveryAction = sidecarOfflineErr
+        ? runtimeStatus?.python_packages?.omnivoice
+          ? {
+              label: 'Start OmniVoice (:9000)',
+              onClick: () => handleStartSidecarQuick('omnivoice', 9000),
+            }
+          : runtimeStatus?.python_packages?.indicf5
+            ? {
+                label: 'Start IndicF5 (:9000)',
+                onClick: () => handleStartSidecarQuick('indicf5', 9000),
+              }
+            : {
+                label: 'Runtime Setup',
+                onClick: () => dispatch(setWizardOpen(true)),
+              }
+        : undefined;
+      flashToast(`Voice pack bake failed: ${msg}`, true, recoveryAction);
     } finally {
       setIsBakingVoxPack(false);
     }
@@ -2092,7 +2151,18 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                     : `${languageLabel(selectedVoice?.language)} · ${selectedVoice?.sample_rate_hz} Hz`}
                 </span>
                 {!isSimpleMode && selectedVoice && ENGINE_REFERENCE_MAP[selectedVoice.engine_id] && (() => {
-                  const fit = assessEngineSystemFit(selectedVoice.engine_id, hardware, runtimeStatus);
+                  const effectiveRuntimeStatus = runtimeStatus
+                    ? { ...runtimeStatus, neural_sidecar: neuralSidecar ?? runtimeStatus.neural_sidecar }
+                    : null;
+                  const fit = assessEngineSystemFit(selectedVoice.engine_id, hardware, effectiveRuntimeStatus);
+                  const fitTextClass =
+                    fit.tier === 'optimal'
+                      ? 'text-success'
+                      : fit.tier === 'good'
+                        ? 'text-content-secondary'
+                        : fit.tier === 'insufficient'
+                          ? 'text-danger'
+                          : 'text-caution';
                   return (
                     <button
                       type="button"
@@ -2101,7 +2171,7 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
                       title="View engine specifications, docs, and system compatibility"
                     >
                       <span>·</span>
-                      <span className="text-success font-medium">{fit.label}</span>
+                      <span className={`${fitTextClass} font-medium`}>{fit.label}</span>
                       {showEngineGuide ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                     </button>
                   );
@@ -2656,18 +2726,55 @@ export const VoiceLab: React.FC<VoiceLabProps> = ({
               <div
                 role="status"
                 aria-live="polite"
-                className={`p-2 rounded-lg border text-xs font-mono flex items-center gap-2 ${
+                className={`p-2 rounded-lg border text-xs font-mono flex flex-wrap items-center justify-between gap-2 ${
                   labToast.isError
                     ? 'bg-danger/10 border-danger/30 text-danger'
                     : 'bg-well border-line text-content'
                 }`}
               >
-                {labToast.isError ? (
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-danger" />
-                ) : (
-                  <Check className="w-3.5 h-3.5 shrink-0 text-success" />
-                )}
-                <span>{labToast.text}</span>
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  {labToast.isError ? (
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-danger" />
+                  ) : (
+                    <Check className="w-3.5 h-3.5 shrink-0 text-success" />
+                  )}
+                  <span className="min-w-0">{labToast.text}</span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {labToast.action && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const action = labToast.action;
+                        if (toastTimerRef.current !== null) {
+                          window.clearTimeout(toastTimerRef.current);
+                          toastTimerRef.current = null;
+                        }
+                        setLabToast(null);
+                        action?.onClick();
+                      }}
+                      className="vf-btn vf-btn-primary h-7 text-2xs font-sans shrink-0"
+                    >
+                      <span>{labToast.action.label}</span>
+                    </button>
+                  )}
+                  {(labToast.isError || labToast.action) && (
+                    <button
+                      type="button"
+                      aria-label="Dismiss notification"
+                      onClick={() => {
+                        if (toastTimerRef.current !== null) {
+                          window.clearTimeout(toastTimerRef.current);
+                          toastTimerRef.current = null;
+                        }
+                        setLabToast(null);
+                      }}
+                      className="p-1 rounded hover:bg-elevated text-current opacity-80 hover:opacity-100"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 

@@ -2351,6 +2351,8 @@ pub async fn bake_profile_voxpack(
     let created_by = Some("voxforge");
     let created_at = Some(chrono::Utc::now().to_rfc3339());
 
+    let _sidecar_lease = crate::sidecar_supervisor::begin_request_lease();
+    let _ = crate::sidecar_supervisor::ensure_ready_for_request().await;
     let baked = voxforge_engine::bake_pocket_voice_state(
         &reference_audio,
         &assets,

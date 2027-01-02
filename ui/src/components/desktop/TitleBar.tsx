@@ -13,6 +13,7 @@ import { setWizardOpen } from '../../store/setupSlice';
 export const TitleBar: React.FC = () => {
   const dispatch = useAppDispatch();
   const { isDesktop, desktopVersion } = useAppSelector((s) => s.setup);
+  const sidecarPhase = useAppSelector((s) => s.ui.sidecarPhase);
   const { data: setupStatus } = useGetSetupStatusQuery(undefined, {
     skip: !isDesktop,
   });
@@ -20,7 +21,10 @@ export const TitleBar: React.FC = () => {
   if (!isDesktop) return null;
 
   const activeProfile = setupStatus?.config?.runtime_profile || 'rust_core';
-  const profileLabel =
+  const isSidecarProfile =
+    activeProfile === 'full_cloning' ||
+    (activeProfile === 'core_neural' && Boolean(setupStatus?.managed_venv_ready));
+  const baseProfileLabel =
     activeProfile === 'full_cloning'
       ? 'Full Sidecar'
       : activeProfile === 'core_neural' && setupStatus?.managed_venv_ready
@@ -28,6 +32,41 @@ export const TitleBar: React.FC = () => {
         : activeProfile === 'remote'
           ? 'Remote Host'
           : 'Rust Core';
+  const profileBadge = !isSidecarProfile
+    ? {
+        dotClass: 'bg-success',
+        label: baseProfileLabel,
+        title: 'Configure local runtime or AI acceleration',
+      }
+    : sidecarPhase === 'ready'
+      ? {
+          dotClass: 'bg-success',
+          label: baseProfileLabel,
+          title: 'Neural sidecar ready — click to configure',
+        }
+      : sidecarPhase === 'starting'
+        ? {
+            dotClass: 'bg-caution animate-pulse',
+            label: `${baseProfileLabel} · Starting`,
+            title: 'Neural sidecar starting — click to configure',
+          }
+        : sidecarPhase === 'error'
+          ? {
+              dotClass: 'bg-danger',
+              label: `${baseProfileLabel} · Error`,
+              title: 'Neural sidecar failed to start — click to configure',
+            }
+          : sidecarPhase === 'offline'
+            ? {
+                dotClass: 'bg-caution',
+                label: `${baseProfileLabel} · Offline`,
+                title: 'Sidecar installed but stopped — click to configure',
+              }
+            : {
+                dotClass: 'bg-content-muted',
+                label: baseProfileLabel,
+                title: 'Checking neural sidecar status — click to configure',
+              };
 
   return (
     <div
@@ -45,10 +84,10 @@ export const TitleBar: React.FC = () => {
           type="button"
           onClick={() => dispatch(setWizardOpen(true))}
           className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md hover:bg-elevated text-2xs text-content-secondary hover:text-content transition-colors"
-          title="Configure local runtime or AI acceleration"
+          title={profileBadge.title}
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-success shrink-0" />
-          <span>{profileLabel}</span>
+          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${profileBadge.dotClass}`} />
+          <span>{profileBadge.label}</span>
         </button>
       </div>
 

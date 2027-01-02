@@ -6,6 +6,7 @@ import {
 } from '../utils/voiceFavorites';
 
 export type WorkspaceUiMode = 'simple' | 'studio';
+export type SidecarLivePhase = 'unknown' | 'offline' | 'starting' | 'ready' | 'error';
 
 export const UI_MODE_STORAGE_KEY = 'voxforge_ui_mode';
 
@@ -26,11 +27,13 @@ export function readInitialUiMode(): WorkspaceUiMode {
 export interface UiState {
   uiMode: WorkspaceUiMode;
   favoriteVoiceIds: string[];
+  sidecarPhase: SidecarLivePhase;
 }
 
 const initialState: UiState = {
   uiMode: readInitialUiMode(),
   favoriteVoiceIds: readStoredFavoriteVoiceIds(),
+  sidecarPhase: 'unknown',
 };
 
 const uiSlice = createSlice({
@@ -68,9 +71,13 @@ const uiSlice = createSlice({
       );
       persistFavoriteVoiceIds(state.favoriteVoiceIds);
     },
+    setSidecarPhase(state, action: PayloadAction<SidecarLivePhase>) {
+      state.sidecarPhase = action.payload;
+    },
   },
 });
 
-export const { setUiMode, toggleFavoriteVoice, removeFavoriteVoice } = uiSlice.actions;
+export const { setUiMode, toggleFavoriteVoice, removeFavoriteVoice, setSidecarPhase } =
+  uiSlice.actions;
 
 export default uiSlice.reducer;

@@ -57,7 +57,7 @@ impl PocketBakeAssets {
 /// Why a `.voxpack` bake could not be completed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PocketBakeError {
-    #[error("No VoxForge neural sidecar is available to bake Pocket TTS voice states")]
+    #[error("No VoxForge neural sidecar is running to bake Pocket TTS voice states. Start the neural sidecar (e.g., OmniVoice in Voice Lab or POST /v1/system/sidecar/start) and retry.")]
     SidecarOffline,
     #[error("{message}")]
     SidecarFailed {
