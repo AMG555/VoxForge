@@ -224,6 +224,26 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
     setAudioByIndex({});
   }, []);
 
+  const clearChapterAudio = useCallback((indices: number[]) => {
+    if (indices.length === 0) return;
+    let changed = false;
+    const next = { ...audioByIndexRef.current };
+    for (const index of indices) {
+      if (audioUrlsRef.current[index]) {
+        URL.revokeObjectURL(audioUrlsRef.current[index]);
+        delete audioUrlsRef.current[index];
+      }
+      if (index in next) {
+        delete next[index];
+        changed = true;
+      }
+    }
+    if (changed) {
+      audioByIndexRef.current = next;
+      setAudioByIndex(next);
+    }
+  }, []);
+
   useEffect(
     () => () => {
       hydrateTokenRef.current += 1;
@@ -944,7 +964,17 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
                       <DeliveryStyleSelect
                         id="audiobook-delivery"
                         value={defaultInstruct}
-                        onChange={setDefaultInstruct}
+                        onChange={(next) => {
+                          if (next === defaultInstruct) return;
+                          setDefaultInstruct(next);
+                          const currentBook = bookRef.current;
+                          if (currentBook) {
+                            const inherited = currentBook.chapters
+                              .filter((ch) => !(ch.index in chapterInstructByIndex))
+                              .map((ch) => ch.index);
+                            clearChapterAudio(inherited);
+                          }
+                        }}
                         ariaLabel="Default audiobook delivery style"
                         testId="audiobook-delivery-select"
                       />
@@ -1070,6 +1100,13 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
                             }
                             if (cueSuggestion.suggestedPreset && !defaultInstruct) {
                               setDefaultInstruct(cueSuggestion.suggestedPreset);
+                              const currentBook = bookRef.current;
+                              if (currentBook) {
+                                const inherited = currentBook.chapters
+                                  .filter((ch) => !(ch.index in chapterInstructByIndex))
+                                  .map((ch) => ch.index);
+                                clearChapterAudio(inherited);
+                              }
                             }
                             setCueSuggestion(null);
                           }}
@@ -1230,10 +1267,15 @@ export const AudiobooksStudio: React.FC<AudiobooksStudioProps> = ({ voices }) =>
                                 <DeliveryStyleSelect
                                   value={chapterInstructByIndex[chapter.index] ?? defaultInstruct}
                                   onChange={(next) => {
+                                    const prevEffective =
+                                      chapterInstructByIndex[chapter.index] ?? defaultInstruct;
                                     setChapterInstructByIndex((prev) => ({
                                       ...prev,
                                       [chapter.index]: next,
                                     }));
+                                    if (next !== prevEffective) {
+                                      clearChapterAudio([chapter.index]);
+                                    }
                                   }}
                                   ariaLabel={`Delivery style for ${chapter.title}`}
                                   compact
